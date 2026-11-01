@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectId,

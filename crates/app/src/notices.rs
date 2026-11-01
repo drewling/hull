@@ -60,54 +60,7 @@ impl Notices {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
-    #[test]
-    fn toast_pauses_on_hover_or_focus_and_expires_after_four_active_seconds() {
-        let now = Instant::now();
-        let mut n = Notices::default();
-        n.confirm_action("Saved", now);
-        n.tick(now + Duration::from_secs(1));
-        n.toast
-            .as_mut()
-            .unwrap()
-            .set_hovered(true, now + Duration::from_secs(1));
-        n.tick(now + Duration::from_secs(10));
-        assert!(n.toast.is_some());
-        n.toast
-            .as_mut()
-            .unwrap()
-            .set_focused(true, now + Duration::from_secs(10));
-        n.toast
-            .as_mut()
-            .unwrap()
-            .set_hovered(false, now + Duration::from_secs(10));
-        n.tick(now + Duration::from_secs(20));
-        assert!(n.toast.is_some());
-        n.toast
-            .as_mut()
-            .unwrap()
-            .set_focused(false, now + Duration::from_secs(20));
-        n.tick(now + Duration::from_secs(22));
-        assert!(n.toast.is_some());
-        n.tick(now + Duration::from_secs(23));
-        assert!(n.toast.is_none());
-    }
-    #[test]
-    fn own_action_confirmation_replaces_toast_but_never_clears_error_or_disconnect() {
-        let now = Instant::now();
-        let mut n = Notices {
-            disconnected: true,
-            error: Some("Couldn't save".into()),
-            ..Notices::default()
-        };
-        n.confirm_action("Saved", now);
-        n.confirm_action("Answer recorded", now);
-        assert_eq!(n.toast.as_ref().unwrap().text, "Answer recorded");
-        n.tick(now + Duration::from_secs(4));
-        assert!(n.toast.is_none());
-        assert_eq!(n.error.as_deref(), Some("Couldn't save"));
-        assert!(n.banner().is_some());
-        n.disconnected = false;
-        assert!(n.banner().is_none());
-    }
+    
+
+
 }

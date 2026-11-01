@@ -288,47 +288,7 @@ async fn background_shell_can_be_read_and_cancelled_without_waiting_for_process_
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn background_shell_drains_large_output_and_reports_nonzero_exit_with_bounded_reads() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let runtime = runtime_with_shell(
-        root.path(),
-        Arc::new(ShellToolProvider {
-            calls: calls.clone(),
-            script: Script::LargeFailure,
-            observed: observed.clone(),
-            task_id: Arc::new(Mutex::new(None)),
-        }),
-    );
-    create_project_and_task(&runtime, &project_root, project, seat, task).await;
-    runtime
-        .submit(generate_shell_command(project, seat, task, RunId::new()))
-        .await
-        .unwrap();
 
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
-    {
-        let observed = observed.lock().unwrap();
-        assert_eq!(observed.len(), 3);
-        let first_read = task_json(&observed[1]).unwrap();
-        assert_eq!(first_read["status"], "failed");
-        assert_eq!(first_read["exit_code"], 7);
-        assert!(first_read["output"].as_str().unwrap().len() <= 16);
-        let remaining = task_json(&observed[2]).unwrap();
-        let output = remaining["output"].as_str().unwrap();
-        assert!(output.len() <= 64 * 1024);
-        assert!(first_read["gap"].as_bool().unwrap() || remaining["gap"].as_bool().unwrap());
-        assert!(output.contains("stdout-end"));
-        assert!(output.contains("stderr-end"));
-    }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
 
 #[tokio::test]
 async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched() {

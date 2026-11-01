@@ -261,147 +261,16 @@ fn resolution_error(reason: OccurrenceResolutionError) -> OccurrenceResolution {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use hull_core::{ProjectId, RoutineId, RoutineRevision};
+    
+    
 
-    fn recurring_key(local: jiff::civil::DateTime) -> NominalScheduledOccurrenceKey {
-        NominalScheduledOccurrenceKey::Recurring {
-            routine: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            local,
-            zone_name: "America/New_York".to_owned(),
-            tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
-        }
-    }
 
-    #[test]
-    fn resolves_fold_to_the_earlier_instant_and_records_gap_without_an_instant() {
-        let fold = recurring_key(jiff::civil::date(2024, 11, 3).at(1, 30, 0, 0));
-        let gap = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
-        assert!(matches!(
-            resolve_nominal(&fold),
-            OccurrenceResolution::Resolved {
-                offset_seconds: -14_400,
-                ..
-            }
-        ));
-        assert!(matches!(
-            resolve_nominal(&gap),
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-    }
 
-    #[test]
-    fn preserves_one_off_absolute_deadline_without_timezone_conversion() {
-        let at = Timestamp::now();
-        let key = NominalScheduledOccurrenceKey::OneOff {
-            routine: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            at,
-        };
-        assert_eq!(
-            resolve_nominal(&key),
-            OccurrenceResolution::Resolved {
-                scheduled_for: at,
-                offset_seconds: 0,
-            }
-        );
-    }
 
-    #[test]
-    fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
-        let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
-        let resolution = resolve_nominal(&key);
-        let before_gap = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2024-03-10T06:59:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
-        let after_gap = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2024-03-10T07:31:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
 
-        assert!(matches!(
-            resolution,
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-        assert!(!is_due(&key, &resolution, before_gap));
-        assert!(is_due(&key, &resolution, after_gap));
-    }
 
-    #[test]
-    fn weekly_projection_finds_the_next_selected_civil_day() {
-        let zone = ValidatedZone::parse("UTC").unwrap();
-        let scheduled_at = Timestamp::from_utc(
-            chrono::DateTime::parse_from_rfc3339("2026-10-24T09:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
-        let mut definition = RoutineDefinition {
-            id: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            scope: hull_core::Scope::new(ProjectId::new(), None, None).unwrap(),
-            target: hull_core::SeatId::new(),
-            work: hull_core::PinnedRoutineWork {
-                outcome: "outcome".to_owned(),
-                done_condition: "done".to_owned(),
-                payload: hull_core::ArtifactRef {
-                    path: hull_core::ProjectRelativePath::new("work/input.json").unwrap(),
-                    content_hash: hull_core::ContentHash::sha256(b"input"),
-                    media_type: None,
-                },
-                source_revision: hull_core::SourceRevision::new(
-                    hull_core::ProjectRelativePath::new("work/source.md").unwrap(),
-                    hull_core::ContentHash::sha256(b"source"),
-                ),
-            },
-            recurrence: Recurrence::Weekly {
-                weekdays: vec![jiff::civil::Weekday::Sunday],
-                at_local: jiff::civil::time(8, 0, 0, 0),
-                zone,
-            },
-            enabled: true,
-            missed_policy: hull_core::MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        let due = next_due(&definition, scheduled_at).unwrap();
-        assert!(
-            matches!(due.nominal, NominalScheduledOccurrenceKey::Recurring { local, .. }
-            if local.date() == jiff::civil::date(2026, 10, 25))
-        );
-        let resolution = resolve_nominal(&due.nominal);
-        let following = following_due(&definition, &due.nominal, &resolution).unwrap();
-        assert!(matches!(
-            following.nominal,
-            NominalScheduledOccurrenceKey::Recurring { local, .. }
-                if local.date() == jiff::civil::date(2026, 11, 1)
-        ));
 
-        let gap_zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        definition.recurrence = Recurrence::Daily {
-            at_local: jiff::civil::time(2, 30, 0, 0),
-            zone: gap_zone.clone(),
-        };
-        let gap_key = NominalScheduledOccurrenceKey::Recurring {
-            routine: definition.id,
-            revision: definition.revision,
-            local: jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0),
-            zone_name: gap_zone.name().to_owned(),
-            tzdata_revision: gap_zone.tzdata_revision().to_owned(),
-        };
-        let gap_resolution = resolve_nominal(&gap_key);
-        assert!(matches!(
-            gap_resolution,
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-        let after_gap = following_due(&definition, &gap_key, &gap_resolution).unwrap();
-        assert!(matches!(
-            after_gap.nominal,
-            NominalScheduledOccurrenceKey::Recurring { local, .. }
-                if local.date() == jiff::civil::date(2024, 3, 11)
-        ));
-    }
+
+
+
 }

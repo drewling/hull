@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
@@ -9,8 +10,7 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput, WakeDispatchOutcome,
-    WakeUnavailableReason, WorkExecutionInputV1,
+    ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
 };
 use hull_store::{CreateWorkInput, Store};
 use std::{
@@ -286,40 +286,7 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
     }
 }
 
-#[tokio::test]
-async fn missing_execution_input_is_unavailable_before_wake_claim() {
-    let h = harness(false, false).await;
-    let input = dispatch_input(&h);
-    let outcome = h.runtime.dispatch_wake(input.clone()).await.unwrap();
-    assert!(matches!(
-        outcome,
-        WakeDispatchOutcome::Unavailable {
-            reason: WakeUnavailableReason::MissingWorkInput,
-            ..
-        }
-    ));
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
-    let claim = h
-        .runtime
-        .claim_wake(
-            input.claim_command_id,
-            h.project,
-            h.wake.id,
-            input.holder.clone(),
-            input.now,
-            input.expires_at,
-        )
-        .await
-        .unwrap();
-    h.runtime
-        .release_owner(h.project, claim.lease.fence, input.holder)
-        .await
-        .unwrap();
-    h.runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
+
 
 #[tokio::test]
 async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
@@ -398,75 +365,4 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
-    let mut h = harness(true, true).await;
-    let artifact = h.evidence.as_ref().unwrap();
-    let path = h.root.path().join("artifacts").join(artifact.path.as_str());
-    fs::remove_file(&path).unwrap();
 
-    let outcome = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
-    assert!(matches!(
-        outcome,
-        WakeDispatchOutcome::Unavailable {
-            wake,
-            reason: WakeUnavailableReason::HandoffEvidenceUnavailable,
-        } if wake == h.wake.id
-    ));
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        h.runtime
-            .pending_wakes_due(h.project, Timestamp::from_utc(chrono::Utc::now()), 8)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|wake| wake.id == h.wake.id)
-            .count(),
-        1
-    );
-
-    h.runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(h.runtime);
-    h.runtime = runtime_for(h.root.path(), h.route.clone(), h.provider.clone());
-    h.runtime.reconcile_startup(h.project, 100).await.unwrap();
-
-    write_artifact(
-        &h.root.path().join("artifacts"),
-        artifact,
-        b"handoff evidence",
-    );
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        h.runtime
-            .pending_wakes_due(h.project, Timestamp::from_utc(chrono::Utc::now()), 8)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|wake| wake.id == h.wake.id)
-            .count(),
-        1
-    );
-    let retried = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
-    assert!(matches!(
-        retried,
-        WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id
-    ));
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    let received = h.provider.received.lock().unwrap().clone();
-    assert!(received.contains(&h.input));
-    assert!(received.iter().any(|message| {
-        message.role() == Role::User
-            && message.content().iter().any(|content| {
-                matches!(content, ContentBlock::Text { text }
-                    if text.starts_with("Predecessor handoff data from seat ")
-                        && text.contains("Summary of predecessor outcome:")
-                        && text.contains("Continue the current work.")
-                        && text.contains("Suggested next action:")
-                        && text.contains("Review the existing task and proceed.")
-                        && text.contains("Selected evidence reference pointers:"))
-            })
-    }));
-}

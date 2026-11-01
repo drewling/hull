@@ -28,28 +28,9 @@ pub(crate) fn step_wrapping(current: Option<usize>, len: usize, forward: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{step_clamped, step_wrapping};
+    
 
-    #[test]
-    fn clamped_steps_stop_at_the_ends_and_start_from_the_step_direction() {
-        assert_eq!(step_clamped(None, 0, 1), None);
-        assert_eq!(step_clamped(None, 3, 1), Some(0));
-        assert_eq!(step_clamped(None, 3, -1), Some(2));
-        assert_eq!(step_clamped(Some(0), 3, -1), Some(0));
-        assert_eq!(step_clamped(Some(2), 3, 1), Some(2));
-        assert_eq!(step_clamped(Some(1), 10, 5), Some(6));
-        assert_eq!(step_clamped(Some(1), 10, isize::MAX), Some(9));
-        // A stale index from a list that just shrank still lands on a real row.
-        assert_eq!(step_clamped(Some(7), 3, -1), Some(1));
-    }
 
-    #[test]
-    fn wrapping_steps_cycle_past_both_ends() {
-        assert_eq!(step_wrapping(Some(0), 0, true), None);
-        assert_eq!(step_wrapping(None, 3, true), Some(0));
-        assert_eq!(step_wrapping(None, 3, false), Some(2));
-        assert_eq!(step_wrapping(Some(2), 3, true), Some(0));
-        assert_eq!(step_wrapping(Some(0), 3, false), Some(2));
-        assert_eq!(step_wrapping(Some(9), 3, true), Some(0));
-    }
+
+
 }

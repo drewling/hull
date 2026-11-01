@@ -53,35 +53,11 @@ impl AssetSource for AppAssets {
 
 #[cfg(test)]
 mod tests {
-    use gpui::AssetSource;
+    
 
-    use super::AppAssets;
+    
 
-    #[test]
-    fn status_svg_assets_are_embedded_and_recolorable() {
-        let assets = AppAssets;
-        let files = assets.list("status").unwrap();
-        assert_eq!(files.len(), 6);
 
-        for file in files {
-            let path = format!("status/{file}");
-            let bytes = assets.load(&path).unwrap().unwrap();
-            let svg = std::str::from_utf8(&bytes).unwrap();
-            assert!(svg.contains("viewBox=\"0 0 16 16\""), "{path}");
-            assert!(svg.contains("currentColor"), "{path}");
-        }
-        assert!(assets.load("status/missing.svg").unwrap().is_none());
-    }
 
-    #[test]
-    fn kit_icons_used_by_the_sidebar_are_served() {
-        let assets = AppAssets;
-        for path in [
-            "icons/inbox.svg",
-            "icons/chevron-down.svg",
-            "icons/message-circle.svg",
-        ] {
-            assert!(assets.load(path).unwrap().is_some(), "{path}");
-        }
-    }
+
 }

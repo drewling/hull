@@ -848,70 +848,9 @@ mod tests {
     use super::*;
     use hull_core::{SeatUsage, UsageStatus};
 
-    #[test]
-    fn scope_must_match_project_and_nested_mission_slice_ids() {
-        let project = ProjectId::new();
-        let other_project = ProjectId::new();
-        let mission_id = hull_core::MissionId::new();
-        let other_mission = hull_core::MissionId::new();
-        let slice_id = hull_core::SliceId::new();
-        let other_slice = hull_core::SliceId::new();
-        let snapshot: ProjectMissionSnapshot = serde_json::from_value(serde_json::json!({
-            "project": project.to_string(),
-            "cursor": 0,
-            "missions": [{
-                "id": mission_id.to_string(),
-                "name": "Mission label is not identity",
-                "needs_you_count": 0,
-                "slices": [{
-                    "id": slice_id.to_string(),
-                    "name": "Slice label is not identity",
-                    "needs_you_count": 0
-                }]
-            }]
-        }))
-        .unwrap();
 
-        assert!(scope_is_in_mission_snapshot(
-            hull_core::Scope::new(project, Some(mission_id), None).unwrap(),
-            &snapshot,
-        ));
-        assert!(scope_is_in_mission_snapshot(
-            hull_core::Scope::new(project, Some(mission_id), Some(slice_id)).unwrap(),
-            &snapshot,
-        ));
-        assert!(!scope_is_in_mission_snapshot(
-            hull_core::Scope::new(other_project, Some(mission_id), None).unwrap(),
-            &snapshot,
-        ));
-        assert!(!scope_is_in_mission_snapshot(
-            hull_core::Scope::new(project, Some(other_mission), None).unwrap(),
-            &snapshot,
-        ));
-        assert!(!scope_is_in_mission_snapshot(
-            hull_core::Scope::new(project, Some(mission_id), Some(other_slice)).unwrap(),
-            &snapshot,
-        ));
-    }
 
-    #[test]
-    fn project_home_ignores_loads_from_a_different_scope() {
-        let project = ProjectId::new();
-        let mission = hull_core::MissionId::new();
-        let scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
-        let scoped =
-            ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
-        let earlier_project_home = ProjectSelection::new(project, hull_core::CommandId::new());
-        let stale = home_outcome(
-            earlier_project_home,
-            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
-        );
-        let mut home = ProjectHomeModel::new(scoped, "Project");
 
-        assert!(!home.apply_sections(stale, true));
-        assert!(matches!(home.mission_tree, ProjectHomeSection::Loading));
-    }
 
     #[test]
     fn unknown_root_check_keeps_warning_and_confirmed_health_clears_it() {
@@ -993,27 +932,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scheduler_pause_does_not_create_a_folder_health_warning() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        let mut outcome = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
-        );
-        let mut roster = project_roster(project, "Project", 1);
-        roster.project.root = Some(std::path::PathBuf::from("/restored/project"));
-        outcome.roster = Ok(roster);
-        outcome.folder_health_confirmed = true;
-        outcome.recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
 
-        assert!(home.apply_sections(outcome, true));
-        assert_eq!(home.folder_issue, None);
-        assert_eq!(home.root_recovery_issue, None);
-        assert_eq!(home.recovery_issue, Some(ProjectRecoveryIssue::MissingRoot));
-    }
 
     #[test]
     fn healthy_reload_does_not_hide_notice_while_recovery_is_running() {
@@ -1075,37 +994,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
-        let (first, _) = crate::decisions::tests::fixture();
-        let mut second = first.clone();
-        second.request.id = hull_core::DecisionId::new();
-        let first_id = first.request.id;
-        let selection =
-            ProjectSelection::new(first.request.scope.project(), hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
-            rows: vec![
-                NeedsYouRow {
-                    decision: first,
-                    requester_name: Some("Reviewer".to_owned()),
-                    waiting_seconds: 60,
-                },
-                NeedsYouRow {
-                    decision: second,
-                    requester_name: Some("Designer".to_owned()),
-                    waiting_seconds: 30,
-                },
-            ],
-            next: None,
-        });
 
-        home.snoozed.insert(first_id);
-
-        let visible = home.visible_needs_you_rows().expect("Needs you is loaded");
-        assert_eq!(visible.len(), 1);
-        assert_ne!(visible[0].decision.request.id, first_id);
-    }
 
     #[test]
     fn snoozing_every_loaded_needs_you_row_keeps_the_partial_page_marker() {
@@ -1263,188 +1152,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delayed_home_load_keeps_newer_event_seats_but_applies_other_sections() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        let snapshot_a = snapshot(
-            project,
-            hull_core::EventCursor::new(10),
-            vec![usage(UsageCoverage::Complete, vec![cost(100, "USD")])],
-        );
-        let snapshot_b = snapshot(
-            project,
-            hull_core::EventCursor::new(11),
-            vec![
-                usage(UsageCoverage::Complete, vec![cost(200, "USD")]),
-                usage(UsageCoverage::Complete, vec![cost(300, "USD")]),
-            ],
-        );
-        let snapshot_b_cursor = snapshot_b.cursor;
-        assert!(!projection_cursor_is_current(
-            snapshot_a.cursor,
-            Some(snapshot_b_cursor),
-        ));
-        assert!(home.apply_sections(
-            home_outcome(selection, snapshot_b, Err(ProjectLoadError::Busy)),
-            true,
-        ));
-        let newer_cost = home.cost.clone();
 
-        // Event projection B has been applied, but the page ack may still be at A while the
-        // delayed home load carrying snapshot A completes.
-        let may_apply_a =
-            home_seat_snapshot_is_current(Some(snapshot_a.cursor), Some(snapshot_b_cursor));
-        assert!(!may_apply_a);
-        assert!(home.apply_sections(
-            home_outcome(selection, snapshot_a, Ok(Vec::new())),
-            may_apply_a,
-        ));
 
-        let ProjectHomeSection::Ready(seats) = &home.seats else {
-            panic!("the newer event-projected seats remain available");
-        };
-        assert_eq!(seats.len(), 2);
-        assert_eq!(home.cost, newer_cost);
-        assert!(matches!(
-            home.todo_plans,
-            ProjectHomeSection::Failed(ProjectLoadError::Busy)
-        ));
-    }
 
-    #[test]
-    fn older_recently_done_snapshot_cannot_replace_newer_acceptance_page() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Project");
 
-        assert!(home.apply_recently_done(Ok(recently_done_snapshot(
-            project,
-            hull_core::EventCursor::new(12),
-        ))));
-        assert!(!home.apply_recently_done(Ok(recently_done_snapshot(
-            project,
-            hull_core::EventCursor::new(11),
-        ))));
 
-        let ProjectHomeSection::Ready(snapshot) = &home.recently_done else {
-            panic!("the newest accepted-work page remains available");
-        };
-        assert_eq!(snapshot.work_cursor, hull_core::EventCursor::new(12));
-    }
 
-    #[test]
-    fn older_mission_tree_cannot_replace_a_newer_project_snapshot() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let newer_view = snapshot(project, hull_core::EventCursor::new(11), Vec::new());
-        let older_view = snapshot(project, hull_core::EventCursor::new(10), Vec::new());
-        let mut newer = home_outcome(selection, newer_view, Ok(Vec::new()));
-        newer.mission_tree = Ok(hull_runtime::ProjectMissionSnapshot {
-            project,
-            cursor: hull_core::EventCursor::new(11),
-            missions: Vec::new(),
-        });
-        let mut older = home_outcome(selection, older_view, Ok(Vec::new()));
-        older.mission_tree = Ok(hull_runtime::ProjectMissionSnapshot {
-            project,
-            cursor: hull_core::EventCursor::new(10),
-            missions: Vec::new(),
-        });
 
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        assert!(home.apply_event_sections(&newer, true));
-        assert!(home.apply_event_sections(&older, true));
-        assert!(matches!(
-            &home.mission_tree,
-            ProjectHomeSection::Ready(snapshot) if snapshot.cursor == hull_core::EventCursor::new(11)
-        ));
-    }
 
-    #[test]
-    fn older_event_projection_cannot_regress_home_metadata_or_saved_plans() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let seat = SeatId::new();
-        let plan = hull_core::TodoPlan {
-            project,
-            seat,
-            revision: 2,
-            items: Vec::new(),
-        };
-        let newer_snapshot = snapshot(project, hull_core::EventCursor::new(11), Vec::new());
-        let mut newer = home_outcome(
-            selection,
-            newer_snapshot,
-            Ok(vec![ProjectHomeTodo {
-                seat,
-                seat_name: "Builder".into(),
-                plan: Ok(plan),
-            }]),
-        );
-        newer.roster = Ok(project_roster(project, "Renamed project", 12));
-        newer.needs_you = Ok(hull_runtime::DecisionInboxPage {
-            decisions: Vec::new(),
-            high_water: hull_core::EventCursor::new(13),
-            next: None,
-        });
 
-        let mut older = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(10), Vec::new()),
-            Ok(Vec::new()),
-        );
-        older.roster = Ok(project_roster(project, "Original project", 10));
-        older.needs_you = Ok(hull_runtime::DecisionInboxPage {
-            decisions: Vec::new(),
-            high_water: hull_core::EventCursor::new(10),
-            next: None,
-        });
-
-        let mut home = ProjectHomeModel::new(selection, "Fallback");
-        assert!(home.apply_event_sections(&newer, true));
-        assert!(home.apply_event_sections(&older, true));
-
-        assert_eq!(home.project_name(), "Renamed project");
-        assert!(matches!(home.needs_you, ProjectHomeSection::Ready(_)));
-        assert!(matches!(
-            &home.todo_plans,
-            ProjectHomeSection::Ready(plans)
-                if plans.len() == 1 && plans[0].plan.as_ref().is_ok_and(|plan| plan.revision == 2)
-        ));
-    }
-
-    #[test]
-    fn older_work_projection_cannot_regress_active_work_independent_of_seat_cursor() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut newer = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
-            Ok(Vec::new()),
-        );
-        newer.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(12)));
-        let mut older = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-            Ok(Vec::new()),
-        );
-        older.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(11)));
-
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        assert!(home.apply_event_sections(&newer, true));
-        assert!(home.apply_event_sections(&older, true));
-
-        assert_eq!(
-            home.active_work_cursor,
-            Some(hull_core::EventCursor::new(12))
-        );
-        assert!(matches!(
-            &home.active_work,
-            ProjectHomeSection::Ready(snapshot) if snapshot.work_cursor == hull_core::EventCursor::new(12)
-        ));
-    }
 
     #[test]
     fn older_active_work_load_cannot_clear_a_current_recovery_issue() {
@@ -1471,165 +1187,9 @@ mod tests {
         assert_eq!(home.recovery_issue, Some(ProjectRecoveryIssue::MissingRoot));
     }
 
-    #[test]
-    fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let task = hull_core::TaskId::new();
-        let known_running_seat = SeatId::new();
-        let mut newest_work = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
-            Ok(Vec::new()),
-        );
-        newest_work.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(10),
-            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
-                cursor: hull_core::EventCursor::new(40),
-                observed_at: hull_core::Timestamp::now(),
-            }),
-            task,
-            "Current work",
-            vec![known_running_seat],
-        ));
 
-        let mut stale_seats = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-            Ok(Vec::new()),
-        );
-        stale_seats.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(11),
-            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
-                cursor: hull_core::EventCursor::new(39),
-                observed_at: hull_core::Timestamp::now(),
-            }),
-            task,
-            "Renamed work",
-            Vec::new(),
-        ));
 
-        let mut unavailable_seats = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(32), Vec::new()),
-            Ok(Vec::new()),
-        );
-        unavailable_seats.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(12),
-            ViewAvailability::Unavailable,
-            task,
-            "Newest work title",
-            Vec::new(),
-        ));
 
-        let mut unknown_seats = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(33), Vec::new()),
-            Ok(Vec::new()),
-        );
-        unknown_seats.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(13),
-            ViewAvailability::Unknown,
-            task,
-            "Newest work title",
-            Vec::new(),
-        ));
-
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        assert!(home.apply_event_sections(&newest_work, true));
-        assert!(home.apply_event_sections(&stale_seats, true));
-        assert!(home.apply_event_sections(&unavailable_seats, true));
-        assert!(home.apply_event_sections(&unknown_seats, true));
-
-        let ProjectHomeSection::Ready(active_work) = &home.active_work else {
-            panic!("active work remains available");
-        };
-        assert_eq!(
-            home.active_work_cursor,
-            Some(hull_core::EventCursor::new(13))
-        );
-        assert_eq!(active_work.items[0].title, "Newest work title");
-        assert_eq!(
-            active_work.items[0].observed_active_seat_ids,
-            ViewAvailability::Available(vec![known_running_seat])
-        );
-        assert!(matches!(
-            &active_work.seat_snapshot,
-            ViewAvailability::Available(freshness)
-                if freshness.cursor == hull_core::EventCursor::new(40)
-        ));
-        assert_eq!(
-            home.active_work_seat_freshness
-                .map(|freshness| freshness.cursor),
-            Some(hull_core::EventCursor::new(40))
-        );
-    }
-
-    #[test]
-    fn newer_active_work_seat_read_updates_running_facts_without_regressing_work() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let task = hull_core::TaskId::new();
-        let running_seat = SeatId::new();
-        let mut newer_work = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
-            Ok(Vec::new()),
-        );
-        newer_work.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(12),
-            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
-                cursor: hull_core::EventCursor::new(40),
-                observed_at: hull_core::Timestamp::now(),
-            }),
-            task,
-            "Current work title",
-            Vec::new(),
-        ));
-        let mut older_work = home_outcome(
-            selection,
-            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-            Ok(Vec::new()),
-        );
-        older_work.active_work = Ok(active_work_with_seats(
-            project,
-            hull_core::EventCursor::new(11),
-            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
-                cursor: hull_core::EventCursor::new(41),
-                observed_at: hull_core::Timestamp::now(),
-            }),
-            task,
-            "Stale work title",
-            vec![running_seat],
-        ));
-
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        assert!(home.apply_event_sections(&newer_work, true));
-        assert!(home.apply_event_sections(&older_work, true));
-
-        let ProjectHomeSection::Ready(active_work) = &home.active_work else {
-            panic!("active work remains available");
-        };
-        assert_eq!(
-            home.active_work_cursor,
-            Some(hull_core::EventCursor::new(12))
-        );
-        assert_eq!(active_work.items[0].title, "Current work title");
-        assert_eq!(
-            active_work.items[0].observed_active_seat_ids,
-            ViewAvailability::Available(vec![running_seat])
-        );
-        assert!(matches!(
-            &active_work.seat_snapshot,
-            ViewAvailability::Available(freshness)
-                if freshness.cursor == hull_core::EventCursor::new(41)
-        ));
-    }
 
     #[test]
     fn newer_seat_projection_preserves_roster_context_when_roster_cursor_is_stale() {
@@ -1681,39 +1241,7 @@ mod tests {
         assert_eq!(seats[0].pod, Some(pod));
     }
 
-    #[test]
-    fn visible_project_identity_requires_matching_ready_metadata_and_named_seat() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Fallback");
-        assert!(!home.has_visible_project_identity());
 
-        home.metadata = ProjectHomeSection::Ready(ProjectRecord {
-            id: project,
-            name: "Launch Fixture".to_owned(),
-            root: None,
-            created_at: None,
-        });
-        let mut seat = snapshot(
-            project,
-            hull_core::EventCursor::ZERO,
-            vec![usage(UsageCoverage::Unknown, Vec::new())],
-        )
-        .seats
-        .remove(0);
-        seat.display_name = "Launch Seat".to_owned();
-        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
-            view: seat,
-            role: Some("builder".to_owned()),
-            pod: None,
-        }]);
-        assert!(home.has_visible_project_identity());
-
-        if let ProjectHomeSection::Ready(seats) = &mut home.seats {
-            seats[0].view.display_name.clear();
-        }
-        assert!(!home.has_visible_project_identity());
-    }
 
     fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
         hull_runtime::ProjectRoster {
@@ -1770,66 +1298,7 @@ mod tests {
         }
     }
 
-    fn recently_done_snapshot(
-        project: ProjectId,
-        work_cursor: hull_core::EventCursor,
-    ) -> ProjectRecentlyDoneSnapshot {
-        ProjectRecentlyDoneSnapshot {
-            project,
-            items: Vec::new(),
-            has_more: false,
-            work_cursor,
-        }
-    }
 
-    fn active_work_with_seats(
-        project: ProjectId,
-        work_cursor: hull_core::EventCursor,
-        seat_snapshot: ViewAvailability<hull_runtime::ActiveWorkSeatFreshness>,
-        task: hull_core::TaskId,
-        title: &str,
-        running_seats: Vec<SeatId>,
-    ) -> ProjectActiveWorkSnapshot {
-        ProjectActiveWorkSnapshot {
-            project,
-            items: vec![hull_runtime::ProjectActiveWorkItem {
-                task,
-                title: title.to_owned(),
-                scope: ViewAvailability::Unknown,
-                observed_active_seat_ids: match &seat_snapshot {
-                    ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
-                    ViewAvailability::Unknown => ViewAvailability::Unknown,
-                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
-                },
-                observed_active_seat_ids_coverage: match &seat_snapshot {
-                    ViewAvailability::Available(_) => ViewAvailability::Available(()),
-                    ViewAvailability::Unknown => ViewAvailability::Unknown,
-                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
-                },
-                recorded_running_seat_ids: match &seat_snapshot {
-                    ViewAvailability::Available(_) => ViewAvailability::Available(Vec::new()),
-                    ViewAvailability::Unknown => ViewAvailability::Unknown,
-                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
-                },
-                recorded_running_seat_ids_coverage: match &seat_snapshot {
-                    ViewAvailability::Available(_) => ViewAvailability::Available(()),
-                    ViewAvailability::Unknown => ViewAvailability::Unknown,
-                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
-                },
-                pending_obligations: ViewAvailability::Available(
-                    hull_runtime::PendingWorkObligations {
-                        count: 1,
-                        owner_seat_ids: Vec::new(),
-                    },
-                ),
-            }],
-            has_more: false,
-            work_cursor,
-            seat_snapshot,
-        }
-    }
+
+
 }

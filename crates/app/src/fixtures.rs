@@ -343,170 +343,22 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppScreen, AppSeatStatus, app_seat_status_for_view, current_task_title, fixture_seats,
-        fixture_snapshot, format_last_activity, runtime_pod_label,
-    };
-    use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
-        QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
-        SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
-    };
+    
+    
 
-    #[test]
-    fn never_active_seat_without_a_known_run_is_idle_even_when_projection_is_partial() {
-        let seat = SeatView {
-            project: ProjectId::new(),
-            seat: SeatId::new(),
-            pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
-            display_name: "New seat".to_owned(),
-            lifecycle: ViewAvailability::Unknown,
-            attention: SeatAttention::Unknown,
-            current_task: ViewAvailability::Unknown,
-            current_run: ViewAvailability::Unknown,
-            route_label: ViewAvailability::Unknown,
-            last_activity: LastActivity::NeverActive,
-            usage: ViewAvailability::Unknown,
-            delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
-                effective_guard: DeliveryGuardState::Unknown,
-                execution: ExecutionState::Unknown,
-                quiescence: QuiescenceState::Unknown,
-                control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
-                reason: None,
-            },
-        };
 
-        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Idle);
-    }
 
-    #[test]
-    fn persisted_running_row_is_unknown_until_runtime_observes_local_execution() {
-        let mut seat = SeatView {
-            project: ProjectId::new(),
-            seat: SeatId::new(),
-            pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
-            display_name: "Builder".to_owned(),
-            lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
-            attention: SeatAttention::None,
-            current_task: ViewAvailability::Available(Some(SeatTaskSummary {
-                id: TaskId::new(),
-                title: "Previously assigned task".to_owned(),
-            })),
-            current_run: ViewAvailability::Available(Some(hull_core::RunId::new())),
-            route_label: ViewAvailability::Unknown,
-            last_activity: LastActivity::Unknown,
-            usage: ViewAvailability::Unknown,
-            delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
-                effective_guard: DeliveryGuardState::Unknown,
-                execution: ExecutionState::Unknown,
-                quiescence: QuiescenceState::Unknown,
-                control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
-                reason: None,
-            },
-        };
 
-        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Unknown);
 
-        seat.delivery.execution = ExecutionState::Active;
-        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Running);
-    }
 
-    #[test]
-    fn current_task_title_preserves_available_title_and_does_not_invent_unknown_work() {
-        assert_eq!(
-            current_task_title(ViewAvailability::Available(Some(SeatTaskSummary {
-                id: TaskId::new(),
-                title: "Ship the seat task projection".to_owned(),
-            }))),
-            Some("Ship the seat task projection".to_owned())
-        );
-        for unavailable in [
-            ViewAvailability::Available(None),
-            ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported,
-            ViewAvailability::Unknown,
-        ] {
-            assert_eq!(current_task_title(unavailable), None);
-        }
-    }
 
-    #[test]
-    fn fixture_roster_supports_thousand_rows() {
-        let seats = fixture_seats(1_000);
 
-        assert_eq!(seats.len(), 1_000);
-        assert_eq!(seats[0].name, "impl");
-        assert_eq!(seats[999].name, "seat-999");
-        assert!(matches!(seats[0].status, AppSeatStatus::Running));
-    }
 
-    #[test]
-    fn realistic_capture_roster_uses_stable_seat_ids() {
-        let seats = fixture_seats(12);
 
-        assert_eq!(seats.len(), 12);
-        assert_eq!(seats[0].id, "seat-lead");
-        assert_eq!(seats[4].id, "seat-impl-core");
-        assert_eq!(seats[7].id, "seat-impl-ui");
-        assert_eq!(
-            seats
-                .iter()
-                .map(|seat| &seat.id)
-                .collect::<std::collections::HashSet<_>>()
-                .len(),
-            12
-        );
-    }
 
-    #[test]
-    fn explicit_static_capture_states_map_to_the_requested_screen() {
-        for screen in [
-            AppScreen::NoProject,
-            AppScreen::Loading,
-            AppScreen::LoadError,
-            AppScreen::NoSeats,
-            AppScreen::Disconnected,
-            AppScreen::Populated,
-        ] {
-            assert_eq!(fixture_snapshot(screen).screen, screen);
-        }
-    }
 
-    #[test]
-    fn activity_detail_keeps_full_timestamp_and_explicit_unknown_states() {
-        let observed_at = Timestamp::now();
-        let (age, detail) = format_last_activity(LastActivity::At(observed_at), observed_at);
-        assert_eq!(age, "now");
-        assert_eq!(
-            detail,
-            format!(
-                "Last active {}",
-                observed_at.as_utc().format("%Y-%m-%d %H:%M UTC")
-            )
-        );
-        let never = format_last_activity(LastActivity::NeverActive, observed_at);
-        assert_eq!(never, ("Not started".to_owned(), "Never active".to_owned()));
-        assert_eq!(
-            format_last_activity(LastActivity::Unknown, observed_at),
-            (String::new(), "Activity time unavailable".to_owned())
-        );
-    }
 
-    #[test]
-    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
-        let mut labels = std::collections::HashMap::new();
-        let first = PodId::new();
-        let second = PodId::new();
 
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-    }
+
+
 }

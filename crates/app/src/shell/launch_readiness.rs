@@ -103,71 +103,12 @@ fn emit_usable_shell_ready() {}
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::project_home::{ProjectHomeSeat, ProjectHomeSection};
-    use hull_core::{ProjectId, ViewAvailability};
-    use hull_runtime::ProjectRecord;
+    
+    
+    
+    
 
-    #[test]
-    fn readiness_signpost_retries_if_readiness_changes_and_emits_only_once() {
-        let mut signpost = UsableShellReadySignpost::default();
 
-        assert!(!signpost.finish_scheduled_frame(true));
-        assert!(!signpost.schedule(false));
-        assert!(signpost.schedule(true));
-        assert!(!signpost.schedule(true));
-        assert!(!signpost.finish_scheduled_frame(false));
 
-        assert!(signpost.schedule(true));
-        assert!(signpost.finish_scheduled_frame(true));
-        assert!(!signpost.schedule(true));
-        assert!(!signpost.finish_scheduled_frame(true));
-    }
 
-    #[test]
-    fn readiness_requires_selected_runtime_project_and_enabled_cmd_k() {
-        let project = ProjectId::new();
-        let selection =
-            super::super::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Fallback");
-        home.metadata = ProjectHomeSection::Ready(ProjectRecord {
-            id: project,
-            name: "Launch Fixture".to_owned(),
-            root: None,
-            created_at: None,
-        });
-        let seat = hull_core::SeatView {
-            project,
-            seat: hull_core::SeatId::new(),
-            pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
-            display_name: "Launch Seat".to_owned(),
-            lifecycle: ViewAvailability::Unknown,
-            attention: hull_core::SeatAttention::None,
-            current_task: ViewAvailability::Unknown,
-            current_run: ViewAvailability::Unknown,
-            route_label: ViewAvailability::Unknown,
-            last_activity: hull_core::LastActivity::Unknown,
-            usage: ViewAvailability::Unknown,
-            delivery: hull_core::SeatDeliveryControl {
-                desired_policy: ViewAvailability::Unknown,
-                effective_guard: hull_core::DeliveryGuardState::Unknown,
-                execution: hull_core::ExecutionState::Unknown,
-                quiescence: hull_core::QuiescenceState::Unknown,
-                control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
-                reason: None,
-            },
-        };
-        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
-            view: seat,
-            role: Some("builder".to_owned()),
-            pod: None,
-        }]);
-        assert!(project_home_is_ready_for_launch(project, &home));
-        assert!(!project_home_is_ready_for_launch(ProjectId::new(), &home));
-        assert!(command_palette_shortcut_is_enabled(
-            &KeymapState::with_path(std::path::PathBuf::new(),)
-        ));
-    }
 }

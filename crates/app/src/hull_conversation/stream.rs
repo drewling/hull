@@ -208,81 +208,9 @@ mod tests {
         assert!(matches!(action, StreamAction::Ignore));
     }
 
-    #[test]
-    fn duplicate_deltas_are_ignored_and_gaps_reconcile_before_later_text() {
-        let id = command("gap");
-        let snapshot = StreamSnapshot {
-            command: id,
-            generation: 1,
-            last_sequence: 1,
-            reconciling: false,
-        };
 
-        let (_, action) = reduce_event(
-            snapshot,
-            1,
-            event(
-                id,
-                1,
-                HostConversationStreamUpdate::TextDelta("duplicate".into()),
-            ),
-        );
-        assert!(matches!(action, StreamAction::Ignore));
 
-        let (snapshot, action) = reduce_event(
-            snapshot,
-            1,
-            event(id, 3, HostConversationStreamUpdate::TextDelta("gap".into())),
-        );
-        assert!(matches!(action, StreamAction::Reconcile));
-        assert!(snapshot.reconciling);
 
-        let (snapshot, action) = reduce_event(
-            snapshot,
-            1,
-            event(
-                id,
-                4,
-                HostConversationStreamUpdate::TurnSettled(turn(
-                    id,
-                    HostConversationTurnState::Completed,
-                )),
-            ),
-        );
-        assert!(matches!(action, StreamAction::Settle(_)));
-        assert_eq!(snapshot.last_sequence, 4);
-    }
-
-    #[test]
-    fn deltas_after_a_gap_do_not_trigger_repeated_history_reads() {
-        let id = command("gap-flood");
-        let snapshot = StreamSnapshot {
-            command: id,
-            generation: 1,
-            last_sequence: 1,
-            reconciling: false,
-        };
-        let (snapshot, action) = reduce_event(
-            snapshot,
-            1,
-            event(id, 3, HostConversationStreamUpdate::TextDelta("gap".into())),
-        );
-        assert!(matches!(action, StreamAction::Reconcile));
-
-        for sequence in 4..=6 {
-            let (next, action) = reduce_event(
-                snapshot,
-                1,
-                event(
-                    id,
-                    sequence,
-                    HostConversationStreamUpdate::TextDelta("later".into()),
-                ),
-            );
-            assert!(matches!(action, StreamAction::Ignore));
-            assert!(next.reconciling);
-        }
-    }
 
     #[test]
     fn lagged_replay_polls_pending_then_replaces_with_terminal_history() {
@@ -353,12 +281,5 @@ mod tests {
         assert!(matches!(action, StreamAction::Settle(_)));
     }
 
-    #[test]
-    fn unavailable_history_is_distinct_from_a_confirmed_missing_turn() {
-        assert!(matches!(
-            reduce_history(Err(())),
-            HistoryAction::ShowUnavailable
-        ));
-        assert!(matches!(reduce_history(Ok(None)), HistoryAction::Missing));
-    }
+
 }

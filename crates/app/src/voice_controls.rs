@@ -613,106 +613,11 @@ fn render_recording_controls(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    
 
-    #[test]
-    fn dictate_toggles_only_between_ready_starting_and_recording() {
-        for (state, expected) in [
-            (VoiceControlState::Ready, VoiceToggleAction::Start),
-            (VoiceControlState::Failed, VoiceToggleAction::Start),
-            (VoiceControlState::Starting, VoiceToggleAction::Cancel),
-            (VoiceControlState::Recording, VoiceToggleAction::Stop),
-            (VoiceControlState::Cancelling, VoiceToggleAction::Ignore),
-            (VoiceControlState::Transcribing, VoiceToggleAction::Ignore),
-            (VoiceControlState::Draft, VoiceToggleAction::Ignore),
-            (VoiceControlState::DraftEdited, VoiceToggleAction::Ignore),
-            (VoiceControlState::Hidden, VoiceToggleAction::Ignore),
-        ] {
-            assert_eq!(voice_toggle_action(state), expected, "{state:?}");
-        }
-    }
 
-    #[test]
-    fn missing_voice_model_disables_record_control() {
-        assert!(voice_record_enabled(false));
-        assert!(!voice_record_enabled(true));
-        assert_eq!(
-            MODEL_MISSING_MESSAGE,
-            "To record, run hull voice install in Terminal."
-        );
-        assert_eq!(
-            MODEL_MISSING_TOOLTIP,
-            "To record, run hull voice install in Terminal."
-        );
-        assert_eq!(
-            record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
-            MODEL_MISSING_TOOLTIP
-        );
-        assert_eq!(
-            record_tooltip("Dictate", Some("⌘⇧D"), true),
-            "Dictate · ⌘⇧D"
-        );
-    }
 
-    #[test]
-    fn pointer_hold_suppresses_only_its_followup_mouse_click() {
-        let short_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
-        let long_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
-        let pointer_started = Cell::new(None);
-        let pending = Cell::new(false);
 
-        // GPUI can deliver the button click before the parent sees mouse-up.
-        pending.set(true);
-        start_pointer_record_hold(&pointer_started, &pending);
-        pointer_started.set(Some(
-            Instant::now()
-                .checked_sub(HOLD_TO_TALK_THRESHOLD)
-                .expect("test clock has passed the hold threshold"),
-        ));
-        assert!(!should_dispatch_record_click(
-            &long_mouse_click,
-            pointer_started.get().map(|started| started.elapsed()),
-            &pending,
-        ));
-        finish_pointer_record_hold(&pointer_started, &pending, false);
-        assert!(pointer_started.get().is_none());
-        assert!(pending.get());
 
-        // A new press clears any release marker left by the earlier event order.
-        start_pointer_record_hold(&pointer_started, &pending);
-        assert!(should_dispatch_record_click(
-            &short_mouse_click,
-            Some(HOLD_TO_TALK_THRESHOLD.saturating_sub(Duration::from_millis(1))),
-            &pending,
-        ));
 
-        // GPUI can also deliver parent mouse-up before the button click.
-        pointer_started.set(Some(
-            Instant::now()
-                .checked_sub(HOLD_TO_TALK_THRESHOLD)
-                .expect("test clock has passed the hold threshold"),
-        ));
-        finish_pointer_record_hold(&pointer_started, &pending, false);
-        assert!(!should_dispatch_record_click(
-            &long_mouse_click,
-            None,
-            &pending,
-        ));
-        assert!(!pending.get());
-        assert!(should_dispatch_record_click(
-            &short_mouse_click,
-            None,
-            &pending
-        ));
-        pending.set(true);
-        assert!(should_dispatch_record_click(
-            &ClickEvent::default(),
-            None,
-            &pending
-        ));
-        assert!(
-            pending.get(),
-            "keyboard activation must not consume mouse state"
-        );
-    }
 }

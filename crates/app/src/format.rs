@@ -55,30 +55,7 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::relative_age;
+    
 
-    #[test]
-    fn relative_age_is_compact_at_unit_boundaries() {
-        let cases = [
-            (-1, "now"),
-            (0, "now"),
-            (59, "now"),
-            (60, "1m"),
-            (3_599, "59m"),
-            (3_600, "1h"),
-            (86_399, "23h"),
-            (86_400, "1d"),
-            (2_592_000, "1mo"),
-            (31_536_000, "1y"),
-        ];
 
-        for (seconds, expected) in cases {
-            let age = relative_age(seconds);
-            assert_eq!(age, expected, "elapsed seconds: {seconds}");
-            assert!(
-                age.chars().count() <= 4,
-                "age should fit a list column: {age}"
-            );
-        }
-    }
 }

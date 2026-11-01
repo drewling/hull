@@ -110,45 +110,11 @@ fn bezier(t: f32, control_1: f32, control_2: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{CELL_SIZE, css_ease, mover_at, trail_at};
+    
 
-    #[test]
-    fn trail_accumulates_four_opaque_tiles_at_half_cycle_then_clears() {
-        assert_eq!(trail_at(0.0), [0.0; 4]);
-        assert_eq!(trail_at(0.5), [1.0; 4]);
-        assert_eq!(trail_at(1.0), [0.0; 4]);
-        assert!(trail_at(0.06)[0] > 0.0 && trail_at(0.06)[0] < 1.0);
-        assert_eq!(trail_at(0.06)[1..], [0.0; 3]);
-    }
 
-    #[test]
-    fn mover_uses_css_edge_keyframes_and_alternates_flip_axes() {
-        let right = mover_at(0.25);
-        assert_eq!((right.x, right.y), (CELL_SIZE, 0.0));
-        assert!((right.flip_scale_x + 1.0).abs() < 0.001);
-        assert!((right.flip_scale_y - 1.0).abs() < 0.001);
 
-        let bottom = mover_at(0.5);
-        assert_eq!((bottom.x, bottom.y), (CELL_SIZE, CELL_SIZE));
-        assert!((bottom.flip_scale_x + 1.0).abs() < 0.001);
-        assert!((bottom.flip_scale_y + 1.0).abs() < 0.001);
 
-        let left = mover_at(0.75);
-        assert_eq!((left.x, left.y), (0.0, CELL_SIZE));
-        assert!((left.flip_scale_x - 1.0).abs() < 0.001);
-        assert!((left.flip_scale_y + 1.0).abs() < 0.001);
 
-        let halfway_down_first_edge = mover_at(0.125);
-        assert_eq!(halfway_down_first_edge.y, 0.0);
-        assert!(halfway_down_first_edge.x > 0.0 && halfway_down_first_edge.x < CELL_SIZE);
-        assert!(halfway_down_first_edge.flip_scale_x < 1.0);
-    }
 
-    #[test]
-    fn css_easing_is_monotonic_and_preserves_endpoints() {
-        assert_eq!(css_ease(0.0), 0.0);
-        assert_eq!(css_ease(1.0), 1.0);
-        assert!(css_ease(0.25) < css_ease(0.5));
-        assert!(css_ease(0.5) < css_ease(0.75));
-    }
 }

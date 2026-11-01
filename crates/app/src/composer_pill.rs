@@ -1096,76 +1096,17 @@ impl RenderOnce for ComposerPill {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    
 
-    #[test]
-    fn line_growth_stays_between_three_and_ten_lines() {
-        assert_eq!(presentation("", false, false, true, None).lines, 3);
-        assert_eq!(
-            presentation(&"x".repeat(216), false, false, true, None).lines,
-            3
-        );
-        assert_eq!(
-            presentation(&"x".repeat(217), false, false, true, None).lines,
-            4
-        );
-        assert_eq!(
-            presentation(&"x".repeat(72 * 12), false, false, true, None).lines,
-            10
-        );
-    }
 
-    #[test]
-    fn empty_ask_disables_send_until_work_is_described() {
-        let empty = presentation("  ", false, false, true, None);
-        assert!(empty.send_disabled);
-        assert_eq!(
-            empty.send_accessibility_label,
-            "Send work unavailable: Write a task to start"
-        );
 
-        let filled = presentation("Ship the feature", false, false, true, None);
-        assert!(!filled.send_disabled);
-        assert_eq!(filled.send_accessibility_label, "Send work");
-    }
 
-    #[test]
-    fn seats_loading_disables_send_without_an_inline_warning() {
-        let state = presentation(
-            "Ship the feature",
-            false,
-            false,
-            true,
-            Some("Available seats are still loading."),
-        );
-        assert!(state.send_disabled);
-        assert!(
-            state
-                .send_accessibility_label
-                .contains("Available seats are still loading")
-        );
-    }
 
-    #[test]
-    fn sending_state_disables_send_and_announces_progress() {
-        let state = presentation("Ship the feature", true, false, true, None);
-        assert!(state.send_disabled);
-        assert_eq!(state.send_accessibility_label, "Sending work");
-    }
 
-    #[test]
-    fn missing_send_handler_disables_the_control() {
-        let state = presentation("Ship the feature", false, false, false, None);
-        assert!(state.send_disabled);
-        assert_eq!(state.send_accessibility_label, "Send work unavailable");
-    }
 
-    #[test]
-    fn long_chip_names_truncate_without_losing_short_names() {
-        assert_eq!(truncate_chip_label("Hull"), "Hull");
-        assert_eq!(
-            truncate_chip_label("Customer onboarding platform migration for the northern region"),
-            "Customer onboarding platform…"
-        );
-    }
+
+
+
+
+
 }

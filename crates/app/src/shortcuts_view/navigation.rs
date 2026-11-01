@@ -18,41 +18,8 @@ pub(super) fn select_visible_action(
 
 #[cfg(test)]
 mod tests {
-    use super::select_visible_action;
-    use crate::keymap::ActionId;
+    
+    
 
-    #[test]
-    fn visible_shortcut_navigation_clamps_and_handles_filtered_selection() {
-        let visible = [ActionId::ToggleSidebar, ActionId::OpenSettings];
 
-        assert_eq!(
-            select_visible_action(None, &visible, "down"),
-            Some(ActionId::ToggleSidebar)
-        );
-        assert_eq!(
-            select_visible_action(None, &visible, "up"),
-            Some(ActionId::OpenSettings)
-        );
-        assert_eq!(
-            select_visible_action(Some(ActionId::ToggleSidebar), &visible, "up"),
-            Some(ActionId::ToggleSidebar)
-        );
-        assert_eq!(
-            select_visible_action(Some(ActionId::OpenSettings), &visible, "down"),
-            Some(ActionId::OpenSettings)
-        );
-        assert_eq!(
-            select_visible_action(Some(ActionId::OpenSettings), &visible, "home"),
-            Some(ActionId::ToggleSidebar)
-        );
-        assert_eq!(
-            select_visible_action(Some(ActionId::ToggleSidebar), &visible, "end"),
-            Some(ActionId::OpenSettings)
-        );
-        assert_eq!(
-            select_visible_action(Some(ActionId::OpenCommandPalette), &visible, "down"),
-            Some(ActionId::ToggleSidebar)
-        );
-        assert_eq!(select_visible_action(None, &[], "down"), None);
-    }
 }

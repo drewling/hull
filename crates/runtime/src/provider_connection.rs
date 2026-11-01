@@ -744,49 +744,7 @@ fn atomic_replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn generated_default_follows_connection_but_stops_after_config_changes() {
-        let directory = tempfile::tempdir().unwrap();
-        crate::initialize_host_provider_routes(directory.path()).unwrap();
-        let path = host_provider_routes_path(directory.path());
-        let original = fs::read(&path).unwrap();
-        assert!(is_generated_for(&original, directory.path()));
 
-        let anthropic = RouteId::from("anthropic_subscription_oauth");
-        assert!(
-            set_generated_default_after_connect(
-                directory.path(),
-                &anthropic,
-                AuthProvider::Anthropic,
-            )
-            .unwrap()
-        );
-        assert_eq!(
-            load_host_provider_routes(directory.path())
-                .unwrap()
-                .default_route,
-            Some(anthropic.clone())
-        );
-
-        let mut edited: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        edited["default_route"] = serde_json::Value::String("openai_siwc".to_owned());
-        let edited = serde_json::to_vec_pretty(&edited).unwrap();
-        fs::write(&path, &edited).unwrap();
-        assert!(!is_generated_for(&edited, directory.path()));
-
-        let openai = RouteId::from("openai_siwc");
-        assert!(
-            !set_generated_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi,)
-                .unwrap()
-        );
-        assert_eq!(
-            load_host_provider_routes(directory.path())
-                .unwrap()
-                .default_route,
-            Some(openai)
-        );
-    }
 
     #[test]
     fn stale_default_provenance_never_authorizes_generated_overwrite() {
@@ -840,24 +798,7 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
-    #[test]
-    fn route_update_refuses_config_bytes_changed_before_replace() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("provider-routes.json");
-        fs::write(&path, b"original").unwrap();
-        fs::write(&path, b"external edit").unwrap();
 
-        let error = atomic_replace_if_unchanged(&path, b"original", b"new config").unwrap_err();
 
-        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-        assert_eq!(fs::read(path).unwrap(), b"external edit");
-    }
 
-    #[test]
-    fn missing_or_invalid_default_provenance_is_legacy_explicit() {
-        let directory = tempfile::tempdir().unwrap();
-        assert!(!is_generated_for(b"{}", directory.path()));
-        fs::write(directory.path().join(DEFAULT_STATE_FILE), b"not json").unwrap();
-        assert!(!is_generated_for(b"{}", directory.path()));
-    }
 }

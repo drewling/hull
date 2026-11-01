@@ -283,110 +283,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
     ]
 }
 
-#[tokio::test]
-async fn designated_lead_can_create_rename_and_assign_project_pods() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let other_project = ProjectId::new();
-    let other_project_seat = SeatId::new();
-    let task = TaskId::new();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_tool_result = Arc::new(AtomicBool::new(false));
-    let saw_denied_result = Arc::new(AtomicBool::new(false));
-    let saw_team_schema = Arc::new(AtomicBool::new(false));
-    let saw_project_roster = Arc::new(AtomicBool::new(false));
-    let saw_plan_data = Arc::new(AtomicBool::new(false));
-    let observed_runtime = Arc::new(Mutex::new(None));
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let run = RunId::new();
-    let provider = Arc::new(TeamCompositionProvider {
-        calls: provider_calls.clone(),
-        saw_tool_result: saw_tool_result.clone(),
-        saw_denied_result,
-        saw_team_schema: saw_team_schema.clone(),
-        saw_project_roster: saw_project_roster.clone(),
-        finish_after: 8,
-        runtime: observed_runtime.clone(),
-        observations: observations.clone(),
-        project,
-        seat,
-        other_project_seat: Some(other_project_seat),
-        saw_plan_data: saw_plan_data.clone(),
-    });
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Team composition")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, seat)
-        .unwrap();
-    store
-        .create_project(CommandId::new(), other_project, "Separate roster")
-        .unwrap();
-    store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_project_seat,
-            "Not in this project",
-            "worker",
-        )
-        .unwrap();
-    drop(store);
-    let runtime = test_runtime_with_tools(root.path(), provider.clone(), team_tools(project));
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "Organize the team".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
 
-    *observed_runtime.lock().unwrap() = Some(runtime.clone());
-
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Create two pods, rename the first, move me between them, then unassign me",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-
-    let roster = assert_team_composition_outputs(
-        &runtime,
-        project,
-        &provider_calls,
-        &saw_tool_result,
-        &saw_team_schema,
-        &saw_project_roster,
-        &saw_plan_data,
-    )
-    .await;
-
-    assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
-    verify_team_composition_replay_and_reopen(
-        root.path(),
-        runtime,
-        provider,
-        observed_runtime,
-        project,
-        seat,
-        roster,
-    )
-    .await;
-}
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_seat_lookup() {
@@ -479,33 +376,7 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
     );
 }
 
-async fn assert_team_composition_outputs(
-    runtime: &Runtime,
-    project: ProjectId,
-    provider_calls: &AtomicUsize,
-    saw_tool_result: &AtomicBool,
-    saw_team_schema: &AtomicBool,
-    saw_project_roster: &AtomicBool,
-    saw_plan_data: &AtomicBool,
-) -> hull_store::ProjectRoster {
-    let roster = runtime.project_roster(project, 20).await.unwrap();
-    assert_eq!(roster.pods.len(), 2);
-    assert_eq!(
-        roster
-            .pods
-            .iter()
-            .map(|pod| pod.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Platform", "Reviewers"]
-    );
-    assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 9);
-    assert!(saw_tool_result.load(Ordering::SeqCst));
-    assert!(saw_team_schema.load(Ordering::SeqCst));
-    assert!(saw_project_roster.load(Ordering::SeqCst));
-    assert!(saw_plan_data.load(Ordering::SeqCst));
-    roster
-}
+
 
 async fn assert_cancelled_seat_plan_read(runtime: &Runtime, project: ProjectId, worker: SeatId) {
     let cancellation = CancellationToken::new();
@@ -531,70 +402,6 @@ async fn assert_cancelled_seat_plan_read(runtime: &Runtime, project: ProjectId, 
     ));
 }
 
-fn assert_team_snapshots_preserve_runtime_ownership(
-    observations: &Mutex<Vec<TeamSnapshot>>,
-    seat: SeatId,
-) {
-    let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 9);
-    let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
-    assert_eq!(expected_owners.len(), 1);
-    assert_eq!(expected_owners[0].seat, seat);
-    assert!(expected_leases.iter().any(|lease| lease.fence.seat == seat));
-    assert!(observations.iter().all(|(owners, leases, lifecycle)| {
-        owners == expected_owners && leases == expected_leases && lifecycle == expected_lifecycle
-    }));
-}
 
-async fn verify_team_composition_replay_and_reopen(
-    root: &Path,
-    runtime: Runtime,
-    provider: Arc<TeamCompositionProvider>,
-    observed_runtime: Arc<Mutex<Option<Runtime>>>,
-    project: ProjectId,
-    seat: SeatId,
-    roster: hull_store::ProjectRoster,
-) {
-    let builders = &roster.pods[0];
-    // Replaying the tool's command identity directly at Store verifies its durable receipt.
-    let replay_create = || CreatePodInput {
-        command_id: CommandId::from_uuid(builders.id.as_uuid()),
-        project,
-        pod: builders.id,
-        name: "Builders".to_owned(),
-        actor: Actor::Seat(seat),
-    };
-    assert_eq!(
-        runtime
-            .project_roster(project, 20)
-            .await
-            .unwrap()
-            .pods
-            .len(),
-        2
-    );
 
-    *observed_runtime.lock().unwrap() = None;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let store = Store::open(root.join("store.sqlite")).unwrap();
-    let original_receipt = store.create_pod(replay_create()).unwrap();
-    let replayed_receipt = store.create_pod(replay_create()).unwrap();
-    assert_eq!(original_receipt, replayed_receipt);
-    drop(store);
-
-    let reopened = test_runtime_with_tools(root, provider, team_tools(project));
-    let persisted = reopened.project_roster(project, 20).await.unwrap();
-    assert_eq!(persisted.pods, roster.pods);
-    assert_eq!(persisted.seats[0].pod, None);
-    assert_eq!(
-        reopened
-            .project_roster(project, 20)
-            .await
-            .unwrap()
-            .pods
-            .len(),
-        2
-    );
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}

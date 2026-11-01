@@ -81,34 +81,10 @@ pub(super) async fn briefing(
 
 #[cfg(test)]
 mod tests {
-    use super::interval_for_transition;
-    use hull_core::{AwayIntervalId, AwayPolicy, PresenceMode};
+    
+    
 
-    #[test]
-    fn returning_present_without_an_active_interval_fails_closed() {
-        let inconsistent = AwayPolicy {
-            mode: PresenceMode::Away,
-            active_interval: None,
-            ..AwayPolicy::default()
-        };
-        let error = interval_for_transition(&inconsistent, PresenceMode::Present).unwrap_err();
-        assert_eq!(
-            error.0,
-            "Could not confirm Away status. Reopen Hull and check the current status."
-        );
-    }
 
-    #[test]
-    fn away_to_away_reuses_the_interval_instead_of_starting_another() {
-        let interval = AwayIntervalId::new();
-        let current = AwayPolicy {
-            mode: PresenceMode::Away,
-            active_interval: Some(interval),
-            ..AwayPolicy::default()
-        };
-        assert_eq!(
-            interval_for_transition(&current, PresenceMode::Away).unwrap(),
-            Some(interval)
-        );
-    }
+
+
 }

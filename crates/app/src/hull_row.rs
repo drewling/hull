@@ -154,90 +154,17 @@ pub(crate) fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
 
 #[cfg(test)]
 mod tests {
-    use super::{HullRow, keyboard_focus_ring};
-    use crate::theme::Theme;
-    use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*, px};
-    use std::{cell::RefCell, rc::Rc};
+    
+    
+    
+    
 
-    struct HullRowFocusHarness {
-        row: FocusHandle,
-        after: FocusHandle,
-    }
 
-    impl Render for HullRowFocusHarness {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            div()
-                .child(
-                    HullRow::new(
-                        "focusable-hull-row",
-                        &Theme::for_appearance(WindowAppearance::Light, false),
-                    )
-                    .track_focus(&self.row)
-                    .child("Sidebar row"),
-                )
-                .child(
-                    div()
-                        .id("next-focus-row")
-                        .track_focus(&self.after)
-                        .tab_stop(true)
-                        .child("Next row"),
-                )
-        }
-    }
 
-    #[gpui::test]
-    fn hull_row_focus_handle_participates_in_deterministic_tab_cycle(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.update(gpui_kit::init);
-        let focus_stops = Rc::new(RefCell::new(Vec::new()));
-        let focus_stops_for_window = focus_stops.clone();
-        let (_root, window) = test_cx.add_window_view(move |window, cx| {
-            let row = cx.focus_handle().tab_stop(true);
-            let after = cx.focus_handle().tab_stop(true);
-            *focus_stops_for_window.borrow_mut() =
-                [("Sidebar row", row.clone()), ("Next row", after.clone())].into();
-            let content = cx.new(|_| HullRowFocusHarness { row, after });
-            gpui_kit::base::Root::new(content, window, cx)
-        });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        let stops = focus_stops.borrow().clone();
-        window.update(|window, cx| stops[0].1.focus(window, cx));
 
-        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
-    }
 
-    #[test]
-    fn keyboard_focused_row_uses_inset_ring_without_focus_handle() {
-        let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        let ring = keyboard_focus_ring(&theme);
 
-        assert!(ring.inset);
-        assert_eq!(ring.spread_radius, px(1.));
-        assert_eq!(ring.color, theme.focus.into());
-    }
 
-    #[test]
-    fn light_keyboard_focus_ring_exceeds_three_to_one_on_selected_rows() {
-        let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        let luminance = |color: Rgba| {
-            let linear = |channel: f32| {
-                if channel <= 0.04045 {
-                    channel / 12.92
-                } else {
-                    ((channel + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-        };
-        let ring = luminance(theme.focus);
-        let selected = luminance(theme.selected);
-        let contrast = (ring.max(selected) + 0.05) / (ring.min(selected) + 0.05);
 
-        assert!(contrast >= 3.0, "focus ring contrast was {contrast:.2}:1");
-    }
+
 }

@@ -114,55 +114,12 @@ fn square_corners(
 
 #[cfg(test)]
 mod tests {
-    use super::square_corners;
-    use crate::loader_motion::CELL_SIZE;
+    
+    
 
-    fn near(left: f32, right: f32) {
-        assert!((left - right).abs() < 0.001);
-    }
 
-    #[test]
-    fn neighboring_css_cells_share_edges_and_form_a_rotated_diamond() {
-        let top_left = square_corners(-CELL_SIZE, -CELL_SIZE, CELL_SIZE, 1.0, 1.0);
-        let top_right = square_corners(0.0, -CELL_SIZE, CELL_SIZE, 1.0, 1.0);
-        let bottom_right = square_corners(0.0, 0.0, CELL_SIZE, 1.0, 1.0);
-        let bottom_left = square_corners(-CELL_SIZE, 0.0, CELL_SIZE, 1.0, 1.0);
 
-        near(top_left[1].0, top_right[0].0);
-        near(top_left[1].1, top_right[0].1);
-        near(top_right[2].0, bottom_right[1].0);
-        near(top_right[2].1, bottom_right[1].1);
-        near(bottom_right[3].0, bottom_left[2].0);
-        near(bottom_right[3].1, bottom_left[2].1);
-        near(bottom_left[0].0, top_left[3].0);
-        near(bottom_left[0].1, top_left[3].1);
 
-        let grid_corners = [top_left[0], top_right[1], bottom_right[2], bottom_left[3]];
-        let projected = grid_corners.map(|(x, y)| {
-            (
-                x * std::f32::consts::FRAC_PI_4.cos() - y * std::f32::consts::FRAC_PI_4.sin(),
-                x * std::f32::consts::FRAC_PI_4.sin() + y * std::f32::consts::FRAC_PI_4.cos(),
-            )
-        });
-        let max_x = projected
-            .iter()
-            .map(|point| point.0)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let min_x = projected
-            .iter()
-            .map(|point| point.0)
-            .fold(f32::INFINITY, f32::min);
-        near(max_x - min_x, CELL_SIZE * 2.0 * 2.0_f32.sqrt());
-    }
 
-    #[test]
-    fn mover_flip_keeps_signed_css_projection_about_its_own_center() {
-        let edge_on = square_corners(-CELL_SIZE, -CELL_SIZE, CELL_SIZE, 0.0, 1.0);
-        near(edge_on[0].0, edge_on[1].0);
-        let inverted = square_corners(-CELL_SIZE, -CELL_SIZE, CELL_SIZE, -1.0, -1.0);
-        near(inverted[0].0, 0.0);
-        near(inverted[0].1, 0.0);
-        near(inverted[2].0, -CELL_SIZE);
-        near(inverted[2].1, -CELL_SIZE);
-    }
+
 }

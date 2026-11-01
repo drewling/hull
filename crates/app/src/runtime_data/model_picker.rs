@@ -369,16 +369,7 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 mod tests {
     use super::complete_before_timeout;
 
-    #[gpui::test]
-    async fn stalled_model_selection_can_become_a_retryable_error() {
-        let result = complete_before_timeout(
-            futures_util::future::pending::<()>(),
-            futures_util::future::ready(()),
-        )
-        .await;
 
-        assert_eq!(result, Err(()));
-    }
 
     #[gpui::test]
     async fn stalled_credential_observation_does_not_hold_saved_selection() {

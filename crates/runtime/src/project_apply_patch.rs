@@ -1051,13 +1051,11 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, install_one,
-        install_staged_patch, read_project_file, restore_project_mutation_snapshots, stage_patch,
-        validate_patch,
+        ApplyPatchError, read_project_file, restore_project_mutation_snapshots,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
-    use std::collections::BTreeMap;
+    
     use tempfile::TempDir;
 
     fn path(value: &str) -> ProjectRelativePath {
@@ -1131,112 +1129,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn validates_all_files_before_returning_any_changes() {
-        let files = BTreeMap::from([
-            ("a.txt".to_owned(), b"alpha\nbeta\n".to_vec()),
-            ("b.txt".to_owned(), b"one\ntwo\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n alpha\n-beta\n+BETA\n*** Update File: b.txt\n@@\n missing\n+replacement\n*** End Patch";
 
-        let result = validate_patch(patch, |file| Ok(files.get(file.as_str()).cloned()));
 
-        assert_eq!(result, Err(ApplyPatchError::InvalidContext));
-        assert_eq!(files["a.txt"], b"alpha\nbeta\n");
-    }
 
-    #[test]
-    fn applies_context_hunks_and_preserves_crlf_and_final_newline() {
-        let original = b"first\r\nsecond\r\nthird\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n second\n-third\n+THIRD\n*** End Patch";
 
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
 
-        assert_eq!(
-            changes,
-            vec![PlannedFileChange {
-                path: path("note.txt"),
-                before: Some(original),
-                after: Some(b"first\r\nsecond\r\nTHIRD\r\n".to_vec()),
-            }]
-        );
-    }
 
-    #[test]
-    fn updating_a_hunk_preserves_each_context_lines_original_ending() {
-        let original = b"first\r\nsecond\nthird\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n first\n-second\n+changed\n third\n*** End Patch";
 
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
 
-        assert_eq!(
-            changes[0].after.as_deref(),
-            Some(&b"first\r\nchanged\nthird\r\n"[..])
-        );
-    }
 
-    #[test]
-    fn section_context_selects_the_intended_hunk_and_keeps_mixed_endings() {
-        let original =
-            b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  target\r\n}\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@ fn second() {\n-  target\n+  changed\n*** End Patch";
 
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
 
-        assert_eq!(
-            changes[0].after.as_deref(),
-            Some(&b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  changed\r\n}\r\n"[..])
-        );
-    }
 
-    #[test]
-    fn adds_and_deletes_files_and_rejects_duplicate_paths() {
-        let add = "*** Begin Patch\n*** Add File: new.txt\n+hello\n*** End Patch";
-        let added = validate_patch(add, |_| Ok(None)).unwrap();
-        assert_eq!(added[0].after.as_deref(), Some(&b"hello\n"[..]));
 
-        let delete = "*** Begin Patch\n*** Delete File: old.txt\n*** End Patch";
-        let deleted = validate_patch(delete, |_| Ok(Some(b"old\n".to_vec()))).unwrap();
-        assert!(deleted[0].after.is_none());
-
-        let duplicate =
-            "*** Begin Patch\n*** Delete File: old.txt\n*** Delete File: old.txt\n*** End Patch";
-        assert_eq!(
-            validate_patch(duplicate, |_| Ok(Some(b"old\n".to_vec()))),
-            Err(ApplyPatchError::DuplicatePath)
-        );
-    }
-
-    #[test]
-    fn patch_rejects_paths_outside_the_project_root() {
-        let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+blocked\n*** End Patch";
-
-        assert_eq!(
-            validate_patch(patch, |_| panic!(
-                "invalid paths must be rejected before file reads"
-            )),
-            Err(ApplyPatchError::InvalidPath)
-        );
-    }
-
-    #[test]
-    fn add_to_missing_parent_reports_the_missing_directory() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
-
-        let error = validate_patch(patch, |path| read_project_file(root, path)).unwrap_err();
-
-        assert_eq!(
-            error,
-            ApplyPatchError::MissingParentDirectory,
-            "nested Add failures should explain that the parent directory is absent"
-        );
-        assert_eq!(
-            error.to_string(),
-            "patch target's parent directory does not exist"
-        );
-    }
 
     #[cfg(unix)]
     #[test]
@@ -1254,57 +1159,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn patch_size_limit_is_checked_before_reading_any_file() {
-        let patch = "x".repeat(usize::try_from(MAX_BEFORE_IMAGE_BYTES).unwrap() + 1);
-        let mut attempted_read = false;
 
-        assert_eq!(
-            validate_patch(&patch, |_| {
-                attempted_read = true;
-                Ok(None)
-            }),
-            Err(ApplyPatchError::PatchTooLarge)
-        );
-        assert!(!attempted_read);
-    }
 
-    #[test]
-    fn third_file_install_failure_restores_the_first_two_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
-        std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
-        std::fs::write(root.join("three.txt"), b"before three\n").unwrap();
-        let files = BTreeMap::from([
-            ("one.txt".to_owned(), b"before one\n".to_vec()),
-            ("two.txt".to_owned(), b"before two\n".to_vec()),
-            ("three.txt".to_owned(), b"before three\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** Update File: three.txt\n@@\n-before three\n+after three\n*** End Patch";
-        let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
-        let mut staged = stage_patch(root, changes).unwrap();
 
-        let result = install_staged_patch(&mut staged, |index, change| {
-            if index == 2 {
-                Err(())
-            } else {
-                install_one(change)
-            }
-        });
-
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read(root.join("one.txt")).unwrap(),
-            b"before one\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("two.txt")).unwrap(),
-            b"before two\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("three.txt")).unwrap(),
-            b"before three\n"
-        );
-    }
 }

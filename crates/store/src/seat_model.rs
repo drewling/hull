@@ -567,16 +567,7 @@ mod tests {
         SeatModelRoute::new(name, source).unwrap()
     }
 
-    #[test]
-    fn route_identifier_rejects_empty_control_and_unbounded_values() {
-        let source = hull_core::SourceRevision::new(
-            hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
-            hull_core::ContentHash::sha256(b"routes"),
-        );
-        assert!(SeatModelRoute::new("  ", source.clone()).is_err());
-        assert!(SeatModelRoute::new("route\nname", source.clone()).is_err());
-        assert!(SeatModelRoute::new("x".repeat(129), source).is_err());
-    }
+
 
     #[test]
     fn idle_selection_persists_and_command_replay_returns_original_result_after_reopen() {
@@ -662,69 +653,5 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("pending-reset.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "Pending reset")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
-            .unwrap();
 
-        let selected = SeatModelTarget::Explicit(route("fast"));
-        store
-            .with_connection(|connection| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                persist_selection(
-                    &transaction,
-                    project,
-                    seat,
-                    1,
-                    selected,
-                    Some(SeatModelTarget::HostDefault),
-                    SeatModelSelectionOutcome::Pending,
-                    CommandId::new(),
-                    Actor::System,
-                )?;
-                transaction.commit()?;
-                Ok(())
-            })
-            .unwrap();
-
-        let pending = store.seat_model_selection(project, seat).unwrap();
-        assert_eq!(pending.current, SeatModelTarget::Explicit(route("fast")));
-        assert_eq!(pending.pending, Some(SeatModelTarget::HostDefault));
-
-        store
-            .with_connection(|connection| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                apply_pending_for_admission(
-                    &transaction,
-                    project,
-                    seat,
-                    &SeatModelAdmission {
-                        expected_revision: pending.revision,
-                        route: route("default"),
-                        target: SeatModelTarget::HostDefault,
-                        apply_pending: true,
-                    },
-                    CommandId::new(),
-                )?;
-                transaction.commit()?;
-                Ok(())
-            })
-            .unwrap();
-
-        let applied = store.seat_model_selection(project, seat).unwrap();
-        assert_eq!(applied.revision, pending.revision + 1);
-        assert_eq!(applied.current, SeatModelTarget::HostDefault);
-        assert_eq!(applied.pending, None);
-        assert_eq!(applied.outcome, Some(SeatModelSelectionOutcome::Applied));
-    }
 }

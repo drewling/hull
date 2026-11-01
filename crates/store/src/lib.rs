@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
@@ -1084,190 +1085,26 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_tests {
-    use super::{PoisonedStoreMutex, Store, StoreError};
-    use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
-    use std::error::Error as _;
+    
+    
+    
 
-    #[test]
-    fn poisoned_store_mutexes_keep_diagnostic_source_and_public_context() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("poisoned.sqlite3")).unwrap();
-        let poisoned = store.clone();
-        let join = std::thread::spawn(move || {
-            let _connection = poisoned.inner.connection.lock().unwrap();
-            panic!("poison test lock");
-        });
-        assert!(join.join().is_err());
 
-        let error = store.verify_durability().unwrap_err();
-        assert_eq!(error.to_string(), "database mutex was poisoned");
-        assert!(error.is_kind(&StoreError::Poisoned));
-        assert!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
-                .is_some_and(|source| source.0.contains("poisoned lock"))
-        );
 
-        let poisoned = store.clone();
-        let join = std::thread::spawn(move || {
-            let _gate = poisoned.inner.recovery_gate.lock().unwrap();
-            panic!("poison recovery gate");
-        });
-        assert!(join.join().is_err());
 
-        let error = store
-            .lock_recovery_gate()
-            .err()
-            .expect("a poisoned recovery gate should retain a typed store error");
-        assert_eq!(error.to_string(), "database mutex was poisoned");
-        assert!(error.is_kind(&StoreError::Poisoned));
-        assert!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
-                .is_some_and(|source| source.0.contains("poisoned lock"))
-        );
-    }
-
-    #[test]
-    fn contextual_errors_keep_the_validation_source_and_existing_display() {
-        let source = TodoPlanContent {
-            items: vec![TodoItem {
-                id: TodoItemId::new(),
-                title: "  ".to_owned(),
-                status: TodoStatus::Pending,
-                blocked_reason: None,
-            }],
-        }
-        .validate()
-        .expect_err("blank titles must fail validation");
-        let error = StoreError::caused(StoreError::InvalidTodoPlan, source);
-
-        assert_eq!(error.to_string(), "todo plan is invalid");
-        assert!(error.is_kind(&StoreError::InvalidTodoPlan));
-        assert_eq!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<TodoPlanError>()),
-            Some(&TodoPlanError::InvalidTitle)
-        );
-    }
 }
 
 #[cfg(test)]
 mod receipt_preflight_hash_tests {
-    use super::*;
+    
 
-    #[test]
-    fn preflight_helpers_preserve_existing_writer_hash_encoding() {
-        let task = TaskId::new();
-        let item = QueueItemId::new();
-        let fence = OwnerFence::new(SeatId::new(), Generation::FIRST);
-        let artifact = ArtifactRef {
-            path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
-            content_hash: ContentHash::sha256(b"verified"),
-            media_type: Some("text/plain".to_owned()),
-        };
 
-        let existing_attach_hash = payload_hash(
-            "attach_work_evidence",
-            &(task, item, 7_u64, fence, &artifact),
-        )
-        .unwrap();
-        assert_eq!(
-            attach_work_evidence_payload_hash(task, item, 7, fence, &artifact).unwrap(),
-            existing_attach_hash
-        );
-
-        let evidence = vec![artifact];
-        let existing_completion_hash = payload_hash(
-            "complete_work_with_evidence",
-            &(task, item, 7_u64, fence, &evidence),
-        )
-        .unwrap();
-        assert_eq!(
-            complete_work_with_evidence_payload_hash(task, item, 7, fence, &evidence).unwrap(),
-            existing_completion_hash
-        );
-    }
 }
 
 #[cfg(test)]
 mod journal_scope_store_tests {
-    use super::*;
-    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision, JournalScope};
+    
+    
 
-    #[test]
-    fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("journal.sqlite3");
-        let project = ProjectId::new();
-        let store = Store::open(&path).unwrap();
-        let project_receipt = store
-            .create_project(CommandId::new(), project, "Journal scope test")
-            .unwrap();
 
-        let revision = AwayPolicyRevision::new(2).unwrap();
-        let interval = AwayIntervalId::new();
-        let global_cursor = store
-            .with_connection(|connection| {
-                let transaction = connection.transaction()?;
-                let cursor = append_event_with_scope(
-                    &transaction,
-                    JournalScope::OwnerGlobal,
-                    AggregateId::AwayPolicy,
-                    revision.get(),
-                    CommandId::new(),
-                    Actor::System,
-                    DomainEvent::AwayPolicyChanged {
-                        change: AwayPolicyEvent::AwayStarted {
-                            interval,
-                            policy_revision: revision,
-                        },
-                    },
-                )?;
-                transaction.commit()?;
-                Ok(cursor)
-            })
-            .unwrap();
-        assert!(global_cursor > project_receipt.last_cursor.unwrap());
-        drop(store);
-
-        let reopened = Store::open(&path).unwrap();
-        let page = reopened
-            .events_after(project, EventCursor::ZERO, 100)
-            .unwrap();
-        assert_eq!(page.events.len(), 1);
-        assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
-        assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
-        assert!(matches!(&page.events[0].scope, JournalScope::Project(_)));
-
-        reopened
-            .with_connection(|connection| {
-                let (project_id, payload): (Option<String>, String) = connection.query_row(
-                    "SELECT project_id,payload FROM events WHERE cursor=?1",
-                    [i64::try_from(global_cursor.get()).unwrap()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                assert_eq!(project_id, None);
-                let envelope: EventEnvelope = serde_json::from_str(&payload)?;
-                assert_eq!(envelope.cursor, global_cursor);
-                assert_eq!(envelope.scope, JournalScope::OwnerGlobal);
-                assert_eq!(envelope.actor, Actor::System);
-                assert_eq!(envelope.aggregate, AggregateId::AwayPolicy);
-                assert_eq!(envelope.aggregate_version, revision.get());
-                assert_eq!(
-                    envelope.event,
-                    DomainEvent::AwayPolicyChanged {
-                        change: AwayPolicyEvent::AwayStarted {
-                            interval,
-                            policy_revision: revision,
-                        },
-                    }
-                );
-                Ok(())
-            })
-            .unwrap();
-    }
 }

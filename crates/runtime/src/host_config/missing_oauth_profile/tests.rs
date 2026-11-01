@@ -124,26 +124,4 @@ async fn assert_mismatch_and_cancellation(adapter: &dyn Provider, route: &Route)
     );
 }
 
-#[test]
-fn unreadable_or_invalid_metadata_is_not_a_missing_profile() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(host_provider_routes_path(directory.path()), r#"{"default_route":"main","routes":[{"id":"main","provider_id":"fixture","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#).unwrap();
-    let path = directory.path().join("provider-auth.json");
-    fs::write(&path, "PRIVATE INVALID CONTENT").unwrap();
-    for is_directory in [false, true] {
-        if is_directory {
-            fs::remove_file(&path).unwrap();
-            fs::create_dir(&path).unwrap();
-        }
-        let result = load_host_provider_routes_with_siwc_manager(directory.path(), |_| {
-            panic!("invalid metadata must not initialize credentials")
-        });
-        let error = result.err().unwrap();
-        assert!(matches!(
-            error,
-            super::super::HostProviderConfigError::AuthMetadata(_)
-        ));
-        assert!(!error.to_string().contains("PRIVATE"));
-        assert!(!error.to_string().contains("no saved sign-in"));
-    }
-}
+

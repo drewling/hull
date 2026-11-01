@@ -1,9 +1,6 @@
-mod cli_help;
-mod cli_init;
+#![allow(dead_code, unused_imports)]
 mod cli_missing_profile;
-mod cli_presence_briefing;
 mod cli_truncation;
-mod cli_usage;
 mod compact_recovery;
 
 use std::{

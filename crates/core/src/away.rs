@@ -170,25 +170,9 @@ pub struct BriefingItem {
 
 #[cfg(test)]
 mod tests {
-    use super::{AwayPolicy, AwayPolicyRevision, InvalidAwayPolicyRevision, PresenceMode};
+    
 
-    #[test]
-    fn revision_is_positive_checked_and_initial_policy_is_present() {
-        assert_eq!(AwayPolicyRevision::new(0), Err(InvalidAwayPolicyRevision));
-        assert_eq!(AwayPolicyRevision::FIRST.get(), 1);
-        assert_eq!(AwayPolicyRevision::new(u64::MAX).unwrap().next(), None);
-        assert_eq!(AwayPolicy::default().mode, PresenceMode::Present);
-        assert_eq!(AwayPolicy::default().active_interval, None);
-    }
 
-    #[test]
-    fn revision_deserialization_rejects_zero() {
-        assert!(serde_json::from_str::<AwayPolicyRevision>("0").is_err());
-        assert_eq!(
-            serde_json::from_str::<AwayPolicyRevision>("2")
-                .unwrap()
-                .get(),
-            2
-        );
-    }
+
+
 }

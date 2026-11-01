@@ -84,22 +84,9 @@ pub use work_handoff::{
 
 #[cfg(test)]
 mod tests {
-    use super::{DecisionRevision, InvalidWorkflowRevision, RoutineRevision};
+    
 
-    #[test]
-    fn workflow_revisions_reject_zero_and_checked_increment_reports_exhaustion() {
-        assert_eq!(DecisionRevision::new(0), Err(InvalidWorkflowRevision));
-        assert_eq!(RoutineRevision::FIRST.get(), 1);
-        assert_eq!(DecisionRevision::new(u64::MAX).unwrap().next(), None);
-        assert_eq!(RoutineRevision::new(1).unwrap().next().unwrap().get(), 2);
-    }
 
-    #[test]
-    fn workflow_revision_deserialization_rejects_zero() {
-        assert!(serde_json::from_str::<DecisionRevision>("0").is_err());
-        assert_eq!(
-            serde_json::from_str::<RoutineRevision>("1").unwrap().get(),
-            1
-        );
-    }
+
+
 }

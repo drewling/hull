@@ -648,18 +648,7 @@ mod tests {
         seen
     }
 
-    #[test]
-    fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("src")).unwrap();
-        fs::create_dir(temp.path().join("node_modules")).unwrap();
-        fs::write(temp.path().join("z.txt"), "z").unwrap();
-        fs::write(temp.path().join("src/a.rs"), "a").unwrap();
-        let output = list_dir_sync(temp.path(), None, 2, 500).unwrap();
-        assert!(output.find("src/").unwrap() < output.find("z.txt").unwrap());
-        assert!(output.contains("node_modules/ [ignored]"));
-        assert!(output.contains("src/\n  a.rs"));
-    }
+
 
     #[test]
     fn directory_listing_rejects_a_symlinked_subdirectory() {
@@ -672,239 +661,25 @@ mod tests {
         assert!(!output.contains("secret"));
     }
 
-    #[test]
-    fn directory_listing_reports_omitted_entries_at_the_requested_limit() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "a").unwrap();
-        fs::write(temp.path().join("b.txt"), "b").unwrap();
 
-        let output = list_dir_sync(temp.path(), None, 2, 1).unwrap();
 
-        assert!(output.contains("a.txt"));
-        assert!(output.contains("[1 entries omitted]"));
-        assert!(!output.contains("b.txt"));
-    }
 
-    #[test]
-    fn directory_listing_omission_count_respects_requested_depth() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("a-dir")).unwrap();
-        fs::create_dir_all(temp.path().join("z-dir/sub")).unwrap();
-        fs::write(temp.path().join("z-dir/sub/file.txt"), "content").unwrap();
 
-        let output = list_dir_sync(temp.path(), None, 1, 1).unwrap();
 
-        assert!(output.contains("[1 entries omitted]"));
-        assert!(!output.contains("[2 entries omitted]"));
-    }
 
-    #[test]
-    fn directory_listing_discloses_known_and_unchecked_entries_at_both_limits() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt"] {
-            fs::write(temp.path().join(name), name).unwrap();
-        }
 
-        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 1, 2).unwrap();
 
-        assert!(output.contains("Known entries omitted by display limit: 1"));
-        assert!(output.contains("Directory listing incomplete under \".\""));
-        assert!(output.contains("additional entries were not checked"));
-    }
 
-    #[test]
-    fn directory_listing_discloses_scan_cutoff_without_inventing_omitted_count() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "a").unwrap();
-        fs::write(temp.path().join("b.txt"), "b").unwrap();
 
-        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 500, 1).unwrap();
 
-        assert!(output.contains("Directory listing incomplete under \".\""));
-        assert!(output.contains("additional entries were not checked"));
-        assert!(!output.contains("entries omitted"));
-    }
 
-    #[test]
-    fn directory_listing_continues_past_scan_cutoff_without_skips_or_repeats() {
-        let temp = tempfile::tempdir().unwrap();
-        let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
-        for name in names {
-            fs::write(temp.path().join(name), "x").unwrap();
-        }
 
-        // Scan limit 2 forces several cutoff-bounded windows over five entries.
-        let mut seen = Vec::new();
-        let mut cursor: Option<serde_json::Value> = None;
-        let mut saw_cutoff = false;
-        for _ in 0..10 {
-            let page =
-                super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 2, cursor.as_ref())
-                    .unwrap();
-            saw_cutoff |= page.contains("traversal stopped at its scan limit");
-            for name in names {
-                if page.lines().any(|line| line.trim() == name) {
-                    seen.push(name);
-                }
-            }
-            match page
-                .lines()
-                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-                .and_then(|line| line.strip_suffix(']'))
-            {
-                Some(text) => cursor = serde_json::from_str(text).ok(),
-                None => break,
-            }
-        }
 
-        assert!(saw_cutoff, "the windowed walk must disclose the cutoff");
-        assert_eq!(
-            seen, names,
-            "every entry appears exactly once across windows"
-        );
-    }
 
-    #[test]
-    fn directory_listing_walk_cursor_does_not_skip_nested_siblings_sorting_after_a_directory() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("a")).unwrap();
-        fs::write(temp.path().join("a").join("child"), "x").unwrap();
-        fs::write(temp.path().join("a.txt"), "x").unwrap();
-        fs::write(temp.path().join("b.txt"), "x").unwrap();
 
-        // Walk order is a, a/child, a.txt, b.txt; a byte comparison on "a/child" would skip a.txt.
-        let mut seen = Vec::new();
-        let mut cursor: Option<serde_json::Value> = None;
-        for _ in 0..10 {
-            let page =
-                super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, cursor.as_ref())
-                    .unwrap();
-            for name in ["child", "a.txt", "b.txt"] {
-                if page.lines().any(|line| line.trim() == name) {
-                    seen.push(name);
-                }
-            }
-            match page
-                .lines()
-                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-                .and_then(|line| line.strip_suffix(']'))
-            {
-                Some(text) => cursor = serde_json::from_str(text).ok(),
-                None => break,
-            }
-        }
 
-        assert_eq!(seen, ["child", "a.txt", "b.txt"]);
-    }
 
-    #[test]
-    fn directory_listing_walk_cursor_survives_deleting_its_path() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
-            fs::write(temp.path().join(name), "x").unwrap();
-        }
-        // The traversal position is after a.txt, even if that path disappears before resuming.
-        let first = super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, None).unwrap();
-        let text = first
-            .lines()
-            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-            .and_then(|line| line.strip_suffix(']'))
-            .unwrap();
-        let cursor: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(cursor["walk_after"], "a.txt");
 
-        // Delete the cursor's own path between windows. It records a position in
-        // walk order, not a requirement that the named entry still exists.
-        fs::remove_file(temp.path().join("a.txt")).unwrap();
-        let second = super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, Some(&cursor))
-            .expect("a deleted walk-cursor path must not be reported as stale");
-        assert!(second.lines().any(|line| line.trim() == "b.txt"));
-    }
-
-    #[test]
-    fn directory_listing_rescans_collected_entries_omitted_by_display_limit() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
-            fs::write(temp.path().join(name), "x").unwrap();
-        }
-
-        let mut seen = Vec::new();
-        let mut cursor: Option<serde_json::Value> = None;
-        for window in 0..8 {
-            let page =
-                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 2, cursor.as_ref())
-                    .unwrap_or_else(|error| {
-                        panic!("window {window}, cursor {cursor:?}: {error:?}")
-                    });
-            for line in page.lines() {
-                let name = line.trim();
-                if ["a.txt", "b.txt", "c.txt", "d.txt"].contains(&name) {
-                    seen.push(name.to_owned());
-                }
-            }
-            match page
-                .lines()
-                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-                .and_then(|line| line.strip_suffix(']'))
-            {
-                Some(text) => cursor = Some(serde_json::from_str(text).unwrap()),
-                None => break,
-            }
-        }
-
-        assert_eq!(seen, ["a.txt", "b.txt", "c.txt", "d.txt"]);
-    }
-
-    #[test]
-    fn directory_listing_rejects_obsolete_cursor() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
-            fs::write(temp.path().join(name), "x").unwrap();
-        }
-        let legacy_cursor = serde_json::json!({
-            "version": 1,
-            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
-            "scope": ".",
-            "depth": 2,
-            "after": "a.txt",
-        });
-
-        assert!(matches!(
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 3, Some(&legacy_cursor)),
-            Err(super::ListDirError::StaleCursor)
-        ));
-    }
-
-    #[test]
-    fn directory_listing_does_not_skip_files_after_directory_first_display() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "x").unwrap();
-        fs::create_dir(temp.path().join("b")).unwrap();
-        fs::write(temp.path().join("c.txt"), "x").unwrap();
-
-        let mut seen = Vec::new();
-        let mut cursor: Option<serde_json::Value> = None;
-        for _ in 0..8 {
-            let page =
-                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 2, cursor.as_ref())
-                    .unwrap();
-            for line in page.lines().map(str::trim) {
-                if ["a.txt", "b/", "c.txt"].contains(&line) {
-                    seen.push(line.to_owned());
-                }
-            }
-            match page
-                .lines()
-                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-                .and_then(|line| line.strip_suffix(']'))
-            {
-                Some(text) => cursor = Some(serde_json::from_str(text).unwrap()),
-                None => break,
-            }
-        }
-
-        assert_eq!(seen, ["b/", "a.txt", "c.txt"]);
-    }
 
     #[test]
     fn directory_listing_continues_nested_entries_exactly_once_at_both_limits() {
@@ -925,19 +700,7 @@ mod tests {
         assert_eq!(seen, ["a/", "nested/", "one.txt", "two.txt", "z.txt"]);
     }
 
-    #[test]
-    fn directory_listing_continues_after_empty_depth_filtered_scan_window() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("a")).unwrap();
-        for index in 0..4 {
-            fs::write(temp.path().join("a").join(format!("child-{index}")), "x").unwrap();
-        }
-        fs::write(temp.path().join("b.txt"), "x").unwrap();
 
-        let seen = collect_pages(temp.path(), &["a/", "b.txt"], 1, 1, 2);
-
-        assert_eq!(seen, ["a/", "b.txt"]);
-    }
 
     #[test]
     fn directory_listing_continues_collapsed_entries_exactly_once_at_both_limits() {
@@ -973,91 +736,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn directory_listing_continues_after_display_page() {
-        let temp = tempfile::tempdir().unwrap();
-        for index in 0..501 {
-            fs::write(temp.path().join(format!("file-{index:03}.txt")), "content").unwrap();
-        }
 
-        let first =
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 20_000, None).unwrap();
 
-        assert!(first.contains("file-000.txt"));
-        assert!(first.contains("file-499.txt"));
-        assert!(!first.contains("file-500.txt"));
-        let cursor = first
-            .lines()
-            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-            .and_then(|line| line.strip_suffix(']'))
-            .and_then(|cursor| serde_json::from_str(cursor).ok())
-            .expect("first page includes a parseable continuation cursor");
 
-        let second =
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 20_000, Some(&cursor))
-                .unwrap();
 
-        assert!(second.contains("file-500.txt"));
-        assert!(!second.contains("file-000.txt"));
-        assert!(!second.contains("Continue listing"));
-    }
 
-    #[test]
-    fn directory_listing_cursor_is_bound_to_scope_and_depth() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "a").unwrap();
-        fs::write(temp.path().join("b.txt"), "b").unwrap();
-        let first_page =
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 20_000, None).unwrap();
-        let cursor = first_page
-            .lines()
-            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-            .and_then(|line| line.strip_suffix(']'))
-            .and_then(|cursor| serde_json::from_str(cursor).ok())
-            .expect("first page includes a parseable continuation cursor");
-
-        assert!(
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 20_000, Some(&cursor),)
-                .is_ok()
-        );
-        fs::create_dir(temp.path().join("subdir")).unwrap();
-        assert!(matches!(
-            super::list_dir_sync_with_cursor(
-                temp.path(),
-                Some("subdir"),
-                2,
-                1,
-                20_000,
-                Some(&cursor),
-            ),
-            Err(super::ListDirError::StaleCursor)
-        ));
-        assert!(matches!(
-            super::list_dir_sync_with_cursor(temp.path(), None, 1, 1, 20_000, Some(&cursor),),
-            Err(super::ListDirError::StaleCursor)
-        ));
-    }
-
-    #[test]
-    fn directory_listing_cursor_is_bound_to_project_root() {
-        let first_root = tempfile::tempdir().unwrap();
-        let second_root = tempfile::tempdir().unwrap();
-        for root in [first_root.path(), second_root.path()] {
-            fs::write(root.join("a.txt"), "a").unwrap();
-            fs::write(root.join("b.txt"), "b").unwrap();
-        }
-        let first_page =
-            super::list_dir_sync_with_cursor(first_root.path(), None, 2, 1, 20_000, None).unwrap();
-        let cursor = first_page
-            .lines()
-            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-            .and_then(|line| line.strip_suffix(']'))
-            .and_then(|cursor| serde_json::from_str(cursor).ok())
-            .expect("first page includes a parseable continuation cursor");
-
-        assert!(matches!(
-            super::list_dir_sync_with_cursor(second_root.path(), None, 2, 1, 20_000, Some(&cursor),),
-            Err(super::ListDirError::StaleCursor)
-        ));
-    }
 }

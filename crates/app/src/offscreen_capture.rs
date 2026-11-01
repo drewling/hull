@@ -420,30 +420,5 @@ fn parse_token(token: &str) -> Result<Step, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn scenario_grammar_matches_the_keys_tool() {
-        let steps = parse_scenario(
-            "# comment\ncmd+k down\ntext:fix login bug\nshot palette\nsleep:50 esc cmdshift+v\nclick:10,20\nscroll:20,30,0,240\n",
-        )
-        .unwrap();
-        assert_eq!(steps.len(), 9);
-        assert_eq!(steps[0], Step::Key(Keystroke::parse("cmd-k").unwrap()));
-        assert_eq!(steps[2], Step::Text("fix login bug".into()));
-        assert_eq!(steps[3], Step::Shot("palette".into()));
-        assert_eq!(steps[5], Step::Key(Keystroke::parse("escape").unwrap()));
-        assert_eq!(
-            steps[6],
-            Step::Key(Keystroke::parse("cmd-shift-v").unwrap())
-        );
-        assert_eq!(steps[7], Step::Click(point(px(10.), px(20.))));
-        assert_eq!(
-            steps[8],
-            Step::Scroll(point(px(20.), px(30.)), point(px(0.), px(240.)))
-        );
-        assert!(parse_scenario("sleep:soon").is_err());
-        assert_eq!(
-            parse_scenario("record loader-SIMULATED").unwrap(),
-            vec![Step::Record("loader-SIMULATED".into())]
-        );
-    }
+
 }

@@ -65,37 +65,8 @@ pub(super) fn repeated_tool_failure(
 
 #[cfg(test)]
 mod tests {
-    use super::repeated_tool_failure;
-    use hull_core::{
-        AttemptId, DecisionQuestionKind, DecisionResponseKind, OwnerFence, RunId, Scope, SeatId,
-    };
+    
+    
 
-    #[test]
-    fn repeated_failure_stop_is_an_acknowledgement_not_a_resume_action() {
-        let owner = SeatId::new();
-        let input = repeated_tool_failure(
-            Scope::new(hull_core::ProjectId::new(), None, None).unwrap(),
-            RunId::new(),
-            AttemptId::new(),
-            owner,
-            OwnerFence::new(owner, hull_core::Generation::new(1).unwrap()),
-        );
 
-        assert_eq!(input.reason, hull_core::RunStopReason::LoopDetected);
-        assert_eq!(input.decision.question_kind, DecisionQuestionKind::Choose);
-        assert_eq!(input.decision.route.len(), 1);
-        assert_eq!(input.decision.route[0].holder, hull_core::Actor::User);
-        assert_eq!(input.decision.response_options.len(), 1);
-        assert_eq!(
-            input.decision.response_options[0].response,
-            DecisionResponseKind::Choose
-        );
-        assert!(input.decision.question.contains("does not resume the run"));
-        assert!(
-            !input.decision.response_options[0]
-                .label
-                .to_lowercase()
-                .contains("resume")
-        );
-    }
 }

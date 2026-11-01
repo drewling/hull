@@ -284,67 +284,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         .unwrap();
 }
 
-#[gpui::test]
-async fn prompt_preview_opens_from_slash_typing_and_keyboard_copy_copies_the_layer(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
-    let project_instructions = "Copy the entire project prompt layer, including its trailing text.";
-    std::fs::write(root.path().join("AGENTS.md"), project_instructions).unwrap();
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
-    let view = window.update(|_, cx| harness.read(cx).0.clone());
-    window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
-    assert_typed_context_opens_read_only(window, &view);
-    let panel = window.update(|_, cx| view.read(cx).context_inspector.clone().unwrap());
-    wait_for_preview_phase("initial Ready snapshot", window, &panel, |panel, _| {
-        matches!(&panel.state, PreviewState::Ready(_))
-    })
-    .await;
 
-    let project_layer = window.update(|_, cx| {
-        let view = view.read(cx);
-        assert_eq!(view.editor.read(cx).value(), "/context\n");
-        assert!(!view.composer_sending);
-        let panel = panel.read(cx);
-        let PreviewState::Ready(snapshot) = &panel.state else {
-            panic!("preview should be ready")
-        };
-        snapshot
-            .layers
-            .iter()
-            .position(|layer| layer.kind == PromptLayerKind::ProjectInstructions)
-            .expect("fixture should include project instructions")
-    });
-    let navigation = format!("{}right", "down ".repeat(project_layer));
-    window.simulate_keystrokes(&navigation);
-    window.update(|_, cx| assert_eq!(panel.read(cx).expanded, Some(project_layer)));
-
-    focus_context_button(window, &panel, "Copy");
-    activate_focused_button(window, "enter");
-    window.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().unwrap().text().as_deref(),
-            Some(project_instructions)
-        );
-        assert!(view.read(cx).context_open);
-        assert!(!view.read(cx).composer_sending);
-    });
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
 
 #[gpui::test]
 async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window(

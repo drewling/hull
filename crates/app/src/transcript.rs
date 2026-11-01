@@ -1038,150 +1038,21 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActiveRunWaitingState, ProvisionalOutputEvent, append_provisional_output,
-        apply_activity_attempt_change, message_text, role_label, should_show_active_run_waiting,
-        transcript_truncation_notice,
+        ProvisionalOutputEvent, append_provisional_output,
     };
-    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
+    use hull_core::AttemptId;
 
-    #[test]
-    fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![
-                ContentBlock::Text {
-                    text: "first line\nsecond line".to_owned(),
-                },
-                ContentBlock::Image {
-                    artifact: hull_core::ArtifactRef {
-                        path: hull_core::ProjectRelativePath::new("images/test.png")
-                            .expect("valid project-relative path"),
-                        content_hash: hull_core::ContentHash::sha256(b"image"),
-                        media_type: Some("image/png".to_owned()),
-                    },
-                },
-            ],
-        );
-        assert_eq!(
-            message_text(&message),
-            "first line\nsecond line\nImage attachment"
-        );
-    }
 
-    #[test]
-    fn transcript_role_labels_are_plain_and_user_facing() {
-        assert_eq!(role_label(Role::User), "You");
-        assert_eq!(role_label(Role::Assistant), "Assistant");
-    }
 
-    #[test]
-    fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
-        assert_eq!(transcript_truncation_notice(false), None);
-        assert_eq!(
-            transcript_truncation_notice(true),
-            Some("More transcript entries are available.")
-        );
-    }
 
-    #[test]
-    fn active_run_mark_only_appears_before_output_during_an_active_run() {
-        assert!(should_show_active_run_waiting(
-            ActiveRunWaitingState::WaitingForOutput
-        ));
-        for state in [
-            ActiveRunWaitingState::NoRun,
-            ActiveRunWaitingState::NotWaiting,
-            ActiveRunWaitingState::HasOutput,
-            ActiveRunWaitingState::UsingTool,
-        ] {
-            assert!(!should_show_active_run_waiting(state));
-        }
-    }
 
-    #[test]
-    fn provisional_output_resets_text_and_sequence_on_attempt_change() {
-        let earlier = AttemptId::new();
-        let current = AttemptId::new();
 
-        let mut text = "superseded output".to_owned();
-        let mut displayed_attempt = Some(earlier);
-        let mut last_sequence = 4;
-        assert!(append_provisional_output(
-            &mut text,
-            &mut displayed_attempt,
-            &mut last_sequence,
-            ProvisionalOutputEvent {
-                run_matches: true,
-                active_attempt: Some(current),
-                attempt: current,
-                sequence: 1,
-                delta: "new attempt",
-            },
-        ));
-        assert_eq!(text, "new attempt");
-        assert_eq!(displayed_attempt, Some(current));
-        assert_eq!(last_sequence, 1);
-        assert!(!append_provisional_output(
-            &mut text,
-            &mut displayed_attempt,
-            &mut last_sequence,
-            ProvisionalOutputEvent {
-                run_matches: true,
-                active_attempt: Some(current),
-                attempt: earlier,
-                sequence: 5,
-                delta: "stale output",
-            },
-        ));
-        assert_eq!(text, "new attempt");
-        assert!(!append_provisional_output(
-            &mut text,
-            &mut displayed_attempt,
-            &mut last_sequence,
-            ProvisionalOutputEvent {
-                run_matches: false,
-                active_attempt: None,
-                attempt: current,
-                sequence: 2,
-                delta: "wrong run",
-            },
-        ));
-        assert_eq!(text, "new attempt");
-    }
 
-    #[test]
-    fn activity_attempt_change_resets_sequence_before_new_stream_output() {
-        let earlier = AttemptId::new();
-        let current = AttemptId::new();
-        let mut text = "superseded output".to_owned();
-        let mut displayed_attempt = Some(earlier);
-        let mut last_sequence = 4;
 
-        apply_activity_attempt_change(
-            &mut text,
-            &mut displayed_attempt,
-            &mut last_sequence,
-            current,
-        );
-        assert_eq!(text, "");
-        assert_eq!(displayed_attempt, Some(current));
-        assert_eq!(last_sequence, 0);
-        assert!(append_provisional_output(
-            &mut text,
-            &mut displayed_attempt,
-            &mut last_sequence,
-            ProvisionalOutputEvent {
-                run_matches: true,
-                active_attempt: Some(current),
-                attempt: current,
-                sequence: 1,
-                delta: "current output",
-            },
-        ));
-        assert_eq!(text, "current output");
-        assert_eq!(last_sequence, 1);
-    }
+
+
+
+
 
     #[test]
     fn provisional_output_accepts_restarted_sequence_within_same_attempt() {

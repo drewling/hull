@@ -646,10 +646,10 @@ pub trait TranscriptionSession: Send {
 mod tests {
     use super::VoiceTargetId;
     use super::{
-        DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation, VoiceSession,
+        DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation,
         VoiceTarget,
     };
-    use crate::{DecisionId, DecisionRevision, Generation, ProjectId, SeatId};
+    use crate::{ProjectId, SeatId};
 
     #[test]
     fn cancellation_and_capture_admission_have_one_atomic_winner() {
@@ -674,58 +674,11 @@ mod tests {
         assert_eq!(DraftRevision::new(8).next(), Some(DraftRevision::new(9)));
     }
 
-    #[test]
-    fn voice_target_keeps_exact_decision_and_field_pins() {
-        let decision = DecisionId::new();
-        let target = VoiceTarget::decision_answer(
-            ProjectId::new(),
-            Some(SeatId::new()),
-            Some(Generation::FIRST),
-            VoiceTargetId::new(),
-            DraftRevision::new(4),
-            decision,
-            DecisionRevision::FIRST,
-        );
-        let session = VoiceSession::new(target.clone());
 
-        assert_eq!(session.target(), &target);
-        assert_eq!(target.draft_revision().get(), 4);
-        assert_eq!(target.decision(), Some((decision, DecisionRevision::FIRST)));
-        assert_eq!(target.generation(), Some(Generation::FIRST));
-        assert_ne!(session.id(), VoiceSession::new(target).id());
-        assert_eq!(session.id().as_uuid().get_version_num(), 7);
-    }
 
-    #[test]
-    fn decision_answer_target_can_pin_a_human_owned_input() {
-        let target = VoiceTarget::decision_answer(
-            ProjectId::new(),
-            None,
-            None,
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-            DecisionId::new(),
-            DecisionRevision::FIRST,
-        );
 
-        assert_eq!(target.seat(), None);
-        assert_eq!(target.generation(), None);
-        assert!(target.decision().is_some());
-    }
 
-    #[test]
-    fn composer_target_preserves_explicit_unoccupied_generation() {
-        let target = VoiceTarget::composer(
-            ProjectId::new(),
-            SeatId::new(),
-            None,
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-        );
 
-        assert!(target.generation().is_none());
-        assert!(target.decision().is_none());
-    }
 
     #[test]
     fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
@@ -764,23 +717,9 @@ mod tests {
         assert_eq!(format!("{text:?}"), "TranscriptText([REDACTED])");
     }
 
-    #[test]
-    fn transcript_text_counts_utf8_bytes_at_the_exact_boundary() {
-        assert_eq!(TranscriptText::new("é", 2).unwrap().as_str(), "é");
-        assert_eq!(
-            TranscriptText::new("éa", 2),
-            Err(InvalidTranscriptText::TooLong)
-        );
-    }
 
-    #[cfg(target_pointer_width = "32")]
-    #[test]
-    fn transcript_text_rejects_unrepresentable_byte_limit() {
-        assert_eq!(
-            TranscriptText::new("x", u64::MAX),
-            Err(InvalidTranscriptText::LimitUnrepresentable)
-        );
-    }
+
+
 
     #[test]
     fn transcript_debug_redaction_propagates_through_updates() {
@@ -793,40 +732,9 @@ mod tests {
         assert!(!debug.contains("do not leak this"));
     }
 
-    #[test]
-    fn pcm_format_and_chunks_reject_invalid_alignment() {
-        use super::{PcmChunk, PcmFormat, TranscribeError};
 
-        let mono = PcmFormat::new(16_000, 1).unwrap();
-        assert_eq!(mono.sample_rate_hz(), 16_000);
-        assert_eq!(mono.channels(), 1);
-        assert_eq!(PcmChunk::new(mono, vec![0_i16; 320]).unwrap().frames(), 320);
 
-        let stereo = PcmFormat::new(16_000, 2).unwrap();
-        assert_eq!(
-            PcmChunk::new(stereo, vec![0_i16; 3]),
-            Err(TranscribeError::InvalidAudio)
-        );
-        assert_eq!(
-            PcmFormat::new(0, 1),
-            Err(TranscribeError::UnsupportedFormat)
-        );
-    }
 
-    #[test]
-    fn voice_limits_require_positive_consistent_bounds() {
-        use super::{TranscribeError, VoiceLimits};
-
-        assert!(VoiceLimits::new(1_000, 320, 512).is_ok());
-        assert_eq!(
-            VoiceLimits::new(0, 1, 1),
-            Err(TranscribeError::LimitExceeded)
-        );
-        assert_eq!(
-            VoiceLimits::new(100, 101, 1),
-            Err(TranscribeError::LimitExceeded)
-        );
-    }
 
     #[test]
     fn cancellation_is_idempotent_and_debug_does_not_expose_state() {

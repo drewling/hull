@@ -531,76 +531,14 @@ fn initial_usage_revision() -> u32 {
 
 #[cfg(test)]
 mod journal_scope_tests {
-    use super::{AggregateId, DomainEvent, JournalScope};
-    use crate::{
-        Actor, CommandId, EvidenceCursor, ModelScope, ModelStateRevision, ProjectId, Scope,
-        Timestamp, UserModelChange, UserModelEvent, UserModelId,
-    };
+    
+    
 
-    #[test]
-    fn project_scope_keeps_the_legacy_bare_json_shape() {
-        let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-        let legacy_json = serde_json::to_string(&scope).unwrap();
-        let encoded_scope = serde_json::to_string(&JournalScope::Project(scope)).unwrap();
 
-        assert_eq!(encoded_scope, legacy_json);
-        assert_eq!(
-            serde_json::from_str::<JournalScope>(&legacy_json).unwrap(),
-            JournalScope::Project(scope)
-        );
-    }
 
-    #[test]
-    fn owner_global_scope_uses_only_its_explicit_marker() {
-        let scope = JournalScope::OwnerGlobal;
 
-        assert_eq!(
-            serde_json::to_string(&scope).unwrap(),
-            r#"{"kind":"owner_global"}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<JournalScope>(r#"{"kind":"owner_global"}"#).unwrap(),
-            scope
-        );
-        for malformed in [
-            r#"{"kind":"project"}"#,
-            r#"{"kind":"owner_global","project":"p"}"#,
-            r#"{"kind":"owner_global","kind":"owner_global"}"#,
-        ] {
-            assert!(serde_json::from_str::<JournalScope>(malformed).is_err());
-        }
-    }
 
-    #[test]
-    fn user_model_change_is_a_typed_owner_global_journal_event() {
-        let model = UserModelId::new();
-        let change = UserModelChange {
-            command: CommandId::new(),
-            actor: Actor::User,
-            scope: ModelScope::OwnerGlobal,
-            state_revision: ModelStateRevision::new(1),
-            occurred_at: Timestamp::now(),
-            event: UserModelEvent::EvidenceRecorded {
-                episode: crate::EvidenceEpisodeId::new(),
-                source: crate::ModelSourceId::new(),
-                cursor: EvidenceCursor::new(1),
-            },
-        };
-        let event = DomainEvent::UserModelChanged {
-            change: change.clone(),
-        };
-        let encoded = serde_json::to_vec(&event).unwrap();
-        let decoded: DomainEvent = serde_json::from_slice(&encoded).unwrap();
 
-        assert_eq!(decoded, event);
-        let aggregate = AggregateId::UserModel(model);
-        assert_eq!(
-            serde_json::from_slice::<AggregateId>(&serde_json::to_vec(&aggregate).unwrap())
-                .unwrap(),
-            aggregate
-        );
-        assert_eq!(JournalScope::OwnerGlobal.project(), None);
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

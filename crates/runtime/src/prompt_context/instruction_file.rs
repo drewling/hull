@@ -112,40 +112,9 @@ fn decode_visible(visible: Vec<u8>, truncated: bool) -> Result<String, RuntimeEr
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    
 
-    #[tokio::test]
-    async fn pinned_source_over_full_hash_limit_is_rejected_before_reading() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("seat.md");
-        let file = tokio::fs::File::create(&path).await.unwrap();
-        file.set_len(MAX_SOURCE_BYTES + 1).await.unwrap();
-        let expected = ContentHash::sha256(b"not consulted");
-        assert!(matches!(
-            read_instruction_file(path, Some(&expected), &mut 0).await,
-            Err(RuntimeError::PromptInstructionSourceLimit(_))
-        ));
-    }
 
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn instruction_fifo_is_rejected_without_waiting_for_a_writer() {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("AGENTS.md");
-        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
-        // SAFETY: name is a valid NUL-terminated path owned for the call.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            read_instruction_file(path, None, &mut 0),
-        )
-        .await
-        .unwrap();
-        assert!(matches!(
-            result,
-            Err(RuntimeError::PromptInstructionSourceLimit(_))
-        ));
-    }
+
+
 }

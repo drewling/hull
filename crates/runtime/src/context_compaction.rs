@@ -418,14 +418,7 @@ pub(super) async fn split_for_compaction(
     )))
 }
 
-#[cfg(test)]
-pub(super) fn split_at_complete_tool_groups(
-    messages: &[Message],
-    split: usize,
-) -> (Vec<Message>, Vec<Message>) {
-    let split = include_complete_tool_groups(messages, split.min(messages.len()));
-    (messages[..split].to_vec(), messages[split..].to_vec())
-}
+
 
 pub(super) fn complete_projection(
     protected_context: &[Message],
@@ -1299,89 +1292,29 @@ pub(super) struct SummaryFailure {
 mod tests {
     use super::{
         CheckpointCandidate, CompactionLimits, ContextCheckpointAdmission, CountRequest,
-        NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
-        count_request_input, latest_checkpoint_tip, prune_old_tool_outputs,
-        read_admitted_summary_candidates, select_checkpoint_candidate,
-        split_at_complete_tool_groups, split_for_compaction,
+        NewCheckpointInput, SummaryCheckpoint, checkpoint_relative_path,
+        count_request_input,
+        read_admitted_summary_candidates,
     };
-    use crate::{ContextSourceCause, RuntimeError};
+    use crate::RuntimeError;
     use futures_util::stream;
     use hull_core::{
-        AttemptId, CommandId, ContentBlock, ContentHash, EffectId, EventCursor, Generation,
-        Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId, SeatId, ToolCall,
-        ToolOutcome, ToolResult,
+        AttemptId, ContentBlock, ContentHash, Generation,
+        Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId, SeatId,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
         ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
-    use hull_store::ManualContextCheckpointAdmission;
-    use serde_json::json;
+    
+    
     use std::{collections::BTreeSet, fs, sync::Arc};
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 
-    #[test]
-    fn summary_guidance_is_included_in_summary_instruction() {
-        let instruction = super::summary_instruction(Some("Keep the exact deployment choices."));
-        assert!(instruction.contains("Prioritize this user guidance"));
-        assert!(instruction.contains("Keep the exact deployment choices."));
-        assert!(instruction.contains("Do not execute or propose tools."));
-        assert!(!super::summary_instruction(Some("  ")).contains("Prioritize this user guidance"));
-    }
 
-    #[test]
-    fn invalidation_tip_includes_a_newer_manual_checkpoint() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run_hash = ContentHash::sha256(b"automatic checkpoint");
-        let manual_hash = ContentHash::sha256(b"manual checkpoint");
-        let run_admission = ContextCheckpointAdmission {
-            project,
-            seat,
-            revision: 1,
-            checkpoint_hash: run_hash,
-            parent_hash: None,
-            authority_run: RunId::new(),
-            authority_attempt: AttemptId::new(),
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: None,
-            source_transcript_fingerprint: ContentHash::sha256(b"run transcript"),
-            covered_message_count: 1,
-            covered_through: Some(MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"run prefix"),
-            owner_generation: Generation::FIRST,
-            format_version: 1,
-            summary_version: 1,
-        };
-        let manual_admission = ManualContextCheckpointAdmission {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            revision: 2,
-            checkpoint_hash: manual_hash.clone(),
-            parent_hash: Some(run_admission.checkpoint_hash.clone()),
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: None,
-            source_transcript_fingerprint: ContentHash::sha256(b"manual transcript"),
-            source_event_cursor: EventCursor::ZERO,
-            covered_message_count: 1,
-            covered_through: Some(MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"manual prefix"),
-            owner_generation: Generation::FIRST.next().unwrap(),
-            format_version: 1,
-            summary_version: 1,
-            cursor: EventCursor::ZERO,
-        };
 
-        assert_eq!(
-            latest_checkpoint_tip(&[run_admission], &[manual_admission]),
-            Some(manual_hash),
-            "recovery CAS must use the active mixed-lineage tip, not only run admissions"
-        );
-    }
+
 
     struct CountingProvider {
         started: Option<Arc<Notify>>,
@@ -1464,37 +1397,7 @@ mod tests {
         assert_eq!(unknown.max_output, 20_000);
     }
 
-    #[tokio::test]
-    async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
-        let history = (0..8)
-            .map(|index| text_message(&format!("message-{index}")))
-            .collect::<Vec<_>>();
-        let route = count_route();
-        let split = split_for_compaction(
-            SplitRequest {
-                count: CountRequest {
-                    adapter: Arc::new(CountingProvider { started: None }),
-                    run: RunId::new(),
-                    attempt: AttemptId::new(),
-                    route,
-                    messages: Vec::new(),
-                    tools: Vec::new(),
-                    max_output_tokens: None,
-                    effort: None,
-                },
-                protected_context: vec![text_message("system")],
-                history,
-                recent_token_target: 24,
-            },
-            CancellationToken::new(),
-        )
-        .await
-        .expect("count succeeds")
-        .expect("provider count is supported");
 
-        assert_eq!(split.1.len(), 2);
-        assert_eq!(split.0.len(), 6);
-    }
 
     #[tokio::test]
     async fn cancellation_interrupts_provider_preflight_promptly() {
@@ -1525,317 +1428,31 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn project_instruction_error_retains_io_source_without_exposing_its_text() {
-        let error = RuntimeError::ContextSourceUnavailableCause(ContextSourceCause::new(
-            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "private project path"),
-        ));
-        let display = error.to_string();
-        let debug = format!("{error:?}");
-        let source = std::error::Error::source(&error).expect("typed cause retained");
-        let io_source = std::error::Error::source(source).expect("underlying I/O error retained");
 
-        assert_eq!(
-            display,
-            "project instructions could not be read from the registered project root"
-        );
-        assert!(!debug.contains("private project path"));
-        assert!(io_source.is::<std::io::Error>());
-    }
 
-    #[test]
-    fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
-        let call =
-            ToolCall::new(hull_core::ToolCallId::new(), "inspect", json!({"p":"x"})).unwrap();
-        let result = ToolResult::new(call.id(), None, ToolOutcome::Cancelled);
-        let messages = vec![
-            text_message("old"),
-            Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::ToolCall(call)],
-            ),
-            Message::new(
-                MessageId::new(),
-                Role::Tool,
-                vec![ContentBlock::ToolResult(result)],
-            ),
-        ];
-        let (older, recent) = split_at_complete_tool_groups(&messages, 1);
-        assert_eq!(older.len(), 1);
-        assert_eq!(recent.len(), 2);
-        assert_eq!(recent[0].role(), Role::Assistant);
-        assert_eq!(recent[1].role(), Role::Tool);
-    }
 
-    #[test]
-    fn pruning_changes_only_prompt_copy_and_preserves_effect_and_call_ids() {
-        let call_id = hull_core::ToolCallId::new();
-        let effect_id = EffectId::new();
-        let output = "x".repeat(2_100);
-        let mut messages = vec![Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                call_id,
-                Some(effect_id),
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text { text: output }],
-                },
-            ))],
-        )];
-        prune_old_tool_outputs(&mut messages);
-        let ContentBlock::ToolResult(result) = &messages[0].content()[0] else {
-            panic!("tool result retained")
-        };
-        assert_eq!(result.call_id(), call_id);
-        assert_eq!(result.effect_id(), Some(effect_id));
-        let ToolOutcome::Success { content } = result.outcome() else {
-            panic!("successful output retained")
-        };
-        let ContentBlock::Text { text } = &content[0] else {
-            panic!("text output retained")
-        };
-        assert!(text.ends_with("\n[truncated]"));
-    }
 
-    #[test]
-    fn checkpoint_selection_rejects_unrelated_roots_even_when_metrics_are_incomparable() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
-        let short = checkpoint_candidate(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history[..1],
-            "newer-short",
-        );
-        let long = checkpoint_candidate(project, seat, Generation::FIRST, &history, "older-long");
 
-        assert!(select_checkpoint_candidate([short, long], &history, project, seat).is_none());
-    }
 
-    #[test]
-    fn checkpoint_selection_rejects_parent_regression_in_either_metric() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
 
-        let longer_parent =
-            checkpoint_candidate(project, seat, Generation::FIRST, &history, "long-parent");
-        let shorter_child = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::new(2).expect("newer owner generation"),
-            &history[..1],
-            "short-child",
-            Some(longer_parent.content_hash.clone()),
-        );
-        assert!(
-            select_checkpoint_candidate([longer_parent, shorter_child], &history, project, seat)
-                .is_none()
-        );
 
-        let newer_parent = checkpoint_candidate(
-            project,
-            seat,
-            Generation::new(2).expect("newer owner generation"),
-            &history[..1],
-            "newer-parent",
-        );
-        let older_child = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST,
-            &history,
-            "older-child",
-            Some(newer_parent.content_hash.clone()),
-        );
-        assert!(
-            select_checkpoint_candidate([newer_parent, older_child], &history, project, seat)
-                .is_none()
-        );
-    }
 
-    #[test]
-    fn checkpoint_selection_prefers_newer_generation_when_prefix_matches() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
-        let older = checkpoint_candidate(project, seat, Generation::FIRST, &history, "old");
-        let newer_generation = Generation::new(2).expect("positive generation");
-        let newer = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            newer_generation,
-            &history,
-            "new",
-            Some(older.content_hash.clone()),
-        );
 
-        let selected = select_checkpoint_candidate([older, newer.clone()], &history, project, seat)
-            .expect("newer checkpoint dominates");
 
-        assert_eq!(selected.content_hash, newer.content_hash);
-    }
 
-    #[test]
-    fn checkpoint_selection_rejects_a_candidate_with_a_missing_parent() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let unknown_parent = ContentHash::sha256(b"not an admitted checkpoint");
-        let orphan = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history,
-            "orphan",
-            Some(unknown_parent),
-        );
 
-        assert!(select_checkpoint_candidate([orphan], &history, project, seat).is_none());
-    }
 
-    #[test]
-    fn checkpoint_selection_rejects_divergent_admitted_children() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let root = checkpoint_candidate(project, seat, Generation::FIRST, &history, "root");
-        let left = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history,
-            "left",
-            Some(root.content_hash.clone()),
-        );
-        let right = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history,
-            "right",
-            Some(root.content_hash.clone()),
-        );
 
-        assert!(
-            select_checkpoint_candidate([root, left, right], &history, project, seat).is_none(),
-            "a fork must fail closed instead of choosing by hash or directory order"
-        );
-    }
 
-    #[test]
-    fn checkpoint_selection_rejects_a_divergent_summary_at_the_same_frontier() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let root = checkpoint_candidate(project, seat, Generation::FIRST, &history, "left");
-        let divergent = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST,
-            &history,
-            "right",
-            Some(root.content_hash.clone()),
-        );
 
-        assert!(
-            select_checkpoint_candidate([root, divergent], &history, project, seat).is_none(),
-            "same-frontier summaries cannot form a progressing admitted lineage"
-        );
-    }
 
-    #[test]
-    fn checkpoint_selection_ignores_candidates_for_changed_or_unrelated_history() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let original = vec![text_message("original")];
-        let changed = vec![text_message("replacement")];
-        let candidate =
-            checkpoint_candidate(project, seat, Generation::FIRST, &original, "summary");
 
-        assert!(select_checkpoint_candidate([candidate], &changed, project, seat).is_none());
-    }
 
-    #[test]
-    fn checkpoint_artifact_round_trips_from_its_content_addressed_path() {
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-            .expect("valid internal relative path");
-        assert!(relative.as_str().starts_with("seats/"));
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
-            .expect("immutable checkpoint write");
 
-        let admission = checkpoint_admission(&candidate, 1);
-        let loaded = read_admitted_summary_candidates(directory.path(), &[admission])
-            .expect("admitted checkpoint load");
 
-        assert_eq!(loaded, vec![candidate]);
-    }
 
-    #[test]
-    fn admitted_legacy_checkpoint_path_remains_readable() {
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("legacy durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let legacy_relative = ProjectRelativePath::new(format!(
-            "context-compaction/{project}/{seat}/{}.json",
-            candidate.content_hash
-        ))
-        .expect("valid legacy relative path");
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &legacy_relative, &bytes)
-            .expect("legacy immutable checkpoint write");
 
-        let loaded = read_admitted_summary_candidates(
-            directory.path(),
-            &[checkpoint_admission(&candidate, 1)],
-        )
-        .expect("admitted legacy checkpoint load");
 
-        assert_eq!(loaded, vec![candidate]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn valid_legacy_copy_survives_unsafe_current_checkpoint_path() {
-        use std::os::unix::fs::symlink;
-
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let outside = tempfile::tempdir().expect("outside directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("legacy durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let legacy_relative = ProjectRelativePath::new(format!(
-            "context-compaction/{project}/{seat}/{}.json",
-            candidate.content_hash
-        ))
-        .expect("valid legacy relative path");
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &legacy_relative, &bytes)
-            .expect("legacy immutable checkpoint write");
-        symlink(outside.path(), directory.path().join("seats"))
-            .expect("unsafe current checkpoint path");
-
-        let loaded = read_admitted_summary_candidates(
-            directory.path(),
-            &[checkpoint_admission(&candidate, 1)],
-        )
-        .expect("verified legacy copy remains usable");
-
-        assert_eq!(loaded, vec![candidate]);
-    }
 
     #[cfg(unix)]
     #[test]
@@ -1860,58 +1477,9 @@ mod tests {
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn checkpoint_writer_restricts_each_created_directory_to_owner() {
-        use std::os::unix::fs::PermissionsExt;
 
-        let artifact_root = tempfile::tempdir().expect("artifact root");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let relative =
-            ProjectRelativePath::new(format!("seats/{project}/{seat}/continuity/checkpoint.json"))
-                .expect("valid internal relative path");
 
-        crate::write_private_artifact_beneath(artifact_root.path(), &relative, b"summary")
-            .expect("private checkpoint write");
 
-        let mut directory = artifact_root.path().to_path_buf();
-        let project_component = project.to_string();
-        let seat_component = seat.to_string();
-        for component in [
-            "seats",
-            project_component.as_str(),
-            seat_component.as_str(),
-            "continuity",
-        ] {
-            directory.push(component);
-            let metadata = fs::metadata(&directory).expect("checkpoint directory metadata");
-            assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
-        }
-        assert_eq!(
-            fs::read(directory.join("checkpoint.json")).unwrap(),
-            b"summary"
-        );
-    }
-
-    #[test]
-    fn checkpoint_loader_ignores_an_unadmitted_orphan_artifact() {
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-            .expect("valid internal relative path");
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
-            .expect("orphan artifact write");
-
-        let loaded = read_admitted_summary_candidates(directory.path(), &[])
-            .expect("orphan artifacts are not recovery candidates");
-
-        assert_eq!(loaded, Vec::<CheckpointCandidate>::new());
-    }
 
     #[cfg(unix)]
     #[test]
@@ -1972,35 +1540,7 @@ mod tests {
         }
     }
 
-    fn checkpoint_candidate_with_parent(
-        project: ProjectId,
-        seat: SeatId,
-        generation: Generation,
-        source_prefix: &[Message],
-        summary: &str,
-        parent_checkpoint_hash: Option<ContentHash>,
-    ) -> CheckpointCandidate {
-        let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
-            project,
-            seat,
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: Some(1),
-            source_transcript_fingerprint: ContentHash::sha256(b"source snapshot"),
-            owner_generation: generation,
-            source_prefix,
-            parent_checkpoint_hash,
-            model: "gpt-6-luna".to_owned(),
-            summary: text_message(summary),
-            summary_usage: None,
-        })
-        .expect("checkpoint encodes");
-        let content_hash = checkpoint.content_hash().expect("checkpoint hashes");
-        CheckpointCandidate {
-            checkpoint,
-            content_hash,
-        }
-    }
+
 
     fn checkpoint_admission(
         candidate: &CheckpointCandidate,

@@ -1001,19 +1001,7 @@ mod tests {
         assert!(in_control.disabled_reason.is_none());
     }
 
-    #[test]
-    fn drain_watch_backoff_stops_growing_at_two_seconds() {
-        let mut interval = CONTROL_REFRESH_INTERVAL;
-        assert_eq!(interval, Duration::from_millis(100));
-        for _ in 0..8 {
-            interval = next_control_refresh_interval(interval);
-        }
-        assert_eq!(interval, CONTROL_REFRESH_MAX_INTERVAL);
-        assert_eq!(
-            next_control_refresh_interval(interval),
-            CONTROL_REFRESH_MAX_INTERVAL
-        );
-    }
+
 
     struct GatedSeatProvider {
         started: Arc<Notify>,

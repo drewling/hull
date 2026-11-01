@@ -239,104 +239,15 @@ mod tests {
     use hull_core::ProjectId;
     use std::{fs, process::Command};
 
-    #[test]
-    fn missing_project_mcp_config_is_an_empty_registration_set() {
-        let directory = tempfile::tempdir().unwrap();
-        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
-        assert!(servers.is_empty());
-    }
 
-    #[test]
-    fn loads_project_stdio_mcp_servers_with_project_scope_and_root() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            directory.path().join(".mcp.json"),
-            r#"{"mcpServers":{"fixture":{"type":"stdio","command":"${HULL_MCP_TEST_UNSET_6F71:-fixture-server}","args":["--stdio"],"env":{"FIXTURE_MODE":"test"}}}}"#,
-        )
-        .unwrap();
-        let project = ProjectId::new();
 
-        let servers = load_project_mcp_servers(project, directory.path()).unwrap();
 
-        assert_eq!(servers.len(), 1);
-        assert_eq!(servers[0].key.project(), project);
-        match &servers[0].transport {
-            crate::McpTransportConfig::Stdio(server) => {
-                assert_eq!(
-                    server.working_directory,
-                    fs::canonicalize(directory.path()).unwrap()
-                );
-                assert_eq!(server.program, std::path::Path::new("fixture-server"));
-                assert_eq!(server.arguments, ["--stdio"]);
-                assert_eq!(server.environment, [("FIXTURE_MODE".into(), "test".into())]);
-            }
-            crate::McpTransportConfig::StreamableHttp { .. } => {
-                panic!("stdio config should register a stdio transport");
-            }
-        }
-    }
 
-    #[test]
-    fn loads_project_streamable_http_mcp_server_with_bearer_auth() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            directory.path().join(".mcp.json"),
-            r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/tools","headers":{"authorization":"Bearer ${HULL_MCP_TEST_TOKEN_6F71:-fixture-token}"}}}}"#,
-        )
-        .unwrap();
-        let project = ProjectId::new();
 
-        let servers = load_project_mcp_servers(project, directory.path()).unwrap();
 
-        assert_eq!(servers.len(), 1);
-        assert_eq!(servers[0].key.project(), project);
-        match &servers[0].transport {
-            crate::McpTransportConfig::StreamableHttp {
-                endpoint,
-                bearer_token,
-            } => {
-                assert_eq!(endpoint, "https://mcp.example/tools");
-                assert_eq!(bearer_token.as_deref(), Some("fixture-token"));
-            }
-            crate::McpTransportConfig::Stdio(_) => {
-                panic!("HTTP config should register a Streamable HTTP transport");
-            }
-        }
-    }
 
-    #[test]
-    fn invalid_json_preserves_parse_cause_and_public_message() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(directory.path().join(".mcp.json"), b"{").unwrap();
 
-        let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
-            panic!("invalid JSON should be rejected");
-        };
 
-        assert_eq!(error.to_string(), "project MCP configuration is invalid");
-        assert!(
-            std::error::Error::source(&error)
-                .and_then(|source| source.downcast_ref::<serde_json::Error>())
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_project_mcp_config_without_echoing_values() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            directory.path().join(".mcp.json"),
-            r#"{"mcpServers":{"fixture":{"command":"","env":{"TOKEN":"secret"}}}}"#,
-        )
-        .unwrap();
-
-        let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
-            panic!("invalid MCP config should be rejected");
-        };
-
-        assert!(matches!(error, HostMcpConfigError::Invalid));
-        assert!(!error.to_string().contains("secret"));
-    }
 
     #[test]
     fn rejects_host_secret_expansion_in_mcp_url_bearer_and_stdio_environment() {

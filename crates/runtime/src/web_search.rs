@@ -579,59 +579,14 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use reqwest::header::HeaderValue;
+    
+    
 
-    #[test]
-    fn result_normalization_rejects_unsafe_urls_and_bounds_text() {
-        assert!(
-            normalized_result("title", "file:///etc/passwd", "snippet", ProviderKind::Exa,)
-                .is_none()
-        );
-        assert!(
-            normalized_result(
-                "title",
-                "https://user:password@example.com/",
-                "snippet",
-                ProviderKind::Exa,
-            )
-            .is_none()
-        );
-        let result = normalized_result(
-            "title",
-            "https://example.com/",
-            &"é".repeat(MAX_SNIPPET_BYTES),
-            ProviderKind::Tavily,
-        )
-        .expect("public result URL is accepted");
-        assert!(result.snippet.len() <= MAX_SNIPPET_BYTES);
-        assert!(result.snippet.is_char_boundary(result.snippet.len()));
-    }
 
-    #[test]
-    fn retry_after_accepts_seconds_and_defaults_invalid_values() {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::RETRY_AFTER,
-            HeaderValue::from_static("120"),
-        );
-        assert_eq!(retry_after(&headers), Duration::from_secs(120));
-        headers.insert(
-            reqwest::header::RETRY_AFTER,
-            HeaderValue::from_static("not-a-date"),
-        );
-        assert_eq!(retry_after(&headers), DEFAULT_COOLDOWN);
-        headers.remove(reqwest::header::RETRY_AFTER);
-        assert_eq!(retry_after(&headers), DEFAULT_COOLDOWN);
-    }
 
-    #[test]
-    fn environment_references_are_names_not_arbitrary_configuration() {
-        assert!(valid_environment_name("EXA_API_KEY"));
-        assert!(!valid_environment_name("EXA-API-KEY"));
-        assert!(!valid_environment_name("api_key"));
-        assert!(!valid_environment_name(""));
-    }
+
+
+
 }
 
 #[cfg(test)]

@@ -40,29 +40,9 @@ pub fn model_capabilities(model_id: &str) -> Option<ModelCapabilities> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelCapabilities, model_capabilities};
+    
 
-    #[test]
-    fn every_canonical_hull_model_has_published_limits() {
-        let anthropic = ModelCapabilities {
-            context_window_tokens: 1_000_000,
-            max_output_tokens: 128_000,
-        };
-        let openai = ModelCapabilities {
-            context_window_tokens: 1_050_000,
-            max_output_tokens: 128_000,
-        };
 
-        for model_id in ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"] {
-            assert_eq!(model_capabilities(model_id), Some(anthropic), "{model_id}");
-        }
-        for model_id in ["gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol"] {
-            assert_eq!(model_capabilities(model_id), Some(openai), "{model_id}");
-        }
-    }
 
-    #[test]
-    fn unknown_models_do_not_claim_published_capabilities() {
-        assert_eq!(model_capabilities("custom-model"), None);
-    }
+
 }

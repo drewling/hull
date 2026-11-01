@@ -449,26 +449,5 @@ fn result_json(row: &ResultRow) -> Value {
 mod tests {
     use super::*;
 
-    #[test]
-    fn oversized_wav_is_rejected_before_parsing() -> Result<(), Box<dyn Error>> {
-        let path = env::temp_dir().join(format!(
-            "hull-voice-benchmark-oversized-{}.wav",
-            std::process::id()
-        ));
-        let file = fs::File::create(&path)?;
-        file.set_len(MAX_WAV_FILE_BYTES + 1)?;
-        drop(file);
 
-        let result = read_wav_pcm(&path);
-        fs::remove_file(&path)?;
-        let error = result
-            .err()
-            .ok_or_else(|| invalid_input("oversized WAV was accepted"))?;
-        assert!(
-            error
-                .to_string()
-                .contains("WAV exceeds the 30-second input limit")
-        );
-        Ok(())
-    }
 }

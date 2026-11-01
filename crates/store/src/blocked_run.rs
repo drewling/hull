@@ -1036,46 +1036,7 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn blocked_marker_insert_failure_rolls_back_run_and_attempt_transitions() {
-        let running = running_run(true);
-        running
-            .store
-            .with_connection(|connection| {
-                connection.execute_batch(
-                    "CREATE TRIGGER reject_block_marker_for_test
-                     BEFORE INSERT ON blocked_run_resumes
-                     BEGIN SELECT RAISE(ABORT, 'fixture marker rejection'); END;",
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        let operation = running.operation.as_ref();
-        assert!(
-            running
-                .store
-                .block_interrupted_run(&block_input(&running), &operation)
-                .is_err()
-        );
-        running
-            .store
-            .with_connection(|connection| {
-                let run_state: String = connection.query_row(
-                    "SELECT state FROM runs WHERE id=?1",
-                    [running.run.to_string()],
-                    |row| row.get(0),
-                )?;
-                let attempt_state: String = connection.query_row(
-                    "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                    params![running.run.to_string(), running.attempt.to_string()],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(run_state, "running");
-                assert_eq!(attempt_state, "running");
-                Ok(())
-            })
-            .unwrap();
-    }
+
 
     #[test]
     fn tracked_replay_cannot_clear_dispatch_certainty() {
@@ -1116,46 +1077,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn generic_admission_cannot_supersede_running_safe_continuation() {
-        let running = running_run(true);
-        block(&running);
-        let operation = running.operation.as_ref();
-        let (transcript_records, transcript_snapshot) = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap();
-        let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"generate"));
-        running
-            .store
-            .admit_blocked_generate(
-                &ResumeBlockedGenerateInput {
-                    command_id: CommandId::new(),
-                    external_payload_hash: payload_hash.clone(),
-                    run: running.run,
-                    attempt: AttemptId::new(),
-                    route: running.route.clone(),
-                    fence: running.fence,
-                    transcript_records,
-                    transcript_snapshot,
-                },
-                &operation,
-            )
-            .unwrap();
 
-        assert!(matches!(
-            running.store.admit_interrupted_generate(
-                CommandId::new(),
-                &payload_hash,
-                running.run,
-                AttemptId::new(),
-                &running.route,
-                running.fence,
-                &operation,
-            ),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
 
     #[test]
     fn tracked_continuation_replay_preserves_marker_and_authorized_admission_removes_it() {

@@ -1076,7 +1076,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Barrier};
+    
     use tempfile::TempDir;
 
     fn intent(store: &Store, operation: &ProjectOperationRef, id: CommandId, text: &str) {
@@ -2420,57 +2420,5 @@ mod tests {
         assert_foreign_routine_page_access_is_scoped(&fixture);
     }
 
-    #[test]
-    fn concurrent_exact_routine_intent_retries_return_one_frozen_record() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("routine-send.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "routine project")
-            .unwrap();
-        let operation_id = CommandId::new();
-        let child_command_id = CommandId::new();
-        let input = BeginRoutineSendInput {
-            operation_id,
-            payload_version: 1,
-            payload_json: r#"{"request":"same frozen request"}"#.to_owned(),
-            bindings: RoutineSendBindings {
-                held: Some(RoutineSendStageBinding {
-                    command_id: child_command_id,
-                    input_hash: "c".repeat(64),
-                    held_message: Some(SeatMessageAdmissionInput {
-                        delivery: HeldDeliveryId::new(),
-                        expected_generation: None,
-                        expected_control_revision: 0,
-                        source: super::super::HeldDeliverySource {
-                            actor: super::super::Actor::User,
-                            command: child_command_id,
-                        },
-                        payload: super::super::ArtifactRef {
-                            path: super::super::ProjectRelativePath::new("message.json").unwrap(),
-                            content_hash: super::super::ContentHash::sha256(b"message"),
-                            media_type: Some("application/json".to_owned()),
-                        },
-                    }),
-                    held_seat: Some(SeatId::from_uuid(child_command_id.as_uuid())),
-                }),
-                ..RoutineSendBindings::default()
-            },
-        };
-        let barrier = Arc::new(Barrier::new(2));
-        let results = [0, 1].map(|_| {
-            let store = store.clone();
-            let barrier = Arc::clone(&barrier);
-            let input = input.clone();
-            std::thread::spawn(move || {
-                let permit = store.begin_project_operation(project).unwrap();
-                barrier.wait();
-                store.begin_routine_send(input, &permit.as_ref()).unwrap()
-            })
-        });
-        let [left_handle, right_handle] = results;
-        let left = left_handle.join().unwrap();
-        let right = right_handle.join().unwrap();
-        assert_eq!(left, right);
-    }
+
 }

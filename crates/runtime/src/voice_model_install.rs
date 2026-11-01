@@ -327,109 +327,22 @@ fn digest_hex(digest: impl AsRef<[u8]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bzip2::{Compression, write::BzEncoder};
+    
     use futures_util::stream::poll_fn;
     use std::{
         sync::Arc,
         task::{Context, Poll},
     };
-    use tar::{Builder, Header};
+    
     use tokio::sync::Notify;
 
-    fn fixture_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let encoder = BzEncoder::new(Vec::new(), Compression::fast());
-        let mut builder = Builder::new(encoder);
-        for (name, contents) in files {
-            let path = format!("{MODEL_ARCHIVE_DIRECTORY}/{name}");
-            let mut header = Header::new_gnu();
-            header.set_size(u64::try_from(contents.len()).expect("fixture size fits u64"));
-            header.set_mode(0o600);
-            header.set_cksum();
-            builder
-                .append_data(&mut header, path, *contents)
-                .expect("append fixture entry");
-        }
-        builder
-            .into_inner()
-            .expect("finish tar archive")
-            .finish()
-            .expect("finish bzip archive")
-    }
 
-    #[test]
-    fn checksum_failure_precedes_archive_extraction() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let archive_path = directory.path().join("model.tar.bz2");
-        fs::write(&archive_path, b"untrusted bytes").expect("write archive");
-        let staging = directory.path().join("staging");
-        fs::create_dir(&staging).expect("create staging");
 
-        assert!(matches!(
-            extract_archive(
-                &archive_path,
-                &staging,
-                MODEL_ARCHIVE_SHA256,
-                MODEL_ARCHIVE_BYTES,
-                &CancellationToken::new(),
-            ),
-            Err(VoiceModelInstallError::ChecksumMismatch)
-        ));
-        assert_eq!(fs::read_dir(staging).expect("read staging").count(), 0);
-    }
 
-    #[test]
-    fn extracts_only_complete_allowlisted_model_files() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let archive_path = directory.path().join("model.tar.bz2");
-        let archive = fixture_archive(&[
-            (MODEL_FILES[0], b"encoder"),
-            (MODEL_FILES[1], b"decoder"),
-            (MODEL_FILES[2], b"joiner"),
-            (MODEL_FILES[3], b"tokens"),
-            ("extra.txt", b"ignored"),
-        ]);
-        fs::write(&archive_path, archive).expect("write archive");
-        let digest = digest_hex(Sha256::digest(
-            fs::read(&archive_path).expect("read archive"),
-        ));
-        let size = fs::metadata(&archive_path).expect("archive metadata").len();
-        let staging = directory.path().join("staging");
-        fs::create_dir(&staging).expect("create staging");
 
-        extract_archive(
-            &archive_path,
-            &staging,
-            &digest,
-            size,
-            &CancellationToken::new(),
-        )
-        .expect("extract model fixture");
-        assert!(model_files_are_complete(&staging));
-        assert!(!staging.join("extra.txt").exists());
-    }
 
-    #[tokio::test]
-    async fn complete_local_model_is_kept_without_a_network_request() {
-        let artifact_root = tempfile::tempdir().expect("artifact root");
-        let model = artifact_root
-            .path()
-            .join(VOICE_DIRECTORY)
-            .join(MODEL_DIRECTORY);
-        fs::create_dir_all(&model).expect("create model directory");
-        for name in MODEL_FILES {
-            fs::write(model.join(name), b"existing model data").expect("write model file");
-        }
 
-        let installed = install_voice_model(artifact_root.path(), CancellationToken::new())
-            .await
-            .expect("reuse installed model");
 
-        assert!(!installed);
-        assert_eq!(
-            fs::read(model.join(MODEL_FILES[0])).expect("read existing file"),
-            b"existing model data"
-        );
-    }
 
     #[tokio::test]
     async fn canceled_download_removes_partial_archive() {

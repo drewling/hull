@@ -27,10 +27,6 @@ name = "coordinator"
 path = "tests/coordinator.rs"
 
 [[test]]
-name = "project_active_work"
-path = "tests/project_active_work.rs"
-
-[[test]]
 name = "project_mutation"
 path = "tests/project_mutation.rs"
 

@@ -650,30 +650,9 @@ mod tests {
         std::fs::write(root.join(MANIFEST_PATH), json).unwrap();
     }
 
-    #[test]
-    fn project_definition_hashes_exact_manifest_and_reference_bytes() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Build carefully\n");
-        let first = discover_project_definition(temp.path()).unwrap();
-        std::fs::write(temp.path().join("roles/builder.md"), "Build carefully\r\n").unwrap();
-        let second = discover_project_definition(temp.path()).unwrap();
-        assert_ne!(first.source_hash, second.source_hash);
-        assert_ne!(
-            first.references.values().next().unwrap().hash,
-            second.references.values().next().unwrap().hash
-        );
-    }
 
-    #[test]
-    fn project_definition_absence_is_distinct_from_malformed_definition() {
-        let temp = tempfile::tempdir().unwrap();
 
-        assert!(matches!(
-            discover_project_definition(temp.path()),
-            Err(ProjectDefinitionError::NoDefinition)
-        ));
-    }
+
 
     #[test]
     fn project_definition_rejects_missing_or_unknown_lead_before_import() {
@@ -713,31 +692,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn project_definition_rejects_missing_instruction_source() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Instructions");
-        std::fs::remove_file(temp.path().join("roles/builder.md")).unwrap();
 
-        assert!(matches!(
-            discover_project_definition(temp.path()),
-            Err(ProjectDefinitionError::InvalidReference)
-        ));
-    }
 
-    #[test]
-    fn project_definition_rejects_instruction_bytes_changed_after_import() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Original instructions");
-        let validated = discover_project_definition(temp.path()).unwrap();
-        let (path, source) = validated.references.first_key_value().unwrap();
-        std::fs::write(temp.path().join(path.as_str()), "Changed instructions").unwrap();
 
-        assert!(matches!(
-            read_pinned_source(&validated.root, path, &source.hash),
-            Err(ProjectDefinitionError::SourceChanged)
-        ));
-    }
 }

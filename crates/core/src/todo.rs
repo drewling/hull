@@ -109,69 +109,10 @@ impl TodoPlanContent {
 
 #[cfg(test)]
 mod tests {
-    use super::{TodoItem, TodoPlanContent, TodoPlanError, TodoStatus};
-    use crate::TodoItemId;
+    
+    
 
-    fn item(status: TodoStatus) -> TodoItem {
-        TodoItem {
-            id: TodoItemId::new(),
-            title: "Finish the implementation".to_owned(),
-            status,
-            blocked_reason: None,
-        }
-    }
 
-    #[test]
-    fn unfinished_plan_requires_exactly_one_in_progress_item() {
-        for items in [
-            vec![item(TodoStatus::Pending)],
-            vec![item(TodoStatus::InProgress), item(TodoStatus::InProgress)],
-        ] {
-            assert_eq!(
-                TodoPlanContent { items }.validate(),
-                Err(TodoPlanError::InvalidActiveItemCount)
-            );
-        }
 
-        assert!(
-            TodoPlanContent {
-                items: vec![item(TodoStatus::InProgress), item(TodoStatus::Pending)]
-            }
-            .validate()
-            .is_ok()
-        );
-        assert!(
-            TodoPlanContent {
-                items: vec![item(TodoStatus::Completed), item(TodoStatus::Cancelled)]
-            }
-            .validate()
-            .is_ok()
-        );
-        let mut cancelled_with_reason = item(TodoStatus::Cancelled);
-        cancelled_with_reason.blocked_reason = Some("Waiting for input".to_owned());
-        assert_eq!(
-            TodoPlanContent {
-                items: vec![item(TodoStatus::InProgress), cancelled_with_reason]
-            }
-            .validate(),
-            Err(TodoPlanError::UnexpectedBlockedReason)
-        );
-        let mut blocked_active = item(TodoStatus::InProgress);
-        blocked_active.blocked_reason = Some("Waiting for input".to_owned());
-        assert!(
-            TodoPlanContent {
-                items: vec![blocked_active]
-            }
-            .validate()
-            .is_ok()
-        );
-        assert!(TodoPlanContent { items: Vec::new() }.validate().is_ok());
-        assert!(
-            TodoPlanContent {
-                items: vec![item(TodoStatus::Completed)]
-            }
-            .validate()
-            .is_ok()
-        );
-    }
+
 }

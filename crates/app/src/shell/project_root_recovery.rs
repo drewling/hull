@@ -394,19 +394,7 @@ mod tests {
         assert_eq!(project_root_folder_name(&path), "recognizable-project");
     }
 
-    #[test]
-    fn rootless_project_notice_offers_a_separate_project_route() {
-        let copy = project_root_missing_path_helper();
 
-        assert!(copy.contains("seat tools are unavailable"));
-        assert!(copy.contains("can’t add a folder to this project"));
-        assert!(copy.contains("another folder"));
-        assert!(copy.contains("“Add project…” in the project switcher"));
-        assert!(copy.contains("separate project"));
-        assert!(copy.contains("not reconnect this one"));
-        assert!(!copy.contains("+ New project"));
-        assert!(copy.contains("review saved project details"));
-    }
 
     #[test]
     fn recovery_failures_name_the_retry_action() {

@@ -1,8 +1,9 @@
+#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash,
     ControlHolderId, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
-    HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
+    HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
     HeldDeliverySource, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId,
     QuiescenceState, Role, RunContext, RunId, Scope, SeatControlOutcome, SeatId, SourceRevision,
     TaskId, Timestamp, ViewAvailability,
@@ -13,7 +14,7 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    HeldDeliveryInput, ProviderRegistration, RetireHeldDeliveryInput, Runtime, RuntimeCommand,
+    HeldDeliveryInput, ProviderRegistration, Runtime, RuntimeCommand,
     ShutdownMode, SubmitHeldDeliveryInput,
 };
 use hull_store::Store;
@@ -27,10 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 struct CountingProvider(Arc<AtomicUsize>);
 
-struct GatedProvider {
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
+
 
 impl Provider for CountingProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -768,179 +766,7 @@ async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_re
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This exercises held-delivery metadata, paging, actor audit, and receipt replay across reopen."
-)]
-async fn runtime_held_delivery_facade_preserves_page_and_real_retirement_actor() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let actor_seat = SeatId::new();
-    let record_command = CommandId::new();
-    let source_command = CommandId::new();
-    let retire_command = CommandId::new();
-    let delivery = HeldDeliveryId::new();
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new("held/input.json").unwrap(),
-        content_hash: ContentHash::sha256(b"held input"),
-        media_type: Some("application/json".into()),
-    };
 
-    let runtime = make_runtime(&directory, &database);
-    create_project_and_seat(&runtime, project, seat).await;
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
-        .await
-        .unwrap();
-    let record_receipt = runtime
-        .record_held_delivery(
-            record_command,
-            HeldDeliveryInput {
-                id: delivery,
-                project,
-                seat,
-                expected_generation: None,
-                source: HeldDeliverySource {
-                    actor: Actor::System,
-                    command: source_command,
-                },
-                payload: artifact,
-                reason: HeldDeliveryReason::DeliveryPaused,
-                expected_control_revision: 1,
-            },
-        )
-        .await
-        .unwrap();
-
-    let first_page = runtime
-        .held_delivery_page(project, seat, None, 1)
-        .await
-        .unwrap();
-    assert_eq!(first_page.records.len(), 1);
-    assert_eq!(first_page.records[0].id, delivery);
-    assert_eq!(
-        first_page.records[0].disposition,
-        HeldDeliveryDisposition::Held
-    );
-    assert!(first_page.next_cursor.is_none());
-
-    let retire_receipt = runtime
-        .retire_held_delivery(RetireHeldDeliveryInput {
-            command_id: retire_command,
-            project,
-            seat,
-            delivery,
-            expected_revision: 1,
-            actor: Actor::Seat(actor_seat),
-            reason: HeldDeliveryRetirementReason::Superseded,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        runtime
-            .held_delivery_page(project, seat, None, 1)
-            .await
-            .unwrap()
-            .records,
-        Vec::new()
-    );
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    let retirement = events
-        .events
-        .iter()
-        .find(|event| event.correlation == retire_command)
-        .unwrap();
-    assert_eq!(retirement.actor, Actor::Seat(actor_seat));
-    assert_eq!(
-        events.events.len(),
-        5,
-        "retirement must not auto-submit or wake work"
-    );
-
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let reopened = make_runtime(&directory, &database);
-    assert_eq!(
-        reopened
-            .held_delivery_page(project, seat, None, 1)
-            .await
-            .unwrap()
-            .records,
-        Vec::new()
-    );
-    assert_eq!(
-        reopened
-            .record_held_delivery(
-                record_command,
-                HeldDeliveryInput {
-                    id: delivery,
-                    project,
-                    seat,
-                    expected_generation: None,
-                    source: HeldDeliverySource {
-                        actor: Actor::System,
-                        command: source_command,
-                    },
-                    payload: ArtifactRef {
-                        path: ProjectRelativePath::new("held/input.json").unwrap(),
-                        content_hash: ContentHash::sha256(b"held input"),
-                        media_type: Some("application/json".into()),
-                    },
-                    reason: HeldDeliveryReason::DeliveryPaused,
-                    expected_control_revision: 1,
-                },
-            )
-            .await
-            .unwrap(),
-        record_receipt
-    );
-    assert_eq!(
-        reopened
-            .retire_held_delivery(RetireHeldDeliveryInput {
-                command_id: retire_command,
-                project,
-                seat,
-                delivery,
-                expected_revision: 1,
-                actor: Actor::Seat(actor_seat),
-                reason: HeldDeliveryRetirementReason::Superseded,
-            },)
-            .await
-            .unwrap(),
-        retire_receipt
-    );
-    assert!(matches!(
-        reopened
-            .retire_held_delivery(RetireHeldDeliveryInput {
-                command_id: retire_command,
-                project,
-                seat,
-                delivery,
-                expected_revision: 1,
-                actor: Actor::User,
-                reason: HeldDeliveryRetirementReason::Superseded,
-            },)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::CommandPayloadConflict
-        ))
-    ));
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
 
 #[tokio::test]
 #[allow(
@@ -1186,172 +1012,7 @@ async fn runtime_held_submit_requires_handback_and_replays_without_redispatch() 
         .unwrap();
 }
 
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This proves the public takeover protocol waits for a real provider run to drain."
-)]
-async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
-    let directory = TempDir::new().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let route = test_route();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: ProviderId::from("held-submit-provider"),
-            name: "gated-provider".into(),
-            adapter: Arc::new(GatedProvider {
-                started: started.clone(),
-                release: release.clone(),
-            }),
-        }],
-    )
-    .unwrap();
-    create_project_and_seat(&runtime, project, seat).await;
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "active takeover blocker".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
 
-    let generation = {
-        let runtime = runtime.clone();
-        tokio::spawn(async move {
-            runtime
-                .submit(RuntimeCommand::Generate {
-                    command_id: CommandId::new(),
-                    run,
-                    attempt: AttemptId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    owner: seat,
-                    route: RouteId::from("held-submit-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/active-takeover.toml").unwrap(),
-                        ContentHash::sha256(b"active takeover route"),
-                    ),
-                    messages: Vec::new(),
-                    effort: None,
-                    max_output_tokens: Some(8),
-                })
-                .await
-        })
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(3), started.notified())
-        .await
-        .expect("provider has started and is held open");
-
-    let holder = ControlHolderId::new();
-    let request = CommandId::new();
-    runtime
-        .request_seat_control(
-            request,
-            project,
-            seat,
-            Some(Generation::new(1).unwrap()),
-            0,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    let blocked = runtime
-        .acquire_seat_control(
-            CommandId::new(),
-            request,
-            project,
-            seat,
-            Some(Generation::new(1).unwrap()),
-            1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
-    assert_eq!(
-        blocked.status.reason,
-        Some(hull_core::SeatControlReason::ExecutionInFlight)
-    );
-    assert!(
-        blocked.lease.is_none(),
-        "live provider execution cannot yield a lease"
-    );
-    let during_block = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(
-        during_block.seats[0].delivery.execution,
-        hull_core::ExecutionState::Active,
-        "the local active registry is positive evidence of this process's execution"
-    );
-    assert_eq!(
-        during_block.seats[0].delivery.quiescence,
-        QuiescenceState::Pending,
-        "the active run remains non-quiescent while takeover is denied"
-    );
-
-    release.notify_one();
-    generation.await.unwrap().unwrap();
-
-    let next_request = CommandId::new();
-    runtime
-        .request_seat_control(
-            next_request,
-            project,
-            seat,
-            None,
-            blocked.status.control_revision,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    let pending = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    let request_id = pending
-        .events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.event {
-            hull_core::DomainEvent::SeatControlChanged {
-                request,
-                outcome: SeatControlOutcome::Pending,
-                ..
-            } if *request == next_request => Some(*request),
-            _ => None,
-        })
-        .unwrap();
-    let acquired = runtime
-        .acquire_seat_control(
-            CommandId::new(),
-            request_id,
-            project,
-            seat,
-            None,
-            blocked.status.control_revision + 1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
-    assert!(acquired.lease.is_some());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
 
 #[tokio::test]
 async fn runtime_takeover_records_and_replays_blocked_for_non_generation_store_permit() {

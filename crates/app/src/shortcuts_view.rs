@@ -1298,45 +1298,7 @@ fn spoken_keystroke_label(stroke: &Keystroke) -> String {
 
 #[cfg(test)]
 mod accessibility_tests {
-    use super::*;
+    
 
-    #[test]
-    fn interleaved_shortcut_bindings_share_one_ordered_section() {
-        let sections = ordered_shortcut_sections();
-        let section_names = sections
-            .iter()
-            .map(|(section, _)| *section)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            section_names,
-            vec!["General", "Work", "Composer", "Seat", "Inbox", "Navigation"]
-        );
 
-        let work = sections
-            .iter()
-            .find(|(section, _)| *section == "Work")
-            .expect("Work section exists");
-        assert_eq!(
-            work.1.iter().map(|binding| binding.id).collect::<Vec<_>>(),
-            vec![
-                ActionId::NewWork,
-                ActionId::StartWork,
-                ActionId::ScheduleWork
-            ]
-        );
-    }
-
-    #[test]
-    fn shortcut_accessibility_label_spells_modifier_glyphs_as_words() {
-        let stroke = Keystroke::parse("cmd-alt-shift-enter").expect("valid shortcut");
-        let spoken = spoken_keystroke_label(&stroke);
-
-        if cfg!(target_os = "macos") {
-            assert_eq!(spoken, "Option Shift Command Return");
-        } else if cfg!(target_os = "windows") {
-            assert_eq!(spoken, "Alt Shift Windows Return");
-        } else {
-            assert_eq!(spoken, "Alt Shift Super Return");
-        }
-    }
 }

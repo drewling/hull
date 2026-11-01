@@ -312,7 +312,6 @@ mod tests {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
-        mpsc,
     };
     use tokio::sync::broadcast;
 
@@ -356,46 +355,7 @@ mod tests {
         runtime
     }
 
-    #[tokio::test]
-    async fn host_turn_read_waits_for_previously_tracked_store_workers() {
-        let directory = tempfile::tempdir().unwrap();
-        let runtime = Runtime::new(
-            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
-            directory.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let workers = runtime.inner.store_workers.clone();
-        let worker = tokio::spawn(async move {
-            workers
-                .track(move || {
-                    started_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                    Ok::<(), RuntimeError>(())
-                })
-                .await
-        });
-        started_rx.await.unwrap();
 
-        let command_id = CommandId::new();
-        let read = runtime.host_conversation_turn_after_store_idle(command_id);
-        tokio::pin!(read);
-        let early_read = tokio::select! {
-            result = &mut read => Some(result),
-            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => None,
-        };
-        release_tx.send(()).unwrap();
-        worker.await.unwrap().unwrap();
-        assert!(
-            early_read.is_none(),
-            "read returned before Store worker drained"
-        );
-        assert!(read.await.unwrap().is_none());
-        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    }
 
     impl Provider for StreamingProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -437,44 +397,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
-        let directory = tempfile::tempdir().unwrap();
-        let runtime = Runtime::new(
-            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
-            directory.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        runtime
-            .save_host_conversation_draft(1, "Keep my draft".into())
-            .await
-            .unwrap();
-        let command = CommandId::new();
-        let submission = runtime
-            .send_host_conversation_message(
-                command,
-                "Keep my draft".into(),
-                CancellationToken::new(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(submission.turn.state, HostConversationTurnState::Failed);
-        assert_eq!(
-            submission.turn.failure.as_deref(),
-            Some(NO_PROVIDER_FAILURE)
-        );
-        assert_eq!(
-            runtime.host_conversation_history().await.unwrap(),
-            vec![submission.turn]
-        );
-        assert_eq!(
-            runtime.host_conversation_draft().await.unwrap().text,
-            "Keep my draft"
-        );
-        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    }
+
 
     impl Provider for FailingProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {

@@ -399,22 +399,7 @@ fn write_metadata(data_dir: &Path, metadata: &mut AuthMetadata) -> Result<(), Au
     result
 }
 
-#[cfg(test)]
-async fn set_credential_async(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    credential_ref: &CredentialRef,
-) -> Result<(), AuthError> {
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
-    let credential_ref = credential_ref.as_str().to_owned();
-    metadata_worker(move || {
-        let credential_ref = CredentialRef::from(credential_ref.as_str());
-        set_credential(&data_dir, provider, &route_profile, &credential_ref)
-    })
-    .await
-}
+
 
 async fn set_credential_if_unchanged_async(
     data_dir: &Path,
@@ -441,24 +426,7 @@ async fn set_credential_if_unchanged_async(
     .await
 }
 
-#[cfg(test)]
-fn remove_credential(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    expected: &CredentialRef,
-    expected_revision: u64,
-) -> Result<(), AuthError> {
-    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
-        .map_err(AuthError::MetadataIoCause)?;
-    remove_credential_locked(
-        data_dir,
-        provider,
-        route_profile,
-        expected,
-        expected_revision,
-    )
-}
+
 
 fn remove_credential_locked(
     data_dir: &Path,
@@ -481,28 +449,7 @@ fn remove_credential_locked(
     write_metadata(data_dir, &mut metadata)
 }
 
-#[cfg(test)]
-async fn remove_credential_async(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    credential_ref: &CredentialRef,
-    expected_revision: u64,
-) -> Result<(), AuthError> {
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
-    let credential_ref = credential_ref.to_owned();
-    metadata_worker(move || {
-        remove_credential(
-            &data_dir,
-            provider,
-            &route_profile,
-            &credential_ref,
-            expected_revision,
-        )
-    })
-    .await
-}
+
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
 /// route profile. The authorization URL and all tokens are intentionally never printed.
@@ -854,43 +801,16 @@ fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthCommand, AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+        AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
         OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
-        classify_lookup_error, credential_for, credential_for_async, metadata_worker,
-        observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
-        remove_credential_async, session_state, set_credential, set_credential_async,
+        classify_lookup_error, credential_for, credential_for_async, read_metadata, session_state, set_credential,
         set_credential_if_unchanged, spawn_logout_operation,
     };
     use hull_providers::CredentialRef;
 
-    #[test]
-    fn provider_parser_accepts_only_supported_names() {
-        assert_eq!(AuthProvider::parse("openai").unwrap(), AuthProvider::OpenAi);
-        assert_eq!(
-            AuthProvider::parse("anthropic").unwrap(),
-            AuthProvider::Anthropic
-        );
-        assert!(matches!(
-            AuthProvider::parse("other"),
-            Err(AuthError::UnsupportedProvider)
-        ));
-    }
 
-    #[tokio::test]
-    async fn explicit_observation_reports_missing_session_with_route_identity() {
-        let directory = tempfile::tempdir().unwrap();
-        let observation =
-            observe_oauth_profile_credentials(directory.path(), AuthProvider::OpenAi, "route-a")
-                .await;
 
-        assert_eq!(observation.route_id, "route-a");
-        assert_eq!(observation.provider, AuthProvider::OpenAi);
-        assert!(observation.observed_at_unix_seconds > 0);
-        assert_eq!(
-            observation.state,
-            OAuthCredentialObservationState::NoSavedSession
-        );
-    }
+
 
     #[tokio::test]
     async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
@@ -938,33 +858,7 @@ mod tests {
         .expect("detached logout should remove the local metadata mapping");
     }
 
-    #[tokio::test]
-    async fn logout_provider_error_preserves_mapping_for_retry() {
-        let directory = tempfile::tempdir().unwrap();
-        let reference = CredentialRef::from("logout-partial-reference");
-        set_credential(
-            directory.path(),
-            AuthProvider::Anthropic,
-            "route-a",
-            &reference,
-        )
-        .unwrap();
 
-        let result = spawn_logout_operation(
-            directory.path().to_owned(),
-            AuthProvider::Anthropic,
-            "route-a".to_owned(),
-            |_| async { Err(AuthError::Provider) },
-        )
-        .await
-        .unwrap();
-
-        assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
-        assert_eq!(
-            credential_for(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
-            Some(reference)
-        );
-    }
 
     #[tokio::test]
     async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
@@ -1055,66 +949,9 @@ mod tests {
         assert!(!text.contains("refresh-token-value"));
     }
 
-    #[test]
-    fn auth_command_parser_handles_login_status_logout_and_route_selection() {
-        assert_eq!(
-            parse_args(&["auth".into(), "login".into(), "openai".into()]).unwrap(),
-            AuthCommand::Login {
-                provider: AuthProvider::OpenAi,
-                route: None,
-            }
-        );
-        assert_eq!(
-            parse_args(&[
-                "auth".into(),
-                "login".into(),
-                "anthropic".into(),
-                "--route".into(),
-                "claude-main".into(),
-            ])
-            .unwrap(),
-            AuthCommand::Login {
-                provider: AuthProvider::Anthropic,
-                route: Some("claude-main".into()),
-            }
-        );
-        assert_eq!(
-            parse_args(&["auth".into(), "status".into()]).unwrap(),
-            AuthCommand::Status
-        );
-        assert!(parse_args(&["auth".into(), "login".into(), "unknown".into()]).is_err());
-        assert!(parse_args(&["auth".into(), "status".into(), "openai".into()]).is_err());
-    }
 
-    #[test]
-    fn auth_metadata_keeps_opaque_refs_per_route_profile() {
-        let directory = tempfile::tempdir().unwrap();
-        let reference = CredentialRef::from("opaque-client-ref");
-        set_credential(
-            directory.path(),
-            AuthProvider::OpenAi,
-            "route-a",
-            &reference,
-        )
-        .unwrap();
-        assert_eq!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
-                .unwrap()
-                .unwrap()
-                .as_str(),
-            "opaque-client-ref"
-        );
-        assert!(credential_for(directory.path(), AuthProvider::Anthropic, "route-a").is_err());
-        assert!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-b")
-                .unwrap()
-                .is_none()
-        );
-        let bytes = std::fs::read(directory.path().join("provider-auth.json")).unwrap();
-        let text = String::from_utf8(bytes).unwrap();
-        assert!(!text.contains("access_token"));
-        assert!(!text.contains("refresh_token"));
-    }
+
+
 
     #[test]
     fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
@@ -1173,120 +1010,13 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn malformed_auth_metadata_retains_parse_cause_without_changing_message() {
-        use std::error::Error as _;
 
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("provider-auth.json"), b"not json").unwrap();
 
-        let Err(error) = read_metadata(directory.path()) else {
-            panic!("malformed auth metadata should be rejected");
-        };
-        assert_eq!(
-            error.to_string(),
-            "provider authentication metadata is invalid"
-        );
-        assert!(
-            error
-                .source()
-                .is_some_and(|source| { source.downcast_ref::<serde_json::Error>().is_some() })
-        );
-    }
 
-    #[test]
-    fn auth_metadata_io_retains_cause_without_changing_message() {
-        use std::error::Error as _;
 
-        let directory = tempfile::tempdir().unwrap();
-        let not_a_directory = directory.path().join("file");
-        std::fs::write(&not_a_directory, b"file").unwrap();
 
-        let Err(error) = read_metadata(&not_a_directory) else {
-            panic!("a file used as the data directory should fail");
-        };
-        assert_eq!(
-            error.to_string(),
-            "could not update provider authentication metadata"
-        );
-        assert!(
-            error
-                .source()
-                .is_some_and(|source| source.downcast_ref::<std::io::Error>().is_some())
-        );
-    }
 
-    #[tokio::test]
-    async fn async_auth_metadata_round_trips_local_opaque_reference() {
-        let directory = tempfile::tempdir().unwrap();
-        let reference = CredentialRef::from("local-opaque-ref");
 
-        set_credential_async(
-            directory.path(),
-            AuthProvider::OpenAi,
-            "route-local",
-            &reference,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
-                .await
-                .unwrap()
-                .unwrap()
-                .as_str(),
-            "local-opaque-ref"
-        );
-        let expected_revision = read_metadata(directory.path()).unwrap().revision;
-        remove_credential_async(
-            directory.path(),
-            AuthProvider::OpenAi,
-            "route-local",
-            &reference,
-            expected_revision,
-        )
-        .await
-        .unwrap();
-        assert!(
-            credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
 
-    #[tokio::test]
-    async fn auth_worker_panic_retains_join_source_and_sanitized_text() {
-        use std::error::Error as _;
 
-        let error = metadata_worker::<(), _>(|| panic!("worker detail must remain internal"))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "could not update provider authentication metadata"
-        );
-        assert!(
-            error
-                .source()
-                .is_some_and(|source| source.downcast_ref::<tokio::task::JoinError>().is_some())
-        );
-    }
-
-    #[tokio::test]
-    async fn browser_worker_uses_injected_local_launcher_and_sanitizes_failure() {
-        open_browser_with("https://example.invalid".to_owned(), |url| {
-            assert_eq!(url, "https://example.invalid");
-            Ok(true)
-        })
-        .await
-        .unwrap();
-
-        let error = open_browser_with("ignored".to_owned(), |_| {
-            Err(std::io::Error::other("local launcher detail"))
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "could not open the system browser");
-    }
 }

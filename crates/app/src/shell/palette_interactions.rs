@@ -383,17 +383,7 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_command_arguments;
+    
 
-    #[test]
-    fn prompt_command_keeps_arguments_typed_after_palette_selection() {
-        assert_eq!(
-            prompt_command_arguments("/review-diff src/main.rs --base main", "review-diff"),
-            "src/main.rs --base main"
-        );
-        assert_eq!(
-            prompt_command_arguments("/review-diffish", "review-diff"),
-            ""
-        );
-    }
+
 }

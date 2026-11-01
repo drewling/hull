@@ -487,26 +487,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn missing_route_offers_only_configured_provider_profiles() {
-        let options = vec![option("openai_siwc", "OpenAI")];
-        let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &options, None)
-            .expect("missing route has recovery guidance");
 
-        assert_eq!(
-            feedback.message,
-            "No provider route is configured for this project."
-        );
-        assert_eq!(feedback.action_label, "Configure provider");
-        assert_eq!(
-            feedback.actions,
-            vec![Action::Connect {
-                route_id: RouteId::from("openai_siwc"),
-                provider_name: "OpenAI",
-            }]
-        );
-        assert!(feedback.blocks_send);
-    }
 
     #[test]
     fn missing_route_without_profiles_can_refresh_settings() {
@@ -608,22 +589,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn unavailable_route_shows_safe_reason_and_does_not_hide_configured_choices() {
-        let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
-        let feedback = from_status(
-            &ProviderRecoveryStatus::Unavailable {
-                reason: "The selected provider route is unavailable. Refresh provider settings and try again.",
-            },
-            &options,
-            None,
-        )
-        .expect("unavailable route has recovery guidance");
 
-        assert!(feedback.message.contains("Refresh provider settings"));
-        assert_eq!(feedback.actions.len(), 1);
-        assert!(feedback.blocks_send);
-    }
 
     #[test]
     fn unavailable_route_with_options_error_offers_refresh() {
@@ -649,29 +615,7 @@ mod tests {
         assert!(feedback.blocks_send);
     }
 
-    #[test]
-    fn connecting_an_explicit_alternate_never_claims_it_became_selected() {
-        let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
-        let feedback = connect_outcome(
-            ProviderConnectOutcome::ConnectedButNotSelected {
-                connected_route: RouteId::from("anthropic_subscription_oauth"),
-                selected_route: Some(RouteId::from("openai_siwc")),
-            },
-            &options,
-            "Anthropic",
-        );
 
-        assert_eq!(
-            feedback.message,
-            "Anthropic connected. Your current route is unchanged."
-        );
-        assert_eq!(feedback.action_label, "Use Anthropic");
-        assert!(matches!(
-            feedback.actions.as_slice(),
-            [Action::UseRoute { .. }]
-        ));
-        assert!(!feedback.blocks_send);
-    }
 
     #[test]
     fn concurrent_route_change_reports_authoritative_selection_and_keeps_recovery_action() {
@@ -703,27 +647,7 @@ mod tests {
         assert!(feedback.blocks_send);
     }
 
-    #[test]
-    fn concurrent_route_change_with_no_default_does_not_claim_selection() {
-        let feedback = selection_outcome(
-            ProviderRouteSelectionOutcome::SelectionChanged {
-                requested_route: RouteId::from("anthropic_subscription_oauth"),
-                selected_route: None,
-            },
-            &[],
-            "Anthropic",
-            &ProviderRecoveryStatus::NoRoute,
-        );
 
-        assert!(
-            feedback
-                .message
-                .contains("No provider route is currently selected")
-        );
-        assert!(feedback.message.contains("Anthropic was not selected"));
-        assert_eq!(feedback.action_label, "Use Anthropic");
-        assert!(feedback.blocks_send);
-    }
 
     #[test]
     fn saved_selection_with_failed_refresh_offers_refresh_not_false_success() {

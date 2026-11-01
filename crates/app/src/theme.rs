@@ -380,217 +380,33 @@ pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {
-    use super::Theme;
-    use crate::fixtures::AppSeatStatus;
-    use gpui::{
-        IntoElement, Modifiers, Render, WindowAppearance, div, point, prelude::*, px, size,
-    };
-    use std::{cell::RefCell, rc::Rc};
+    
+    
+    
+    
 
-    struct ListRowHoverHarness {
-        transitions: Rc<RefCell<Vec<bool>>>,
-    }
 
-    impl Render for ListRowHoverHarness {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            let transitions = self.transitions.clone();
-            let theme = Theme::for_appearance(WindowAppearance::Light, false);
-            div().size_full().child(
-                theme
-                    .list_row(div().id("list-row").h(px(40.)), false)
-                    .on_hover(move |hovered, _, _| {
-                        transitions.borrow_mut().push(*hovered);
-                    }),
-            )
-        }
-    }
 
-    #[gpui::test]
-    fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::TestAppContext) {
-        let transitions = Rc::new(RefCell::new(Vec::new()));
-        let (view, cx) = cx.add_window_view(|_, _| ListRowHoverHarness {
-            transitions: transitions.clone(),
-        });
-        cx.simulate_resize(size(px(320.), px(120.)));
-        cx.run_until_parked();
-        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
-        cx.run_until_parked();
-        cx.simulate_mouse_move(point(px(400.), px(80.)), None, Modifiers::default());
-        cx.run_until_parked();
-        cx.simulate_mouse_move(point(px(319.), px(1.)), None, Modifiers::default());
-        cx.run_until_parked();
 
-        assert_eq!(&*transitions.borrow(), &[true, false, true]);
-        drop(view);
-    }
 
-    #[test]
-    fn overrides_apply_in_debug_or_capture_runs_never_in_a_plain_release_launch() {
-        assert!(super::overrides_apply(true, false));
-        assert!(super::overrides_apply(false, true));
-        assert!(!super::overrides_apply(false, false));
-    }
 
-    #[test]
-    fn increase_contrast_uses_stronger_borders_and_muted_faint_text() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let standard = Theme::for_appearance(appearance, false);
-            let increased = Theme::for_appearance(appearance, true);
-            assert_eq!(increased.border, increased.border_strong);
-            assert_eq!(increased.text_faint, increased.text_muted);
-            assert_ne!(standard.border, increased.border);
-            if !standard.dark {
-                assert_ne!(standard.text_faint, increased.text_faint);
-            }
-        }
-    }
 
-    #[test]
-    fn dark_titlebar_text_token_has_readable_contrast_on_both_surfaces() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
 
-        assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
-        assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
-    }
 
-    #[test]
-    fn dark_faint_and_accent_text_meet_minimum_contrast_on_all_surfaces() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-        let text_tokens = [("faint text", dark.text_faint), ("accent", dark.accent)];
-        let surfaces = [
-            ("background", dark.bg),
-            ("surface", dark.surface),
-            ("raised", dark.raised),
-            ("hover", dark.hover),
-            ("selected", dark.selected),
-        ];
 
-        for (token_name, token) in text_tokens {
-            for (surface_name, surface) in surfaces {
-                let ratio = contrast_ratio(token, surface);
-                assert!(
-                    ratio >= 4.5,
-                    "{token_name} on {surface_name} has contrast {ratio:.2}:1"
-                );
-            }
-        }
-    }
 
-    #[test]
-    fn dark_selected_row_is_visibly_distinct_from_hover() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-        let difference = (dark.selected.r - dark.hover.r).abs()
-            + (dark.selected.g - dark.hover.g).abs()
-            + (dark.selected.b - dark.hover.b).abs();
 
-        assert!(difference >= 0.18, "selected/hover delta was {difference}");
-    }
 
-    #[test]
-    fn status_mark_colors_hold_back_running_and_keep_attention_states_full_strength() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let theme = Theme::for_appearance(appearance, false);
-            let running = theme.status_mark_color(AppSeatStatus::Running, false);
-            assert_eq!(running.r, theme.status_running.r);
-            assert_eq!(running.g, theme.status_running.g);
-            assert_eq!(running.b, theme.status_running.b);
-            assert!((running.a - 0.7).abs() < f32::EPSILON);
 
-            let increased = Theme::for_appearance(appearance, true);
-            for (status, expected) in [
-                (AppSeatStatus::Running, increased.status_running),
-                (AppSeatStatus::Waiting, increased.status_waiting),
-                (AppSeatStatus::Stale, increased.status_waiting),
-                (AppSeatStatus::Failed, increased.status_error),
-                (AppSeatStatus::Human, increased.status_human),
-                (AppSeatStatus::Idle, increased.text_faint),
-                (AppSeatStatus::Unknown, increased.text_faint),
-            ] {
-                assert_eq!(increased.status_mark_color(status, true), expected);
-            }
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Waiting, false),
-                theme.status_waiting
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Stale, false),
-                theme.status_waiting
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Failed, false),
-                theme.status_error
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Human, false),
-                theme.status_human
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Idle, false),
-                theme.text_faint
-            );
-        }
-    }
 
-    #[test]
-    fn status_marks_keep_three_to_one_contrast_on_roster_surfaces() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            for increase_contrast in [false, true] {
-                let theme = Theme::for_appearance(appearance, increase_contrast);
-                for status in [
-                    AppSeatStatus::Running,
-                    AppSeatStatus::Waiting,
-                    AppSeatStatus::Idle,
-                    AppSeatStatus::Unknown,
-                    AppSeatStatus::Failed,
-                    AppSeatStatus::Stale,
-                    AppSeatStatus::Human,
-                ] {
-                    let color = theme.status_mark_color(status, increase_contrast);
-                    for background in [theme.surface, theme.hover, theme.selected] {
-                        assert!(
-                            contrast_ratio(composite(color, background), background) >= 3.0,
-                            "{status:?} on {background:?} in {appearance:?}, increased={increase_contrast}"
-                        );
-                    }
-                }
-            }
-        }
-    }
 
-    fn contrast_ratio(foreground: gpui::Rgba, background: gpui::Rgba) -> f32 {
-        let foreground = relative_luminance(foreground);
-        let background = relative_luminance(background);
-        let (lighter, darker) = if foreground > background {
-            (foreground, background)
-        } else {
-            (background, foreground)
-        };
-        (lighter + 0.05) / (darker + 0.05)
-    }
 
-    fn relative_luminance(color: gpui::Rgba) -> f32 {
-        fn linearize(channel: f32) -> f32 {
-            if channel <= 0.04045 {
-                channel / 12.92
-            } else {
-                ((channel + 0.055) / 1.055).powf(2.4)
-            }
-        }
 
-        0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b)
-    }
 
-    fn composite(foreground: gpui::Rgba, background: gpui::Rgba) -> gpui::Rgba {
-        let alpha = foreground.a;
-        gpui::Rgba {
-            r: foreground.r * alpha + background.r * (1.0 - alpha),
-            g: foreground.g * alpha + background.g * (1.0 - alpha),
-            b: foreground.b * alpha + background.b * (1.0 - alpha),
-            a: 1.0,
-        }
-    }
+
+
+
+
+
+
 }

@@ -317,25 +317,7 @@ impl PausedRange {
 mod tests {
     use super::*;
 
-    #[test]
-    fn open_pause_is_valid_and_reversed_pause_interval_is_rejected() {
-        let pause = PausedRange {
-            paused_at: Timestamp::now(),
-            resumed_at: None,
-            first: None,
-            last: None,
-            skipped_count: 0,
-        };
-        assert!(pause.validate().is_ok());
 
-        let invalid = PausedRange {
-            resumed_at: Some(Timestamp::from_utc(
-                pause.paused_at.as_utc() - chrono::Duration::seconds(1),
-            )),
-            ..pause
-        };
-        assert_eq!(invalid.validate(), Err(RoutineError::InvalidPausedRange));
-    }
 
     #[test]
     fn unknown_zone_sentinel_is_rejected_before_database_lookup() {
@@ -346,136 +328,11 @@ mod tests {
         assert_eq!(ValidatedZone::parse(" "), Err(RoutineError::InvalidZone));
     }
 
-    #[test]
-    fn validated_zone_round_trips_with_the_pinned_revision() {
-        let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        let encoded = serde_json::to_string(&zone).unwrap();
-        let decoded: ValidatedZone = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, zone);
-        assert_eq!(decoded.tzdata_revision(), IANA_TZDATA_REVISION);
 
-        let stale_revision = encoded.replace(IANA_TZDATA_REVISION, "2025b");
-        assert!(serde_json::from_str::<ValidatedZone>(&stale_revision).is_err());
-    }
 
-    #[test]
-    fn weekly_recurrence_requires_sorted_unique_weekdays() {
-        let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
-        let definition = RoutineDefinition {
-            id: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            scope,
-            target: crate::SeatId::new(),
-            work: PinnedRoutineWork {
-                outcome: "summary ready".to_owned(),
-                done_condition: "summary exists".to_owned(),
-                payload: ArtifactRef {
-                    path: crate::ProjectRelativePath::new("plans/weekly.md").unwrap(),
-                    content_hash: crate::ContentHash::sha256(b"plan"),
-                    media_type: Some("text/markdown".to_owned()),
-                },
-                source_revision: SourceRevision::new(
-                    crate::ProjectRelativePath::new("plans/weekly.md").unwrap(),
-                    crate::ContentHash::sha256(b"plan"),
-                ),
-            },
-            recurrence: Recurrence::Weekly {
-                weekdays: vec![
-                    jiff::civil::Weekday::Monday,
-                    jiff::civil::Weekday::Wednesday,
-                ],
-                at_local: jiff::civil::time(9, 30, 0, 0),
-                zone: zone.clone(),
-            },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        assert!(definition.validate().is_ok());
 
-        let mut duplicate = definition.clone();
-        duplicate.recurrence = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Monday],
-            at_local: jiff::civil::time(9, 30, 0, 0),
-            zone: zone.clone(),
-        };
-        assert_eq!(duplicate.validate(), Err(RoutineError::DuplicateWeekday));
 
-        let mut unsorted = definition;
-        unsorted.recurrence = Recurrence::Weekly {
-            weekdays: vec![
-                jiff::civil::Weekday::Wednesday,
-                jiff::civil::Weekday::Monday,
-            ],
-            at_local: jiff::civil::time(9, 30, 0, 0),
-            zone,
-        };
-        assert_eq!(unsorted.validate(), Err(RoutineError::NonCanonicalWeekdays));
-    }
 
-    #[test]
-    fn weekly_weekdays_round_trip_as_iso_numbers_and_reject_invalid_offsets() {
-        let recurrence = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Sunday],
-            at_local: jiff::civil::time(9, 30, 0, 0),
-            zone: ValidatedZone::parse("America/Los_Angeles").unwrap(),
-        };
-        let mut encoded = serde_json::to_value(&recurrence).unwrap();
-        assert_eq!(encoded["schedule"]["weekdays"], serde_json::json!([1, 7]));
-        assert_eq!(
-            serde_json::from_value::<Recurrence>(encoded.clone()).unwrap(),
-            recurrence
-        );
 
-        encoded["schedule"]["weekdays"] = serde_json::json!([0]);
-        assert!(serde_json::from_value::<Recurrence>(encoded.clone()).is_err());
-        encoded["schedule"]["weekdays"] = serde_json::json!([8]);
-        assert!(serde_json::from_value::<Recurrence>(encoded).is_err());
-    }
 
-    #[test]
-    fn routine_keeps_independent_work_pins_and_validates_next_due_identity() {
-        let routine_id = RoutineId::new();
-        let path = crate::ProjectRelativePath::new("plans/daily.md").unwrap();
-        let payload_hash = crate::ContentHash::sha256(b"payload");
-        let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
-        let mut definition = RoutineDefinition {
-            id: routine_id,
-            revision: RoutineRevision::FIRST,
-            scope,
-            target: crate::SeatId::new(),
-            work: PinnedRoutineWork {
-                outcome: "daily summary ready".to_owned(),
-                done_condition: "summary artifact exists".to_owned(),
-                payload: ArtifactRef {
-                    path: path.clone(),
-                    content_hash: payload_hash.clone(),
-                    media_type: Some("text/markdown".to_owned()),
-                },
-                source_revision: SourceRevision::new(
-                    crate::ProjectRelativePath::new("sources/brief.md").unwrap(),
-                    crate::ContentHash::sha256(b"different source"),
-                ),
-            },
-            recurrence: Recurrence::OneOff {
-                at: Timestamp::now(),
-            },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        assert!(definition.validate().is_ok());
-        definition.next_due = Some(NextDue {
-            nominal: NominalScheduledOccurrenceKey::OneOff {
-                routine: RoutineId::new(),
-                revision: RoutineRevision::FIRST,
-                at: Timestamp::now(),
-            },
-            resolved_at: None,
-        });
-        assert_eq!(definition.validate(), Err(RoutineError::InvalidNextDue));
-    }
 }

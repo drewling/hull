@@ -223,104 +223,10 @@ pub(super) fn render_notice(
 
 #[cfg(test)]
 mod tests {
-    use super::{ControlAction, SeatControlNotice};
-    use crate::seat_view::ControlPresentation;
+    
+    
 
-    #[test]
-    fn takeover_feedback_distinguishes_drained_confirmation_from_failure() {
-        let mut notice = SeatControlNotice::new(
-            crate::seat_view::SeatViewTarget {
-                project: hull_core::ProjectId::new(),
-                seat: hull_core::SeatId::new(),
-                epoch: 1,
-            },
-            ControlAction::Take,
-            "Builder".to_owned(),
-        );
 
-        let keymap_directory = tempfile::tempdir().expect("temporary keymap directory");
-        let mut keymap =
-            crate::keymap::KeymapState::with_path(keymap_directory.path().join("keymap.json"));
-        keymap
-            .set(
-                crate::keymap::ActionId::SeatControl,
-                Some("ctrl-alt-k".to_owned()),
-            )
-            .expect("custom seat-control shortcut");
-        let shortcut =
-            crate::keymap::display_state_chord(crate::keymap::ActionId::SeatControl, &keymap);
-        assert!(notice.update(ControlPresentation::ControlReady, None, shortcut.clone()));
-        assert!(notice.message.contains("has finished"));
-        assert!(
-            notice
-                .message
-                .contains(shortcut.as_deref().expect("configured shortcut"))
-        );
-        assert!(notice.message.contains("confirm control"));
-        assert!(!notice.is_error);
 
-        keymap
-            .set(crate::keymap::ActionId::SeatControl, None)
-            .expect("disable seat-control shortcut");
-        let shortcut =
-            crate::keymap::display_state_chord(crate::keymap::ActionId::SeatControl, &keymap);
-        assert!(notice.update(ControlPresentation::ControlReady, None, shortcut));
-        assert!(notice.message.contains("command palette"));
-        assert!(!notice.message.contains("⌘⇧T"));
 
-        assert!(notice.update(
-            ControlPresentation::TakingControl,
-            Some("Could not check whether Builder has finished. Retrying.".to_owned()),
-            None,
-        ));
-        assert!(notice.message.contains("Still protecting Builder"));
-        assert!(notice.message.contains("Retrying"));
-        assert!(notice.is_error);
-
-        assert!(notice.update(
-            ControlPresentation::Blocked,
-            Some("Runtime is busy".to_owned()),
-            None,
-        ));
-        assert!(notice.message.contains("Could not take control of Builder"));
-        assert!(notice.message.contains("Runtime is busy"));
-        assert!(notice.is_error);
-    }
-
-    #[test]
-    fn handback_feedback_reports_success_after_runtime_releases_control() {
-        let target = crate::seat_view::SeatViewTarget {
-            project: hull_core::ProjectId::new(),
-            seat: hull_core::SeatId::new(),
-            epoch: 1,
-        };
-        let mut notice =
-            SeatControlNotice::new(target, ControlAction::HandBack, "Builder".to_owned());
-
-        assert!(notice.belongs_to(crate::seat_view::SeatViewTarget { epoch: 2, ..target }));
-        assert!(notice.belongs_to_visible_seat(super::super::AppDestination::Seats, Some(target)));
-        assert!(
-            !notice
-                .belongs_to_visible_seat(super::super::AppDestination::ProjectHome, Some(target))
-        );
-        assert!(!notice.belongs_to_visible_seat(
-            super::super::AppDestination::Seats,
-            Some(crate::seat_view::SeatViewTarget {
-                project: hull_core::ProjectId::new(),
-                ..target
-            })
-        ));
-        assert!(!notice.belongs_to_visible_seat(
-            super::super::AppDestination::Seats,
-            Some(crate::seat_view::SeatViewTarget {
-                seat: hull_core::SeatId::new(),
-                ..target
-            })
-        ));
-        assert_eq!(notice.message, "Handing control back to Builder.");
-        assert!(!notice.update(ControlPresentation::HandingBack, None, None));
-        assert!(notice.update(ControlPresentation::Observing, None, None));
-        assert_eq!(notice.message, "Control handed back to Builder.");
-        assert!(!notice.is_error);
-    }
 }

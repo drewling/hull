@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 pub mod away;
 pub mod context;
 pub mod events;

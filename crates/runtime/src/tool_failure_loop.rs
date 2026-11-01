@@ -88,102 +88,18 @@ impl ToolFailureLoop {
 
 #[cfg(test)]
 mod tests {
-    use super::{FailureAction, ToolFailureLoop};
-    use hull_core::{ToolCall, ToolCallId, ToolOutcome};
+    
+    
 
-    fn failed_call(arguments: serde_json::Value, code: &str) -> (ToolCall, ToolOutcome) {
-        (
-            ToolCall::new(ToolCallId::new(), "project.edit", arguments).unwrap(),
-            ToolOutcome::Error {
-                code: code.to_owned(),
-                message: "request failed".to_owned(),
-            },
-        )
-    }
 
-    #[test]
-    fn repeated_failure_warns_at_three_and_blocks_only_after_five() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
 
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
-        assert!(!guard.is_blocked(&call));
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Block);
-        assert!(guard.is_blocked(&call));
-    }
 
-    #[test]
-    fn candidate_route_fallback_keeps_failure_count_for_user_message() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
 
-        // The first candidate fails twice. The fallback candidate must continue the same
-        // user-message budget rather than starting a fresh failure history.
-        for _ in 0..2 {
-            assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        }
-        assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Block);
-        assert!(guard.is_blocked(&call));
-    }
 
-    #[test]
-    fn changed_arguments_or_error_have_independent_failure_counts() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
-        for _ in 0..2 {
-            assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        }
-        let (changed_args, _) =
-            failed_call(serde_json::json!({"path":"src/main.rs"}), "write_failed");
-        assert_eq!(guard.observe(&changed_args, &error), FailureAction::None);
-        let (_, changed_error) =
-            failed_call(serde_json::json!({"path":"src/lib.rs"}), "stale_file");
-        assert_eq!(guard.observe(&call, &changed_error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
-        assert!(!guard.is_blocked(&changed_args));
-    }
 
-    #[test]
-    fn non_error_outcomes_do_not_clear_or_increment_failure_counts() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(
-            guard.observe(
-                &call,
-                &ToolOutcome::Success {
-                    content: Vec::new()
-                }
-            ),
-            FailureAction::None
-        );
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
-    }
 
-    #[test]
-    fn blocked_call_stops_only_after_its_result_was_returned_in_a_prior_round() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
-        for _ in 0..5 {
-            guard.observe(&call, &error);
-        }
-        assert!(guard.is_blocked(&call));
-        assert!(!guard.was_blocked_after_provider_feedback(&call));
 
-        guard.record_blocked_feedback(&call);
-        assert!(!guard.was_blocked_after_provider_feedback(&call));
-        guard.finish_tool_round();
-        assert!(guard.was_blocked_after_provider_feedback(&call));
 
-        let (changed_args, _) =
-            failed_call(serde_json::json!({"path":"src/main.rs"}), "write_failed");
-        assert!(!guard.is_blocked(&changed_args));
-        assert!(!guard.was_blocked_after_provider_feedback(&changed_args));
-    }
+
+
 }

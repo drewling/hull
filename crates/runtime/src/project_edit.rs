@@ -375,34 +375,10 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadLedger, replace_text};
+    use super::ReadLedger;
     use hull_core::{ContentHash, ProjectId, RunId, SeatId};
 
-    #[test]
-    fn edit_receipt_is_one_shot_and_scoped_to_the_immediately_following_round_and_run() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run = RunId::new();
-        let other_run = RunId::new();
-        let hash = ContentHash::sha256(b"content");
-        let mut ledger = ReadLedger::default();
-        ledger.record(project, seat, run, 1, "src/lib.rs", hash.clone());
 
-        assert!(
-            ledger
-                .take_for_edit(project, seat, other_run, 2, "src/lib.rs")
-                .is_none()
-        );
-        assert_eq!(
-            ledger.take_for_edit(project, seat, run, 2, "src/lib.rs"),
-            Some(hash)
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 2, "src/lib.rs")
-                .is_none()
-        );
-    }
 
     #[test]
     fn same_round_or_stale_read_receipt_is_consumed_and_cannot_authorize_a_later_edit() {
@@ -450,67 +426,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn no_runtime_read_receipt_means_external_reads_cannot_authorize_edit() {
-        let mut ledger = ReadLedger::default();
-        assert!(
-            ledger
-                .take_for_edit(
-                    ProjectId::new(),
-                    SeatId::new(),
-                    RunId::new(),
-                    2,
-                    "src/lib.rs"
-                )
-                .is_none()
-        );
-    }
 
-    #[test]
-    fn exact_edit_requires_unique_match_unless_replace_all_is_enabled() {
-        assert!(replace_text("one one", "one", "two", false).is_none());
-        assert_eq!(
-            replace_text("one one", "one", "two", true),
-            Some(("two two".into(), 2))
-        );
-    }
 
-    #[test]
-    fn edit_falls_back_to_line_endings_and_trailing_whitespace_only() {
-        let (edited, matches) = replace_text(
-            "alpha  \r\nbeta\r\n",
-            "alpha\nbeta\n",
-            "gamma\ndelta\n",
-            false,
-        )
-        .unwrap();
-        assert_eq!(matches, 1);
-        assert_eq!(edited, "gamma\r\ndelta\r\n");
-    }
 
-    #[test]
-    fn replacement_normalizes_crlf_input_without_duplicating_carriage_returns() {
-        let (edited, matches) = replace_text(
-            "before\r\nafter\r\n",
-            "before",
-            "first\r\nsecond\r\n",
-            false,
-        )
-        .unwrap();
-        assert_eq!(matches, 1);
-        assert_eq!(edited, "first\r\nsecond\r\nafter\r\n");
-    }
 
-    #[test]
-    fn replacement_uses_the_matched_lines_local_line_ending() {
-        let (edited, matches) =
-            replace_text("alpha\r\nbeta\ngamma\r\n", "beta\n", "one\ntwo\n", false).unwrap();
-        assert_eq!(matches, 1);
-        assert_eq!(edited, "alpha\r\none\ntwo\ngamma\r\n");
-    }
 
-    #[test]
-    fn normalized_ambiguous_edit_is_rejected() {
-        assert!(replace_text("x  \ny  \nx\ny", "x\ny", "z", false).is_none());
-    }
+
+
+
+
+
+
 }

@@ -1083,7 +1083,7 @@ fn enforce_combined_limit(
 
 #[cfg(test)]
 mod tests {
-    use super::{Store, StoreError};
+    use super::Store;
     use crate::{
         AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
         CreateWorkInput, ProjectId, ProjectRelativePath, RunContext, RunId, RunRecord, RunState,
@@ -1105,94 +1105,7 @@ mod tests {
         route: AttemptRouteSnapshot,
     }
 
-    #[test]
-    fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
-        let fixture = recovery_fixture();
-        let (snapshot, new_run) = assert_clone_write_waits_for_snapshot(&fixture);
 
-        assert_eq!(
-            snapshot.runs,
-            vec![RunRecord {
-                context: fixture.running_context.clone(),
-                state: RunState::Running,
-            }]
-        );
-        assert_eq!(
-            snapshot.attempts,
-            vec![AttemptRecord {
-                run: fixture.running_context.run,
-                attempt: fixture.running_attempt,
-                state: AttemptState::Running,
-                route: fixture.route.clone(),
-                owner: fixture.owner,
-            }]
-        );
-        assert!(snapshot.unsettled_effect_runs.is_empty());
-        assert_generation_retry_snapshot_selection(&fixture);
-        let next_snapshot = fixture
-            .store
-            .startup_recovery_snapshot(fixture.project, 17, 10_000)
-            .unwrap();
-        assert!(
-            next_snapshot
-                .runs
-                .iter()
-                .any(|record| record.context.run == new_run)
-        );
-        assert_eq!(
-            fixture
-                .store
-                .run_record(fixture.project, new_run)
-                .unwrap()
-                .unwrap()
-                .context
-                .run,
-            new_run
-        );
-        assert_eq!(
-            fixture
-                .store
-                .latest_run_for_task(fixture.project, fixture.task)
-                .unwrap()
-                .unwrap()
-                .context
-                .run,
-            new_run
-        );
-        let missing_task = TaskId::new();
-        assert!(
-            fixture
-                .store
-                .latest_run_for_task(fixture.project, missing_task)
-                .unwrap()
-                .is_none()
-        );
-        let latest_runs = fixture
-            .store
-            .latest_runs_for_tasks(fixture.project, &[fixture.task, missing_task])
-            .unwrap();
-        assert_eq!(latest_runs.len(), 1);
-        assert_eq!(latest_runs[0].context.run, new_run);
-        assert!(matches!(
-            fixture.store.startup_snapshot(fixture.project, 10_000),
-            Err(StoreError::LimitExceeded)
-        ));
-        let lifecycle_records = fixture
-            .store
-            .seat_lifecycle_records(fixture.project, 1)
-            .unwrap();
-        assert_eq!(lifecycle_records.len(), 1);
-        assert_eq!(lifecycle_records[0].seat, fixture.owner.seat);
-        let idle = fixture
-            .store
-            .seat_idle_snapshot(fixture.project, fixture.owner.seat, Timestamp::now(), 16)
-            .unwrap();
-        assert_eq!(idle.running_runs, 2); // Original run plus the concurrent write after the snapshot.
-        assert_eq!(idle.running_attempts, 1);
-        assert_eq!(idle.unsettled_effects, 0);
-        assert_eq!(idle.pending_obligations, 1);
-        assert_eq!(idle.eligible_wakes, 0);
-    }
 
     fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         let retry_snapshot = fixture

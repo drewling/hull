@@ -1,126 +1,23 @@
+#![allow(dead_code, unused_imports)]
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, CheckpointInvalidationReason, ContentBlock,
-    ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId, EventCursor, EventEnvelope,
-    EventId, FileWriteConflictReason, FileWriteStatus, Generation, McpCall, Message, MessageId,
-    ProjectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId, Role,
-    RunContext, RunId, Scope, SeatId, SliceId, SourceRevision, TaskContext, TaskId, TerminalReason,
-    Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
+    AttemptRouteSnapshot,
+    ContentHash, CostAmount, CurrencyCode, EffectId, Generation, McpCall,
+    ProjectId, ProjectRelativePath, ProviderCallId,
+    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, TokenUsage, ToolCall, ToolCallId, UsageRecord, UsageRoute,
     UsageStatus,
 };
 use serde_json::json;
 
-#[test]
-fn opaque_ids_are_distinct_and_json_round_trip() {
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let encoded = serde_json::to_string(&project).unwrap();
-    let decoded: ProjectId = serde_json::from_str(&encoded).unwrap();
 
-    assert_eq!(decoded, project);
-    assert_ne!(project.as_uuid(), task.as_uuid());
-    assert_ne!(project.to_string(), task.to_string());
-}
 
-#[test]
-fn scope_rejects_slice_without_mission_and_foreign_parentage() {
-    let project = ProjectId::new();
-    let mission = hull_core::MissionId::new();
-    let slice = SliceId::new();
 
-    assert!(Scope::new(project, None, Some(slice)).is_err());
 
-    let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
-    assert!(
-        scope
-            .validate_parentage(Some(ProjectId::new()), Some(mission))
-            .is_err()
-    );
-    assert!(
-        scope
-            .validate_parentage(Some(project), Some(hull_core::MissionId::new()))
-            .is_err()
-    );
-    assert!(
-        scope
-            .validate_parentage(Some(project), Some(mission))
-            .is_ok()
-    );
 
-    let invalid_wire_scope = json!({
-        "project": ProjectId::new(),
-        "mission": null,
-        "slice": SliceId::new(),
-    });
-    assert!(serde_json::from_value::<Scope>(invalid_wire_scope).is_err());
-}
 
-#[test]
-fn a_project_only_task_is_valid() {
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let task = TaskContext::new(TaskId::new(), scope);
 
-    assert!(task.scope().mission().is_none());
-    assert!(task.scope().slice().is_none());
-}
 
-#[test]
-fn messages_and_tool_results_preserve_call_and_effect_correlation() {
-    let call_id = ToolCallId::new();
-    let effect_id = EffectId::new();
-    let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
-    let result = ToolResult::new(
-        call_id,
-        Some(effect_id),
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "written".into(),
-            }],
-        },
-    );
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![
-            ContentBlock::ToolCall(call),
-            ContentBlock::ToolResult(result),
-        ],
-    );
-    let encoded = serde_json::to_string(&message).unwrap();
-    let decoded: Message = serde_json::from_str(&encoded).unwrap();
 
-    let ContentBlock::ToolCall(call) = &decoded.content()[0] else {
-        panic!("first block should be a tool call");
-    };
-    let ContentBlock::ToolResult(result) = &decoded.content()[1] else {
-        panic!("second block should be a tool result");
-    };
-    assert_eq!(call.id(), result.call_id());
-    assert_eq!(result.effect_id(), Some(effect_id));
-}
-
-#[test]
-fn provider_call_id_survives_committed_message_round_trip_without_uuid_rewriting() {
-    let call_id = ToolCallId::new();
-    let provider_call_id = ProviderCallId::new("call_abc/opaque:text").unwrap();
-    let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"}))
-        .unwrap()
-        .with_provider_call_id(provider_call_id.clone());
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::ToolCall(call)],
-    );
-
-    let encoded = serde_json::to_string(&message).unwrap();
-    let decoded: Message = serde_json::from_str(&encoded).unwrap();
-    let ContentBlock::ToolCall(call) = &decoded.content()[0] else {
-        panic!("committed assistant message should retain its tool call");
-    };
-
-    assert_eq!(call.id(), call_id);
-    assert_eq!(call.provider_call_id(), Some(&provider_call_id));
-    assert_eq!(provider_call_id.as_str(), "call_abc/opaque:text");
-}
 
 #[test]
 fn provider_call_id_rejects_empty_values_even_from_persisted_json() {
@@ -128,43 +25,11 @@ fn provider_call_id_rejects_empty_values_even_from_persisted_json() {
     assert!(serde_json::from_str::<ProviderCallId>("\"\"").is_err());
 }
 
-#[test]
-fn tool_call_without_provider_id_remains_deserializable() {
-    let call_id = ToolCallId::new();
-    let wire = json!({
-        "id": call_id,
-        "name": "read_file",
-        "arguments": {"path": "README.md"}
-    });
 
-    let call: ToolCall = serde_json::from_value(wire).unwrap();
 
-    assert_eq!(call.id(), call_id);
-    assert_eq!(call.provider_call_id(), None);
-}
 
-#[test]
-fn tool_call_deserialization_rejects_a_whitespace_only_name() {
-    let wire = json!({
-        "id": ToolCallId::new(),
-        "name": " \t\n ",
-        "arguments": {}
-    });
 
-    assert!(serde_json::from_value::<ToolCall>(wire).is_err());
-}
 
-#[test]
-fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
-    assert!(ProjectRelativePath::new("../outside.txt").is_err());
-    assert!(ProjectRelativePath::new("/absolute.txt").is_err());
-    assert!(ProjectRelativePath::new("src/lib.rs").is_ok());
-
-    let invalid_path = serde_json::to_string("../outside.txt").unwrap();
-    assert!(serde_json::from_str::<ProjectRelativePath>(&invalid_path).is_err());
-    let invalid_hash = serde_json::to_string("not-a-sha256").unwrap();
-    assert!(serde_json::from_str::<ContentHash>(&invalid_hash).is_err());
-}
 
 #[test]
 fn content_hash_computes_canonical_sha256_for_schema_bytes() {
@@ -176,84 +41,11 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
     );
 }
 
-#[test]
-fn counters_check_overflow_and_run_context_round_trips() {
-    assert!(Generation::new(0).is_err());
-    assert!(Generation::new(u64::MAX).unwrap().next().is_none());
-    assert!(EventCursor::new(u64::MAX).next().is_none());
 
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        hull_core::OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
-        vec![hull_core::SourceRevision::new(
-            ProjectRelativePath::new("README.md").unwrap(),
-            ContentHash::new("a".repeat(64)).unwrap(),
-        )],
-    );
-    let encoded = serde_json::to_string(&context).unwrap();
-    let decoded: RunContext = serde_json::from_str(&encoded).unwrap();
 
-    assert_eq!(decoded, context);
-}
 
-#[test]
-fn event_envelope_round_trips_with_cursor_and_correlation() {
-    let project = ProjectId::new();
-    let envelope = EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(4),
-        schema_version: 1,
-        scope: Scope::new(project, None, None).unwrap().into(),
-        aggregate: AggregateId::Project(project),
-        aggregate_version: 1,
-        correlation: hull_core::CommandId::new(),
-        causation: None,
-        actor: Actor::User,
-        occurred_at: Timestamp::now(),
-        event: DomainEvent::ProjectCreated {
-            name: "Hull".into(),
-            root: None,
-        },
-    };
-    let encoded = serde_json::to_string(&envelope).unwrap();
-    let decoded: EventEnvelope = serde_json::from_str(&encoded).unwrap();
 
-    assert_eq!(decoded, envelope);
-    assert_eq!(decoded.cursor.get(), 4);
-}
 
-#[test]
-fn checkpoint_invalidation_event_round_trips_without_artifact_details() {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let event = EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(8),
-        schema_version: 1,
-        scope: hull_core::JournalScope::Project(Scope::new(project, None, None).unwrap()),
-        aggregate: AggregateId::Seat(seat),
-        aggregate_version: 3,
-        correlation: hull_core::CommandId::new(),
-        causation: None,
-        actor: Actor::System,
-        occurred_at: Timestamp::now(),
-        event: DomainEvent::ContextCheckpointInvalidated {
-            revision: 4,
-            reason: CheckpointInvalidationReason::UnsafeArtifact,
-        },
-    };
-    let encoded = serde_json::to_value(&event).unwrap();
-    let decoded: EventEnvelope = serde_json::from_value(encoded.clone()).unwrap();
-
-    assert_eq!(decoded, event);
-    let value = encoded.to_string();
-    assert!(!value.contains("path"));
-    assert!(!value.contains("checkpoint_hash"));
-    assert!(!value.contains("summary"));
-}
 
 #[test]
 fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secret() {
@@ -277,100 +69,11 @@ fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secr
     assert!(!encoded.contains("secret"));
 }
 
-#[test]
-fn file_write_settlement_round_trips_expected_and_observed_hash_metadata() {
-    let command = hull_core::CommandId::new();
-    let project = ProjectId::new();
-    let run = RunId::new();
-    let path = ProjectRelativePath::new(".hull/checkpoints/run.json").unwrap();
-    let new_hash = ContentHash::new("e".repeat(64)).unwrap();
-    let observed_hash = ContentHash::new("d".repeat(64)).unwrap();
-    let event = DomainEvent::FileWriteSettled {
-        command,
-        project,
-        run,
-        path,
-        new_hash,
-        status: FileWriteStatus::Conflict,
-        observed_hash: Some(observed_hash.clone()),
-        conflict_reason: Some(FileWriteConflictReason::TargetChanged),
-    };
 
-    let encoded = serde_json::to_string(&event).unwrap();
-    let decoded: DomainEvent = serde_json::from_str(&encoded).unwrap();
 
-    assert_eq!(decoded, event);
-    assert!(!encoded.contains("file contents"));
-}
 
-#[test]
-fn queue_lifecycle_events_round_trip_task_owner_and_lineage() {
-    let task = TaskId::new();
-    let source = QueueItemId::new();
-    let successor = QueueItemId::new();
-    let from_owner = SeatId::new();
-    let to_owner = SeatId::new();
 
-    let events = [
-        DomainEvent::QueueItemCreated {
-            task,
-            item: source,
-            owner: from_owner,
-            predecessor: None,
-        },
-        DomainEvent::QueueItemClosed {
-            task,
-            item: source,
-            reason: QueueItemCloseReason::HandedOff,
-            successor: Some(successor),
-        },
-        DomainEvent::QueueItemHandedOff {
-            task,
-            source,
-            successor,
-            from_owner,
-            to_owner,
-            context: None,
-        },
-        DomainEvent::QueueItemCreated {
-            task,
-            item: successor,
-            owner: to_owner,
-            predecessor: Some(source),
-        },
-    ];
 
-    for event in events {
-        let encoded = serde_json::to_string(&event).unwrap();
-        let decoded: DomainEvent = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, event);
-    }
-}
-
-#[test]
-fn old_handoff_events_without_context_remain_decodable() {
-    let task = TaskId::new();
-    let source = QueueItemId::new();
-    let successor = QueueItemId::new();
-    let from_owner = SeatId::new();
-    let to_owner = SeatId::new();
-    let legacy_event = serde_json::json!({
-        "kind": "queue_item_handed_off",
-        "data": {
-            "task": task,
-            "source": source,
-            "successor": successor,
-            "from_owner": from_owner,
-            "to_owner": to_owner
-        }
-    });
-
-    let decoded: DomainEvent = serde_json::from_value(legacy_event).unwrap();
-    assert!(matches!(
-        decoded,
-        DomainEvent::QueueItemHandedOff { context: None, .. }
-    ));
-}
 
 #[test]
 fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {

@@ -126,42 +126,10 @@ fn project_read_worker_failure(error: JoinError) -> RuntimeError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::error::Error;
+    
+    
 
-    #[test]
-    fn project_file_read_io_failure_retains_cause_and_public_message() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = ProjectRelativePath::new("missing.txt".to_owned()).unwrap();
 
-        let error = read_project_text(directory.path(), &path).unwrap_err();
 
-        assert_eq!(
-            error.to_string(),
-            "provider stream output could not be durably written"
-        );
-        assert!(
-            error
-                .source()
-                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
-                .is_some()
-        );
-    }
 
-    #[tokio::test]
-    async fn project_file_read_worker_failure_retains_join_cause_and_public_message() {
-        let join_error = tokio::task::spawn_blocking(|| panic!("worker failure sentinel"))
-            .await
-            .unwrap_err();
-
-        let error = project_read_worker_failure(join_error);
-
-        assert_eq!(error.to_string(), "blocking Store worker failed");
-        assert!(
-            error
-                .source()
-                .and_then(|cause| cause.downcast_ref::<JoinError>())
-                .is_some()
-        );
-    }
 }

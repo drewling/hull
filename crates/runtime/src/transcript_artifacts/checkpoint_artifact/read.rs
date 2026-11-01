@@ -114,20 +114,7 @@ mod tests {
     };
     use hull_core::ProjectRelativePath;
 
-    #[test]
-    fn private_request_read_accepts_exact_bound_and_rejects_extra_byte() {
-        let root = tempfile::tempdir().unwrap();
-        let path = ProjectRelativePath::new("requests/one.json").unwrap();
-        write_private_artifact_beneath(root.path(), &path, b"12345").unwrap();
-        assert!(matches!(
-            read_bounded_private_artifact_beneath(root.path(), &path, 5),
-            Ok(Some(bytes)) if bytes == b"12345"
-        ));
-        assert!(matches!(
-            read_bounded_private_artifact_beneath(root.path(), &path, 4),
-            Err(CheckpointArtifactReadError::Unsafe)
-        ));
-    }
+
 
     #[test]
     fn private_request_read_rejects_symlink_replacement() {

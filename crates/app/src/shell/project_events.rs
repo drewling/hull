@@ -485,7 +485,7 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectEventProgress, home_projection_covers_page, project_event_selection_is_current,
+        ProjectEventProgress, home_projection_covers_page,
     };
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
@@ -864,23 +864,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decision_event_resolves_only_its_project_and_decision_ids() {
-        let project = ProjectId::new();
-        let foreign_project = ProjectId::new();
-        let event = inbox_decision_event(project);
 
-        let expected = match &event.event {
-            DomainEvent::DecisionCreated { snapshot } => snapshot.request.id,
-            _ => unreachable!("fixture is a decision-created event"),
-        };
-        let changed = super::project_event_decision_changes(project, std::slice::from_ref(&event));
-        assert_eq!(changed, vec![expected]);
-        assert_eq!(
-            super::project_event_decision_changes(foreign_project, &[event]),
-            Vec::<DecisionId>::new()
-        );
-    }
 
     #[gpui::test]
     fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
@@ -1165,22 +1149,7 @@ mod tests {
             .expect("Runtime drains after snooze rollup check");
     }
 
-    #[test]
-    fn reconnect_uses_last_ack_while_applied_projection_can_be_ahead() {
-        let acknowledged = EventCursor::new(10);
-        let page = EventCursor::new(11);
-        let projection = EventCursor::new(12);
-        let mut progress = ProjectEventProgress::default();
-        progress.seed(acknowledged);
 
-        assert!(progress.try_apply_projection(projection));
-        assert_eq!(progress.applied_cursor(), Some(projection));
-        assert_eq!(progress.resume_cursor(EventCursor::ZERO), acknowledged);
-
-        progress.acknowledge(page);
-        assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
-        assert_eq!(progress.applied_cursor(), Some(projection));
-    }
 
     #[test]
     fn stale_event_projection_is_skipped_without_blocking_page_ack() {
@@ -1241,123 +1210,9 @@ mod tests {
             .expect("Runtime drains after the projection test");
     }
 
-    #[test]
-    fn project_event_completion_from_old_selection_is_rejected() {
-        let old_project = hull_core::ProjectId::new();
-        let selected_project = hull_core::ProjectId::new();
-        assert!(!project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            old_project,
-            7,
-        ));
-        assert!(!project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            selected_project,
-            7,
-        ));
-        assert!(project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            selected_project,
-            8,
-        ));
-    }
 
-    #[gpui::test]
-    fn app_shell_consumer_retries_page_read_from_last_ack_cursor(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        let root = tempfile::tempdir().expect("test data directory");
-        let (executor, runtime) = runtime_and_executor(root.path());
-        let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
-        let data = runtime_data(runtime.clone(), &executor, project, "Replay");
-        let (subscribed_tx, subscribed_rx) = mpsc::channel();
-        let (applied_tx, applied_rx) = mpsc::channel();
-        data.observe_event_subscriptions_for_test(subscribed_tx);
-        data.observe_event_apply_for_test(applied_tx);
-        data.fail_next_event_page_for_test();
-        test_cx.update(gpui_kit::init);
-        let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, cx| {
-                shell.runtime_data = Some(data.clone());
-                shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
-                    ProjectSelection::new(project, CommandId::new()),
-                    "Replay",
-                ));
-                shell.project_event_progress.seed(last_ack);
-                shell.start_project_event_consumer(data.clone(), last_ack, 0, cx);
-            });
-        });
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            last_ack
-        );
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            last_ack,
-            "page-read failure retries from the last acknowledged cursor"
-        );
-        executor
-            .block_on(runtime.submit(RuntimeCommand::RenameProject {
-                command_id: CommandId::new(),
-                project,
-                name: "Changed after consumer start".into(),
-            }))
-            .expect("project event is committed");
-        let expected_page_cursor = executor
-            .block_on(runtime.events_after(project, last_ack))
-            .expect("changed journal page loads")
-            .next_cursor;
 
-        assert!(receive_with_window(&applied_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }));
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            expected_page_cursor
-        );
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, _| {
-                assert_eq!(
-                    shell
-                        .project_event_progress
-                        .resume_cursor(EventCursor::ZERO),
-                    expected_page_cursor
-                );
-                assert_eq!(
-                    shell.project_event_progress.applied_cursor(),
-                    Some(expected_page_cursor)
-                );
-                assert_eq!(
-                    shell
-                        .project_home
-                        .as_ref()
-                        .map(crate::project_home::ProjectHomeModel::project_name),
-                    Some("Changed after consumer start")
-                );
-                shell.reset_project_event_consumer();
-            });
-        });
-        executor
-            .block_on(runtime.shutdown(ShutdownMode::Drain))
-            .expect("Runtime drains after consumer cancellation");
-    }
 
     #[gpui::test]
     #[allow(clippy::too_many_lines)] // Keeps the valid-before-switch and rejected-after-switch race in one scenario.

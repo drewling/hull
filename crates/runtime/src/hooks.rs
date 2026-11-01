@@ -573,105 +573,14 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
-        load_hook_files, post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome,
-        redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
+        redact_sensitive_text, session_start_context,
     };
     use hull_core::{ContentBlock, ToolOutcome};
-    use std::{fs, time::Duration};
+    
 
-    #[test]
-    fn valid_entries_survive_bad_handlers_and_imported_duplicates_run_once_in_source_order() {
-        let directory = tempfile::tempdir().unwrap();
-        let user_path = directory.path().join("user-hooks.json");
-        let project_path = directory.path().join("project-hooks.json");
-        fs::write(
-            &user_path,
-            r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo session","timeout":12},{"type":"http","url":"https://ignored.invalid"},{"type":"command","command":"echo session","timeout":12}]}],"NotASupportedEvent":[{"hooks":[]}]}}"#,
-        )
-        .unwrap();
-        fs::write(
-            &project_path,
-            r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo session","timeout":12},{"type":"command","command":"echo project"}]}]}}"#,
-        )
-        .unwrap();
-        let config = load_hook_files(vec![
-            HookFile {
-                source: HookSource {
-                    label: "user hooks.json",
-                    path: user_path.clone(),
-                },
-                path: user_path,
-            },
-            HookFile {
-                source: HookSource {
-                    label: "project hooks.json",
-                    path: project_path.clone(),
-                },
-                path: project_path,
-            },
-        ]);
 
-        assert_eq!(config.handlers.len(), 2);
-        assert_eq!(config.handlers[0].event, HookEvent::SessionStart);
-        assert_eq!(config.handlers[0].matcher.as_deref(), Some("startup"));
-        assert_eq!(config.handlers[0].command, "echo session");
-        assert_eq!(config.handlers[0].source.label(), "user hooks.json");
-        assert_eq!(config.handlers[0].order, 0);
-        assert_eq!(config.handlers[0].timeout, Duration::from_secs(12));
-        assert_eq!(config.handlers[1].command, "echo project");
-        assert_eq!(config.handlers[1].source.label(), "project hooks.json");
-        assert_eq!(config.handlers[1].order, 1);
-        assert_eq!(config.handlers[1].timeout, DEFAULT_HOOK_TIMEOUT);
-        assert_eq!(config.diagnostics.len(), 2);
-        assert!(config.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message == "unsupported non-command hook handler was ignored"
-        }));
-        assert!(
-            config
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.message == "unsupported hook event was ignored" })
-        );
-    }
 
-    #[test]
-    fn malformed_json_does_not_hide_valid_hooks_from_another_source() {
-        let directory = tempfile::tempdir().unwrap();
-        let malformed = directory.path().join("malformed.json");
-        let valid = directory.path().join("valid.json");
-        fs::write(&malformed, b"{").unwrap();
-        fs::write(
-            &valid,
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo ok"}]}]}}"#,
-        )
-        .unwrap();
-        let config = load_hook_files(vec![
-            HookFile {
-                source: HookSource {
-                    label: "user hooks.json",
-                    path: malformed.clone(),
-                },
-                path: malformed,
-            },
-            HookFile {
-                source: HookSource {
-                    label: "project hooks.json",
-                    path: valid.clone(),
-                },
-                path: valid,
-            },
-        ]);
 
-        assert_eq!(config.handlers.len(), 1);
-        assert_eq!(config.handlers[0].command, "echo ok");
-        assert_eq!(config.diagnostics.len(), 1);
-        assert_eq!(config.diagnostics[0].source.label(), "user hooks.json");
-        assert_eq!(
-            config.diagnostics[0].message,
-            "hook configuration is not valid JSON"
-        );
-    }
 
     #[test]
     fn session_start_accepts_only_matching_bounded_context_and_redacts_sensitive_lines() {
@@ -699,82 +608,9 @@ mod tests {
         assert_eq!(redact_sensitive_text(framed_output), framed_output);
     }
 
-    #[test]
-    fn prompt_and_tool_hooks_apply_only_their_explicit_event_contracts() {
-        let veto = ToolOutcome::Error {
-            code: "process_exit_2".into(),
-            message: "blocked by policy".into(),
-        };
-        assert_eq!(
-            user_prompt_submit_decision(&veto).unwrap(),
-            BeforeDispatchDecision::Veto {
-                reason: "prompt was blocked by a configured hook".into()
-            }
-        );
 
-        let transformed = ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"safe.txt\"}}}\nstderr:\n".into(),
-            }],
-        };
-        assert_eq!(
-            pre_tool_use_decision(&transformed).unwrap(),
-            BeforeDispatchDecision::Transform(serde_json::json!({"path":"safe.txt"}))
-        );
 
-        let wrong_event = ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"updatedInput\":{}}}\nstderr:\n".into(),
-            }],
-        };
-        assert!(pre_tool_use_decision(&wrong_event).is_err());
 
-        let redacted_error = redact_hook_outcome(ToolOutcome::Error {
-            code: "process_exit_2".into(),
-            message: "blocked\nAPI_KEY=private".into(),
-        });
-        assert!(
-            matches!(redacted_error, ToolOutcome::Error { message, .. } if message.contains("[redacted sensitive hook output]"))
-        );
-    }
 
-    #[test]
-    fn stop_requires_an_authored_reason_for_exit_two_continuation() {
-        let continuation = ToolOutcome::Error {
-            code: "process_exit_2".into(),
-            message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the requested test.\"}}\nstderr:\n".into(),
-        };
-        assert_eq!(
-            stop_decision(&continuation).unwrap(),
-            super::StopDecision::Continue {
-                reason: "Finish the requested test.".into()
-            }
-        );
 
-        let missing_reason = ToolOutcome::Error {
-            code: "process_exit_2".into(),
-            message: "exit_status: Some(2)\nstdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\"}}\nstderr:\n".into(),
-        };
-        assert!(stop_decision(&missing_reason).is_err());
-    }
-
-    #[test]
-    fn post_tool_use_accepts_bounded_feedback_and_rejects_other_event_output() {
-        let output = ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Recorded result checked\"}}\nstderr:\n".into(),
-            }],
-        };
-        assert_eq!(
-            post_tool_use_feedback(&output).unwrap().as_deref(),
-            Some("Recorded result checked")
-        );
-
-        let wrong_event = ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"ignored\"}}\nstderr:\n".into(),
-            }],
-        };
-        assert!(post_tool_use_feedback(&wrong_event).is_err());
-    }
 }

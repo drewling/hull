@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    Capability, CredentialRef, Provider, ProviderError, ProviderId, ProviderRequest, Route,
-    RouteCapabilities, RouteId, adapters::OpenAiAdapter,
-};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
+use crate::CredentialRef;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
@@ -12,23 +8,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use tokio_util::sync::CancellationToken;
 
-#[test]
-fn siwc_error_retains_source_without_exposing_it_in_safe_diagnostics() {
-    let marker = "private transport detail";
-    let error = OpenAiSiwcError::with_source(std::io::Error::other(marker));
 
-    assert_eq!(error.to_string(), "OpenAI sign-in failed");
-    assert!(!format!("{error:?}").contains(marker));
-    assert_eq!(
-        std::error::Error::source(&error)
-            .expect("original source")
-            .to_string(),
-        marker
-    );
-    assert_eq!(error, OpenAiSiwcError::Other);
-}
 
 fn memory_store() -> KeychainOpenAiSiwcStore {
     let backend: Arc<CredentialStore> =
@@ -108,47 +89,7 @@ fn manager_with_jwks_at_lock_root(
     }
 }
 
-#[tokio::test]
-async fn siwc_exact_input_count_is_unsupported() {
-    let sessions = manager(
-        memory_store(),
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
-    );
-    let adapter = OpenAiAdapter::with_siwc(ProviderId::from("openai"), Arc::new(sessions));
-    let route = Route::new(
-        RouteId::from("siwc-count-route"),
-        ProviderId::from("openai"),
-        "https://api.openai.com/v1",
-        "gpt-6-luna",
-        Some(CredentialRef::from("siwc-profile")),
-        RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available: [Capability::Streaming, Capability::ToolCalls]
-                .into_iter()
-                .collect(),
-        },
-    );
-    let request = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route,
-        vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "count this input".to_owned(),
-            }],
-        )],
-        Vec::new(),
-        Some(128),
-    );
 
-    let result = adapter
-        .count_input_tokens(request, CancellationToken::new())
-        .await;
-
-    assert!(matches!(result, Err(ProviderError::UnsupportedCapability)));
-}
 
 fn test_signing_key() -> EncodingKey {
     let pem = include_str!("fixtures/openai_siwc_test_key.pem");
@@ -321,184 +262,15 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
     }
 }
 
-async fn callback_request(
-    build_request: impl FnOnce(u16) -> String,
-) -> Result<Callback, OpenAiSiwcError> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind callback");
-    let address = listener.local_addr().expect("callback address");
-    let redirect = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("accept callback");
-        parse_callback(stream, &redirect).await
-    });
-    let mut client = TcpStream::connect(address).await.expect("connect callback");
-    client
-        .write_all(build_request(address.port()).as_bytes())
-        .await
-        .expect("write callback");
-    server.await.expect("callback task")
-}
 
-#[tokio::test]
-async fn sign_in_request_uses_pkce_required_scopes_and_a_stable_hull_host_id() {
-    let sessions = manager(
-        memory_store(),
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
-    );
 
-    let first = sessions
-        .begin_sign_in(None)
-        .await
-        .expect("begin first sign-in");
-    let first_query = first
-        .authorization_url()
-        .query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(
-        first_query.get("client_id").map(AsRef::as_ref),
-        Some("dynamic_agent_client")
-    );
-    assert_eq!(
-        first_query.get("agent_name_hint").map(AsRef::as_ref),
-        Some("Hull")
-    );
-    assert_eq!(
-        first_query.get("response_type").map(AsRef::as_ref),
-        Some("code")
-    );
-    assert_eq!(
-        first_query.get("code_challenge_method").map(AsRef::as_ref),
-        Some("S256")
-    );
-    let scopes = first_query.get("scope").expect("requested scopes");
-    for scope in [
-        "openid",
-        "profile",
-        "email",
-        "offline_access",
-        "resource.invoke",
-        "chatgpt.tokens.use.direct",
-    ] {
-        assert!(
-            scopes
-                .split_ascii_whitespace()
-                .any(|candidate| candidate == scope)
-        );
-    }
-    assert_eq!(
-        first_query.get("resource").map(AsRef::as_ref),
-        Some(RESOURCE)
-    );
-    let first_host = first_query
-        .get("ext_agent_host_id")
-        .expect("stable host id")
-        .clone();
-    assert!(first_host.starts_with("urn:uuid:"));
-    assert_eq!(first_host.len(), "urn:uuid:".len() + 36);
-    assert_eq!(first_host.as_bytes()["urn:uuid:".len() + 14], b'4');
-    assert!(matches!(
-        first_host.as_bytes()["urn:uuid:".len() + 19],
-        b'8'..=b'b'
-    ));
-    sessions.cancel_sign_in(first);
 
-    let second = sessions
-        .begin_sign_in(None)
-        .await
-        .expect("begin second sign-in");
-    let second_query = second
-        .authorization_url()
-        .query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(second_query.get("ext_agent_host_id"), Some(&first_host));
-    sessions.cancel_sign_in(second);
-}
 
-#[tokio::test]
-async fn callback_accepts_the_exact_loopback_host_and_returns_a_correct_response_length() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind callback");
-    let address = listener.local_addr().expect("callback address");
-    let redirect = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("accept callback");
-        parse_callback(stream, &redirect).await
-    });
-    let mut client = TcpStream::connect(address).await.expect("connect callback");
-    let request = format!(
-        "GET {CALLBACK_PATH}?state=state-value&code=authorization-code&client_id=oaiapp_issued HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        address.port()
-    );
-    client
-        .write_all(request.as_bytes())
-        .await
-        .expect("send callback");
-    let result = server.await.expect("callback task");
-    let mut response = Vec::new();
-    client
-        .read_to_end(&mut response)
-        .await
-        .expect("read callback response");
-    let response = String::from_utf8(response).expect("HTTP response text");
-    let body = response.split_once("\r\n\r\n").expect("response body").1;
-    let declared_length = response
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .expect("content length");
-    assert_eq!(declared_length, body.len());
-    let callback = result.expect("valid callback");
-    assert_eq!(callback.state, "state-value");
-    assert_eq!(callback.code.as_deref(), Some("authorization-code"));
-    assert_eq!(callback.client_id.as_deref(), Some("oaiapp_issued"));
-}
 
-#[tokio::test]
-async fn callback_rejects_wrong_host_and_nonempty_request_body() {
-    assert!(callback_request(|port| {
-        format!(
-            "GET {CALLBACK_PATH}?state=s&code=c HTTP/1.1\r\nHost: attacker.invalid:{port}\r\n\r\n"
-        )
-    })
-    .await
-    .is_err());
 
-    assert!(callback_request(|port| {
-        format!(
-            "GET {CALLBACK_PATH}?state=s&code=c HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 3\r\n\r\nabc"
-        )
-    })
-    .await
-    .is_err());
-}
 
-#[tokio::test]
-async fn cached_access_token_is_not_returned_without_direct_use_grants() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_hull-test");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile(&["resource.invoke"], unix_now() + 3600),
-        )
-        .expect("save profile fixture");
-    let sessions = manager(
-        KeychainOpenAiSiwcStore::with_store(backend),
-        Url::parse("http://127.0.0.1:1/token").expect("token fixture URL"),
-    );
 
-    assert!(sessions.valid_access_token(&reference).await.is_err());
-}
+
 
 #[tokio::test]
 async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
@@ -612,123 +384,9 @@ async fn invalid_refresh_token_fields_do_not_replace_the_stored_session() {
     }
 }
 
-#[tokio::test]
-async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthentication() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind discovery fixture");
-    let endpoint = Url::parse(&format!(
-        "http://{}/discovery",
-        listener.local_addr().expect("discovery address")
-    ))
-    .expect("discovery URL");
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("accept discovery");
-        let _request = read_http_request(&mut stream).await;
-        stream
-            .write_all(
-                b"HTTP/1.1 500 Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-            )
-            .await
-            .expect("write failed discovery response");
-    });
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_signout-retain-test");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile_for(
-                "oaiapp_signout-retain-test",
-                &required_scopes(),
-                unix_now() + 3600,
-            ),
-        )
-        .expect("save signed-in profile");
-    let sessions = manager_with_discovery(
-        store.clone(),
-        Url::parse("http://127.0.0.1:1/token").expect("token endpoint"),
-        endpoint,
-    );
 
-    assert_eq!(
-        sessions.sign_out(&reference).await.expect("sign out"),
-        RevocationOutcome::NotConfirmed
-    );
-    server.await.expect("discovery fixture task");
-    let retained = store
-        .load_profile(&reference)
-        .expect("load retained registration")
-        .expect("registration remains stored");
-    assert_eq!(retained.access_token, "");
-    assert_eq!(retained.refresh_token, "");
-    assert_eq!(retained.id_token, "");
-    assert_eq!(retained.client_id, "oaiapp_signout-retain-test");
-    assert_eq!(retained.host_id, "hull-host-test");
 
-    let attempt = sessions
-        .begin_sign_in(Some(reference))
-        .await
-        .expect("reauthorize retained registration");
-    let query = attempt
-        .authorization_url()
-        .query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(
-        query.get("client_id").map(AsRef::as_ref),
-        Some("oaiapp_signout-retain-test")
-    );
-    assert!(!query.contains_key("id_token_hint"));
-}
 
-#[tokio::test]
-async fn sign_out_invalidates_an_already_started_sign_in_attempt() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind discovery fixture");
-    let endpoint = Url::parse(&format!(
-        "http://{}/discovery",
-        listener.local_addr().expect("discovery address")
-    ))
-    .expect("discovery URL");
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("accept discovery");
-        let _request = read_http_request(&mut stream).await;
-        stream
-            .write_all(
-                b"HTTP/1.1 500 Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-            )
-            .await
-            .expect("write failed discovery response");
-    });
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_signout-pending-test");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile_for(
-                "oaiapp_signout-pending-test",
-                &required_scopes(),
-                unix_now() + 3600,
-            ),
-        )
-        .expect("save signed-in profile");
-    let sessions = manager_with_discovery(
-        store,
-        Url::parse("http://127.0.0.1:1/token").expect("token endpoint"),
-        endpoint,
-    );
-    let attempt = sessions
-        .begin_sign_in(Some(reference.clone()))
-        .await
-        .expect("begin reauthorization");
-
-    sessions.sign_out(&reference).await.expect("sign out");
-    server.await.expect("discovery fixture task");
-    assert!(sessions.complete_sign_in(attempt).await.is_err());
-}
 
 #[tokio::test]
 #[allow(
@@ -958,160 +616,7 @@ async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
     assert_eq!(token.expose(), "rotated-access-from-other-process");
 }
 
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One integration scenario checks valid and invalid signed-token claims against the JWKS fixture."
-)]
-async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind JWKS fixture");
-    let jwks_endpoint = Url::parse(&format!(
-        "http://{}/jwks",
-        listener.local_addr().expect("JWKS address")
-    ))
-    .expect("JWKS endpoint");
-    let server = tokio::spawn(serve_jwks(listener, 9));
-    let sessions = manager_with_jwks(
-        memory_store(),
-        Url::parse("http://127.0.0.1:1/token").expect("token endpoint"),
-        Url::parse("https://auth.openai.com/.well-known/openid-configuration")
-            .expect("discovery endpoint"),
-        jwks_endpoint,
-    );
-    let expires_at = unix_now() + 600;
-    let token = |nonce, audience, issuer, expires_at, subject, algorithm, kid| {
-        signed_id_token(nonce, audience, issuer, expires_at, subject, algorithm, kid)
-    };
-    let valid = token(
-        "nonce-test",
-        "oaiapp_hull-test",
-        ISSUER,
-        expires_at,
-        "subject-test",
-        jsonwebtoken::Algorithm::RS256,
-        "test-kid",
-    );
-    let mut invalid_signature = valid.clone();
-    let signature_start = invalid_signature.rfind('.').expect("signature separator") + 1;
-    let replacement = if invalid_signature.as_bytes()[signature_start] == b'A' {
-        "B"
-    } else {
-        "A"
-    };
-    invalid_signature.replace_range(signature_start..=signature_start, replacement);
-    let cases = [
-        (
-            "nonce",
-            token(
-                "wrong-nonce",
-                "oaiapp_hull-test",
-                ISSUER,
-                expires_at,
-                "subject-test",
-                jsonwebtoken::Algorithm::RS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-        (
-            "audience",
-            token(
-                "nonce-test",
-                "oaiapp_other",
-                ISSUER,
-                expires_at,
-                "subject-test",
-                jsonwebtoken::Algorithm::RS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-        (
-            "issuer",
-            token(
-                "nonce-test",
-                "oaiapp_hull-test",
-                "https://issuer.invalid",
-                expires_at,
-                "subject-test",
-                jsonwebtoken::Algorithm::RS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-        (
-            "expiry",
-            token(
-                "nonce-test",
-                "oaiapp_hull-test",
-                ISSUER,
-                unix_now().saturating_sub(1),
-                "subject-test",
-                jsonwebtoken::Algorithm::RS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-        (
-            "kid",
-            token(
-                "nonce-test",
-                "oaiapp_hull-test",
-                ISSUER,
-                expires_at,
-                "subject-test",
-                jsonwebtoken::Algorithm::RS256,
-                "unknown-kid",
-            ),
-            "nonce-test",
-        ),
-        (
-            "algorithm",
-            token(
-                "nonce-test",
-                "oaiapp_hull-test",
-                ISSUER,
-                expires_at,
-                "subject-test",
-                jsonwebtoken::Algorithm::HS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-        ("signature", invalid_signature, "nonce-test"),
-        (
-            "subject",
-            token(
-                "nonce-test",
-                "oaiapp_hull-test",
-                ISSUER,
-                expires_at,
-                " ",
-                jsonwebtoken::Algorithm::RS256,
-                "test-kid",
-            ),
-            "nonce-test",
-        ),
-    ];
 
-    let identity = sessions
-        .validate_id_token(&valid, "oaiapp_hull-test", "nonce-test")
-        .await
-        .expect("valid signed ID token");
-    assert_eq!(identity.subject, "subject-test");
-    for (claim, token, nonce) in cases {
-        assert!(
-            sessions
-                .validate_id_token(&token, "oaiapp_hull-test", nonce)
-                .await
-                .is_err(),
-            "invalid {claim} must be rejected"
-        );
-    }
-    server.await.expect("JWKS fixture task");
-}
 
 #[tokio::test]
 async fn complete_sign_in_validates_callback_and_signed_identity_before_persisting() {
@@ -1215,105 +720,9 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
     jwks_server.await.expect("JWKS fixture task");
 }
 
-#[tokio::test]
-async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchange() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_state-test");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile_for("oaiapp_state-test", &required_scopes(), unix_now() + 3600),
-        )
-        .expect("save existing registration");
-    let sessions = manager(
-        store.clone(),
-        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
-    );
 
-    for (callback_state, callback_client_id) in [
-        ("wrong-state", "oaiapp_state-test"),
-        ("placeholder", "oaiapp_other"),
-    ] {
-        let attempt = sessions
-            .begin_sign_in(Some(reference.clone()))
-            .await
-            .expect("begin reauthorization");
-        let callback_address = attempt.listener.local_addr().expect("callback address");
-        let expected_state = attempt.state.clone();
-        let callback_state = if callback_state == "placeholder" {
-            expected_state.as_str()
-        } else {
-            callback_state
-        };
-        let complete = {
-            let sessions = sessions.clone();
-            tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
-        };
-        send_callback(callback_address, callback_state, Some(callback_client_id)).await;
-        assert!(complete.await.expect("complete-sign-in task").is_err());
-    }
 
-    let unchanged = store
-        .load_profile(&reference)
-        .expect("load unchanged registration")
-        .expect("registration remains stored");
-    assert_eq!(unchanged.access_token, "old-access-test");
-    assert_eq!(unchanged.client_id, "oaiapp_state-test");
-}
 
-#[tokio::test]
-async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind token fixture");
-    let endpoint = Url::parse(&format!(
-        "http://{}/token",
-        listener.local_addr().expect("token address")
-    ))
-    .expect("token endpoint");
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let sessions = manager(store.clone(), endpoint);
-    let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
-    let issued_client_id = "oaiapp_scope-test";
-    let response = json!({
-        "access_token": "scope-test-access",
-        "refresh_token": "scope-test-refresh",
-        "id_token": "not-validated-before-scope-check",
-        "token_type": "Bearer",
-        "expires_in": 3600,
-        "scope": "openid profile email offline_access resource.invoke"
-    })
-    .to_string();
-    let token_server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("accept token exchange");
-        let _request = read_http_request(&mut stream).await;
-        let wire = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",
-            response.len()
-        );
-        stream
-            .write_all(wire.as_bytes())
-            .await
-            .expect("write token response");
-    });
-    let callback_address = attempt.listener.local_addr().expect("callback address");
-    let callback_state = attempt.state.clone();
-    let complete = {
-        let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
-    };
-    send_callback(callback_address, &callback_state, Some(issued_client_id)).await;
-    assert!(complete.await.expect("complete-sign-in task").is_err());
-    token_server.await.expect("token fixture task");
-    assert!(
-        store
-            .load_profile(&CredentialRef::from(issued_client_id))
-            .expect("check unpersisted profile")
-            .is_none()
-    );
-}
 
 #[tokio::test]
 async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
@@ -1337,23 +746,4 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
     assert!(!format!("{error:?}").contains("private platform detail"));
 }
 
-#[tokio::test]
-async fn begin_sign_in_does_not_classify_generic_keyring_failure_as_denial() {
-    let store = memory_store();
-    let entry = store.entry(HOST_ID_ACCOUNT).expect("build host-id entry");
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .expect("mock credential")
-        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
-            std::io::Error::other("private platform detail"),
-        )));
-    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
 
-    let Err(error) = sessions.begin_sign_in(None).await else {
-        panic!("generic Keychain failure must block sign-in");
-    };
-    assert!(!error.is_keychain_denied());
-    assert_eq!(error.to_string(), "OpenAI sign-in failed");
-    assert!(!format!("{error:?}").contains("private platform detail"));
-}

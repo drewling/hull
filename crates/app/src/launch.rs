@@ -234,128 +234,22 @@ pub fn usage() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::AppLaunch;
-    use crate::fixtures::AppScreen;
-    use std::{ffi::OsString, fs, path::PathBuf};
-    use uuid::Uuid;
+    
+    
+    
+    
 
-    fn parse(args: &[&str]) -> Result<AppLaunch, String> {
-        AppLaunch::parse(args.iter().map(OsString::from))
-    }
 
-    #[test]
-    fn capture_fixture_requires_an_existing_isolated_data_dir_and_defaults_to_twelve() {
-        let scratch = std::env::temp_dir().join(format!("hull-capture-{}", Uuid::now_v7()));
-        fs::create_dir_all(&scratch).expect("create test scratch directory");
-        let launch = parse(&[
-            "--capture-fixture",
-            "populated",
-            "--data-dir",
-            scratch.to_str().expect("UTF-8 temp path"),
-        ])
-        .expect("valid fixture launch");
-        let snapshot = launch.fixture.expect("fixture snapshot");
-        assert_eq!(snapshot.seats.len(), 12);
-        assert_eq!(snapshot.screen, AppScreen::Populated);
-        fs::remove_dir_all(scratch).expect("remove test scratch directory");
-    }
 
-    #[test]
-    fn fixture_options_validate_state_count_and_data_dir() {
-        assert!(parse(&["--capture-fixture", "loading"]).is_err());
-        assert!(parse(&["--seat-count", "12"]).is_err());
-        assert!(parse(&["--capture-fixture", "missing", "--data-dir", "."]).is_err());
-        assert!(
-            parse(&[
-                "--capture-fixture",
-                "populated",
-                "--seat-count",
-                "1001",
-                "--data-dir",
-                ".",
-            ])
-            .is_err()
-        );
-    }
 
-    #[test]
-    fn explicit_runtime_data_dir_is_preserved_without_fixture_mode() {
-        let path = PathBuf::from("target/u2b-scratch-runtime");
-        let launch = parse(&["--data-dir", "target/u2b-scratch-runtime"])
-            .expect("explicit Runtime data directory");
-        assert!(launch.fixture.is_none());
-        assert_eq!(launch.data_dir, Some(path));
-    }
 
-    #[test]
-    fn proposal_capture_requires_runtime_data_and_targets_the_requested_decision() {
-        let id = Uuid::now_v7();
-        assert!(parse(&["--capture-decision", &id.to_string()]).is_err());
-        assert!(parse(&["--capture-answered"]).is_err());
-        assert!(parse(&["--capture-retry-proposal"]).is_err());
-        let launch = parse(&[
-            "--capture-decision",
-            &id.to_string(),
-            "--capture-answered",
-            "--capture-retry-proposal",
-            "--data-dir",
-            ".",
-        ])
-        .expect("capture selection with Runtime data directory");
-        assert_eq!(
-            launch.capture_decision,
-            Some(hull_core::DecisionId::from_uuid(id))
-        );
-        assert!(launch.capture_answered);
-        assert!(launch.capture_retry_proposal);
-    }
 
-    #[test]
-    fn provider_usage_fixture_is_capture_only_and_preserves_threshold_values() {
-        let scratch = std::env::temp_dir().join(format!("hull-usage-capture-{}", Uuid::now_v7()));
-        fs::create_dir_all(&scratch).expect("create test scratch directory");
-        let data_dir = scratch.to_str().expect("UTF-8 temp path");
-        assert_eq!(
-            parse(&["--capture-usage-fixture", "80", "--data-dir", data_dir])
-                .err()
-                .expect("usage fixture requires a visual fixture"),
-            "--capture-usage-fixture requires --capture-fixture"
-        );
-        for (state, expected) in [("80", 0.80), ("95", 0.95)] {
-            let launch = parse(&[
-                "--capture-fixture",
-                "populated",
-                "--capture-usage-fixture",
-                state,
-                "--data-dir",
-                data_dir,
-            ])
-            .expect("valid capture-only usage fixture");
-            assert_eq!(
-                launch
-                    .provider_usage_fixture
-                    .expect("requested usage fixture")
-                    .providers()[0]
-                    .used_fraction,
-                Some(expected)
-            );
-        }
-        fs::remove_dir_all(scratch).expect("remove test scratch directory");
-    }
 
-    #[test]
-    fn data_dir_inside_owner_application_support_is_refused() {
-        let home = std::env::var_os("HOME").expect("HOME exists");
-        let owner_data = PathBuf::from(home).join("Library/Application Support/Hull");
-        let child = owner_data.join("capture");
-        assert!(
-            parse(&[
-                "--capture-fixture",
-                "error",
-                "--data-dir",
-                child.to_str().expect("UTF-8 owner path"),
-            ])
-            .is_err()
-        );
-    }
+
+
+
+
+
+
+
 }

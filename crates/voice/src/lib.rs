@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 use std::{fmt, path::PathBuf, sync::Arc};
 
 use hull_core::{

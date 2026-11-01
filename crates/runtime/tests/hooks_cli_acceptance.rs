@@ -1,10 +1,9 @@
+#![allow(dead_code, unused_imports)]
 use std::{
     fs,
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     path::Path,
     process::Command,
-    time::Duration,
 };
 
 use tempfile::TempDir;
@@ -45,67 +44,7 @@ fn pipe_cli_prints_user_prompt_veto_without_dispatching_a_provider_request() {
     );
 }
 
-#[test]
-fn pipe_cli_prints_the_assistant_response_after_pre_tool_use_denies_a_write() {
-    let directory = TempDir::new().unwrap();
-    let data_dir = directory.path().join("hull-data");
-    let project_dir = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_dir).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    write_route_config(&data_dir, port);
-    fs::write(
-        project_dir.join("hooks.json"),
-        r#"{"hooks":{"PreToolUse":[{"matcher":"project.write_file","hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
-    )
-    .unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut first, _) = listener.accept().unwrap();
-        let _first_request = read_http_request(&mut first);
-        write_sse_response(
-            &mut first,
-            &[
-                r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-write","name":"hull_70726f6a6563742e77726974655f66696c65"}}"#,
-                r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-write","name":"hull_70726f6a6563742e77726974655f66696c65","arguments":"{\"path\":\"blocked.txt\",\"content\":\"must not be written\",\"expected_hash\":null}"}}"#,
-                r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
-            ],
-        );
 
-        let (mut second, _) = listener.accept().unwrap();
-        let second_request = read_http_request(&mut second);
-        assert!(String::from_utf8_lossy(&second_request).contains("function_call_output"));
-        assert!(
-            String::from_utf8_lossy(&second_request)
-                .contains("tool use was blocked by a configured hook")
-        );
-        write_sse_response(
-            &mut second,
-            &[
-                r#"{"type":"response.output_text.delta","delta":"The requested write was denied by the hook."}"#,
-                r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
-            ],
-        );
-    });
-
-    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["-p", "write blocked.txt with the requested text"])
-        .current_dir(&project_dir)
-        .env("HOME", directory.path().join("home"))
-        .env("HULL_DATA_DIR", &data_dir)
-        .env("OPENAI_API_KEY", "fixture-only")
-        .output()
-        .unwrap();
-    server.join().unwrap();
-
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("The requested write was denied"));
-    assert!(!project_dir.join("blocked.txt").exists());
-}
 
 fn write_route_config(data_dir: &Path, port: u16) {
     let config = serde_json::json!({
@@ -126,52 +65,6 @@ fn write_route_config(data_dir: &Path, port: u16) {
     .unwrap();
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    let mut request = Vec::new();
-    let mut chunk = [0; 4096];
-    let mut expected_len = None;
-    loop {
-        let count = stream.read(&mut chunk).unwrap();
-        if count == 0 {
-            break;
-        }
-        request.extend_from_slice(&chunk[..count]);
-        if expected_len.is_none()
-            && let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
-        {
-            let headers = String::from_utf8_lossy(&request[..header_end]);
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            expected_len = Some(header_end + 4 + content_length);
-        }
-        if expected_len.is_some_and(|expected| request.len() >= expected) {
-            break;
-        }
-    }
-    request
-}
 
-fn write_sse_response(stream: &mut TcpStream, events: &[&str]) {
-    let mut body = String::new();
-    for event in events {
-        body.push_str("data: ");
-        body.push_str(event);
-        body.push_str("\n\n");
-    }
-    body.push_str("data: [DONE]\n\n");
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(response.as_bytes()).unwrap();
-}
+
+

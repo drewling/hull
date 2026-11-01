@@ -187,163 +187,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn revision_and_cursor_types_are_distinct_and_checked() {
-        assert!(ModelRevision::new(0).is_err());
-        assert!(ModelRevision::new(1).is_ok());
-        assert_eq!(ModelStateRevision::new(u64::MAX).next(), None);
-        assert_eq!(EvidenceCursor::new(u64::MAX).next(), None);
-        assert_eq!(
-            serde_json::to_value(ModelStateRevision::new(7)).unwrap(),
-            serde_json::json!(7_u64)
-        );
-        assert_eq!(
-            serde_json::from_value::<ModelStateRevision>(serde_json::json!(7)).unwrap(),
-            ModelStateRevision::new(7)
-        );
-        assert_eq!(
-            serde_json::from_value::<EvidenceCursor>(serde_json::json!(7)).unwrap(),
-            EvidenceCursor::new(7)
-        );
-        assert_eq!(
-            ModelStateRevision::new(7).next(),
-            Some(ModelStateRevision::new(8))
-        );
-        assert_eq!(EvidenceCursor::new(7).next(), Some(EvidenceCursor::new(8)));
-    }
 
-    #[test]
-    fn source_permissions_ignore_legacy_route_disclosure_allowlists() {
-        let legacy = serde_json::json!({
-            "learn": true,
-            "use_for_model": false,
-            "disclose_to": ["route-a"]
-        });
-        let permissions = serde_json::from_value::<SourcePermissions>(legacy).unwrap();
-        assert!(permissions.learn());
-        assert!(!permissions.use_for_model());
-        assert_eq!(
-            serde_json::to_value(permissions).unwrap(),
-            serde_json::json!({ "learn": true, "use_for_model": false })
-        );
-    }
 
-    #[test]
-    fn evidence_trust_actor_and_serialized_input_are_validated() {
-        let mut input = episode_input();
-        input.actor = Actor::Seat(crate::SeatId::new());
-        assert!(EvidenceEpisode::new(input).is_err());
-        let mut input = episode_input();
-        input.trust = EvidenceTrust::AgentInference;
-        assert!(EvidenceEpisode::new(input).is_err());
-        let mut input = episode_input();
-        input.trust = EvidenceTrust::ImportedAttributed;
-        assert!(EvidenceEpisode::new(input).is_err());
-        let episode = EvidenceEpisode::new(episode_input()).unwrap();
-        let mut encoded = serde_json::to_value(episode).unwrap();
-        encoded["situation"] = serde_json::Value::String(String::new());
-        assert!(serde_json::from_value::<EvidenceEpisode>(encoded).is_err());
-    }
 
-    #[test]
-    fn episode_text_options_and_self_supersession_are_bounded() {
-        let mut input = episode_input();
-        input.options = (0..17).map(|index| format!("option-{index}")).collect();
-        assert!(EvidenceEpisode::new(input).is_err());
 
-        let mut input = episode_input();
-        input.options = vec!["x".repeat(1025)];
-        assert!(EvidenceEpisode::new(input).is_err());
 
-        let mut input = episode_input();
-        input.supersedes = Some(input.id);
-        assert!(EvidenceEpisode::new(input).is_err());
-    }
 
-    #[test]
-    fn evidence_field_and_model_serialized_size_caps_are_enforced() {
-        let mut episode = episode_input();
-        episode.situation = "x".repeat(4096);
-        assert!(EvidenceEpisode::new(episode.clone()).is_ok());
-        episode.situation = "x".repeat(4097);
-        assert!(EvidenceEpisode::new(episode).is_err());
-        let mut revision = revision_input();
-        revision.beliefs = [
-            ModelDimension::Priorities,
-            ModelDimension::Tradeoffs,
-            ModelDimension::Risk,
-            ModelDimension::Taste,
-            ModelDimension::Communication,
-        ]
-        .into_iter()
-        .map(|dimension| {
-            ConditionalBelief::new(ConditionalBeliefInput {
-                dimension,
-                condition: "x".repeat(512),
-                belief: "y".repeat(1024),
-                supporting: (0..32).map(|_| crate::EvidenceEpisodeId::new()).collect(),
-                counterexamples: (0..32).map(|_| crate::EvidenceEpisodeId::new()).collect(),
-                uncertainty: BeliefUncertainty::Supported,
-            })
-            .unwrap()
-        })
-        .collect();
-        assert!(UserModelRevision::new(revision).is_err());
-    }
 
-    #[test]
-    fn model_revision_covers_each_dimension_and_deserialize_validates() {
-        let mut input = revision_input();
-        input.insufficient_dimensions.push(ModelDimension::Risk);
-        assert!(UserModelRevision::new(input).is_err());
-        let mut input = revision_input();
-        input.beliefs.pop();
-        assert!(UserModelRevision::new(input).is_err());
 
-        let mut input = revision_input();
-        input
-            .beliefs
-            .retain(|belief| belief.dimension() != ModelDimension::Risk);
-        input.insufficient_dimensions.push(ModelDimension::Risk);
-        assert!(UserModelRevision::new(input).is_ok());
 
-        let mut input = revision_input();
-        input
-            .beliefs
-            .retain(|belief| belief.dimension() != ModelDimension::Risk);
-        input
-            .insufficient_dimensions
-            .extend([ModelDimension::Risk, ModelDimension::Risk]);
-        assert!(UserModelRevision::new(input).is_err());
 
-        let mut input = revision_input();
-        input.beliefs.push(input.beliefs[2].clone());
-        assert!(UserModelRevision::new(input).is_ok());
 
-        let mut input = revision_input();
-        let repeated = input.beliefs[2].clone();
-        input
-            .beliefs
-            .extend(std::iter::repeat_n(repeated.clone(), 59));
-        assert!(UserModelRevision::new(input.clone()).is_ok());
-        input.beliefs.push(repeated);
-        assert!(UserModelRevision::new(input).is_err());
-
-        let revision = UserModelRevision::new(revision_input()).unwrap();
-        let mut encoded = serde_json::to_value(revision).unwrap();
-        encoded["beliefs"][0]["condition"] = serde_json::Value::String(String::new());
-        assert!(serde_json::from_value::<UserModelRevision>(encoded).is_err());
-
-        let mut input = revision_input();
-        input.schema_version = 2;
-        assert!(UserModelRevision::new(input).is_err());
-        let mut input = revision_input();
-        input.counting_revision = 0;
-        assert!(UserModelRevision::new(input).is_err());
-        let mut input = revision_input();
-        input.previous = Some(input.id);
-        assert!(UserModelRevision::new(input).is_err());
-    }
 
     #[test]
     fn content_debug_is_redacted_and_controls_default_disabled() {

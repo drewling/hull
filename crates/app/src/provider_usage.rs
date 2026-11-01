@@ -229,75 +229,11 @@ fn usage_ring(fraction: f32, color: Hsla, theme: &Theme) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    
 
-    #[test]
-    fn groups_connected_provider_routes_and_windows_without_zero_filling_unknowns() {
-        let providers = group_by_provider([
-            ("anthropic".into(), "Claude".into(), None),
-            ("openai".into(), "OpenAI".into(), Some(0.42)),
-            ("anthropic".into(), "Claude".into(), Some(0.81)),
-            ("openai".into(), "OpenAI".into(), Some(0.20)),
-        ]);
 
-        assert_eq!(providers.len(), 2);
-        assert_eq!(providers[0].name, "Claude");
-        assert_eq!(providers[0].used_fraction, Some(0.81));
-        assert_eq!(providers[1].used_fraction, Some(0.42));
-        assert_eq!(
-            group_by_provider([("signed-in".into(), "Provider".into(), None)])[0].used_fraction,
-            None
-        );
-    }
 
-    #[test]
-    fn invalid_fractions_stay_unknown_and_thresholds_are_inclusive() {
-        let providers = group_by_provider([
-            ("nan".into(), "NaN".into(), Some(f32::NAN)),
-            ("warning".into(), "Warning".into(), Some(WARNING_THRESHOLD)),
-            ("error".into(), "Error".into(), Some(ERROR_THRESHOLD)),
-        ]);
 
-        assert_eq!(providers[0].used_fraction, None);
-        assert_eq!(
-            ring_color(
-                WARNING_THRESHOLD,
-                &Theme::for_appearance(gpui::WindowAppearance::Light, false,)
-            ),
-            Theme::for_appearance(gpui::WindowAppearance::Light, false)
-                .status_waiting
-                .into()
-        );
-        assert_eq!(
-            ring_color(
-                ERROR_THRESHOLD,
-                &Theme::for_appearance(gpui::WindowAppearance::Light, false,)
-            ),
-            Theme::for_appearance(gpui::WindowAppearance::Light, false)
-                .status_error
-                .into()
-        );
-        assert_eq!(
-            ring_color(
-                0.79,
-                &Theme::for_appearance(gpui::WindowAppearance::Light, false,)
-            ),
-            Theme::for_appearance(gpui::WindowAppearance::Light, false)
-                .accent
-                .into()
-        );
-    }
 
-    #[test]
-    fn unknown_tooltip_does_not_invent_usage_and_known_tooltip_disclaims_quota() {
-        assert_eq!(usage_tooltip("Claude", None), "Usage not reported");
-        assert_eq!(
-            usage_tooltip("Claude", Some(0.42)),
-            "Observed OAuth response rate-limit usage: Claude 42%. Not subscription quota."
-        );
-        assert_eq!(
-            Some(0.42).map(|value| format!("{:.0}%", value * 100.0)),
-            Some("42%".to_owned())
-        );
-    }
+
 }

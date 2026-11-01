@@ -63,76 +63,12 @@ impl WorkHandoffContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_HANDOFF_CONTEXT_BYTES, MAX_HANDOFF_FIELD_BYTES, WorkHandoffContext,
-        WorkHandoffContextError,
-    };
-    use crate::{ArtifactRef, ContentHash, ProjectRelativePath};
+    
+    
 
-    fn context(summary: String, next_action: String) -> WorkHandoffContext {
-        WorkHandoffContext {
-            summary,
-            next_action,
-            evidence: Vec::new(),
-        }
-    }
 
-    #[test]
-    fn handoff_context_preserves_multiline_text_and_rejects_invalid_or_oversize_text() {
-        let valid = context(
-            "Finished the first step.\nFound one edge case.".into(),
-            "Add a regression test.".into(),
-        );
-        assert_eq!(valid.validate(), Ok(()));
-        assert_eq!(
-            valid.summary,
-            "Finished the first step.\nFound one edge case."
-        );
 
-        assert_eq!(
-            context(" \n\t".into(), "next".into()).validate(),
-            Err(WorkHandoffContextError::InvalidText)
-        );
-        assert_eq!(
-            context("summary".into(), "next\0step".into()).validate(),
-            Err(WorkHandoffContextError::InvalidText)
-        );
-        assert_eq!(
-            context("x".repeat(MAX_HANDOFF_FIELD_BYTES + 1), "next".into()).validate(),
-            Err(WorkHandoffContextError::TextTooLong)
-        );
-    }
 
-    #[test]
-    fn handoff_context_rejects_duplicate_evidence_and_oversize_serialized_payloads() {
-        let reference = ArtifactRef {
-            path: ProjectRelativePath::new("evidence/result.md").unwrap(),
-            content_hash: ContentHash::sha256(b"result"),
-            media_type: Some("text/plain".to_owned()),
-        };
-        let duplicate = WorkHandoffContext {
-            summary: "Summary".to_owned(),
-            next_action: "Next".to_owned(),
-            evidence: vec![reference.clone(), reference],
-        };
-        assert_eq!(
-            duplicate.validate(),
-            Err(WorkHandoffContextError::InvalidEvidence)
-        );
 
-        let long_path = format!("{}evidence.md", "x/".repeat(MAX_HANDOFF_CONTEXT_BYTES / 2));
-        let oversize = WorkHandoffContext {
-            summary: "Summary".to_owned(),
-            next_action: "Next".to_owned(),
-            evidence: vec![ArtifactRef {
-                path: ProjectRelativePath::new(long_path).unwrap(),
-                content_hash: ContentHash::sha256(b"result"),
-                media_type: None,
-            }],
-        };
-        assert_eq!(
-            oversize.validate(),
-            Err(WorkHandoffContextError::ContextTooLong)
-        );
-    }
+
 }

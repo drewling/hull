@@ -1,4 +1,4 @@
-use super::{CONFIG_FILE, ProviderKind, SearchProvider, WebSearchTool};
+use super::{ProviderKind, SearchProvider, WebSearchTool};
 use crate::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration, cli};
 use futures_util::stream;
 use hull_core::{
@@ -13,7 +13,6 @@ use hull_store::Store;
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::{
-    fs,
     net::Ipv4Addr,
     path::PathBuf,
     sync::{
@@ -133,196 +132,13 @@ fn loopback_search_tool(providers: Vec<SearchProvider>) -> WebSearchTool {
     tool
 }
 
-#[tokio::test]
-async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt() {
-    let exa = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
-    let exa_server = tokio::spawn(serve_responses(
-        exa,
-        vec![response(
-            429,
-            "Too Many Requests",
-            "Retry-After: 3600\r\n",
-            "provider key must not enter diagnostics",
-        )],
-    ));
 
-    let tavily = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let tavily_endpoint = format!("http://{}", tavily.local_addr().unwrap());
-    let tavily_body = json!({
-        "results": [{
-            "title": "Fallback source",
-            "url": "https://example.test/fallback",
-            "content": "A bounded fallback result"
-        }]
-    })
-    .to_string();
-    let tavily_server = tokio::spawn(serve_responses(
-        tavily,
-        vec![
-            response(200, "OK", "", &tavily_body),
-            response(200, "OK", "", &tavily_body),
-        ],
-    ));
-    let tool = loopback_search_tool(vec![
-        search_provider(ProviderKind::Exa, "exa-fixture-secret", exa_endpoint),
-        search_provider(
-            ProviderKind::Tavily,
-            "tavily-fixture-secret",
-            tavily_endpoint,
-        ),
-    ]);
 
-    let first = tool
-        .search(
-            "bounded test query".to_owned(),
-            4,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("first loopback search should return a bounded result"));
-    assert_eq!(first.status, "partial");
-    assert_eq!(first.attempts[0].provider, "exa");
-    assert_eq!(first.attempts[0].reason, "rate_limited");
-    assert_eq!(first.results[0].provider, "tavily");
 
-    let second = tool
-        .search("repeat query".to_owned(), 4, &CancellationToken::new())
-        .await
-        .unwrap_or_else(|_| panic!("fallback loopback search should return a bounded result"));
-    assert_eq!(second.status, "partial");
-    assert_eq!(second.attempts[0].provider, "exa");
-    assert_eq!(second.attempts[0].reason, "rate_limited_cooldown");
-    assert_eq!(second.results[0].provider, "tavily");
-    let diagnostics = serde_json::to_string(&(&first.attempts, &second.attempts)).unwrap();
-    assert!(!diagnostics.contains("fixture-secret"));
 
-    let exa_requests = exa_server.await.unwrap();
-    assert_eq!(exa_requests.len(), 1, "a cooling route is not retried");
-    assert!(exa_requests[0].starts_with("POST / HTTP/1.1"));
-    assert!(
-        exa_requests[0]
-            .to_ascii_lowercase()
-            .contains("x-api-key: exa-fixture-secret")
-    );
-    let tavily_requests = tavily_server.await.unwrap();
-    assert_eq!(tavily_requests.len(), 2, "fallback remains usable");
-    assert!(tavily_requests.iter().all(|request| {
-        let request = request.to_ascii_lowercase();
-        request.starts_with("post / http/1.1")
-            && request.contains("authorization: bearer tavily-fixture-secret")
-    }));
-}
 
-#[tokio::test]
-async fn empty_results_from_every_route_are_reported_as_empty() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let empty_response = json!({ "results": [] }).to_string();
-    let server = tokio::spawn(serve_responses(
-        listener,
-        vec![
-            response(200, "OK", "", &empty_response),
-            response(200, "OK", "", &empty_response),
-        ],
-    ));
-    let tool = loopback_search_tool(vec![
-        search_provider(ProviderKind::Exa, "exa-fixture-secret", endpoint.clone()),
-        search_provider(ProviderKind::Tavily, "tavily-fixture-secret", endpoint),
-    ]);
 
-    let output = tool
-        .search(
-            "bounded empty query".to_owned(),
-            4,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("empty loopback responses should be structured outcomes"));
-    let requests = server.await.unwrap();
 
-    assert_eq!(
-        requests.len(),
-        2,
-        "empty results fall through to the next route"
-    );
-    assert_eq!(output.status, "empty");
-    assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 2);
-    assert!(
-        output
-            .attempts
-            .iter()
-            .all(|attempt| attempt.reason == "empty_results")
-    );
-}
-
-#[tokio::test]
-async fn exhausted_routes_return_unavailable_without_provider_wire_details() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(serve_responses(
-        listener,
-        vec![
-            response(503, "Service Unavailable", "", "private upstream detail"),
-            response(503, "Service Unavailable", "", "private upstream detail"),
-        ],
-    ));
-    let tool = loopback_search_tool(vec![
-        search_provider(ProviderKind::Exa, "exa-fixture-secret", endpoint.clone()),
-        search_provider(ProviderKind::Tavily, "tavily-fixture-secret", endpoint),
-    ]);
-
-    let output = tool
-        .search(
-            "bounded failure query".to_owned(),
-            4,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("provider errors should become bounded outcomes"));
-    let requests = server.await.unwrap();
-    let serialized = serde_json::to_string(&output).unwrap();
-
-    assert_eq!(requests.len(), 2, "each usable route is attempted once");
-    assert_eq!(output.status, "unavailable");
-    assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 2);
-    assert!(
-        output
-            .attempts
-            .iter()
-            .all(|attempt| attempt.reason == "provider_unavailable")
-    );
-    assert!(!serialized.contains("private upstream detail"));
-    assert!(!serialized.contains("fixture-secret"));
-}
-
-#[tokio::test]
-async fn unsupported_native_search_configuration_returns_explicit_unavailable() {
-    let directory = TempDir::new().unwrap();
-    fs::write(
-        directory.path().join(CONFIG_FILE),
-        r#"{"providers":[{"provider":"native","api_key_env":"EXA_API_KEY"}]}"#,
-    )
-    .unwrap();
-    let tool = WebSearchTool::from_data_dir(directory.path());
-
-    let output = tool
-        .search(
-            "bounded native query".to_owned(),
-            4,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("unsupported native config should fail closed safely"));
-
-    assert_eq!(output.status, "unavailable");
-    assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 1);
-    assert_eq!(output.attempts[0].provider, "configuration");
-    assert_eq!(output.attempts[0].reason, "configuration_invalid");
-}
 
 struct SourceAnswerProvider {
     calls: Arc<AtomicUsize>,

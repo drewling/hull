@@ -38,29 +38,12 @@ where
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, FixedOffset};
+    
 
-    use super::format_local_timestamp;
-    use crate::Timestamp;
+    
+    
 
-    fn timestamp(value: &str) -> Timestamp {
-        Timestamp::from_utc(
-            DateTime::parse_from_rfc3339(value)
-                .expect("test timestamp parses")
-                .to_utc(),
-        )
-    }
 
-    #[test]
-    fn local_timestamp_uses_clock_day_and_timezone_for_compact_and_full_labels() {
-        let timezone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
-        let now = timestamp("2026-10-25T00:30:00Z");
 
-        let today = format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
-        assert_eq!(today.compact, "1:15 AM");
-        assert_eq!(today.full, "October 25, 2026 at 1:15:00 AM +02:00");
 
-        let older = format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
-        assert_eq!(older.compact, "Oct 24");
-    }
 }

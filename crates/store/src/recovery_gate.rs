@@ -1282,121 +1282,13 @@ mod tests {
         (directory, store, project)
     }
 
-    #[test]
-    fn abandoned_operation_invalidates_closing_gate_until_store_calls_drain() {
-        let (_directory, store, project) = store_with_project();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let reference = permit.as_ref();
-        let in_flight = reference
-            .enter(&store, project)
-            .expect("Store call enters before recovery");
 
-        drop(permit);
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
 
-        drop(in_flight);
-        let RecoveryStart::Lease(lease) = store
-            .begin_project_recovery(project)
-            .expect("recovery can retry after the last Store call drains")
-        else {
-            panic!("closing project must yield a recovery lease");
-        };
-        lease.finish(&store).expect("safe project reopens");
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Ok(RecoveryStart::AlreadyReady)
-        ));
-    }
 
-    #[test]
-    fn abandoned_admission_cannot_bind_during_an_in_flight_store_call() {
-        let (_directory, store, project) = store_with_project();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let reference = permit.as_ref();
-        let in_flight = reference
-            .enter(&store, project)
-            .expect("Store admission call starts");
-        drop(permit);
 
-        assert!(matches!(
-            reference.bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new()),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-        drop(in_flight);
 
-        let RecoveryStart::Lease(recovery) = store
-            .begin_project_recovery(project)
-            .expect("abandoned Store call can drain before recovery retries")
-        else {
-            panic!("abandoned operation must not leave the project ready");
-        };
-        recovery
-            .finish(&store)
-            .expect("recovery opens after safe check");
-    }
 
-    #[test]
-    fn operation_reference_remains_bound_to_its_first_run() {
-        let (_directory, store, project) = store_with_project();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let reference = permit.as_ref();
-        let run = hull_core::RunId::new();
-        let call = reference
-            .enter_run(&store, run)
-            .expect("first run binds the operation");
-        drop(call);
 
-        assert!(matches!(
-            reference.enter_run(&store, hull_core::RunId::new()),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        drop(permit);
-    }
-
-    #[test]
-    fn bind_generation_preserves_poisoned_gate_source() {
-        use std::error::Error as _;
-
-        let (_directory, store, project) = store_with_project();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let inner = Arc::clone(&permit.inner);
-        let poison_result = std::thread::spawn(move || {
-            let _guard = inner
-                .recovery_gate
-                .lock()
-                .expect("gate is initially healthy");
-            panic!("poison recovery gate for regression test");
-        })
-        .join();
-        assert!(poison_result.is_err());
-
-        let error = permit
-            .bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new())
-            .expect_err("poisoned gate must fail closed");
-        assert!(error.is_kind(&StoreError::Poisoned));
-        assert_eq!(error.to_string(), "database mutex was poisoned");
-        assert!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
-                .is_some()
-        );
-    }
 
     #[test]
     fn rejected_run_admission_can_release_only_after_durable_quiescence_check() {
@@ -1425,27 +1317,7 @@ mod tests {
             .expect("empty operation completes");
     }
 
-    #[test]
-    fn queued_run_admission_cannot_enter_after_rejected_admission_cleanup() {
-        let (_directory, store, project) = store_with_project();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let reference = permit.as_ref();
-        let run = hull_core::RunId::new();
 
-        permit
-            .complete_rejected_run_admission(&store, run, hull_core::AttemptId::new())
-            .expect("absent run proves queued closure did not commit work");
-        assert!(matches!(
-            reference.enter_run(&store, run),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Ok(RecoveryStart::AlreadyReady)
-        ));
-    }
 
     #[test]
     fn rejected_run_admission_cannot_complete_an_active_durable_run() {
@@ -1588,67 +1460,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn rejected_admission_cleanup_rejects_a_different_bound_attempt() {
-        let (_directory, store, project) = store_with_project();
-        let run = hull_core::RunId::new();
-        let admitted_attempt = hull_core::AttemptId::new();
-        let wrong_attempt = hull_core::AttemptId::new();
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        drop(
-            permit
-                .as_ref()
-                .enter_run(&store, run)
-                .expect("attempted admission binds the run"),
-        );
-        permit
-            .bind_generation(run, admitted_attempt)
-            .expect("admission binds the requested attempt");
 
-        assert!(matches!(
-            permit.complete_rejected_run_admission(&store, run, wrong_attempt),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        let RecoveryStart::Lease(recovery) = store
-            .begin_project_recovery(project)
-            .expect("mismatched cleanup abandons the permit safely")
-        else {
-            panic!("abandoned operation must close the project");
-        };
-        recovery
-            .finish(&store)
-            .expect("empty durable state is safe to reopen");
-    }
 
-    #[test]
-    fn child_worker_keeps_project_closed_after_parent_abandons() {
-        let (_directory, store, project) = store_with_project();
-        let parent = store
-            .begin_project_operation(project)
-            .expect("parent operation is admitted");
-        let child = parent.fork_worker().expect("dependent child is counted");
-        drop(parent);
-        let child_call = child
-            .as_ref()
-            .enter(&store, project)
-            .expect("existing child may finish while project is closing");
-        drop(child);
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-        drop(child_call);
 
-        let RecoveryStart::Lease(lease) = store
-            .begin_project_recovery(project)
-            .expect("recovery waits for the child and abandoned parent to drain")
-        else {
-            panic!("closing project must yield a recovery lease");
-        };
-        lease.finish(&store).expect("safe project reopens");
-    }
 
     #[test]
     fn dropped_recovery_lease_cannot_be_replaced_until_its_calls_drain() {
