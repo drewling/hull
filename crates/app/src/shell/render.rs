@@ -7,7 +7,9 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
+use crate::components::error_state_with_debug_selector;
 use crate::shortcuts_view::ShortcutsView;
+use gpui_kit::TestSupportExt;
 
 fn render_titlebar(
     layout: ShellLayout,
@@ -209,15 +211,11 @@ impl Render for AppShell {
                 && let Some(shortcuts) = this.shortcuts_view.as_ref()
                 && shortcuts.read(cx).is_recording()
             {
-                if event.keystroke.key.eq_ignore_ascii_case("tab") {
-                    shortcuts.update(cx, ShortcutsView::cancel_recording_for_pointer_down);
-                } else {
-                    shortcuts.update(cx, |view, cx| {
-                        view.intercept_recording_key(event, window, cx);
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
+                shortcuts.update(cx, |view, cx| {
+                    view.intercept_recording_key(event, window, cx);
+                });
+                cx.stop_propagation();
+                return;
             }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
@@ -477,6 +475,7 @@ impl AppShell {
             theme,
             &cx.entity().downgrade(),
             &self.main_content_focus,
+            &self.project_home_title_focus,
             window,
             cx,
         )
@@ -489,6 +488,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if self.destination == AppDestination::HullConversation {
+            if self.hull_conversation.is_none()
+                && let Some(error) = self.runtime_startup_error.clone()
+            {
+                return self.render_runtime_startup_error(error, theme, cx);
+            }
             return self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(
@@ -516,6 +520,9 @@ impl AppShell {
                     .min_h_0()
                     .child(inbox.clone())
                     .into_any_element();
+            }
+            if let Some(error) = self.runtime_startup_error.clone() {
+                return self.render_runtime_startup_error(error, theme, cx);
             }
             return div()
                 .flex_1()
@@ -579,6 +586,46 @@ impl AppShell {
         } else {
             content
         }
+    }
+
+    fn render_runtime_startup_error(
+        &self,
+        error: String,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let retry_disabled = self.runtime_bootstrap_task.is_some();
+        let shell = cx.entity().downgrade();
+        div()
+            .flex_1()
+            .h_full()
+            .p_6()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(error_state_with_debug_selector(
+                "runtime-bootstrap-retry",
+                "Runtime could not start",
+                retry_disabled,
+                move |_, _, app| {
+                    let _ = shell.update(app, super::AppShell::retry_runtime_host);
+                },
+                theme,
+                "runtime-bootstrap-retry",
+            ))
+            .child(
+                div()
+                    .id("runtime-bootstrap-error-category")
+                    .role(gpui::Role::Label)
+                    .max_w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .aria_label(error.clone())
+                    .child(error)
+                    .test_support(),
+            )
+            .into_any_element()
     }
 
     fn render_selected_seat_content(

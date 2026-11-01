@@ -311,6 +311,8 @@ impl ComposerPill {
                 .rounded(px(CONTROL_RADIUS))
                 .h(px(CONTROL_HEIGHT_SM))
                 .max_w(px(CHIP_MAX_WIDTH))
+                .min_w_0()
+                .flex_shrink_1()
                 .px(px(spacing::ICON_GAP))
                 .gap(px(spacing::ICON_GAP))
                 .text_size(px(META_SIZE))
@@ -323,6 +325,8 @@ impl ComposerPill {
                 .into_any_element();
             if let Some(focus) = focus {
                 div()
+                    .min_w_0()
+                    .flex_shrink_1()
                     .on_key_down(move |event, window, cx| {
                         if !event.is_held
                             && matches!(event.keystroke.key.as_str(), "enter" | "space")
@@ -342,6 +346,8 @@ impl ComposerPill {
                 .id(id)
                 .h(px(CONTROL_HEIGHT_SM))
                 .px(px(spacing::ICON_GAP))
+                .min_w_0()
+                .flex_shrink_1()
                 .flex()
                 .items_center()
                 .gap(px(spacing::ICON_GAP))
@@ -353,6 +359,7 @@ impl ComposerPill {
                 .child(Icon::new(icon).size(px(ICON_SIZE_SM)))
                 .child(
                     div()
+                        .min_w_0()
                         .max_w(px(CHIP_LABEL_MAX_WIDTH))
                         .overflow_hidden()
                         .text_ellipsis()
@@ -679,9 +686,9 @@ impl ComposerPill {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state,
-            status: (self.voice_state == VoiceControlState::Recording)
-                .then(|| self.voice_status.clone())
-                .flatten(),
+            simulated_preview: false,
+            simulated_status_external: true,
+            status: None,
             disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,
             handlers: &handlers,
@@ -827,13 +834,44 @@ impl ComposerPill {
     }
 
     fn status_messages(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
-        (self.voice_state != VoiceControlState::Recording)
-            .then(|| self.voice_status.clone())
-            .flatten()
-            .into_iter()
-            .chain(self.props.notice.clone())
-            .enumerate()
-            .map(|(index, message)| {
+        let mut messages = Vec::new();
+        if let Some(state) = crate::voice_controls::capture_fixture_state() {
+            let mut row = div()
+                .id(format!("{}.status-0", self.props.id_prefix))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(crate::voice_controls::simulated_marker(
+                    theme,
+                    &self.props.id_prefix,
+                ));
+            if let Some(label) = match state {
+                VoiceControlState::Recording => Some("Recording"),
+                VoiceControlState::Transcribing => Some("Transcribing…"),
+                _ => None,
+            } {
+                row = row.child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(label),
+                );
+            }
+            messages.push(row.into_any_element());
+        } else if let Some(status) = self.voice_status.clone() {
+            messages.push(crate::voice_controls::status_line(
+                status,
+                theme,
+                &self.props.id_prefix,
+                self.voice_state != VoiceControlState::Recording,
+            ));
+        }
+        if let Some(notice) = self.props.notice.clone() {
+            let index = messages.len();
+            messages.push(
                 div()
                     .id(format!("{}.status-{index}", self.props.id_prefix))
                     .w_full()
@@ -841,10 +879,11 @@ impl ComposerPill {
                     .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(message)
-                    .into_any_element()
-            })
-            .collect()
+                    .child(notice)
+                    .into_any_element(),
+            );
+        }
+        messages
     }
 
     fn recovery_notice_view(
@@ -957,16 +996,13 @@ impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
+        let voice_busy = self.voice_state.is_busy();
+        #[cfg(debug_assertions)]
+        let voice_busy = voice_busy || crate::voice_controls::capture_fixture_busy();
         let mut presentation = presentation(
             &ask,
             self.props.sending,
-            matches!(
-                self.voice_state,
-                VoiceControlState::Starting
-                    | VoiceControlState::Cancelling
-                    | VoiceControlState::Recording
-                    | VoiceControlState::Transcribing
-            ),
+            voice_busy,
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
