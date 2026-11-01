@@ -22,11 +22,11 @@ use crate::{
 };
 
 mod fixture;
+#[cfg(debug_assertions)]
+pub(crate) use fixture::capture_fixture_busy;
 #[cfg(test)]
 pub(crate) use fixture::run_capture_fixture_child;
-pub(crate) use fixture::{
-    capture_fixture_active, capture_fixture_busy, capture_fixture_state, simulated_marker,
-};
+pub(crate) use fixture::{capture_fixture_active, capture_fixture_state, simulated_marker};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
