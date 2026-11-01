@@ -16,11 +16,13 @@ impl AppShell {
     ) {
         let key = event.keystroke.key.as_str();
         let normalized_key = key.to_ascii_lowercase();
-        if matches!(
+        let away_content_enter = self.away_content_owns_enter(event, window, cx);
+        if (matches!(
             normalized_key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "enter"
-        ) || (event.keystroke.modifiers.platform
-            && matches!(normalized_key.as_str(), "1" | "2" | "\\"))
+        ) && !away_content_enter)
+            || (event.keystroke.modifiers.platform
+                && matches!(normalized_key.as_str(), "1" | "2" | "\\"))
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
@@ -35,6 +37,20 @@ impl AppShell {
         }
         if self.palette.is_open() {
             self.handle_palette_key_down(event, window, cx);
+            return;
+        }
+        if self.destination == AppDestination::AwayBriefing
+            && normalized_key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && !self.ui.roster.sidebar_overlay
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open())
+        {
+            self.dismiss_away_briefing(window, cx);
+            window.prevent_default();
             return;
         }
         if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
@@ -63,6 +79,9 @@ impl AppShell {
             }
         }
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
+            return;
+        }
+        if away_content_enter {
             return;
         }
         let can_dismiss_import_notice = normalized_key == "escape"
@@ -95,6 +114,17 @@ impl AppShell {
             window.prevent_default();
             cx.notify();
         }
+    }
+
+    fn away_content_owns_enter(
+        &self,
+        event: &gpui::KeyDownEvent,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.destination == AppDestination::AwayBriefing
+            && event.keystroke.key.eq_ignore_ascii_case("enter")
+            && self.main_content_focus.contains_focused(window, cx)
     }
 
     pub(super) fn handle_named_shortcut(
@@ -183,17 +213,10 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenInbox, state))
-            && !event.is_held
-        {
-            self.enter_inbox(window, cx);
-            if let Some(inbox) = &self.inbox {
-                inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
-            }
-            window.prevent_default();
-            cx.notify();
+        if self.handle_inbox_shortcut(event, window, cx) {
+            return true;
+        }
+        if self.handle_away_shortcut(event, window, cx) {
             return true;
         }
         if self.schedule_shortcut_requested(event, window, cx) {
@@ -201,6 +224,46 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    fn handle_away_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.is_held
+            || !cx.try_global::<KeymapState>().is_some_and(|state| {
+                keymap::matches_state(event, ActionId::OpenAwayBriefing, state)
+            })
+        {
+            return false;
+        }
+        self.open_away_briefing(window, cx);
+        window.prevent_default();
+        true
+    }
+
+    fn handle_inbox_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.is_held
+            || !cx
+                .try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, ActionId::OpenInbox, state))
+        {
+            return false;
+        }
+        self.enter_inbox(window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+        }
+        window.prevent_default();
+        cx.notify();
+        true
     }
 
     pub(super) fn swallow_palette_enter_repeat(
