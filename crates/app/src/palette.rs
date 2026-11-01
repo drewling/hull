@@ -105,11 +105,12 @@ impl PaletteState {
 
     pub fn result_count(&self) -> usize {
         if !self.query.trim().is_empty()
-            && self.results.len() == 1
-            && matches!(
-                &self.results[0].id,
-                PaletteResultId::Command(PaletteCommandId::ClearSearch)
-            )
+            && self.results.iter().any(|result| {
+                matches!(
+                    &result.id,
+                    PaletteResultId::Command(PaletteCommandId::ClearSearch)
+                )
+            })
         {
             return 0;
         }
@@ -544,6 +545,119 @@ mod tests {
         };
         assert!(details.contains("bad name.md"));
         assert!(details.contains("lowercase letters"));
+    }
+
+    #[test]
+    fn registry_status_rows_remain_visible_with_empty_and_typed_queries() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let base = app_palette_results(&snapshot, None, None);
+        let mut baseline = PaletteState::new(base.clone());
+        baseline.open();
+        let preserves_priority = |palette: &PaletteState| {
+            for priority in baseline.results() {
+                assert!(
+                    palette
+                        .results()
+                        .iter()
+                        .any(|result| result.id == priority.id)
+                );
+            }
+        };
+
+        let mut empty_registry_items = base.clone();
+        append_prompt_commands(&mut empty_registry_items, &[]);
+        let mut empty_registry = PaletteState::new(empty_registry_items);
+        empty_registry.open();
+        preserves_priority(&empty_registry);
+        assert!(
+            empty_registry
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandEmpty)
+        );
+        empty_registry.set_query("/review");
+        assert!(
+            empty_registry
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandEmpty)
+        );
+        assert_eq!(empty_registry.result_count(), 0);
+
+        let mut retry_items = base.clone();
+        append_prompt_command_retry(&mut retry_items, "registry unavailable");
+        let mut retry_palette = PaletteState::new(retry_items);
+        retry_palette.open();
+        preserves_priority(&retry_palette);
+        retry_palette.set_query("/review");
+        assert!(
+            retry_palette
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandRetry)
+        );
+        assert_eq!(retry_palette.result_count(), 0);
+        assert!(retry_palette.select_result(&PaletteResultId::PromptCommandRetry));
+        assert_eq!(
+            retry_palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(
+                PaletteResultId::PromptCommandRetry
+            ))
+        );
+        assert!(retry_palette.is_open());
+
+        let mut definitions = base;
+        append_prompt_commands(
+            &mut definitions,
+            &[CommandEntry {
+                name: "review".to_owned(),
+                description: "Review the current change".to_owned(),
+                source: None,
+                kind: CommandKind::Custom,
+                scope: Some(CommandScope::Project),
+                shadowed_sources: Vec::new(),
+            }],
+        );
+        append_prompt_command_diagnostics(
+            &mut definitions,
+            &[CommandDiagnostic {
+                source: "project/.agents/commands/bad name.md".into(),
+                message:
+                    "command filename must use lowercase letters, digits, hyphens or underscores"
+                        .to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            }],
+        );
+        let mut diagnostic_palette = PaletteState::new(definitions);
+        diagnostic_palette.open();
+        preserves_priority(&diagnostic_palette);
+        assert!(
+            diagnostic_palette
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
+        );
+        diagnostic_palette.set_query("no-such-command");
+        assert_eq!(diagnostic_palette.result_count(), 0);
+        assert!(
+            diagnostic_palette
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
+        );
+        diagnostic_palette.set_query("/review");
+        assert!(
+            diagnostic_palette
+                .results()
+                .iter()
+                .any(|result| { result.id == PaletteResultId::PromptCommand("review".to_owned()) })
+        );
+        assert!(
+            diagnostic_palette
+                .results()
+                .iter()
+                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
+        );
     }
 
     #[test]

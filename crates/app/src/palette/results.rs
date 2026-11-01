@@ -857,12 +857,14 @@ pub(super) fn visible_results(
             .cloned()
             .collect::<Vec<_>>();
         if defaults.is_empty() {
-            return items
+            let mut results = items
                 .iter()
                 .filter(|item| item.availability.is_available())
                 .take(5)
                 .cloned()
-                .collect();
+                .collect::<Vec<_>>();
+            append_registry_status_rows(&mut results, items);
+            return results;
         }
         let mut results = defaults;
         let recent = recent_seats
@@ -878,12 +880,13 @@ pub(super) fn visible_results(
             "Seats".clone_into(&mut item.group);
             item
         }));
+        append_registry_status_rows(&mut results, items);
         return results;
     }
 
-    let results = rank_results(items, query);
+    let mut results = rank_results(items, query);
     if results.is_empty() {
-        vec![PaletteResult::new(
+        results.push(PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ClearSearch),
             "Search",
             "Clear search".to_owned(),
@@ -891,9 +894,24 @@ pub(super) fn visible_results(
             &["clear", "reset"],
             None,
             Availability::Available,
-        )]
-    } else {
-        results
+        ));
+    }
+    append_registry_status_rows(&mut results, items);
+    results
+}
+
+fn append_registry_status_rows(results: &mut Vec<PaletteResult>, items: &[PaletteResult]) {
+    for item in items.iter().filter(|item| {
+        matches!(
+            &item.id,
+            PaletteResultId::PromptCommandRetry
+                | PaletteResultId::PromptCommandEmpty
+                | PaletteResultId::PromptCommandDiagnostics
+        )
+    }) {
+        if !results.iter().any(|visible| &visible.id == &item.id) {
+            results.push(item.clone());
+        }
     }
 }
 
