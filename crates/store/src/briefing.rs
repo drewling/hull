@@ -626,6 +626,87 @@ mod tests {
     }
 
     #[test]
+    fn away_briefing_later_page_keeps_activity_at_pinned_high_water() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-paged-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "paged tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-paged-activity-test");
+        let (first_task, _) = create_work(&store, project, owner);
+        let (second_task, _) = create_work(&store, project, owner);
+        let (later_task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (first_run, first_attempt, first_operation) =
+            start_activity_run(&store, project, first_task, fence);
+        record_activity_for_failed_run(&store, first_run, first_attempt, fence, &first_operation);
+        let (second_run, second_attempt, second_operation) =
+            start_activity_run(&store, project, second_task, fence);
+        record_activity_for_failed_run(
+            &store,
+            second_run,
+            second_attempt,
+            fence,
+            &second_operation,
+        );
+
+        let first_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(first_page.items.len(), 1);
+        assert_eq!(first_page.items[0].run, Some(first_run));
+        let pinned_high_water = first_page.high_water;
+        let continuation = first_page.next.expect("second run is on the next page");
+
+        let (later_run, later_attempt, later_operation) =
+            start_activity_run(&store, project, later_task, fence);
+        record_activity_for_failed_run(&store, later_run, later_attempt, fence, &later_operation);
+
+        let second_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: Some(continuation),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(second_page.high_water, pinned_high_water);
+        assert_eq!(second_page.items.len(), 1);
+        let item = &second_page.items[0];
+        assert_eq!(item.run, Some(second_run));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::ProjectFile
+                && summary.outcome == ToolActivityOutcome::Succeeded
+                && summary.count == 1
+        }));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::Team
+                && summary.outcome == ToolActivityOutcome::Denied
+                && summary.count == 1
+        }));
+        assert!(second_page.next.is_none());
+    }
+
+    #[test]
     fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
         let directory = tempfile::tempdir().unwrap();
         let store =
