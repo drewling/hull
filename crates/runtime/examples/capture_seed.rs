@@ -316,6 +316,7 @@ fn print_usage() {
     );
 }
 
+#[allow(clippy::too_many_lines)] // Keep one fixture's setup, population, and teardown in lifecycle order.
 async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
