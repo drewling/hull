@@ -18,6 +18,8 @@ pub struct ImportProjectDefinition {
     /// Canonical local root. This is local Store metadata, not part of the shared manifest.
     pub root: PathBuf,
     pub source_hash: ContentHash,
+    /// Exact manifest bytes, persisted separately from the full source-graph digest.
+    pub manifest_hash: ContentHash,
     pub project_lead_seat_id: SeatId,
     pub seats: Vec<ImportProjectDefinitionSeat>,
     pub pods: Vec<ImportProjectDefinitionPod>,
@@ -76,6 +78,8 @@ pub enum PortableDefinitionEntity {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PortableProjectDefinitionSources {
     pub source_hash: ContentHash,
+    /// `None` only for portable definitions imported before manifest hashes were persisted.
+    pub manifest_hash: Option<ContentHash>,
     pub references: Vec<PortableSourceReference>,
 }
 
@@ -85,6 +89,7 @@ struct ImportPayload<'a> {
     name: &'a str,
     root: &'a str,
     source_hash: &'a ContentHash,
+    manifest_hash: &'a ContentHash,
     project_lead_seat_id: SeatId,
     seats: &'a [ImportProjectDefinitionSeat],
     pods: &'a [ImportProjectDefinitionPod],
@@ -116,6 +121,7 @@ impl Store {
                 name: &normalized_name,
                 root: root_text,
                 source_hash: &input.source_hash,
+                manifest_hash: &input.manifest_hash,
                 project_lead_seat_id: input.project_lead_seat_id,
                 seats: &input.seats,
                 pods: &input.pods,
@@ -194,14 +200,14 @@ impl Store {
         project: ProjectId,
     ) -> Result<Option<PortableProjectDefinitionSources>, StoreError> {
         self.with_connection(|connection| {
-            let source_hash: Option<String> = connection
+            let hashes: Option<(String, Option<String>)> = connection
                 .query_row(
-                    "SELECT source_hash FROM portable_project_definitions WHERE project_id=?1",
+                    "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
                     [project.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some(source_hash) = source_hash else {
+            let Some((source_hash, manifest_hash)) = hashes else {
                 return Ok(None);
             };
             let mut statement = connection.prepare(
@@ -230,6 +236,10 @@ impl Store {
                 .collect::<Result<Vec<_>, StoreError>>()?;
             Ok(Some(PortableProjectDefinitionSources {
                 source_hash: ContentHash::new(source_hash)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                manifest_hash: manifest_hash
+                    .map(ContentHash::new)
+                    .transpose()
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 references,
             }))
@@ -358,14 +368,19 @@ fn project_matches(
     {
         return Ok(false);
     }
-    let stored_hash: Option<String> = transaction
+    let stored_hash: Option<(String, Option<String>)> = transaction
         .query_row(
-            "SELECT source_hash FROM portable_project_definitions WHERE project_id=?1",
+            "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
             [input.project.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
         )
         .optional()?;
-    if stored_hash.as_deref() != Some(input.source_hash.as_str()) {
+    if stored_hash.as_ref().map(|(hash, _)| hash.as_str()) != Some(input.source_hash.as_str())
+        || stored_hash
+            .as_ref()
+            .and_then(|(_, hash)| hash.as_deref())
+            .is_some_and(|hash| hash != input.manifest_hash.as_str())
+    {
         return Ok(false);
     }
     if !seats_match(transaction, input)?
@@ -535,7 +550,7 @@ fn insert_definition(
     )?;
     let scope = project_scope(input.project)?;
     let first = insert_project(transaction, input, name, root, sort_order, now, &scope)?;
-    transaction.execute("INSERT INTO portable_project_definitions(project_id,source_hash,manifest_version) VALUES(?1,?2,1)", params![input.project.to_string(), input.source_hash.as_str()])?;
+    transaction.execute("INSERT INTO portable_project_definitions(project_id,source_hash,manifest_hash,manifest_version) VALUES(?1,?2,?3,1)", params![input.project.to_string(), input.source_hash.as_str(), input.manifest_hash.as_str()])?;
     for seat in &input.seats {
         insert_definition_seat(transaction, input, seat, now, &scope)?;
     }
@@ -862,6 +877,7 @@ mod tests {
             name: "Portable project".to_owned(),
             root,
             source_hash: ContentHash::sha256(b"manifest and referenced file bytes"),
+            manifest_hash: ContentHash::sha256(b"manifest bytes"),
             project_lead_seat_id: lead,
             seats: vec![
                 ImportProjectDefinitionSeat {

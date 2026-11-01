@@ -849,5 +849,21 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 50 {
+        let manifest_hash_exists: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('portable_project_definitions') WHERE name='manifest_hash')",
+            [],
+            |row| row.get(0),
+        )?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        if !manifest_hash_exists {
+            transaction.execute_batch(
+                "ALTER TABLE portable_project_definitions ADD COLUMN manifest_hash TEXT;",
+            )?;
+        }
+        transaction.pragma_update(None, "user_version", 51)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
