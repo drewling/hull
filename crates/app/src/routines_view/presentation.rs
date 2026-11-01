@@ -790,7 +790,14 @@ pub(super) fn edited_recurring_recurrence(
     hour: i8,
     minute: i8,
 ) -> Option<Recurrence> {
-    let at_local = jiff::civil::time(hour, minute, 0, 0);
+    let at_local = match original {
+        Recurrence::Daily { at_local, .. } | Recurrence::Weekly { at_local, .. }
+            if at_local.hour() == hour && at_local.minute() == minute =>
+        {
+            *at_local
+        }
+        _ => jiff::civil::time(hour, minute, 0, 0),
+    };
     match (original, weekly, frequency_touched) {
         (Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. }, false, _) => {
             Some(Recurrence::Daily {
