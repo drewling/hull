@@ -110,7 +110,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 ## Rules
 
 - Slice 13 backend trims may remove only dead, unused, duplicate or over-built internals, never capabilities named in `GOAL.md` or `GOAL-V2.md`; check both and say so in each trim PR.
-- Default to the simplest implementation that delivers the goal; remove special cases, affordances, guards, abstractions and compatibility paths without a real user or `GOAL.md`/`GOAL-V2.md` need, and justify remaining complexity against a goal.
+- On each PR, remove unnecessary machinery and simplify overbuilt code when safe, preserving `GOAL.md`/`GOAL-V2.md` capabilities and correctness on send, persistence, and data-loss paths.
 
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
