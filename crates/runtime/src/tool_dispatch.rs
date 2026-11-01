@@ -889,11 +889,6 @@ impl Runtime {
                         .into(),
                 })
             }
-            Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
-                if intent_attempted.load(Ordering::Acquire) =>
-            {
-                Err(RuntimeError::EffectOutcomeUncertain)
-            }
             Err(InvocationError::BeforeDispatch(_)) if intent_attempted.load(Ordering::Acquire) => {
                 Err(RuntimeError::EffectOutcomeUncertain)
             }
