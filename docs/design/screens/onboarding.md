@@ -2,26 +2,18 @@
 
 Intended, not implemented. User job: "Get from nothing to a running team." Shown at launch only when there are no projects ([ia.md](../ia.md) Launch row). It is a single page, not a wizard with a modal stack. Nothing blocks the app: every step can be skipped and the sidebar and Cmd-K stay live.
 
-Build target: a centred column on `bg`, `COMPOSER_MAX_WIDTH` wide, in the main area beside the normal sidebar. Reference: Zed welcome screen (one calm column of actions), Conductor add-repository (folder first, then go), Linear first-run checklist (steps that tick off). Start from the Hull empty state and the Settings provider rows, not new widgets.
+Build target: a centred column on `bg` in the main area beside the normal sidebar. Start from the Hull empty state and the Settings provider rows, not new widgets.
 
-## Calmer layout (supersedes the three-row layout below)
-
-Learned from Zeron's real first-run screen and `onboarding.rs` (read, not copied). **This section replaces the "Three step rows" and "Footer line" items under Layout. Where the two disagree, this section wins.** Steps, states, skip and resume, words and keyboard below are unchanged.
+## Calmer layout
 
 1. **One step at a time, large.** Only the first undone step is shown big: step name at `TITLE_SIZE`, one `BODY_SIZE` muted line, and its control. Later steps are one muted `META_SIZE` line each under it ("Connect a provider", "Ask Hull for work"), not rows with controls, hairlines or state icons. Done steps collapse to one muted line with a check and the result (folder name, provider name).
 2. **Wide primary.** The step's one primary button is full column width, 36 px high (`CONTROL_HEIGHT` plus 8, a new token `ONBOARDING_PRIMARY_HEIGHT` in `theme.rs`), `CONTROL_RADIUS`, text `on_accent` weight medium. This replaces the small 24 px button in the earlier crop.
 3. **Skip setup is a quiet link.** `META_SIZE` muted text, hover to full ink, focus ring, always in the keyboard order, bottom of the column. Not a ghost button. Per-step "Skip" follows the same quiet link style.
 4. **Column.** 560 px wide with 40 px side padding, centred, top padding about 96 px. Narrower than the old `COMPOSER_MAX_WIDTH` note.
 5. **Sidebar stays the second path.** The sidebar "Add project" row does the same action as step 1.
-6. **Not taken from Zeron:** progress dashes, a multi-page wizard, a wallpaper or appearance page. This stays one page.
+## Layout
 
-Crop: `~/.jcode/scratch/onb3/onboarding-vs-zeron.png`. Left is Zeron's real unedited capture, right is a SIMULATED Hull mock of the superseded layout, so treat the numbered notes, not the mock, as the target.
-
-## Layout, top to bottom
-
-1. **Title.** "Start your first team" at `PAGE_TITLE_SIZE`, semibold. One line under it at `BODY_SIZE` muted: "Add a project, connect a model provider, then ask for work."
-2. **(Superseded, see Calmer layout.) Three step rows** at `PROJECT_HOME_ROW_HEIGHT`, full width, square, one hairline between. Each row: state icon (14 px: `Circle` muted next, `CircleCheck` muted done), step name at `BODY_SIZE`, one muted `META_SIZE` result or hint, and on the right one control. Same shape as the Plan item pattern.
-3. **(Superseded for Skip setup, see Calmer layout.) Footer line** at `META_SIZE` muted: "You can do any of this later from the sidebar or Settings." Right side: a ghost "Skip setup" button.
+Title: "Start your first team" at `PAGE_TITLE_SIZE`, semibold. Under it: "Add a project, connect a model provider, then ask for work."
 
 No illustrations, no hero art, no carousel, no progress bar.
 

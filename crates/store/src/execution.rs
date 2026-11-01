@@ -59,6 +59,11 @@ impl Store {
                 context.owner.seat,
                 Timestamp::now(),
             )?;
+            let human_control_revision = super::current_human_control_revision(
+                &transaction,
+                context.scope.project(),
+                context.owner.seat,
+            )?;
             validate_unblocked_pending_obligation(&transaction, context.task, context.owner.seat)?;
             let source_queue_item =
                 pending_queue_item_id(&transaction, context.task, context.owner.seat)?;
@@ -73,7 +78,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
                 params![
                     context.run.to_string(),
                     context.scope.project().to_string(),
@@ -82,6 +87,7 @@ impl Store {
                     context.owner.seat.to_string(),
                     i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     source_queue_item.to_string(),
+                    i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             super::routine::occurrence_started(
