@@ -1,6 +1,6 @@
 //! Prompt-only history compaction helpers. Durable transcript messages are never rewritten here.
 
-use crate::{Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError, read_checkpoint_artifact_beneath as read_checkpoint_artifact};
 use hull_core::{
     AttemptId, CheckpointInvalidationReason, CommandId, ContentBlock, ContentHash, Generation,
     Message, MessageId, OwnerFence, ProjectId, ProjectRelativePath, Role, RunId, SeatId, Timestamp,
@@ -1198,13 +1198,6 @@ fn read_checkpoint_candidate(
         checkpoint,
         content_hash,
     }))
-}
-
-fn read_checkpoint_artifact(
-    artifact_root: &Path,
-    relative: &ProjectRelativePath,
-) -> Result<Option<Vec<u8>>, crate::CheckpointArtifactReadError> {
-    crate::read_checkpoint_artifact_beneath(artifact_root, relative)
 }
 
 fn artifact_failure_for_admission(

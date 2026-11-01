@@ -49,7 +49,7 @@ impl Store {
     }
 }
 
-fn declaration_receipt(
+pub(super) fn declaration_receipt(
     connection: &Connection,
     command: CommandId,
 ) -> Result<Option<CommitReceipt>, StoreError> {
@@ -73,7 +73,7 @@ fn declaration_receipt(
         .transpose()
 }
 
-fn declaration_event(
+pub(super) fn declaration_event(
     connection: &Connection,
     receipt: &CommitReceipt,
 ) -> Result<EventEnvelope, StoreError> {

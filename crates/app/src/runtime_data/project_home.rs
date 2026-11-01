@@ -100,6 +100,29 @@ impl RuntimeProjectData {
         })
     }
 
+    pub async fn load_mission_usage(
+        &self,
+        mission: hull_core::MissionId,
+    ) -> Result<hull_core::SeatUsage, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .mission_usage(project, mission)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
         #[cfg(test)]
         {

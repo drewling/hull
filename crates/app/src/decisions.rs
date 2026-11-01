@@ -995,6 +995,7 @@ pub(crate) mod tests {
                 }],
                 evidence: vec![],
                 proposal: None,
+                review_links: Vec::new(),
             },
             blocker_pin: None,
             model_proposal: None,

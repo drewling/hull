@@ -25,6 +25,7 @@ const MAX_DEFINITION_ROWS: usize = 500;
 pub(crate) struct ValidatedProjectDefinition {
     pub root: PathBuf,
     pub source_hash: ContentHash,
+    pub manifest_hash: ContentHash,
     pub manifest: ProjectDefinitionManifest,
     pub references: BTreeMap<ProjectRelativePath, HashedReference>,
 }
@@ -198,9 +199,23 @@ pub(crate) fn discover_project_definition(
     Ok(ValidatedProjectDefinition {
         root,
         source_hash: ContentHash::sha256(&canonical_source),
+        manifest_hash: ContentHash::sha256(&manifest_bytes),
         manifest,
         references,
     })
+}
+
+fn discover_project_manifest(
+    selected_root: &Path,
+) -> Result<(ContentHash, ProjectDefinitionManifest), ProjectDefinitionError> {
+    let (_, root_handle) = open_project_root(selected_root)?;
+    let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
+        .map_err(|_| ProjectDefinitionError::Invalid)?;
+    let manifest_bytes = safe_read_relative(&root_handle, &manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest: ProjectDefinitionManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
+    validate_manifest(&manifest)?;
+    Ok((ContentHash::sha256(&manifest_bytes), manifest))
 }
 
 impl Runtime {
@@ -249,14 +264,58 @@ impl Runtime {
         let sources: Option<PortableProjectDefinitionSources> = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;
-        let Some(source) = sources.and_then(|sources| {
-            sources
-                .references
-                .into_iter()
-                .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-                .map(|reference| reference.source)
-        }) else {
+        let Some(sources) = sources else {
             return Ok(None);
+        };
+        let source_references = sources.references;
+        let Some(source) = source_references
+            .iter()
+            .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
+            .map(|reference| reference.source.clone())
+        else {
+            let expected_manifest_hash = sources.manifest_hash;
+            let roster = self.project_roster(project, 500).await?;
+            if roster.has_more {
+                return Err(RuntimeError::ContextSourceUnavailable);
+            }
+            let Some(root) = roster.project.root else {
+                return Err(RuntimeError::ContextSourceUnavailable);
+            };
+            let (manifest_hash, manifest) = tokio::task::spawn_blocking(move || {
+                let (manifest_hash, manifest) = discover_project_manifest(&root)
+                    .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+                Ok::<_, RuntimeError>((manifest_hash, manifest))
+            })
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??;
+            if manifest.project.id != project {
+                return Err(RuntimeError::ContextSourceUnavailable);
+            }
+            if let Some(expected_manifest_hash) = expected_manifest_hash {
+                if manifest_hash != expected_manifest_hash {
+                    return Err(RuntimeError::ContextSourceUnavailable);
+                }
+            } else {
+                let references_match =
+                    manifest_references_match_sources(&manifest, &source_references)
+                        .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+                if !references_match
+                    || roster.project.created_at.is_none_or(|created_at| {
+                        roster
+                            .seats
+                            .iter()
+                            .filter(|record| record.created_at == created_at)
+                            .any(|record| !manifest.seats.iter().any(|entry| entry.id == record.id))
+                    })
+                {
+                    return Err(RuntimeError::ContextSourceUnavailable);
+                }
+            }
+            return if manifest.seats.iter().any(|entry| entry.id == seat) {
+                Err(RuntimeError::ContextSourceUnavailable)
+            } else {
+                Ok(None)
+            };
         };
         let roster = self.project_roster(project, 1).await?;
         let Some(root) = roster.project.root else {
@@ -275,12 +334,51 @@ impl Runtime {
     }
 }
 
+fn manifest_references_match_sources(
+    manifest: &ProjectDefinitionManifest,
+    sources: &[hull_store::PortableSourceReference],
+) -> Result<bool, ProjectDefinitionError> {
+    let mut expected = Vec::new();
+    for seat in &manifest.seats {
+        expected.push((
+            "seat",
+            seat.id.to_string(),
+            checked_reference(&seat.instructions)?,
+        ));
+    }
+    for mission in &manifest.missions {
+        if let Some(path) = &mission.spec {
+            expected.push(("mission", mission.id.to_string(), checked_reference(path)?));
+        }
+        for slice in &mission.slices {
+            if let Some(path) = &slice.spec {
+                expected.push(("slice", slice.id.to_string(), checked_reference(path)?));
+            }
+        }
+    }
+    let mut actual = sources
+        .iter()
+        .map(|reference| {
+            let (kind, id) = match reference.entity {
+                PortableDefinitionEntity::Seat(id) => ("seat", id.to_string()),
+                PortableDefinitionEntity::Mission(id) => ("mission", id.to_string()),
+                PortableDefinitionEntity::Slice(id) => ("slice", id.to_string()),
+            };
+            (kind, id, reference.source.path.clone())
+        })
+        .collect::<Vec<_>>();
+    expected.sort();
+    actual.sort();
+    Ok(expected == actual)
+}
+
 fn store_import_input(
     validated: ValidatedProjectDefinition,
 ) -> Result<ImportProjectDefinition, ProjectDefinitionError> {
     let ValidatedProjectDefinition {
         root,
         source_hash,
+        manifest_hash,
         manifest,
         references,
     } = validated;
@@ -342,6 +440,7 @@ fn store_import_input(
         name: manifest.project.name,
         root,
         source_hash,
+        manifest_hash,
         project_lead_seat_id: manifest.project_lead_seat_id,
         seats,
         pods,

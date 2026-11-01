@@ -20,6 +20,14 @@ use std::{
 };
 use tokio::sync::Notify;
 
+fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
+    std::fs::write(
+        directory.join("hooks.json"),
+        serde_json::to_vec(config).unwrap(),
+    )
+    .unwrap();
+}
+
 #[path = "tests/away_returned_interval.rs"]
 mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
@@ -38,6 +46,10 @@ mod hooks;
 mod lifecycle;
 #[path = "tests/loop_stop_retry.rs"]
 mod loop_stop_retry;
+#[path = "tests/portable_instruction_retry.rs"]
+mod portable_instruction_retry;
+#[path = "tests/portable_instruction_update.rs"]
+mod portable_instruction_update;
 #[path = "tests/process_execution.rs"]
 mod process_execution;
 #[path = "tests/process_policy.rs"]

@@ -31,6 +31,7 @@ mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod mcp_session_counts;
+mod portable_instruction_update;
 mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
@@ -69,10 +70,12 @@ mod seat_credentials;
 pub mod seat_model;
 pub mod seat_usage;
 mod seat_view;
+mod seat_working_directory_tool;
 mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
+pub mod startup_env;
 mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
@@ -145,6 +148,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use runtime_read::ReviewLinkActivation;
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,

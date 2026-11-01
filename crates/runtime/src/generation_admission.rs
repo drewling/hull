@@ -5,7 +5,7 @@ use crate::{
 };
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
-    MessageId, Role, RunState, SourceRevision,
+    MessageId, Role, RunContext, RunState, SourceRevision,
 };
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
 
@@ -15,6 +15,14 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         &uuid::Uuid::NAMESPACE_URL,
         name.as_bytes(),
     ))
+}
+
+fn portable_instruction_source_is_pinned(source: &SourceRevision, context: &RunContext) -> bool {
+    let mut same_path = context
+        .sources
+        .iter()
+        .filter(|pinned| pinned.path == source.path);
+    matches!((same_path.next(), same_path.next()), (Some(pinned), None) if pinned == source)
 }
 
 pub(super) enum AdmissionResult {
@@ -110,7 +118,7 @@ fn encode_generation_payload(input: &GenerateInnerInput) -> Result<Vec<u8>, Runt
     }
 }
 
-const MAX_STALE_SELECTION_RETRIES: usize = 2;
+pub(super) const MAX_STALE_SELECTION_RETRIES: usize = 2;
 
 #[allow(clippy::too_many_lines)]
 pub(super) async fn prepare(
@@ -308,6 +316,11 @@ async fn prepare_blocked_resume_admission(
     {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
+    if let Some(source) = input.portable_instruction_source.as_ref()
+        && !portable_instruction_source_is_pinned(source, &run_record.context)
+    {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
 
     let route = AttemptRouteSnapshot {
         provider: routes.provider.name.clone(),
@@ -468,30 +481,55 @@ async fn prepare_seat_model_selection(
 ) -> Result<(), RuntimeError> {
     let project = input.scope.project();
     let owner = input.owner;
-    let selection = runtime
-        .store_call(move |store| store.seat_model_selection(project, owner))
-        .await?;
     let registry = match route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
     };
-    let target = selection
-        .pending
-        .as_ref()
-        .unwrap_or(&selection.current)
-        .clone();
-    let route = crate::seat_model::resolve_target_route(&registry, &target)?;
-    let route_id = hull_providers::RouteId::from(route.route_id.as_str());
-    input.route_id = route_id;
-    input.route_source = route.source_revision.clone();
-    input.seat_model_admission = Some(hull_store::SeatModelAdmission {
-        expected_revision: selection.revision,
-        route,
-        target,
-        apply_pending: true,
-    });
-    *route_registry = Some(registry);
-    Ok(())
+    for retry in 0..=MAX_STALE_SELECTION_RETRIES {
+        let selection = runtime
+            .store_call(move |store| store.seat_model_selection(project, owner))
+            .await?;
+        let (target, apply_pending) = crate::seat_model::admission_target(&selection);
+        let target = target.clone();
+        let route = match crate::seat_model::resolve_target_route(&registry, &target) {
+            Ok(route) => route,
+            Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
+                let failed = runtime
+                    .fail_unavailable_pending_selection(
+                        project,
+                        owner,
+                        selection.revision,
+                        &target,
+                        input.operation.as_ref(),
+                    )
+                    .await?;
+                if failed || retry == MAX_STALE_SELECTION_RETRIES {
+                    return Err(error);
+                }
+                let latest = runtime
+                    .store_call(move |store| store.seat_model_selection(project, owner))
+                    .await?;
+                if latest.revision == selection.revision {
+                    // Store declined the transition while this seat still has active work.
+                    return Err(error);
+                }
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let route_id = hull_providers::RouteId::from(route.route_id.as_str());
+        input.route_id = route_id;
+        input.route_source = route.source_revision.clone();
+        input.seat_model_admission = Some(hull_store::SeatModelAdmission {
+            expected_revision: selection.revision,
+            route,
+            target,
+            apply_pending,
+        });
+        *route_registry = Some(registry);
+        return Ok(());
+    }
+    Err(RuntimeError::SeatModelRouteUnavailable)
 }
 
 fn apply_selected_route_request_defaults(
@@ -712,6 +750,11 @@ async fn prepare_retry_admission(
     {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
+    if let Some(source) = input.portable_instruction_source.as_ref()
+        && !portable_instruction_source_is_pinned(source, &run_record.context)
+    {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
 
     let route_snapshot = AttemptRouteSnapshot {
         provider: routes.provider.name.clone(),
@@ -931,5 +974,44 @@ fn admit_first_generate(
                 operation,
             )
             .map(hull_store::SeatMessageAdmission::Admitted),
+    }
+}
+
+#[cfg(test)]
+mod portable_instruction_pin_tests {
+    use super::portable_instruction_source_is_pinned;
+    use hull_core::{
+        ContentHash, Generation, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
+        Scope, SeatId, SourceRevision, TaskId,
+    };
+
+    #[test]
+    fn retry_accepts_one_matching_portable_instruction_pin_only() {
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("roles/lead.md").unwrap(),
+            ContentHash::sha256(b"lead instructions"),
+        );
+        let context_for = |sources| {
+            RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(ProjectId::new(), None, None).unwrap(),
+                OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+                sources,
+            )
+        };
+
+        assert!(portable_instruction_source_is_pinned(
+            &source,
+            &context_for(vec![source.clone()]),
+        ));
+        assert!(!portable_instruction_source_is_pinned(
+            &source,
+            &context_for(vec![source.clone(), source.clone()]),
+        ));
+        assert!(!portable_instruction_source_is_pinned(
+            &source,
+            &context_for(Vec::new())
+        ));
     }
 }

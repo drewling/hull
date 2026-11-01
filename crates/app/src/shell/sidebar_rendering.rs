@@ -526,7 +526,7 @@ fn needs_you_sidebar_section(
                         .tooltip(title.clone())
                         .child(
                             div()
-                                .w_full()
+                                .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .items_center()

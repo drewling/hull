@@ -434,6 +434,7 @@ fn host_tool_registrations_with_user_root(
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_set_working_directory(project, project_root),
         crate::web_search::registration(data_dir),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
@@ -456,6 +457,10 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_read_seat_plan(project));
     tools.push(ToolRegistration::project_create_routine(project));
+    tools.push(ToolRegistration::project_update_lead_seat_instructions(
+        project,
+        project_root,
+    ));
     tools
 }
 
@@ -1287,6 +1292,11 @@ mod tests {
             tools
                 .iter()
                 .any(|tool| tool.schema().name == "project.set_seat_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.update_lead_seat_instructions")
         );
     }
 

@@ -110,7 +110,7 @@ pub(super) fn project_scope_view(
                 }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
-        content
+        let mut content = content
             .child(
                 div()
                     .text_size(px(PAGE_TITLE_SIZE))
@@ -123,20 +123,28 @@ pub(super) fn project_scope_view(
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(format!("{needs_you_count} waiting on you")),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Scoped work items and decision details are not available yet."),
-            )
-    } else {
+            );
+        if scope.slice().is_none() {
+            content = content.child(mission_usage_header(model, scope, theme, shell));
+        }
         content.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Scoped work items and decision details are not available yet."),
+        )
+    } else {
+        let content = content.child(
             div()
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child(unresolved_message),
-        )
+        );
+        if scope.slice().is_none() {
+            content.child(mission_usage_header(model, scope, theme, shell))
+        } else {
+            content
+        }
     };
     div()
         .id("project-scope-scroll")
@@ -153,6 +161,80 @@ pub(super) fn project_scope_view(
                     .py(px(spacing::XL))
                     .child(content),
             ),
+        )
+        .into_any_element()
+}
+
+fn mission_usage_header(
+    model: Option<&ProjectHomeModel>,
+    scope: hull_core::Scope,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> gpui::AnyElement {
+    let usage = model
+        .filter(|model| {
+            model.project == scope.project() && model.mission_usage_mission == scope.mission()
+        })
+        .map(|model| &model.mission_usage);
+    let (cost_content, token_line, show_retry) = match usage {
+        Some(ProjectHomeSection::Ready(usage)) => {
+            let summary = crate::project_home::mission_usage_summary(usage);
+            (
+                summary.cost_line.into_any_element(),
+                summary.token_line,
+                false,
+            )
+        }
+        Some(ProjectHomeSection::Failed(_)) => {
+            ("Cost unavailable".into_any_element(), " ".to_owned(), true)
+        }
+        Some(ProjectHomeSection::Loading) | None => (
+            "Loading cost…".into_any_element(),
+            "Loading tokens…".to_owned(),
+            false,
+        ),
+    };
+    let tooltip_cost = h_flex()
+        .id("mission-usage-cost")
+        .items_center()
+        .min_h(px(CONTROL_HEIGHT_SM))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .tooltip(|window, cx| {
+            Tooltip::new("Includes this mission and its slices.").build(window, cx)
+        })
+        .child(cost_content);
+    let cost_row = if show_retry {
+        let weak = shell.clone();
+        h_flex()
+            .items_center()
+            .gap(px(spacing::XXS))
+            .child(tooltip_cost)
+            .child(
+                Button::new("mission-usage-retry")
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |shell, cx| {
+                            shell.refresh_selected_mission_usage(cx);
+                        });
+                    }),
+            )
+            .into_any_element()
+    } else {
+        tooltip_cost.into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .child(cost_row)
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(token_line),
         )
         .into_any_element()
 }
