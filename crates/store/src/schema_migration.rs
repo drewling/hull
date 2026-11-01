@@ -6,7 +6,7 @@ use super::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-const CREATE_STAGED_WRITES_V47: &str = "CREATE TABLE staged_writes(
+const CREATE_STAGED_WRITES_V48: &str = "CREATE TABLE staged_writes(
     command_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     root_identity TEXT NOT NULL,
@@ -28,7 +28,7 @@ const CREATE_STAGED_WRITES_V47: &str = "CREATE TABLE staged_writes(
 );
 CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);";
 
-fn migrate_staged_writes_v47(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+fn migrate_staged_writes_v48(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let has_table: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='staged_writes')",
         [],
@@ -53,12 +53,12 @@ fn migrate_staged_writes_v47(transaction: &Transaction<'_>) -> Result<(), StoreE
             }
             transaction.execute_batch("DROP TABLE staged_writes;")?;
         }
-        transaction.execute_batch(CREATE_STAGED_WRITES_V47)?;
+        transaction.execute_batch(CREATE_STAGED_WRITES_V48)?;
         return Ok(());
     }
 
     transaction.execute_batch(
-        "ALTER TABLE staged_writes RENAME TO staged_writes_v46;
+        "ALTER TABLE staged_writes RENAME TO staged_writes_v47;
          CREATE TABLE staged_writes(
              command_id TEXT PRIMARY KEY,
              project_id TEXT NOT NULL REFERENCES projects(id),
@@ -85,8 +85,8 @@ fn migrate_staged_writes_v47(transaction: &Transaction<'_>) -> Result<(), StoreE
          )
          SELECT command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
                 status,observed_hash,conflict_reason,undo_unavailable_round_id
-           FROM staged_writes_v46;
-         DROP TABLE staged_writes_v46;
+           FROM staged_writes_v47;
+         DROP TABLE staged_writes_v47;
          CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);",
     )?;
     Ok(())
@@ -807,8 +807,14 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                      CHECK(human_control_revision >= 0);",
             )?;
         }
-        migrate_staged_writes_v47(&transaction)?;
         transaction.pragma_update(None, "user_version", 47)?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 47 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        migrate_staged_writes_v48(&transaction)?;
+        transaction.pragma_update(None, "user_version", 48)?;
         transaction.commit()?;
     }
     Ok(())
