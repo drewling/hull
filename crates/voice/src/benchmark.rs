@@ -196,21 +196,87 @@ pub fn rate_percent(edits: usize, reference_words: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    
+    use std::fmt::Write as _;
 
-    
+    use super::{
+        EXPECTED_CLIP_COUNT, edit_distance, nearest_rank_percentile, normalized_words,
+        parse_manifest, rate_percent,
+    };
 
+    const PINNED_MANIFEST: &str = include_str!("../benchmark/librispeech-test-clean-100.tsv");
 
+    #[test]
+    fn checked_in_manifest_has_expected_header_rows_hashes_and_unique_ids() {
+        let clips = parse_manifest(PINNED_MANIFEST).expect("checked-in manifest is valid");
+        assert_eq!(clips.len(), EXPECTED_CLIP_COUNT);
+        let mut ids = std::collections::HashSet::new();
+        for clip in clips {
+            assert!(ids.insert(clip.id));
+            assert_eq!(clip.pcm_sha256.len(), 64);
+            assert!(
+                clip.pcm_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            );
+        }
+    }
 
+    #[test]
+    fn manifest_rejects_path_traversal_duplicate_ids_and_malformed_hashes() {
+        let valid = || {
+            let mut manifest = String::from("id\tspeaker_id\treference\tpcm_sha256\n");
+            for index in 0..EXPECTED_CLIP_COUNT {
+                writeln!(
+                    &mut manifest,
+                    "100-200-{index:04}\t100\tshort phrase\t{}",
+                    "a".repeat(64)
+                )
+                .expect("writing to an in-memory String is infallible");
+            }
+            manifest
+        };
 
+        let mut traversal = valid();
+        traversal = traversal.replacen("100-200-0000", "../escape", 1);
+        assert!(parse_manifest(&traversal).is_err());
 
+        let mut duplicate = valid();
+        duplicate = duplicate.replacen("100-200-0001", "100-200-0000", 1);
+        assert!(parse_manifest(&duplicate).is_err());
 
+        let mut bad_hash = valid();
+        bad_hash = bad_hash.replacen(&"a".repeat(64), &"z".repeat(64), 1);
+        assert!(parse_manifest(&bad_hash).is_err());
+    }
 
+    #[test]
+    fn normalized_words_remove_ascii_and_curly_apostrophes() {
+        assert_eq!(
+            normalized_words("Hello, WORLD! don't stop; rock’n’roll."),
+            ["hello", "world", "dont", "stop", "rocknroll"].map(str::to_owned)
+        );
+    }
 
+    #[test]
+    fn edit_distance_counts_word_insertions_deletions_and_substitutions() {
+        let reference = ["one", "two", "three"];
+        let hypothesis = ["one", "new", "three", "four"];
+        assert_eq!(edit_distance(&reference, &hypothesis), 2);
+    }
 
+    #[test]
+    fn nearest_rank_percentile_uses_checked_rational_ranks() {
+        let values = (1..=100).map(f64::from).collect::<Vec<_>>();
+        assert_eq!(nearest_rank_percentile(&values, 50, 100), Some(50.0));
+        assert_eq!(nearest_rank_percentile(&values, 95, 100), Some(95.0));
+        assert_eq!(nearest_rank_percentile(&[], 95, 100), None);
+        assert_eq!(nearest_rank_percentile(&values, 101, 100), None);
+    }
 
-
-
-
-
+    #[test]
+    fn rate_percent_checks_integer_conversion() {
+        assert_eq!(rate_percent(1, 4), Some(25.0));
+        assert_eq!(rate_percent(1, 0), Some(0.0));
+        assert_eq!(rate_percent(usize::MAX, 4), None);
+    }
 }

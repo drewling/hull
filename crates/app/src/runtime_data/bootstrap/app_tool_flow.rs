@@ -1,4 +1,4 @@
-use super::{RuntimeProjectData, WorkStartPlan};
+use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
@@ -18,6 +18,7 @@ use hull_runtime::{CreateWorkInput, Store};
 use serde_json::{Value, json};
 use std::{
     fs,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -407,10 +408,165 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[test]
+fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    let project_root = temp.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_root).unwrap();
 
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let route_config = json!({
+        "default_route": "app-hook-proof",
+        "routes": [{
+            "id": "app-hook-proof",
+            "provider_id": "app-hook-proof-provider",
+            "provider": "openai",
+            "endpoint": format!("http://127.0.0.1:{port}/v1"),
+            "model": "fixture-model",
+            "auth": "api_key"
+        }]
+    });
+    fs::write(
+        data_dir.join("provider-routes.json"),
+        serde_json::to_vec(&route_config).unwrap(),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
+    store
+        .create_project_with_root(CommandId::new(), project, "App hook proof", &project_root)
+        .unwrap();
+    drop(store);
+    fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
 
+    let control_listener = listener.try_clone().unwrap();
+    let control_server = std::thread::spawn(move || {
+        let (mut stream, _) = control_listener.accept().unwrap();
+        let request = read_test_http_request(&mut stream);
+        assert!(request.starts_with(b"POST /v1/responses "));
+        let body = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Loopback control reached\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+    });
+    let positive_control = run_app_hook_child("positive", &data_dir, true);
+    assert!(
+        positive_control.status.success(),
+        "positive-control child failed: {}{}",
+        String::from_utf8_lossy(&positive_control.stdout),
+        String::from_utf8_lossy(&positive_control.stderr)
+    );
+    control_server.join().unwrap();
 
+    fs::write(
+        project_root.join("hooks.json"),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
+    )
+    .unwrap();
+    let veto = run_app_hook_child("veto", &data_dir, true);
+    assert!(
+        veto.status.success(),
+        "veto child failed: {}{}",
+        String::from_utf8_lossy(&veto.stdout),
+        String::from_utf8_lossy(&veto.stderr)
+    );
 
+    listener.set_nonblocking(true).unwrap();
+    assert!(matches!(
+        listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+}
+
+#[test]
+#[ignore = "subprocess helper invoked by the App hook-veto acceptance test"]
+fn app_runtime_host_hook_veto_child_process() {
+    let mode = std::env::var("HULL_APP_HOOK_CHILD_MODE").unwrap();
+    let data_dir = PathBuf::from(std::env::var_os("HULL_APP_HOOK_DATA_DIR").unwrap());
+    let project = ProjectId::from_uuid(
+        uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
+    );
+    let mut host = RuntimeHost::start_at(data_dir).unwrap();
+    let data = host
+        .selected_project_data()
+        .expect("saved hook test project");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let positive = mode == "positive";
+        let started = data
+            .start_work(app_hook_work_plan(
+                project,
+                if positive {
+                    "Verify loopback provider control"
+                } else {
+                    "Verify App hook veto"
+                },
+                if positive {
+                    "Reach the local loopback control endpoint."
+                } else {
+                    "Do not send this prompt to the provider."
+                },
+            ))
+            .await
+            .unwrap();
+        let run = started.run;
+        started.completion.await.unwrap().unwrap();
+        let transcript = data
+            .runtime
+            .transcript_content_page(project, run, None, 50, 64 * 1024)
+            .await
+            .unwrap();
+        let transcript_dump = format!("{:?}", transcript.blocks);
+        if positive {
+            assert!(transcript_dump.contains("Loopback control reached"));
+        } else {
+            assert!(transcript_dump.contains("Prompt blocked by configured hook"));
+            assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+        }
+    });
+    host.shutdown_and_join();
+}
+
+fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStartPlan {
+    WorkStartPlan {
+        create: CreateWorkInput {
+            command_id: CommandId::new(),
+            task: TaskId::new(),
+            scope: Scope::new(project, None, None).unwrap(),
+            title: title.into(),
+            outcome: "A configured prompt hook controls provider dispatch".into(),
+            done_condition: "The applied hook result is visible in the transcript".into(),
+            first_obligation: QueueItemId::new(),
+            owner: SeatId::new(),
+            source_revision: None,
+        },
+        seat_request_id: CommandId::new(),
+        explicit_seat: None,
+        authored_message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: prompt.into(),
+            }],
+        ),
+        pin_command: CommandId::new(),
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        generate_command: CommandId::new(),
+    }
+}
 
 fn run_app_hook_child(
     mode: &str,
