@@ -1,14 +1,21 @@
 # Hull agent guide
 
-Hull is a fast, lightweight desktop app, fully in Rust (GPUI), for running teams of AI agents. Build the app, not documents. Tayo judges only the running app.
+## Top goals
 
-The team is managed by agents; the only manual team-setting UI control is changing a seat's provider/model.
+- Build the running Hull app; Tayo judges the app, not documents.
+- Preserve `GOAL.md` and `GOAL-V2.md` goals. V2 includes reusable skills and commands, lifecycle hooks, sourced web research, agent-run teams, and one same-store operator.
+- Protect correctness on send, persistence, and data-loss paths.
+- Prefer existing seams; add no machinery without a concrete need.
+- Work in minutes, not hours; keep independent work moving.
+- Keep docs to 5 to 10 percent of the work and write only what changes what someone builds next.
+
+Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Agents manage the team; the only manual team-setting control is changing a seat's provider/model.
 
 ## Where things are
 
-- `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
+- [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the slice order and Slice 13 context; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each original slice has a `SPEC.md` and `PROGRESS.md`.
+- [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
-- The mission is `missions/hull-v1`, with the original 12 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, 12 harness completeness. Slice 13, Emergency stabilise, is the active owner-directed priority; its owner plan is in [SPEC](missions/hull-v1/slices/13-emergency-stabilise/SPEC.md), and its status is listed in the mission `PROGRESS.md`. Start at `missions/hull-v1/NOTES.md`. Each original slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
@@ -19,7 +26,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. UI changes include proof from the shared `dev` build. Merge compatible and dependent PRs in batches.
 5. Run tests and strict Clippy once per staging head. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
-6. After a feature PR merges into `staging`, delete the merged feature branch locally and remotely, then switch to a new branch inside your seat worktree.
+6. Every pushed branch ends as a merged PR or is deleted. If you push a branch without a PR, delete it when done. Never push review checkouts. Delete finished local branches too.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
 
@@ -31,12 +38,12 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 - One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).
 - Your own seat folder is permanent. Never remove it, even after a merge. Only remove extra folders you made beyond it, and only when they hold no uncommitted work.
-- After a merge, delete only the merged branch (local and remote) and switch to a new branch inside your seat folder.
+- After a merge, delete the merged remote branch and switch to a new branch inside your seat folder.
 - Never delete another seat's folder or anything with uncommitted work.
 
 ### Building
 
-- `dev` and `staging` use separate `CARGO_TARGET_DIR`s (for example, `~/.hull-target-dev` and `~/.hull-target-staging`) and may build in parallel. The shared `scripts/cargo-gate` and `/tmp/hull-cargo.lock` gate are retired. Do not build a separate app per PR; use the shared `dev` build for UI review and screenshots.
+- `dev` and `staging` use separate `CARGO_TARGET_DIR`s (for example, `~/.hull-target-dev` and `~/.hull-target-staging`) and may build in parallel. Do not build a separate app per PR; use the shared `dev` build for UI review and screenshots.
 - Run tests and strict Clippy once on each staging head, not per PR. If a change breaks staging, revert or drop it from staging, then validate the new head.
 - Use a scratch `--data-dir` for every native app launch. Preserve scratch native data and existing proof apps.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild.
@@ -63,7 +70,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
-- Record parked follow-ups under Open nits in missions/hull-v1/NOTES.md in the same PR, not only in PR text.
+- When a PR creates a real follow-up, record it under Open nits in `missions/hull-v1/NOTES.md`, not only in the PR text.
 
 ## UI work
 
@@ -82,6 +89,7 @@ UI quality, kept light (no extra gates, tests or lints):
 - Apply source licenses: MIT and Apache references may be adapted; GPL references are learn-only. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.
 
 Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would and fix what you find. The designer grades the same bar.
 
@@ -96,7 +104,7 @@ Polish bar for every UI PR. Before opening it, look at your own screenshots as t
 
 Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it and check the web for current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
 
-## Lessons (2026-10-23 reset)
+## Principles
 
 - Minutes, not hours. No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
 - Fix concrete friction at the simplest existing seam. Try existing tools before adding support machinery, and reassess if it starts to exceed the task. Verify the real outcome, preserve owner data, remove temporary scaffolding, and update authoritative guidance only when an improvement proves useful. Avoid duplicate processes, ledgers, gates or seats without a concrete need.
@@ -109,19 +117,12 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 
 ## Rules
 
-- Slice 13 backend trims may remove only dead, unused, duplicate or over-built internals, never capabilities named in `GOAL.md` or `GOAL-V2.md`; check both and say so in each trim PR.
-- Default to the simplest implementation that delivers the goal; remove special cases, affordances, guards, abstractions and compatibility paths without a real user or `GOAL.md`/`GOAL-V2.md` need, and justify remaining complexity against a goal.
+- When it improves the change, remove dead, duplicate, or overbuilt internals in the touched area. Preserve `GOAL.md` and `GOAL-V2.md` capabilities, especially correctness on send, persistence, and data-loss paths. Keep larger refactors separate.
+- When a bug is found, ask once why the process missed it. Update one general guidance line only if the answer applies broadly. Otherwise, fix the bug without adding process.
 
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
-- Attach PR screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
-
-## Leave it tidier
-
-This should be a top-tier repo. Whenever you touch code, leave it better than you found it, in the same PR. Delete the dead code, duplicate tests and stale files you find in the area and list what you deleted in the PR. Larger cleanups (splitting the big files, regrouping test suites) can be their own PRs.
-
-- Big files should shrink. If you work in one, move the related code you touch into its own well-named module. Be bold about it.
-- Production code shouldn't panic on its own state. Prefer returning an error or degrading gracefully to `unwrap()` or `expect()`, and fix any you pass.
+- Production code should handle errors from its own state without panicking. Prefer returning an error or degrading gracefully. Fix `unwrap()` and `expect()` paths you touch.
 - Prefer `libc::kill` to shelling out to `/bin/kill`.
 - Keep test-only helpers and SQL in test modules, not production files.

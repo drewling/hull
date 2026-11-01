@@ -1,13 +1,13 @@
 # Slice 07 progress
 
-Planned, owned by design-architect. Queued after current quality and features, coordinated with the existing final documentation pass. No inventory, reorganization, deletion, workflow change or acceptance is claimed by this record. Genuinely non-overlapping idle capacity may start inventory and proposal without interrupting assigned work.
+Planned, owned by design-architect, and queued after current quality/features with the existing final documentation pass. No inventory, reorganization, deletion, workflow change or acceptance is claimed.
 
 ## Next, in order
 
-1. Inventory tracked Markdown, directories, names, entry points, links and consumers. Collect specific evidence of discoverability and agent-team build/test/worktree coordination friction. Record baseline Markdown files, lines and bytes.
-2. Propose the smallest useful changes with an authoritative home, affected consumers, evidence and owner for each. Coordinate with main-lead and affected owners; preserve active work.
-3. Execute cohesive changes when queued work permits. Verify links, scripts, mission registrations and other known consumers before moves or deletions. Check actual navigation/workflow improvements and report remaining gaps with before/after Markdown counts.
+1. Gather actual discoverability/build/test/worktree friction and identify affected owners and authoritative sources.
+2. Propose the smallest evidence-backed change. Coordinate it without interrupting active work.
+3. Verify consumers, links, scripts and mission registrations before changes, then demonstrate the improved navigation/workflow and report remaining gaps.
 
-## Acceptance gaps
+## Open gaps
 
-All [SPEC proof boxes](SPEC.md#proof-contract) remain open. Existing quality and feature work is not paused. The final documentation checklist remains the one in [mission progress](../../PROGRESS.md#documentation-pass).
+All SPEC proof boxes remain open. Do not reorganize speculatively or create a parallel documentation checklist.

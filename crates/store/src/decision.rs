@@ -10,12 +10,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CommitReceipt, StoreError};
 
+#[path = "decision/create.rs"]
+mod create;
+
 const MAX_PROJECT_CONTEXT: usize = 10_000;
 const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionInput {
     pub command_id: hull_core::CommandId,
+    pub actor: Actor,
+    pub fence: OwnerFence,
+    pub request: DecisionRequest,
+}
+
+/// Creates a decision from the exact active run attempt that asked the user.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreateDecisionForRunInput {
+    pub command_id: hull_core::CommandId,
+    pub run: RunId,
+    pub attempt: AttemptId,
     pub actor: Actor,
     pub fence: OwnerFence,
     pub request: DecisionRequest,

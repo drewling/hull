@@ -51,7 +51,13 @@ impl HullConversationView {
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let has_load_retry = self.history_load == HistoryLoad::Failed;
-        if self.draft_save_error.is_none() && self.submission_notice.is_none() && !has_load_retry {
+        let stop_pending = self.sending && self.stop_requested_for.is_some();
+        if self.draft_save_error.is_none()
+            && self.submission_notice.is_none()
+            && !has_load_retry
+            && !stop_pending
+            && self.stop_failure_for.is_none()
+        {
             return None;
         }
 
@@ -62,6 +68,32 @@ impl HullConversationView {
                 .flex()
                 .flex_col()
                 .gap(px(spacing::SM))
+                .when(stop_pending, |content| {
+                    content.child(
+                        div()
+                            .id("hull-chat-stopping")
+                            .debug_selector(|| "hull-chat-stopping".to_owned())
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_waiting)
+                            .child(Spinner::new().small().color(theme.status_waiting.into()))
+                            .child("Stopping response…"),
+                    )
+                })
+                .when(self.stop_failure_for.is_some(), |content| {
+                    content.child(
+                        div()
+                            .id("hull-chat-stop-failure")
+                            .debug_selector(|| "hull-chat-stop-failure".to_owned())
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child(
+                                "Stop could not be confirmed. Check the turn status below before sending again.",
+                            ),
+                    )
+                })
                 .when_some(self.draft_save_error.clone(), |this, text| {
                     this.child(
                         div()
