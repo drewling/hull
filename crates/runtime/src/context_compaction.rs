@@ -1547,7 +1547,7 @@ mod tests {
     fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
         let call =
             ToolCall::new(hull_core::ToolCallId::new(), "inspect", json!({"p":"x"})).unwrap();
-        let result = ToolResult::new(call.id(), EffectId::new(), ToolOutcome::Cancelled);
+        let result = ToolResult::new(call.id(), None, ToolOutcome::Cancelled);
         let messages = vec![
             text_message("old"),
             Message::new(
@@ -1578,7 +1578,7 @@ mod tests {
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
                 call_id,
-                effect_id,
+                Some(effect_id),
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text { text: output }],
                 },
@@ -1589,7 +1589,7 @@ mod tests {
             panic!("tool result retained")
         };
         assert_eq!(result.call_id(), call_id);
-        assert_eq!(result.effect_id(), effect_id);
+        assert_eq!(result.effect_id(), Some(effect_id));
         let ToolOutcome::Success { content } = result.outcome() else {
             panic!("successful output retained")
         };

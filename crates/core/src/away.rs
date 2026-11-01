@@ -168,6 +168,8 @@ pub struct BriefingItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub evidence: Vec<ArtifactRef>,
+    #[serde(default)]
+    pub tool_activity: Vec<crate::ToolActivitySummary>,
 }
 
 #[cfg(test)]

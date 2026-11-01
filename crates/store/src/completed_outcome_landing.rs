@@ -7,6 +7,8 @@ use super::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+mod no_dispatch;
+
 /// The exact Store evidence Runtime observed when whole-work completion succeeded.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompletedOutcomeLandingInput {
@@ -365,11 +367,11 @@ fn load_event(
 #[cfg(test)]
 mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
-    use crate::{CreateWorkInput, ProjectOperationPermit};
+    use crate::{CreateWorkInput, ProjectOperationPermit, RecordToolCallNotDispatchedInput};
     use hull_core::{
         AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, Generation, OwnerFence, ProjectId,
         ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-        Timestamp,
+        Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
     };
     use tempfile::TempDir;
 
@@ -494,6 +496,23 @@ mod tests {
         }
     }
 
+    fn no_dispatch_input(
+        fixture: &Fixture,
+        command_id: CommandId,
+        call: ToolCallId,
+        outcome: ToolCallNoDispatchOutcome,
+    ) -> RecordToolCallNotDispatchedInput {
+        RecordToolCallNotDispatchedInput {
+            command_id,
+            run: fixture.run,
+            attempt: fixture.attempt,
+            call,
+            category: ToolActivityCategory::ProjectFile,
+            outcome,
+            fence: fixture.fence,
+        }
+    }
+
     #[test]
     fn landing_admission_is_durable_and_exact_replay_is_not_new() {
         let fixture = completed_fixture();
@@ -568,5 +587,179 @@ mod tests {
                 .admit_completed_outcome_landing(&input(&fixture, CommandId::new()), &operation)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn completed_work_no_dispatch_is_receipt_bound_and_never_admits_an_effect() {
+        let fixture = completed_fixture();
+        let operation = fixture.operation.as_ref();
+        let call = ToolCallId::new();
+        let command_id = CommandId::new();
+        let record = |command_id| {
+            fixture
+                .store
+                .record_completed_work_tool_call_not_dispatched(
+                    no_dispatch_input(
+                        &fixture,
+                        command_id,
+                        call,
+                        ToolCallNoDispatchOutcome::Denied,
+                    ),
+                    fixture.completion_command_id,
+                    fixture.outcome_revision,
+                    &operation,
+                )
+        };
+
+        let first = record(command_id).unwrap();
+        let replay = record(command_id).unwrap();
+        assert_eq!(replay, first);
+        let duplicate_call = record(CommandId::new()).unwrap();
+        assert_eq!(duplicate_call.first_cursor, first.first_cursor);
+
+        let changed_call = fixture
+            .store
+            .record_completed_work_tool_call_not_dispatched(
+                no_dispatch_input(
+                    &fixture,
+                    command_id,
+                    ToolCallId::new(),
+                    ToolCallNoDispatchOutcome::Denied,
+                ),
+                fixture.completion_command_id,
+                fixture.outcome_revision,
+                &operation,
+            );
+        assert!(changed_call.is_err());
+
+        let conflicting_outcome = fixture
+            .store
+            .record_completed_work_tool_call_not_dispatched(
+                no_dispatch_input(
+                    &fixture,
+                    CommandId::new(),
+                    call,
+                    ToolCallNoDispatchOutcome::Error,
+                ),
+                fixture.completion_command_id,
+                fixture.outcome_revision,
+                &operation,
+            );
+        assert!(conflicting_outcome.is_err());
+
+        let (activity_rows, effect_rows, certainty) = fixture
+            .store
+            .with_connection(|connection| {
+                connection
+                    .query_row(
+                        "SELECT (SELECT COUNT(*) FROM tool_call_no_dispatch WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3), (SELECT COUNT(*) FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3), (SELECT provider_dispatch_certainty FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+                        rusqlite::params![
+                            fixture.run.to_string(),
+                            fixture.attempt.to_string(),
+                            call.to_string()
+                        ],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<String>>(2)?)),
+                    )
+                    .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(activity_rows, 1);
+        assert_eq!(effect_rows, 0);
+        assert_eq!(certainty, None);
+
+        let columns = fixture
+            .store
+            .with_connection(|connection| {
+                let mut statement =
+                    connection.prepare("PRAGMA table_info(tool_call_no_dispatch)")?;
+                let columns = statement
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(columns)
+            })
+            .unwrap();
+        assert!(!columns.iter().any(|column| {
+            matches!(
+                column.as_str(),
+                "arguments" | "result" | "reason" | "raw_payload"
+            )
+        }));
+    }
+
+    #[test]
+    fn completed_work_no_dispatch_rejects_stale_or_unrelated_receipts() {
+        let fixture = completed_fixture();
+        let operation = fixture.operation.as_ref();
+        let call = ToolCallId::new();
+        let record = |command_id, fence| RecordToolCallNotDispatchedInput {
+            fence,
+            ..no_dispatch_input(
+                &fixture,
+                command_id,
+                call,
+                ToolCallNoDispatchOutcome::Denied,
+            )
+        };
+
+        let stale = record(CommandId::new(), fixture.fence);
+        assert!(
+            fixture
+                .store
+                .record_completed_work_tool_call_not_dispatched(
+                    stale,
+                    fixture.completion_command_id,
+                    fixture.outcome_revision - 1,
+                    &operation,
+                )
+                .is_err()
+        );
+
+        let unrelated = record(CommandId::new(), fixture.fence);
+        assert!(
+            fixture
+                .store
+                .record_completed_work_tool_call_not_dispatched(
+                    unrelated,
+                    CommandId::new(),
+                    fixture.outcome_revision,
+                    &operation,
+                )
+                .is_err()
+        );
+
+        let wrong_fence = OwnerFence::new(
+            fixture.seat,
+            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
+        );
+        let wrong_owner = record(CommandId::new(), wrong_fence);
+        assert!(
+            fixture
+                .store
+                .record_completed_work_tool_call_not_dispatched(
+                    wrong_owner,
+                    fixture.completion_command_id,
+                    fixture.outcome_revision,
+                    &operation,
+                )
+                .is_err()
+        );
+
+        let row_count: i64 = fixture
+            .store
+            .with_connection(|connection| {
+                connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM tool_call_no_dispatch WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3",
+                        rusqlite::params![
+                            fixture.run.to_string(),
+                            fixture.attempt.to_string(),
+                            call.to_string()
+                        ],
+                        |row| row.get(0),
+                    )
+                    .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(row_count, 0);
     }
 }

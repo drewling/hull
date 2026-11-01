@@ -70,7 +70,7 @@ fn messages_and_tool_results_preserve_call_and_effect_correlation() {
     let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
     let result = ToolResult::new(
         call_id,
-        effect_id,
+        Some(effect_id),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "written".into(),
@@ -95,7 +95,7 @@ fn messages_and_tool_results_preserve_call_and_effect_correlation() {
         panic!("second block should be a tool result");
     };
     assert_eq!(call.id(), result.call_id());
-    assert_eq!(result.effect_id(), effect_id);
+    assert_eq!(result.effect_id(), Some(effect_id));
 }
 
 #[test]

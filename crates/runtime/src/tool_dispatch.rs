@@ -1,4 +1,5 @@
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
+use super::hook_runtime::PreToolUseRejection;
 use super::project_shell::validate_project_shell_arguments;
 use super::{
     MAX_PROJECT_FILE_BYTES, PreToolUseSpec, Runtime, RuntimeError, StoreError,
@@ -13,7 +14,7 @@ use crate::{
 };
 use hull_core::{
     AttemptId, CommandId, ContentHash, EffectId, McpCall, ProjectId, ProjectRelativePath,
-    RunContext, Timestamp, ToolCall, ToolOutcome,
+    RunContext, Timestamp, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::ProviderError;
@@ -30,17 +31,79 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 impl Runtime {
-    fn denied_team_tool(call: &ToolCall, reason: &str) -> (ToolCall, hull_core::ToolResult) {
-        (
-            call.clone(),
-            hull_core::ToolResult::new(
-                call.id(),
-                EffectId::new(),
-                ToolOutcome::Denied {
-                    reason: reason.to_owned(),
-                },
-            ),
+    pub(super) async fn record_tool_call_not_dispatched(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        outcome: ToolCallNoDispatchOutcome,
+        operation: ProjectOperationRef,
+    ) -> Result<(), RuntimeError> {
+        let input = hull_store::RecordToolCallNotDispatchedInput {
+            command_id: CommandId::new(),
+            run: context.run,
+            attempt,
+            call: call.id(),
+            category: hull_core::tool_activity::classify_tool_name(call.name()),
+            outcome,
+            fence: context.owner,
+        };
+        self.store_call(move |store| store.record_tool_call_not_dispatched(input, &operation))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn record_completed_work_tool_call_not_dispatched(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        completion_command_id: CommandId,
+        outcome_revision: u64,
+        operation: ProjectOperationRef,
+    ) -> Result<(), RuntimeError> {
+        let input = hull_store::RecordToolCallNotDispatchedInput {
+            command_id: CommandId::from_uuid(call.id().as_uuid()),
+            run: context.run,
+            attempt,
+            call: call.id(),
+            category: hull_core::tool_activity::classify_tool_name(call.name()),
+            outcome: ToolCallNoDispatchOutcome::NotDispatched,
+            fence: context.owner,
+        };
+        self.store_call(move |store| {
+            store.record_completed_work_tool_call_not_dispatched(
+                input,
+                completion_command_id,
+                outcome_revision,
+                &operation,
+            )
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn not_dispatched_result(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        no_dispatch_outcome: ToolCallNoDispatchOutcome,
+        outcome: ToolOutcome,
+        operation: ProjectOperationRef,
+    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        self.record_tool_call_not_dispatched(
+            context,
+            attempt,
+            call,
+            no_dispatch_outcome,
+            operation,
         )
+        .await?;
+        Ok((
+            call.clone(),
+            hull_core::ToolResult::new(call.id(), None, outcome),
+        ))
     }
 
     #[allow(
@@ -112,17 +175,27 @@ impl Runtime {
                     *tool_project != Some(project) && name == call.name()
                 })
             {
-                return Ok((
-                    call.clone(),
-                    hull_core::ToolResult::new(
-                        call.id(),
-                        EffectId::new(),
+                return self
+                    .not_dispatched_result(
+                        context,
+                        attempt,
+                        &call,
+                        ToolCallNoDispatchOutcome::Denied,
                         ToolOutcome::Denied {
                             reason: "tool is not authorized for this project".into(),
                         },
-                    ),
-                ));
+                        operation,
+                    )
+                    .await;
             }
+            self.record_tool_call_not_dispatched(
+                context,
+                attempt,
+                &call,
+                ToolCallNoDispatchOutcome::Error,
+                operation,
+            )
+            .await?;
             return Err(RuntimeError::UnknownTool);
         };
         let required_lead_project = registration.backend.requires_project_lead();
@@ -132,10 +205,18 @@ impl Runtime {
                     .active_project_lead_matches(lead_project, context.owner)
                     .await?)
         {
-            return Ok(Self::denied_team_tool(
-                &call,
-                "project team management is unavailable to this seat",
-            ));
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Denied,
+                    ToolOutcome::Denied {
+                        reason: "project team management is unavailable to this seat".to_owned(),
+                    },
+                    operation,
+                )
+                .await;
         }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
@@ -145,10 +226,18 @@ impl Runtime {
                     call.arguments(),
                 ))
         {
+            self.record_tool_call_not_dispatched(
+                context,
+                attempt,
+                &call,
+                ToolCallNoDispatchOutcome::Error,
+                operation,
+            )
+            .await?;
             return Err(RuntimeError::InvalidToolArguments);
         }
         if let Some(paths) = self.hook_paths_for_project(context.scope.project()) {
-            match self
+            let hook_result = self
                 .run_pre_tool_use_hooks(PreToolUseSpec {
                     paths: &paths,
                     context,
@@ -159,32 +248,81 @@ impl Runtime {
                     cancellation: cancellation.clone(),
                     operation: operation.clone(),
                 })
-                .await?
-            {
+                .await;
+            let hook_result = match hook_result {
+                Ok(result) => result,
+                Err(error @ RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    self.record_tool_call_not_dispatched(
+                        context,
+                        attempt,
+                        &call,
+                        ToolCallNoDispatchOutcome::Cancelled,
+                        operation,
+                    )
+                    .await?;
+                    return Err(error);
+                }
+                Err(error @ RuntimeError::InvalidToolArguments) => {
+                    self.record_tool_call_not_dispatched(
+                        context,
+                        attempt,
+                        &call,
+                        ToolCallNoDispatchOutcome::Error,
+                        operation,
+                    )
+                    .await?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            };
+            match hook_result {
                 Ok(transformed) => call = transformed,
-                Err(outcome) => {
-                    return Ok((
-                        call.clone(),
-                        hull_core::ToolResult::new(call.id(), EffectId::new(), outcome),
-                    ));
+                Err(PreToolUseRejection {
+                    no_dispatch_outcome,
+                    outcome,
+                }) => {
+                    return self
+                        .not_dispatched_result(
+                            context,
+                            attempt,
+                            &call,
+                            no_dispatch_outcome,
+                            outcome,
+                            operation,
+                        )
+                        .await;
                 }
             }
         }
         if let ToolBackend::Mcp { project, .. } = &registration.backend
             && *project != context.scope.project()
         {
-            return Ok((
-                call.clone(),
-                hull_core::ToolResult::new(
-                    call.id(),
-                    EffectId::new(),
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Denied,
                     ToolOutcome::Denied {
                         reason: "MCP server is not authorized for this project".into(),
                     },
-                ),
-            ));
+                    operation,
+                )
+                .await;
         }
-        validate_tool_backend(&registration.backend, context, &call)?;
+        if let Err(error) = validate_tool_backend(&registration.backend, context, &call) {
+            if matches!(error, RuntimeError::InvalidToolArguments) {
+                self.record_tool_call_not_dispatched(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Error,
+                    operation,
+                )
+                .await?;
+            }
+            return Err(error);
+        }
         let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
             && matches!(
                 call.arguments()
@@ -259,21 +397,29 @@ impl Runtime {
                 .await
             };
             if let Err(error) = intent_result {
-                if required_lead_project.is_some()
+                let is_definitive_lead_denial = required_lead_project.is_some()
                     && matches!(
                         &error,
                         RuntimeError::Store(
                             StoreError::ProjectLeadUnavailable
                                 | StoreError::InvalidProjectLeadDesignation
                                 | StoreError::ProjectNotFound
-                                | StoreError::StaleFence
                         )
-                    )
-                {
-                    return Ok(Self::denied_team_tool(
-                        &call,
-                        "project team management is unavailable to this seat",
-                    ));
+                    );
+                if is_definitive_lead_denial {
+                    return self
+                        .not_dispatched_result(
+                            context,
+                            attempt,
+                            &call,
+                            ToolCallNoDispatchOutcome::Denied,
+                            ToolOutcome::Denied {
+                                reason: "project team management is unavailable to this seat"
+                                    .to_owned(),
+                            },
+                            operation,
+                        )
+                        .await;
                 }
                 return Err(error);
             }
@@ -609,7 +755,10 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-        Ok((call, hull_core::ToolResult::new(call_id, effect, outcome)))
+        Ok((
+            call,
+            hull_core::ToolResult::new(call_id, Some(effect), outcome),
+        ))
     }
 
     #[allow(
@@ -650,6 +799,7 @@ impl Runtime {
         let dispatch_attempted_for_callback = dispatch_attempted.clone();
         let runtime = self.clone();
         let cancellation_for_callback = cancellation.clone();
+        let operation_for_no_dispatch = operation.clone();
         let session_project = session.key().project();
         let broker: &EffectBroker = &move |request: &McpCall| -> Pin<
             Box<dyn Future<Output = Result<(), McpError>> + Send + '_>,
@@ -747,7 +897,20 @@ impl Runtime {
             }),
             Err(InvocationError::BeforeDispatch(
                 McpError::CancelledBeforeDispatch | McpError::Closed,
-            )) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            )) if !intent_attempted.load(Ordering::Acquire) => {
+                self.record_tool_call_not_dispatched(
+                    context,
+                    attempt,
+                    call,
+                    ToolCallNoDispatchOutcome::Cancelled,
+                    operation_for_no_dispatch,
+                )
+                .await?;
+                Err(RuntimeError::Provider(ProviderError::Cancelled))
+            }
+            Err(InvocationError::BeforeDispatch(
+                McpError::CancelledBeforeDispatch | McpError::Closed,
+            )) => Err(RuntimeError::EffectOutcomeUncertain),
             Err(InvocationError::BeforeDispatch(_))
                 if dispatch_attempted.load(Ordering::Acquire) =>
             {
@@ -756,12 +919,20 @@ impl Runtime {
                         .into(),
                 })
             }
-            Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
-                if intent_attempted.load(Ordering::Acquire) =>
-            {
+            Err(InvocationError::BeforeDispatch(_)) if intent_attempted.load(Ordering::Acquire) => {
                 Err(RuntimeError::EffectOutcomeUncertain)
             }
-            Err(InvocationError::BeforeDispatch(_)) => Err(RuntimeError::McpCallRejected),
+            Err(InvocationError::BeforeDispatch(_)) => {
+                self.record_tool_call_not_dispatched(
+                    context,
+                    attempt,
+                    call,
+                    ToolCallNoDispatchOutcome::Error,
+                    operation_for_no_dispatch,
+                )
+                .await?;
+                Err(RuntimeError::McpCallRejected)
+            }
         }
     }
 

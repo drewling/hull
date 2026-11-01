@@ -21,6 +21,13 @@ use crate::{
     },
 };
 
+mod fixture;
+#[cfg(test)]
+pub(crate) use fixture::run_capture_fixture_child;
+pub(crate) use fixture::{
+    capture_fixture_active, capture_fixture_busy, capture_fixture_state, simulated_marker,
+};
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
     #[default]
@@ -51,6 +58,15 @@ pub(crate) enum VoiceControlState {
     Draft,
     DraftEdited,
     Failed,
+}
+
+impl VoiceControlState {
+    pub(crate) const fn is_busy(self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Cancelling | Self::Recording | Self::Transcribing
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +103,8 @@ pub(crate) struct VoiceControlHandlers {
 pub(crate) struct VoiceControlProps<'a> {
     pub id_prefix: &'a str,
     pub state: VoiceControlState,
+    pub simulated_preview: bool,
+    pub simulated_status_external: bool,
     pub status: Option<String>,
     pub disabled_reason: Option<String>,
     pub shortcut: Option<String>,
@@ -187,7 +205,10 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
 }
 
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
-    let handler = spec.handler?;
+    let handler = spec.handler.clone();
+    if handler.is_none() && !props.simulated_preview {
+        return None;
+    }
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = if spec.show_shortcut {
         record_tooltip(
@@ -198,13 +219,16 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     } else {
         spec.tooltip
     };
-    let active_handler = if spec.suffix == "voice-record" && !props.record_enabled {
-        None
-    } else {
-        Some(handler)
-    };
+    let active_handler =
+        if props.simulated_preview || (spec.suffix == "voice-record" && !props.record_enabled) {
+            None
+        } else {
+            handler
+        };
     let key_handler = active_handler.clone();
+    let selector = id.clone();
     let mut control = Button::new(id.clone())
+        .debug_selector(move || selector)
         .accessibility_id(id.clone())
         .accessibility_label(spec.label)
         .icon(spec.icon)
@@ -216,11 +240,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .when(spec.suffix == "voice-record", |button| {
             button.disabled(!props.record_enabled)
         })
+        .when(props.simulated_preview, |button| button.disabled(true))
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
     if spec.suffix == "voice-record"
         && props.record_enabled
+        && !props.simulated_preview
         && let Some(pointer_started) = spec.pointer_started.clone()
     {
         let hold_press = spec.hold_press.clone();
@@ -266,14 +292,24 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     ))
 }
 
-fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool) -> AnyElement {
+fn status_element(
+    status: String,
+    theme: &Theme,
+    id_prefix: &str,
+    announce: bool,
+    simulated_preview: bool,
+) -> AnyElement {
     let id = if announce {
         format!("{id_prefix}.voice-status")
     } else {
         format!("{id_prefix}.voice-recording-clock")
     };
+    let selector = id.clone();
+    let simulated_label = status.clone();
     let element = div()
         .id(id)
+        .debug_selector(move || selector)
+        .when(simulated_preview, |this| this.aria_label(simulated_label))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .min_w_0()
@@ -292,8 +328,24 @@ fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool
     }
 }
 
+pub(crate) fn status_line(
+    status: String,
+    theme: &Theme,
+    id_prefix: &str,
+    announce: bool,
+) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .child(status_element(status, theme, id_prefix, announce, false))
+        .into_any_element()
+}
+
 fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
-    let handler = props.handlers.discard.clone()?;
+    let handler = props.handlers.discard.clone();
+    if handler.is_none() && !props.simulated_preview {
+        return None;
+    }
     let label = if props.state == VoiceControlState::DraftEdited {
         "Keep edits"
     } else {
@@ -308,18 +360,28 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(false)
-        .on_click(move |event, window, cx| handler(event, window, cx))
+        .when(props.simulated_preview, |button| button.disabled(true))
+        .when_some(handler.clone(), |button, handler| {
+            button.on_click(move |event, window, cx| handler(event, window, cx))
+        })
         .into_any_element();
     Some(focusable(
         control,
         props.focus_handles.map(|handles| &handles.voice_discard),
-        props.handlers.discard.clone(),
+        handler,
         props.window,
         props.theme,
     ))
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    if let Some(state) = capture_fixture_state() {
+        return fixture::render(props, state);
+    }
+    render_voice_controls_inner(props)
+}
+
+fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
@@ -362,7 +424,11 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
             props.theme,
             props.id_prefix,
             props.state != VoiceControlState::Recording,
+            props.simulated_preview,
         ));
+    }
+    if props.simulated_preview && !props.simulated_status_external {
+        children.push(fixture::simulated_marker(props.theme, props.id_prefix));
     }
     let controls = div()
         .id(format!("{}.voice-controls", props.id_prefix))
@@ -531,11 +597,15 @@ fn render_recording_controls(
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
         .into_any_element();
     std::iter::once(indicator)
-        .chain(
-            status
-                .filter(|text| !text.is_empty())
-                .map(|text| status_element(text, props.theme, props.id_prefix, false)),
-        )
+        .chain(status.filter(|text| !text.is_empty()).map(|text| {
+            status_element(
+                text,
+                props.theme,
+                props.id_prefix,
+                false,
+                props.simulated_preview,
+            )
+        }))
         .chain(render_stop_control(props))
         .chain(render_cancel_control(props, true))
         .collect()

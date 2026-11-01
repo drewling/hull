@@ -641,7 +641,7 @@ impl McpSession {
         } else {
             ToolOutcome::Success { content }
         };
-        Ok(ToolResult::new(call_id, effect_id, outcome))
+        Ok(ToolResult::new(call_id, Some(effect_id), outcome))
     }
 
     fn check_after_broker(

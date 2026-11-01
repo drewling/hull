@@ -39,6 +39,7 @@ struct Candidate {
     summary: Option<String>,
     detail: Option<String>,
     evidence: Vec<ArtifactRef>,
+    tool_activity: Vec<hull_core::ToolActivitySummary>,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -167,6 +168,13 @@ impl Store {
             candidates.sort_by_key(|candidate| candidate.envelope.cursor);
             let has_more = candidates.len() > input.limit;
             candidates.truncate(input.limit);
+            projection::attach_tool_activity(
+                &transaction,
+                &projects,
+                start,
+                high_water,
+                &mut candidates,
+            )?;
             for candidate in &candidates {
                 if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
                     return Err(StoreError::LimitExceeded);
@@ -197,6 +205,7 @@ impl Store {
                     summary: candidate.summary,
                     detail: candidate.detail,
                     evidence: candidate.evidence,
+                    tool_activity: candidate.tool_activity,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
@@ -300,6 +309,7 @@ fn candidate(
         summary: None,
         detail: None,
         evidence,
+        tool_activity: Vec::new(),
     }
 }
 
@@ -334,12 +344,14 @@ mod tests {
     use super::*;
     use crate::CURRENT_SCHEMA_VERSION;
     use hull_core::{
-        AnswerOrigin, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DecisionAnswer,
-        DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-        DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-        DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
-        OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-        QueueItemId, Scope, SeatId, TaskId, Timestamp,
+        AggregateId, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, CommandId,
+        ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption,
+        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+        DecisionState, DecisionUrgency, DecisionValue, OwnerFence, PresenceMode, ProjectId,
+        ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, RunState, Scope, SeatId,
+        TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary,
+        ToolCallId, ToolCallNoDispatchOutcome,
     };
 
     fn acquire_test_owner(
@@ -450,6 +462,343 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    fn start_activity_run(
+        store: &Store,
+        project: ProjectId,
+        task: TaskId,
+        fence: OwnerFence,
+    ) -> (
+        hull_core::RunId,
+        hull_core::AttemptId,
+        crate::ProjectOperationPermit,
+    ) {
+        let run = hull_core::RunId::new();
+        let attempt = hull_core::AttemptId::new();
+        let operation = store.begin_project_operation(project).unwrap();
+        let source_revision = hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        );
+        let context = hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            fence,
+            vec![source_revision.clone()],
+        );
+        store
+            .begin_run(CommandId::new(), context, &operation.as_ref())
+            .unwrap();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptRouteSnapshot {
+                    provider: "test-provider".to_owned(),
+                    route: "test-route".to_owned(),
+                    model: "test-model".to_owned(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        (run, attempt, operation)
+    }
+
+    fn record_activity_for_failed_run(
+        store: &Store,
+        run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
+        fence: OwnerFence,
+        operation: &crate::ProjectOperationPermit,
+    ) {
+        store
+            .record_tool_call_not_dispatched(
+                crate::RecordToolCallNotDispatchedInput {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    call: hull_core::ToolCallId::new(),
+                    category: ToolActivityCategory::Team,
+                    outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+                    fence,
+                },
+                &operation.as_ref(),
+            )
+            .unwrap();
+        let effect = hull_core::EffectId::new();
+        store
+            .record_effect_intent(
+                CommandId::new(),
+                run,
+                attempt,
+                effect,
+                hull_core::ToolCallId::new(),
+                "project.read_file",
+                ContentHash::sha256(b"private arguments"),
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+            .unwrap();
+        store
+            .settle_effect(
+                CommandId::new(),
+                effect,
+                hull_core::ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+                fence,
+            )
+            .unwrap();
+        store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn away_briefing_projects_bounded_tool_activity_for_the_terminal_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-tool-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-tool-activity-test");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert_eq!(
+            item.tool_activity,
+            vec![
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Admitted,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Dispatched,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Succeeded,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::Team,
+                    outcome: ToolActivityOutcome::Denied,
+                    count: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn away_briefing_later_page_keeps_activity_at_pinned_high_water() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-paged-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "paged tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-paged-activity-test");
+        let (first_task, _) = create_work(&store, project, owner);
+        let (second_task, _) = create_work(&store, project, owner);
+        let (later_task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (first_run, first_attempt, first_operation) =
+            start_activity_run(&store, project, first_task, fence);
+        record_activity_for_failed_run(&store, first_run, first_attempt, fence, &first_operation);
+        let (second_run, second_attempt, second_operation) =
+            start_activity_run(&store, project, second_task, fence);
+        record_activity_for_failed_run(
+            &store,
+            second_run,
+            second_attempt,
+            fence,
+            &second_operation,
+        );
+
+        let first_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(first_page.items.len(), 1);
+        assert_eq!(first_page.items[0].run, Some(first_run));
+        let pinned_high_water = first_page.high_water;
+        let continuation = first_page.next.expect("second run is on the next page");
+
+        let (later_run, later_attempt, later_operation) =
+            start_activity_run(&store, project, later_task, fence);
+        record_activity_for_failed_run(&store, later_run, later_attempt, fence, &later_operation);
+
+        let second_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: Some(continuation),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(second_page.high_water, pinned_high_water);
+        assert_eq!(second_page.items.len(), 1);
+        let item = &second_page.items[0];
+        assert_eq!(item.run, Some(second_run));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::ProjectFile
+                && summary.outcome == ToolActivityOutcome::Succeeded
+                && summary.count == 1
+        }));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::Team
+                && summary.outcome == ToolActivityOutcome::Denied
+                && summary.count == 1
+        }));
+        assert!(second_page.next.is_none());
+    }
+
+    #[test]
+    fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            Store::open(directory.path().join("briefing-many-activity-runs.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "many activity runs")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-many-activity-runs");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let scope = Scope::new(project, None, None).unwrap();
+        store
+            .with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                for _ in 0..4096 {
+                    let synthetic_run = RunId::new();
+                    crate::append_event(
+                        &transaction,
+                        &scope,
+                        AggregateId::Run(synthetic_run),
+                        1,
+                        CommandId::new(),
+                        Actor::User,
+                        hull_core::DomainEvent::ToolCallNotDispatched {
+                            run: synthetic_run,
+                            attempt: AttemptId::new(),
+                            call: ToolCallId::new(),
+                            category: ToolActivityCategory::Team,
+                            outcome: ToolCallNoDispatchOutcome::Denied,
+                        },
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert!(item.tool_activity.contains(&ToolActivitySummary {
+            category: ToolActivityCategory::Team,
+            outcome: ToolActivityOutcome::Denied,
+            count: 1,
+        }));
     }
 
     #[test]

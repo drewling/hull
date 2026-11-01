@@ -15,8 +15,9 @@ Which ia.md job this serves and the reference pattern it follows.
 In a few lines: what you compared against, what awkward cases you tried (long text, empty, error, small window, light and dark), and what you fixed because of it. See the polish bar in AGENTS.md.
 
 ## Checked
-- [ ] Clippy and tests on touched crates (pending until the combined validation run; add its result here when complete. Fmt is the only CI.)
-- [ ] Slice PROGRESS.md updated
+- [ ] Formatting CI passed.
+- [ ] Tests and strict Clippy passed on the staging head after this batch merged (record once per head, not as a per-PR pre-merge gate).
+- [ ] Slice PROGRESS.md updated when the PR changes slice implementation or status.
 
 <details><summary>Details for reviewers</summary>
 
