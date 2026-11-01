@@ -40,6 +40,6 @@ J and K move through every row in page order, Enter opens, Cmd-N New work, Esc r
 
 ## Evidence
 
-Window-only light and dark frames at the exact head: populated with mixed statuses (running, waiting, failed), a row with unavailable scope, two seats sharing a role, long titles, and the loading, error and empty states. Stills do not show hover or keyboard focus, so include one frame with focus on a row.
+Window-only light and dark frames from the shared dev build: populated with mixed statuses (running, waiting, failed), a row with unavailable scope, two seats sharing a role, long titles, and the loading, error and empty states. Stills do not show hover or keyboard focus, so include one frame with focus on a row.
 
 Code: `crates/app/src/shell/project_home_rendering.rs`, `project_active_work_rendering.rs`.
