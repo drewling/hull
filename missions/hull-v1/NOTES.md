@@ -4,13 +4,15 @@ Restart path: read `AGENTS.md`, then `docs/design/ia.md`, then the active slice'
 
 Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan item from before this is void. Only what is on main counts.
 
-- The original 12 slices follow the planned numeric order: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, and 12 harness completeness. Acceptance remains incomplete for slices 04 to 12: slices 04 to 11 still have gaps and remain normal slice work outside Slice 13; Slice 12 is planned, not built. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for current status and next steps. The acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
+- The original 12 slices follow the planned numeric order: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, and 12 harness completeness. Acceptance remains incomplete for slices 04 to 12. Slice 12 has substantial implementation but retains acceptance gaps. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for current status and next steps. The acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
 - Slice 13, Emergency stabilise, is the active owner-directed priority. Its plan is in [SPEC](slices/13-emergency-stabilise/SPEC.md), and its status is in [PROGRESS.md](PROGRESS.md).
 - Tayo judges only the running app, at the Zed and Zeron bar.
 - Decisions made for Tayo are in `DECISIONS.md`.
 - Brand mark: the Hull icon is in `assets/icon/` (`Hull.icon`, `icon.svg`, same file as `Hull-Icon/Assets/icon.svg`). The sidebar already renders the H mark from `icon.svg`. Remaining placements are empty states, the splash and the sign-in callback page (slice 09 item 8). Add those in the PR that next touches those surfaces (ui-impl), small and in Zed/Zeron taste, not as a separate task. Keep it sharp at any size and theme-tinted for light and dark. Do not recolor or redraw it, and show a screenshot in the PR.
 
 ## Strip candidates
+
+- Optional review links on unmerged Store branch `bdbf6310` (`crates/core/src/workflows/decision.rs`, `crates/store/src/decision/commands.rs`): drop link-specific model, ordering, persistence and compatibility complexity rather than extending the required ask-user flow. Preserve run binding and takeover-race protection, decision and evidence semantics, atomic answer-to-wake continuation, project-root/open safety, and never open links on render. This is branch-only, not a claim about main.
 
 - Away briefing tool-activity projection (`crates/store/src/briefing.rs` and `crates/store/src/briefing/projection.rs`): per-page history rescans and effect lookups add work to derive facts already recorded in the journal and, where applicable, transcript. Simplify attribution while preserving the truthful return briefing, decisions, failures and uncertainty, project authorization, pinned high-water and cursor semantics, bounded paging, and redacted category/outcome output.
 
