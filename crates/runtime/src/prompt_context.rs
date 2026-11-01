@@ -8,10 +8,8 @@ use std::path::{Path, PathBuf};
 
 mod generation;
 mod instruction_file;
-mod working_directory;
 pub(super) use generation::{is_instruction_warning, prepare_generation_instructions};
 use instruction_file::read_instruction_file;
-use working_directory::{project_instruction_directories, resolve_project_working_directory};
 
 pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
 
@@ -63,7 +61,6 @@ pub struct PromptContextSnapshot {
 pub(crate) struct LoadedPromptInstructions {
     pub layers: Vec<PromptContextLayer>,
     pub diagnostics: Vec<String>,
-    pub effective_working_directory: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -101,8 +98,7 @@ impl Runtime {
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions =
-            load_prompt_instructions(root.as_deref(), data_dir, seat_source.as_ref(), None).await?;
-        let effective_working_directory = instructions.effective_working_directory.clone();
+            load_prompt_instructions(root.as_deref(), data_dir, seat_source.as_ref()).await?;
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -118,7 +114,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(effective_working_directory.as_deref())),
+            Some(environment_layer(root.as_deref())),
         );
         let combined_prompt = layers
             .iter()
@@ -155,14 +151,9 @@ impl Runtime {
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
-        let instructions = load_prompt_instructions(
-            project_root.as_deref(),
-            data_dir,
-            seat_source.as_ref(),
-            None,
-        )
-        .await?;
-        let effective_working_directory = instructions.effective_working_directory.clone();
+        let instructions =
+            load_prompt_instructions(project_root.as_deref(), data_dir, seat_source.as_ref())
+                .await?;
         let warnings = instructions
             .layers
             .iter()
@@ -180,7 +171,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(effective_working_directory.as_deref())),
+            Some(environment_layer(project_root.as_deref())),
         );
         Ok((
             system_messages(
@@ -242,7 +233,6 @@ pub(crate) async fn load_prompt_instructions(
     project_root: Option<&Path>,
     user_data_dir: Option<&Path>,
     seat_source: Option<&SourceRevision>,
-    selected_working_directory: Option<&hull_core::ProjectRelativePath>,
 ) -> Result<LoadedPromptInstructions, RuntimeError> {
     let root = match project_root {
         Some(root) => {
@@ -255,15 +245,6 @@ pub(crate) async fn load_prompt_instructions(
             Some(root)
         }
         None if seat_source.is_some() => return Err(RuntimeError::ContextSourceUnavailable),
-        None => None,
-    };
-    let effective_working_directory = match root.as_deref() {
-        Some(root) => {
-            Some(resolve_project_working_directory(root, selected_working_directory).await?)
-        }
-        None if selected_working_directory.is_some() => {
-            return Err(RuntimeError::ContextSourceUnavailable);
-        }
         None => None,
     };
     let mut layers = Vec::new();
@@ -313,114 +294,54 @@ pub(crate) async fn load_prompt_instructions(
         );
     }
 
-    if let (Some(root), Some(effective)) = (root.as_deref(), effective_working_directory.as_deref())
-    {
-        append_project_instruction_layers(
-            root,
-            effective,
-            &mut byte_budget,
-            &mut layers,
-            &mut diagnostics,
-        )
-        .await?;
+    if let Some(root) = root.as_deref() {
+        append_project_instruction_layer(root, &mut byte_budget, &mut layers, &mut diagnostics)
+            .await?;
     }
     Ok(LoadedPromptInstructions {
         layers,
         diagnostics,
-        effective_working_directory,
     })
 }
 
-async fn append_project_instruction_layers(
+async fn append_project_instruction_layer(
     root: &Path,
-    effective_working_directory: &Path,
     byte_budget: &mut usize,
     layers: &mut Vec<PromptContextLayer>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), RuntimeError> {
-    for directory in project_instruction_directories(root, effective_working_directory)? {
-        let agents = directory.join("AGENTS.md");
-        let claude = directory.join("CLAUDE.md");
-        let agents_exists = path_exists(&agents).await?;
-        let claude_exists = path_exists(&claude).await?;
-        let selected = if agents_exists {
-            if claude_exists {
-                diagnostics.push(format!(
-                    "{} is ignored because {} is present and takes precedence.",
-                    claude.display(),
-                    agents.display()
-                ));
-            }
-            Some(agents)
-        } else if claude_exists {
-            Some(claude)
-        } else {
-            None
-        };
-        if let Some(path) = selected
-            && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
-        {
-            if loaded.truncated {
-                diagnostics.push(truncation_diagnostic(&loaded.path));
-            }
-            layers.push(layer(
-                PromptLayerKind::ProjectInstructions,
-                Some(loaded.path),
-                loaded.text,
-                loaded.truncated,
+    let agents = root.join("AGENTS.md");
+    let claude = root.join("CLAUDE.md");
+    let agents_exists = path_exists(&agents).await?;
+    let claude_exists = path_exists(&claude).await?;
+    let selected = if agents_exists {
+        if claude_exists {
+            diagnostics.push(format!(
+                "{} is ignored because {} is present and takes precedence.",
+                claude.display(),
+                agents.display()
             ));
         }
+        Some(agents)
+    } else if claude_exists {
+        Some(claude)
+    } else {
+        None
+    };
+    if let Some(path) = selected
+        && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
+    {
+        if loaded.truncated {
+            diagnostics.push(truncation_diagnostic(&loaded.path));
+        }
+        layers.push(layer(
+            PromptLayerKind::ProjectInstructions,
+            Some(loaded.path),
+            loaded.text,
+            loaded.truncated,
+        ));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod nested_working_directory_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn nested_instructions_follow_root_precedence_without_loading_siblings() {
-        let root = tempfile::tempdir().unwrap();
-        let nested = root.path().join("src");
-        let sibling = root.path().join("tests");
-        tokio::fs::create_dir_all(&nested).await.unwrap();
-        tokio::fs::create_dir_all(&sibling).await.unwrap();
-        tokio::fs::write(root.path().join("CLAUDE.md"), "root instructions")
-            .await
-            .unwrap();
-        tokio::fs::write(nested.join("AGENTS.md"), "nested instructions")
-            .await
-            .unwrap();
-        tokio::fs::write(nested.join("CLAUDE.md"), "ignored nested fallback")
-            .await
-            .unwrap();
-        tokio::fs::write(sibling.join("AGENTS.md"), "sibling instructions")
-            .await
-            .unwrap();
-
-        let selected = hull_core::ProjectRelativePath::new("src").unwrap();
-        let loaded = load_prompt_instructions(Some(root.path()), None, None, Some(&selected))
-            .await
-            .unwrap();
-        let project_layers = loaded
-            .layers
-            .iter()
-            .filter(|layer| layer.kind == PromptLayerKind::ProjectInstructions)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            project_layers
-                .iter()
-                .map(|layer| layer.content.as_str())
-                .collect::<Vec<_>>(),
-            ["root instructions", "nested instructions"]
-        );
-        assert!(
-            loaded
-                .effective_working_directory
-                .as_deref()
-                .is_some_and(|path| path.ends_with("src"))
-        );
-    }
 }
 
 pub(crate) fn system_messages(layers: &[PromptContextLayer]) -> Vec<Message> {
@@ -653,7 +574,7 @@ mod tests {
         tokio::fs::write(data.path().join("AGENTS.md"), "global hull instructions")
             .await
             .unwrap();
-        let loaded = load_prompt_instructions(Some(root.path()), Some(data.path()), None, None)
+        let loaded = load_prompt_instructions(Some(root.path()), Some(data.path()), None)
             .await
             .unwrap();
         assert_eq!(
