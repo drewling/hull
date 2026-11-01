@@ -77,6 +77,14 @@ pub struct ProviderRateLimitWindow {
     pub resets_at_unix_seconds: Option<u64>,
 }
 
+/// A source returned by a provider's native web-search service.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderSearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
 /// Immutable, attempt-scoped input for one generation request.
 ///
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
@@ -512,6 +520,23 @@ impl fmt::Debug for ProviderError {
 /// fragments rather than emitting a complete proposal for them.
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
+
+    /// Returns a stable attribution label when this route supports provider-native web search.
+    fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
+        None
+    }
+
+    /// Performs one bounded provider-native web search. Adapters that do not support the route
+    /// should return [`ProviderError::UnsupportedCapability`].
+    fn native_web_search(
+        &self,
+        _route: &Route,
+        _query: &str,
+        _max_results: usize,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
 
     /// Validates route-local readiness without sending a provider request or reading credentials.
     /// Runtime calls this before admitting a run so deterministic local configuration failures do

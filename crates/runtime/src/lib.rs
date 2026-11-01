@@ -205,8 +205,9 @@ pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
 pub use mcp_session_counts::{McpSessionCount, McpSessionId};
 pub use tools::{
-    McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
-    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
+    McpRegistrationError, McpServerRegistration, McpTransportConfig, NativeSearchContext,
+    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ToolRegistrationError,
 };
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
@@ -1985,6 +1986,11 @@ impl Runtime {
                                 ),
                             )
                         } else {
+                            let native_search = if call.name() == "web_search" {
+                                NativeSearchContext::new(provider.adapter.clone(), route.clone())
+                            } else {
+                                None
+                            };
                             match self
                                 .dispatch_tool(
                                     &context,
@@ -1994,6 +2000,7 @@ impl Runtime {
                                     &mut transcript_sequence,
                                     cancellation.clone(),
                                     operation_ref.clone(),
+                                    native_search,
                                 )
                                 .await
                             {

@@ -12,9 +12,10 @@ use futures_util::{
     stream::BoxStream,
 };
 use reqwest::{RequestBuilder, Response, StatusCode};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::{ProviderError, SseDecoder};
+use crate::{ProviderError, ProviderErrorClass, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ tokio::task_local! {
 }
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 
 pub(super) fn wire_tool_name(name: &str) -> String {
     if !name.starts_with("hull_")
@@ -127,6 +129,36 @@ pub(crate) async fn checked_response(
         _ => ProviderError::Protocol,
     };
     Err(map_error(status.as_u16(), source, &body))
+}
+
+/// Reads a successful JSON response without accepting an unbounded provider body.
+pub(crate) async fn response_json_bounded(
+    response: Response,
+    cancellation: &CancellationToken,
+) -> Result<Value, ProviderError> {
+    let mut response = response;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_PROVIDER_RESPONSE_BYTES as u64)
+    {
+        return Err(ProviderError::Protocol);
+    }
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = tokio::select! {
+            () = cancellation.cancelled() => return Err(ProviderError::Cancelled),
+            result = response.chunk() => result.map_err(map_transport_error)?,
+        };
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if bytes.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
+            return Err(ProviderError::Protocol);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
