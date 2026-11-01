@@ -4,6 +4,8 @@
 //! Acceptance mode splits active Runtime-facade scaling from the production CLI idle lifecycle.
 //! It does not measure the desktop UI or launcher and never calls an external provider.
 
+#[path = "f6_footprint/desktop_seed.rs"]
+mod desktop_seed;
 #[path = "f6_footprint/mcp_counts.rs"]
 mod mcp_counts;
 #[path = "f6_footprint/mcp_cycle.rs"]
@@ -182,6 +184,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     hull_runtime::diagnostics::init();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let samples = sample_count(&args)?;
+    if args.iter().any(|arg| arg == "--seed-desktop") {
+        desktop_seed::seed(&args).await?;
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--plan") {
         print_plan(samples);
         return Ok(());
