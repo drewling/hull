@@ -94,8 +94,36 @@ cp "$plist_template" "$info_plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string $icon_file" "$info_plist"
 plutil -lint "$info_plist"
 
+bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info_plist")
+if [ "$bundle_identifier" != "com.hull.desktop.app" ]; then
+  echo "Unexpected bundle identifier: $bundle_identifier" >&2
+  exit 1
+fi
+microphone_description=$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$info_plist")
+if [ -z "$microphone_description" ]; then
+  echo "Microphone usage description is missing" >&2
+  exit 1
+fi
+
+"$repo_root/scripts/sign-dev" app "$app_bundle"
+signed_identifier=$(codesign -dv --verbose=4 "$app_bundle" 2>&1 |
+  awk -F= '$1 == "Identifier" { print $2; exit }')
+if [ "$signed_identifier" != "$bundle_identifier" ]; then
+  echo "Signed identifier does not match Info.plist: $signed_identifier" >&2
+  exit 1
+fi
+embedded_entitlements="$build_root/embedded-entitlements.plist"
+codesign -d --entitlements :- "$app_bundle" >"$embedded_entitlements" 2>/dev/null
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$embedded_entitlements")" != "true" ]; then
+  echo "Signed app is missing the audio-input entitlement" >&2
+  exit 1
+fi
+
 mkdir -p "$(dirname "$output_app")"
 ditto "$app_bundle" "$output_app"
-echo "Packaged $output_app"
+codesign --verify --deep --strict "$output_app"
+echo "Packaged and signed $output_app"
+echo "Bundle identifier: $bundle_identifier"
 echo "Version $version"
+echo "Microphone prompt metadata and audio-input entitlement verified; no permission request was made."
 echo "Resources: Assets.car, Hull.icns, Hull.icon"
