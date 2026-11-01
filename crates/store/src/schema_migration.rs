@@ -828,5 +828,26 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 49)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 49 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS work_cancellations(
+                 task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
+                 source_item_id TEXT NOT NULL REFERENCES queue_items(id),
+                 source_run_id TEXT NOT NULL REFERENCES runs(id),
+                 source_attempt_id TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 reason TEXT NOT NULL,
+                 actor_json TEXT NOT NULL,
+                 declared_at TEXT NOT NULL,
+                 evidence_json TEXT NOT NULL,
+                 FOREIGN KEY(source_run_id,source_attempt_id)
+                     REFERENCES attempts(run_id,attempt_id)
+             );
+             PRAGMA user_version=50;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }
