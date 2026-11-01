@@ -37,27 +37,9 @@ I can't stress enough how important research is on this build. Before designing 
 13. **Stays light as the team grows.** Adding a seat should cost little. Memory, processes and connections shouldn't multiply with every agent. Share what can safely be shared (e.g. one MCP server serving many seats, not a copy per seat), keep idle seats cheap, and measure the footprint so it can't quietly balloon. Jcode handles this well. Treat it as a design constraint throughout, not a later optimisation.
 14. **A capable, cheap, safe agent harness, shared by every conversation.** Seats, the lead, the user's own chats and the headless CLI all run this one harness and differ only in system prompt and tool set. Layered system prompt on the shared `AGENTS.md` format, atomic editing (`edit` and `apply_patch`, read before edit, undo), ripgrep-based `grep` and `glob`, `list_dir`, loop protection with unlimited unattended seats unless a limit is explicitly configured (opt-in, headless CLI only), context compaction, and prompt caching with the hit rate and savings shown per seat. Also a headless `hull -p` pipe mode for scripting and CI. Durable structured todos have one active item, survive restarts, appear per seat and to the lead, and drive the open-todos nudge. Seats can run ordinary project commands, observe and cancel long-running work, and reach the same essential built-in and configured MCP tools from the app and CLI. Detail in slices 09, 10 and 12. Hooks, skills and slash commands, and web search are later (see GOAL-V2.md).
 
-## Approach
+## How it is built
 
-Pull and port what's useful from the existing repos and my forks of them (on my GitHub, locally, or online), without ending up with a fragmented architecture. Work methodically:
-
-1. Identify the patterns and concepts we need from each source, plus the best current open-source examples found through web research, and capture them in a short spec.
-2. Design the target architecture: the crate layout and a core domain model covering projects, missions, slices, seats and pods, with missions and slices optional.
-3. Port code into that shape. Many of these projects are already in Rust, so a fair amount should carry across with adaptation rather than a rewrite. Rewrite only where needed.
-4. Test.
-
-It needs to be thorough, but done this way it should be fairly efficient.
-
-## Build order
-
-Build in phases. Each phase has to work end to end, and be verified, before the next one starts. Don't scaffold later phases early, but keep the architecture ready for them.
-
-1. **Foundation:** the harness, providers and fallback, MCP, the core domain model, persistence, resuming after restarts, and idle shutdown.
-2. **UI and seat view:** the main app shell to the Zed/Zeron standard, and full visibility of seats.
-3. **Doing the work:** projects, missions and ad-hoc work, the decision inbox, and routines and scheduling.
-4. **User model:** the understanding of the user, then proposed answers in the decision inbox.
-5. **Autonomy:** away mode and the return briefing.
-6. **Voice.**
+The work is split into numbered slices, listed in [missions/hull-v1/SPEC.md](missions/hull-v1/SPEC.md), each with its own spec and progress file. The other projects above are sources of concepts only, not code to port (see `docs/PROVENANCE.md`). Each slice works end to end and is verified before it counts as done.
 
 ## Running this build
 
@@ -72,4 +54,4 @@ This will run unattended for long stretches, so it needs to be self-sufficient a
 
 - **A deep plugin system.** Plugins that extend the app properly (seat types, tools, providers, UI), not just add commands. Don't build it now, but keep clean extension points in the architecture so it can be added later. References to study when the time comes: Zed's WebAssembly extensions and DeepSeek's plugin system.
 - **Remote access from my phone.** I travel a lot, so the app shouldn't stop being useful when I leave the laptop. Push notifications for the decision inbox, and the ability to answer or send a voice note from mobile. Don't build it now, but design the decision inbox and notifications so they can be delivered remotely later.
-- **Use Hull to build Hull.** Once real providers work and the harness tools are in (pipe mode and seat tools, slices 09 and 10), try Hull on its own development, starting with small features. Test it either visually end to end in the app or through the CLI (`hull -p`). Not part of this build, nothing to do now. Treat it as the first real-world test when the time comes.
+- **Use Hull to build Hull.** Once real providers work and the harness tools are in (pipe mode and agent tools, slices 09 and 10), try Hull on its own development, starting with small features. Test it either visually end to end in the app or through the CLI (`hull -p`). Not part of this build, nothing to do now. Treat it as the first real-world test when the time comes.
