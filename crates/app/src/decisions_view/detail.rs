@@ -2,7 +2,8 @@ use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{IconName, kbd::Kbd};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -367,6 +368,31 @@ impl DecisionsView {
                     )),
             );
         }
+        if !request.review_links.is_empty() {
+            content = content.child(Self::render_review_links(
+                &request.review_links,
+                request.scope.project(),
+                request.id,
+                theme,
+                cx,
+            ));
+        }
+        if self.review_link_activation_pending == Some(request.id) {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Checking current review link…"),
+            );
+        }
+        if let Some((_, preview)) = self
+            .review_link_preview
+            .as_ref()
+            .filter(|(decision, _)| *decision == request.id)
+        {
+            content = content.child(Self::render_review_link_preview(preview, theme, cx));
+        }
         if let Some(banner) = self.notices.banner() {
             content = content.child(
                 div()
@@ -379,6 +405,398 @@ impl DecisionsView {
             content = content.child(self.render_answer_status(status, theme, cx));
         }
         self.render_answers(content, snapshot, window, theme, cx)
+    }
+
+    fn render_review_links(
+        links: &[hull_core::ReviewLink],
+        project: ProjectId,
+        decision: DecisionId,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Review links"),
+            )
+            .children(links.iter().enumerate().map(|(index, link)| {
+                let (kind, target) = Self::review_link_display(link);
+                let label = Self::safe_reference_text(&link.display_label());
+                let tooltip = format!("{kind}: {label} · {target}");
+                let accessibility_label = format!("Open {kind}: {label}");
+                let click_link = link.clone();
+                let row = HullRow::new(("review-link", index), theme)
+                    .focusable()
+                    .accessibility_label(accessibility_label)
+                    .tooltip(tooltip)
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_review_link(project, decision, click_link.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(kind),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(BODY_SIZE))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(target),
+                            ),
+                    );
+                let key_link = link.clone();
+                let key_handler =
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.activate_review_link(project, decision, key_link.clone(), cx);
+                        }
+                    });
+                div().on_key_down(key_handler).child(row).into_any_element()
+            }))
+    }
+
+    fn activate_review_link(
+        &mut self,
+        project: ProjectId,
+        decision: DecisionId,
+        link: hull_core::ReviewLink,
+        cx: &mut Context<Self>,
+    ) {
+        self.notices.error = None;
+        self.notices.toast = None;
+        self.invalidate_review_link_activation();
+        let request_id = self.review_link_activation_request_id;
+        self.review_link_activation_pending = Some(decision);
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .authorized_review_link_activation(projects, project, decision, link)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.complete_review_link_activation(request_id, decision, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn complete_review_link_activation(
+        &mut self,
+        request_id: u64,
+        decision: DecisionId,
+        result: Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.review_link_activation_is_current(request_id, decision) {
+            return;
+        }
+        self.review_link_activation_pending = None;
+        match result {
+            Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(url))) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = None;
+                    cx.open_url(url.as_str());
+                }
+            }
+            Ok(Some(hull_runtime::ReviewLinkActivation::FilePreview {
+                label,
+                file_name,
+                media_type,
+                content,
+            })) => {
+                if self.state.selected == Some(decision) {
+                    self.review_link_preview = Some((
+                        decision,
+                        Self::review_link_preview_from_payload(
+                            &label,
+                            &file_name,
+                            media_type.as_deref(),
+                            content,
+                        ),
+                    ));
+                }
+            }
+            Ok(None) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = Some(
+                        "Couldn't open this review link. It may be unavailable, unsafe, or out of date. Refresh the decision and try again."
+                            .to_owned(),
+                    );
+                }
+            }
+            Err(_) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = Some(
+                        "Couldn't verify this review link. Retry before opening it.".to_owned(),
+                    );
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn complete_review_link_activation_for_test(
+        &mut self,
+        request_id: u64,
+        decision: DecisionId,
+        result: Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        self.complete_review_link_activation(request_id, decision, result, cx);
+    }
+
+    fn render_review_link_preview(
+        preview: &ReviewLinkPreview,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (label, file_name, media_type) = match preview {
+            ReviewLinkPreview::Text {
+                label,
+                file_name,
+                media_type,
+                ..
+            }
+            | ReviewLinkPreview::Binary {
+                label,
+                file_name,
+                media_type,
+            } => (label, file_name, media_type),
+        };
+        let label = if label.is_empty() {
+            "File preview"
+        } else {
+            label.as_str()
+        };
+        let file_name = if file_name.is_empty() {
+            "Unnamed file"
+        } else {
+            file_name.as_str()
+        };
+        let metadata = media_type.as_deref().map_or_else(
+            || file_name.to_owned(),
+            |media_type| format!("{file_name} · {media_type}"),
+        );
+        let mut panel = div()
+            .id("review-link-preview")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .p_3()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(label.to_owned()),
+                    )
+                    .child(
+                        Button::new("close-review-link-preview")
+                            .label("Close preview")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.review_link_preview = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(metadata),
+            );
+        panel = match preview {
+            ReviewLinkPreview::Text { content, .. } => panel.child(
+                div()
+                    .id("review-link-preview-content")
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .font_family("monospace")
+                    .text_size(px(META_SIZE))
+                    .child(content.clone()),
+            ),
+            ReviewLinkPreview::Binary { .. } => panel.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("This file is not UTF-8 text, so it cannot be previewed here."),
+            ),
+        };
+        panel
+    }
+
+    fn review_link_display(link: &hull_core::ReviewLink) -> (&'static str, String) {
+        let (kind, target) = match link {
+            hull_core::ReviewLink::Url { target, .. } => ("URL", target.clone()),
+            hull_core::ReviewLink::ProjectFile { target, .. } => {
+                ("Project file", target.as_str().to_owned())
+            }
+            hull_core::ReviewLink::Artifact { target, .. } => (
+                "Artifact",
+                format!("{} · {}", target.path, target.content_hash),
+            ),
+        };
+        (kind, Self::safe_reference_text(&target))
+    }
+
+    fn safe_reference_text(text: &str) -> String {
+        text.chars()
+            .filter(|character| {
+                !character.is_control()
+                    && !matches!(
+                        *character,
+                        '\u{061c}'
+                            | '\u{200e}'
+                            | '\u{200f}'
+                            | '\u{202a}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                    )
+            })
+            .collect()
+    }
+
+    fn safe_preview_text(text: &str) -> String {
+        use std::fmt::Write as _;
+
+        let mut safe = String::with_capacity(text.len());
+        for character in text.chars() {
+            if matches!(character, '\n' | '\r' | '\t') {
+                safe.push(character);
+            } else if character.is_control()
+                || matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+            {
+                let _ = write!(safe, "\\u{{{:04X}}}", character as u32);
+            } else {
+                safe.push(character);
+            }
+        }
+        safe
+    }
+
+    fn review_link_payload_is_binary(content: &[u8], media_type: Option<&str>) -> bool {
+        let has_binary_control_bytes = content.iter().any(|byte| {
+            matches!(
+                *byte,
+                0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f
+            )
+        });
+        let media_type = media_type
+            .and_then(|value| value.split(';').next())
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let declared_binary = (media_type.starts_with("image/") && media_type != "image/svg+xml")
+            || media_type.starts_with("audio/")
+            || media_type.starts_with("video/")
+            || media_type.starts_with("font/")
+            || matches!(
+                media_type.as_str(),
+                "application/octet-stream"
+                    | "application/pdf"
+                    | "application/zip"
+                    | "application/gzip"
+                    | "application/x-7z-compressed"
+                    | "application/x-tar"
+            );
+
+        has_binary_control_bytes || declared_binary
+    }
+
+    fn review_link_preview_from_payload(
+        label: &str,
+        file_name: &str,
+        media_type: Option<&str>,
+        content: Vec<u8>,
+    ) -> ReviewLinkPreview {
+        let label = Self::safe_reference_text(label);
+        let file_name = Self::safe_reference_text(file_name);
+        let media_type = media_type
+            .map(Self::safe_reference_text)
+            .filter(|value| !value.is_empty());
+        if Self::review_link_payload_is_binary(&content, media_type.as_deref()) {
+            return ReviewLinkPreview::Binary {
+                label,
+                file_name,
+                media_type,
+            };
+        }
+        match String::from_utf8(content) {
+            Ok(content) => ReviewLinkPreview::Text {
+                label,
+                file_name,
+                media_type,
+                content: Self::safe_preview_text(&content),
+            },
+            Err(_) => ReviewLinkPreview::Binary {
+                label,
+                file_name,
+                media_type,
+            },
+        }
     }
 
     fn render_answer_status(
@@ -1033,6 +1451,360 @@ mod inbox_shortcut_hint_tests {
         assert_eq!(
             inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
             "Snooze"
+        );
+    }
+}
+
+#[cfg(test)]
+mod review_link_display_tests {
+    use super::{DecisionsView, ReviewLinkPreview};
+    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, ReviewLink};
+
+    #[gpui::test]
+    fn late_review_link_result_is_discarded_after_navigation_and_detail_dismissal(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::runtime_data::RuntimeProjectData;
+        use hull_core::{CommandId, ProjectId, Scope};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+
+        let root = tempfile::tempdir().expect("test data directory");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("review-link-dismissal.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Inbox review-link dismissal test".into(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Inbox review-link dismissal test",
+        );
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+
+        let (decision, other_decision, request_id) = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.load_task = None;
+                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
+                let decision = snapshot.request.id;
+                let (mut other, _) = crate::decisions::tests::fixture();
+                other.request.scope = snapshot.request.scope;
+                other.request.question = "Another review-link request".into();
+                let other_decision = other.request.id;
+                view.state.rows = vec![snapshot, other];
+                view.state.authorized_projects = vec![project];
+                view.state.status = crate::decisions::InboxStatus::Ready;
+                view.state.inbox_count = crate::decisions::InboxCountState::Ready(2);
+                assert!(view.state.select(Some(decision)));
+                view.detail_open = true;
+                view.detail_visible = true;
+                view.review_link_activation_request_id = 1;
+                view.review_link_activation_pending = Some(decision);
+                assert!(view.review_link_activation_is_current(1, decision));
+                (decision, other_decision, 1)
+            })
+        });
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.select(other_decision, window, cx));
+        });
+        let navigation_request_id = window.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.state.selected, Some(other_decision));
+            assert!(view.detail_open);
+            assert_eq!(view.review_link_activation_pending, None);
+            assert!(!view.review_link_activation_is_current(request_id, decision));
+            view.review_link_activation_request_id
+        });
+
+        window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.review_link_activation_pending = Some(other_decision);
+                assert!(
+                    view.review_link_activation_is_current(navigation_request_id, other_decision)
+                );
+            });
+        });
+        window.update(|_, cx| view.update(cx, |view, _| view.close_detail()));
+
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(!view.detail_open);
+            assert_eq!(view.review_link_activation_pending, None);
+            assert!(!view.review_link_activation_is_current(navigation_request_id, other_decision));
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // Keep the mounted wide-to-narrow activation race in one end-to-end proof.
+    fn wide_auto_selected_detail_opens_url_but_late_result_after_resize_does_not(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::runtime_data::RuntimeProjectData;
+        use gpui::{px, size};
+        use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+
+        let root = tempfile::tempdir().expect("test data directory");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("wide-review-link.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Wide review-link visibility test".into(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Wide review-link visibility test",
+        );
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        window.simulate_resize(size(px(1280.), px(900.)));
+
+        let (decision, opened_url, stale_url) = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.load_task = None;
+                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
+                snapshot.request.review_links = vec![ReviewLink::Url {
+                    label: "Review issue".into(),
+                    target: "https://example.test/issues/42".into(),
+                }];
+                let decision = snapshot.request.id;
+                view.state.rows = vec![snapshot];
+                view.state.authorized_projects = vec![project];
+                view.state.status = crate::decisions::InboxStatus::Ready;
+                view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+                assert!(view.state.select(Some(decision)));
+                // Wide presentation renders the selected detail without opening
+                // the narrow-pane detail state.
+                view.detail_open = false;
+                (
+                    decision,
+                    "https://example.test/issues/42",
+                    "https://example.test/issues/43",
+                )
+            })
+        });
+
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let first_request_id = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                assert!(!view.detail_open);
+                assert!(view.detail_visible);
+                view.review_link_activation_request_id = 1;
+                view.review_link_activation_pending = Some(decision);
+                1
+            })
+        });
+        let url_result = |target: &str| -> Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        > {
+            Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+                url::Url::parse(target).expect("valid test URL"),
+            )))
+        };
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.complete_review_link_activation(
+                    first_request_id,
+                    decision,
+                    url_result(opened_url),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+
+        let stale_request_id = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.review_link_activation_request_id = 2;
+                view.review_link_activation_pending = Some(decision);
+                2
+            })
+        });
+        window.simulate_resize(size(px(760.), px(600.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.detail_visible);
+                assert_eq!(view.review_link_activation_pending, None);
+                view.complete_review_link_activation(
+                    stale_request_id,
+                    decision,
+                    url_result(stale_url),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).review_link_activation_pending),
+            None
+        );
+    }
+
+    #[test]
+    fn review_link_display_keeps_typed_targets_and_removes_display_controls() {
+        let url = ReviewLink::Url {
+            label: "Release notes\u{202e}".into(),
+            target: "https://example.test/re\u{202e}leases".into(),
+        };
+        let file = ReviewLink::ProjectFile {
+            label: "Plan".into(),
+            target: ProjectRelativePath::new("plans/next.md").expect("valid relative path"),
+        };
+        let artifact = ReviewLink::Artifact {
+            label: "Build".into(),
+            target: ArtifactRef {
+                path: ProjectRelativePath::new("artifacts/build.zip").expect("valid relative path"),
+                content_hash: ContentHash::sha256(b"build"),
+                media_type: Some("application/zip".into()),
+            },
+        };
+
+        assert_eq!(url.display_label(), "Release notes");
+        assert_eq!(
+            DecisionsView::review_link_display(&url),
+            ("URL", "https://example.test/releases".into())
+        );
+        assert_eq!(
+            DecisionsView::review_link_display(&file),
+            ("Project file", "plans/next.md".into())
+        );
+        let (kind, target) = DecisionsView::review_link_display(&artifact);
+        assert_eq!(kind, "Artifact");
+        assert!(target.starts_with("artifacts/build.zip · "));
+        assert!(target.ends_with(&ContentHash::sha256(b"build").to_string()));
+    }
+
+    #[test]
+    fn text_preview_keeps_lines_and_shows_directional_controls_as_escapes() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Plan",
+            "plan.txt",
+            Some("text/plain"),
+            "first line\n\u{202e}second\tline".as_bytes().to_vec(),
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Text {
+                label: "Plan".into(),
+                file_name: "plan.txt".into(),
+                media_type: Some("text/plain".into()),
+                content: "first line\n\\u{202E}second\tline".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_preview_stays_uninterpreted_as_binary() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Archive",
+            "archive.bin",
+            Some("application/octet-stream"),
+            vec![0xff, 0x00, 0x80],
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Binary {
+                label: "Archive".into(),
+                file_name: "archive.bin".into(),
+                media_type: Some("application/octet-stream".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn valid_utf8_binary_control_bytes_stay_uninterpreted() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Binary",
+            "payload.dat",
+            Some("text/plain"),
+            vec![0x00, 0x01, 0x02],
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Binary {
+                label: "Binary".into(),
+                file_name: "payload.dat".into(),
+                media_type: Some("text/plain".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn declared_binary_media_type_stays_uninterpreted_when_utf8() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Document",
+            "document.pdf",
+            Some("application/pdf"),
+            b"%PDF-1.7".to_vec(),
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Binary {
+                label: "Document".into(),
+                file_name: "document.pdf".into(),
+                media_type: Some("application/pdf".into()),
+            }
         );
     }
 }

@@ -1214,6 +1214,8 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE manual_compact_caller_requests;
              DROP TABLE routine_send_command_reservations;
              DROP TABLE routine_send_operations;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              PRAGMA user_version=10;",
             )
             .unwrap();

@@ -73,6 +73,7 @@ mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
+pub mod startup_env;
 mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
@@ -145,6 +146,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use runtime_read::ReviewLinkActivation;
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,

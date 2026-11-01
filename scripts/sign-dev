@@ -8,6 +8,16 @@ usage() {
     exit 2
 }
 
+select_dev_identity() {
+    identity=${HULL_DEV_SIGN_IDENTITY:-}
+    if [ -z "$identity" ]; then
+        command -v security >/dev/null 2>&1 || return 1
+        identity=$(security find-identity -v -p codesigning 2>/dev/null |
+            awk '/"Apple Development:/ { print $2; exit }')
+    fi
+    [ -n "$identity" ]
+}
+
 [ "$#" -eq 2 ] || usage
 kind=$1
 target=$2
@@ -36,23 +46,20 @@ case "$kind" in
         esac
         # Select a valid certificate fingerprint, not an ambiguous display name.
         # Other machines and CI keep the linker's ordinary ad-hoc signature.
-        command -v security >/dev/null 2>&1 || exit 0
         command -v codesign >/dev/null 2>&1 || exit 0
-        identity=${HULL_DEV_SIGN_IDENTITY:-}
-        if [ -z "$identity" ]; then
-            identity=$(security find-identity -v -p codesigning 2>/dev/null |
-                awk '/"Apple Development:/ { print $2; exit }')
-        fi
-        [ -n "$identity" ] || exit 0
+        select_dev_identity || exit 0
         ;;
     live-proof)
         identifier=com.hull.desktop.live-proof
         identity='Apple Development'
         ;;
     app)
-        identifier=com.hull.desktop
-        identity='Apple Development'
+        identifier=com.hull.desktop.app
         entitlements="$script_dir/macos/Hull.entitlements"
+        select_dev_identity || {
+            printf '%s\n' 'sign-dev: no valid Apple Development identity is available for the app bundle' >&2
+            exit 1
+        }
         [ -f "$entitlements" ] || {
             printf '%s\n' 'sign-dev: app entitlements file is missing' >&2
             exit 2
@@ -93,4 +100,8 @@ else
         exit "$status"
     fi
 fi
-codesign --verify --strict "$target"
+if [ "$kind" = app ]; then
+    codesign --verify --deep --strict "$target"
+else
+    codesign --verify --strict "$target"
+fi
