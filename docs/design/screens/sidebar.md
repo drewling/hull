@@ -72,7 +72,7 @@ Today the `...` button toggles an inline row of four small ghost buttons under t
 - **Disabled.** Move up is disabled on the first project, Move down on the last, shown muted rather than hidden, with a tooltip "Already first" or "Already last". All items disabled with the shared loader on the trigger while a project command runs.
 - **Keyboard.** Enter or Space on the focused trigger opens it with focus on Rename. Up and Down move, Enter runs and closes, Esc closes and returns focus to the trigger, Tab closes. Typing a letter jumps to the item starting with it. Menu stays open on hover-out until a click outside or Esc.
 - **Rename** closes the menu and opens the existing rename dialog.
-- **Evidence.** Window-only light and dark frames at the exact head: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
+- **Evidence.** Window-only light and dark frames from the shared dev build: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
 
 Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code today: `crates/app/src/shell/sidebar_rendering.rs` (`project_menu`).
 

@@ -38,7 +38,7 @@ J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, 
 
 ## Evidence
 
-Window-only light and dark frames at the exact head: populated with both tabs, empty, loading, load error, refresh error, and one focused row. Stills cannot prove hover or motion.
+Window-only light and dark frames from the shared dev build: populated with both tabs, empty, loading, load error, refresh error, and one focused row. Stills cannot prove hover or motion.
 
 Code: `crates/app/src/decisions_view.rs`, `decisions_view/`.
 
