@@ -1121,30 +1121,8 @@ fn test_runtime(root: &Path) -> Runtime {
 
 fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let route_id = RouteId::from("scripted-route");
-    let provider_id = ProviderId::from("scripted");
-    let route = Route::new(
-        route_id,
-        provider_id.clone(),
-        "https://example.invalid",
-        "test-model",
-        None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming]).into(),
-        },
-    );
-    Runtime::new(
-        store,
-        root.join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".to_owned(),
-            adapter,
-        }],
-    )
-    .unwrap()
+    let (route, provider) = test_route_and_provider(adapter, false);
+    Runtime::new(store, root.join("artifacts"), vec![route], vec![provider]).unwrap()
 }
 
 fn test_runtime_with_tools(
@@ -1153,28 +1131,12 @@ fn test_runtime_with_tools(
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let route_id = RouteId::from("scripted-route");
-    let provider_id = ProviderId::from("scripted");
-    let route = Route::new(
-        route_id,
-        provider_id.clone(),
-        "https://example.invalid",
-        "test-model",
-        None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
-        },
-    );
+    let (route, provider) = test_route_and_provider(adapter, true);
     Runtime::new_with_tools(
         store,
         root.join("artifacts"),
         vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".to_owned(),
-            adapter,
-        }],
+        vec![provider],
         tools,
     )
     .unwrap()
@@ -1197,33 +1159,12 @@ async fn test_runtime_with_hooks_and_tools(
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let route_id = RouteId::from("scripted-route");
-    let provider_id = ProviderId::from("scripted");
-    let available = if tools.is_empty() {
-        BTreeSet::from([Capability::Streaming])
-    } else {
-        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
-    };
-    let route = Route::new(
-        route_id,
-        provider_id.clone(),
-        "https://example.invalid",
-        "test-model",
-        None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: available.into(),
-        },
-    );
+    let (route, provider) = test_route_and_provider(adapter, !tools.is_empty());
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),
         vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".to_owned(),
-            adapter,
-        }],
+        vec![provider],
         tools,
         Vec::new(),
         Some(crate::hooks::HookConfigPaths {
@@ -1233,6 +1174,35 @@ async fn test_runtime_with_hooks_and_tools(
     )
     .await
     .unwrap()
+}
+
+fn test_route_and_provider(
+    adapter: Arc<dyn Provider>,
+    tool_calls_available: bool,
+) -> (Route, ProviderRegistration) {
+    let provider_id = ProviderId::from("scripted");
+    let available = if tool_calls_available {
+        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
+    } else {
+        BTreeSet::from([Capability::Streaming])
+    };
+    let route = Route::new(
+        RouteId::from("scripted-route"),
+        provider_id.clone(),
+        "https://example.invalid",
+        "test-model",
+        None,
+        RouteCapabilities {
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: available.into(),
+        },
+    );
+    let provider = ProviderRegistration {
+        id: provider_id,
+        name: "scripted".to_owned(),
+        adapter,
+    };
+    (route, provider)
 }
 
 async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
