@@ -2,13 +2,12 @@
 //! reach the control the body actually draws (Retry or Import), never a
 //! belief list that is not on screen.
 
+use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
+use crate::shell::runtime_data::RuntimeProjectData;
 use gpui::{
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
     VisualTestContext, Window, div, prelude::*,
 };
-
-use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
-use crate::shell::runtime_data::RuntimeProjectData;
 use hull_core::{
     AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceEpisodeId,
     ModelDimension, ModelRevision, RunId, Timestamp, UserModelRevision, UserModelRevisionId,
@@ -100,16 +99,24 @@ fn open_page<'a>(
 }
 
 fn install_one_belief(view: &mut UserModelView) {
+    install_beliefs(view, 1);
+}
+
+fn install_beliefs(view: &mut UserModelView, count: usize) {
     let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
-    let belief = ConditionalBelief::new(ConditionalBeliefInput {
-        dimension: ModelDimension::Priorities,
-        condition: "When answering a project question".to_owned(),
-        belief: "Prefer a concrete next step".to_owned(),
-        supporting: vec![EvidenceEpisodeId::new()],
-        counterexamples: Vec::new(),
-        uncertainty: BeliefUncertainty::Supported,
-    })
-    .expect("valid test belief");
+    let beliefs = (0..count)
+        .map(|index| {
+            ConditionalBelief::new(ConditionalBeliefInput {
+                dimension: ModelDimension::Priorities,
+                condition: format!("When answering project question {index}"),
+                belief: format!("Prefer a concrete next step for question {index}"),
+                supporting: vec![EvidenceEpisodeId::new()],
+                counterexamples: Vec::new(),
+                uncertainty: BeliefUncertainty::Supported,
+            })
+            .expect("valid test belief")
+        })
+        .collect();
     let revision = UserModelRevision::new(UserModelRevisionInput {
         model: snapshot.model,
         id: UserModelRevisionId::new(),
@@ -119,7 +126,7 @@ fn install_one_belief(view: &mut UserModelView) {
         expected_state: snapshot.state_revision,
         evidence_cursor: snapshot.evidence_cursor,
         policy_revision: 1,
-        beliefs: vec![belief],
+        beliefs,
         insufficient_dimensions: vec![
             ModelDimension::Tradeoffs,
             ModelDimension::Risk,
@@ -139,6 +146,67 @@ fn install_one_belief(view: &mut UserModelView) {
         .snapshot
         .active_revision = Some(revision);
     view.selected_belief = None;
+}
+
+#[gpui::test]
+fn keyboard_navigation_keeps_the_selected_belief_inside_the_scroll_viewport(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    const ROW_COUNT: usize = 36;
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_beliefs(view, ROW_COUNT);
+            view.selected_belief = view.belief_rows().first().cloned();
+            view.pending_belief_reveal.set(true);
+            view.list_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    for _ in 1..ROW_COUNT {
+        window.simulate_keystrokes("down");
+    }
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered");
+    let selected = window
+        .debug_bounds("learned-belief-row-35")
+        .expect("last belief row is rendered");
+    let scroll_offset = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    let scroll_max = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.max_offset());
+    let selected_row = window.update(|_, cx| {
+        host.read(cx)
+            .view
+            .read(cx)
+            .selected_belief
+            .clone()
+            .expect("keyboard navigation selects a belief")
+    });
+    let last_row = window.update(|_, cx| {
+        host.read(cx)
+            .view
+            .read(cx)
+            .belief_rows()
+            .get(ROW_COUNT - 1)
+            .cloned()
+            .expect("last belief row")
+    });
+    assert_eq!(selected_row, last_row);
+    assert!(
+        selected.origin.y >= viewport.origin.y
+            && selected.origin.y + selected.size.height <= viewport.origin.y + viewport.size.height,
+        "keyboard-selected belief row must be fully visible; viewport={viewport:?}, selected={selected:?}, scroll_offset={scroll_offset:?}, scroll_max={scroll_max:?}"
+    );
 }
 
 /// Focuses Update, presses Tab and returns what took focus.

@@ -14,7 +14,10 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Entity, FocusHandle, Focusable, Task, Window, prelude::*};
+use gpui::{
+    Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, Task, Window, point,
+    prelude::*, px,
+};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::{
     Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
@@ -22,6 +25,7 @@ use hull_core::{
 };
 use hull_runtime::CorrectUserModelEvidenceInput;
 use std::time::Duration;
+use std::{cell::Cell, rc::Rc};
 
 use crate::shell::runtime_data::{
     ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
@@ -89,6 +93,8 @@ pub(crate) struct UserModelView {
     selected_belief: Option<BeliefRowId>,
     import_panel: ImportPanelState,
     import_focus: FocusHandle,
+    scroll_handle: ScrollHandle,
+    pending_belief_reveal: Rc<Cell<bool>>,
 }
 
 impl UserModelView {
@@ -112,6 +118,7 @@ impl UserModelView {
                 cx.notify();
             }
         });
+        let scroll_handle = ScrollHandle::new();
         let mut view = Self {
             data,
             selection,
@@ -146,6 +153,8 @@ impl UserModelView {
             selected_belief: None,
             import_panel: ImportPanelState::default(),
             import_focus: cx.focus_handle().tab_stop(true),
+            scroll_handle,
+            pending_belief_reveal: Rc::new(Cell::new(false)),
         };
         view.reload(cx);
         view
@@ -168,6 +177,7 @@ impl UserModelView {
         self.expanded_belief = None;
         self.show_all_evidence = None;
         self.selected_belief = None;
+        self.pending_belief_reveal.set(false);
         self.correcting = None;
         self.import_panel = ImportPanelState::default();
         self.activity = UserModelActivity::Idle;
@@ -286,6 +296,7 @@ impl UserModelView {
             {
                 self.selected_belief = rows.first().cloned();
             }
+            self.pending_belief_reveal.set(true);
         }
         if current == UserModelTabStop::Import && !backwards {
             window.focus_next(cx);
@@ -788,6 +799,7 @@ impl UserModelView {
                     self.selected_belief.as_ref(),
                     false,
                 ));
+                self.pending_belief_reveal.set(true);
             }
             "k" | "up" => {
                 self.selected_belief = Some(move_belief_selection(
@@ -795,6 +807,7 @@ impl UserModelView {
                     self.selected_belief.as_ref(),
                     true,
                 ));
+                self.pending_belief_reveal.set(true);
             }
             "enter" | "space" => {
                 self.expanded_belief = toggle_selected_belief_expansion(
@@ -803,6 +816,8 @@ impl UserModelView {
                     self.expanded_belief.as_ref(),
                 );
                 self.show_all_evidence = None;
+                self.pending_belief_reveal
+                    .set(self.expanded_belief.is_some());
             }
             "e" | "c" => {
                 if let Some(row) =
@@ -870,5 +885,25 @@ impl UserModelView {
             CorrectionKeyAction::Cancel => self.cancel_correction(window, cx),
             CorrectionKeyAction::Ignore => {}
         }
+    }
+}
+
+fn reveal_scroll_bounds(bounds: Bounds<Pixels>, handle: &ScrollHandle, window: &Window) {
+    let viewport = handle.bounds();
+    let viewport_bottom = viewport.origin.y + viewport.size.height;
+    let bounds_bottom = bounds.origin.y + bounds.size.height;
+    let offset = handle.offset();
+    let max_offset = handle.max_offset();
+    let target_y = if bounds.origin.y < viewport.origin.y {
+        offset.y + viewport.origin.y - bounds.origin.y
+    } else if bounds_bottom > viewport_bottom {
+        offset.y + viewport_bottom - bounds_bottom
+    } else {
+        return;
+    };
+    let target_y = target_y.clamp(-max_offset.y, px(0.));
+    if target_y != offset.y {
+        handle.set_offset(point(offset.x, target_y));
+        window.request_animation_frame();
     }
 }
