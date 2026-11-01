@@ -371,7 +371,7 @@ impl AppShell {
             return;
         }
 
-        let selection = model.selection.clone();
+        let selection = model.selection;
         let generation = model.begin_mission_usage_load(mission);
         let destination_generation = self.destination_generation;
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
