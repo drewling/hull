@@ -1,6 +1,8 @@
 //! Host-scoped plain-text chat with durable turns and no project capabilities.
 
 mod composer;
+#[cfg(test)]
+mod send_tests;
 mod stream;
 
 use stream::{
@@ -342,7 +344,9 @@ impl HullConversationView {
         let generation = self.copy_generation;
         self.copied_command = Some(command);
         let _ = self.copy_task.replace(cx.spawn(async move |this, cx| {
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.copy_generation == generation {
                     this.copied_command = None;
@@ -368,6 +372,7 @@ impl HullConversationView {
                 if !stream_is_relevant(&weak, cx, command, generation) {
                     break;
                 }
+                let backoff_timer = cx.background_executor().timer(backoff);
                 let disposition = tokio::select! {
                     event = events.recv(), if !receiver_closed => match event {
                         Ok(event) if event.command_id == command => {
@@ -388,7 +393,7 @@ impl HullConversationView {
                             StreamDisposition::Reconcile
                         }
                     },
-                    () = tokio::time::sleep(backoff) => {
+                    () = backoff_timer => {
                         if stream_needs_reconciliation(&weak, cx, command, generation) {
                             StreamDisposition::Reconcile
                         } else {
