@@ -1,5 +1,7 @@
+mod cancellation;
 mod migration;
 mod replay;
+pub use cancellation::WorkCancellationReplayInput;
 pub(super) use migration::apply as migrate_schema;
 pub use replay::WorkOutcomeReplayInput;
 
@@ -8,7 +10,7 @@ use super::{
     ProjectId, ProjectOperationRef, QueueItemId, RunId, Store, StoreError, TaskId, Timestamp,
     append_event, increment_work_revision, next_aggregate_version, parse_id, payload_hash,
     replay_receipt, save_receipt, timestamp_text, validate_evidence_obligation, validate_fence,
-    validate_run_attempt_fence, validate_work_revision, work_scope,
+    validate_run_attempt_fence, validate_work_not_cancelled, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
@@ -142,6 +144,7 @@ fn validate_declaration(
         declaration.task,
         declaration.expected_work_revision,
     )?;
+    validate_work_not_cancelled(transaction, declaration.task)?;
     let (run_project, handed_off) = validate_run_attempt_fence(
         transaction,
         declaration.run,
