@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;

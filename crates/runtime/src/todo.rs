@@ -379,12 +379,12 @@ fn store_error(error: &StoreError) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProviderRegistration, Runtime, RuntimeCommand};
+    use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
     use futures_util::stream;
     use hull_core::{
-        AttemptId, ContentBlock, Message, MessageId, ProjectId,
-        ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-        TodoStatus,
+        AttemptId, ContentBlock, EffectId, Generation, Message, MessageId, OwnerFence, ProjectId,
+        ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+        TodoStatus, ToolCallId,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -392,15 +392,100 @@ mod tests {
     };
     use std::{
         collections::BTreeSet,
+        io,
         sync::atomic::{AtomicUsize, Ordering},
     };
-    
+    use tracing_subscriber::fmt::MakeWriter;
 
+    #[derive(Clone)]
+    struct TraceBuffer(Arc<Mutex<Vec<u8>>>);
 
+    impl io::Write for TraceBuffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .map_err(|_| io::Error::other("trace buffer mutex is poisoned"))?
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
 
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
 
+    impl<'a> MakeWriter<'a> for TraceBuffer {
+        type Writer = Self;
 
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
 
+    #[test]
+    fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_output() {
+        let store = Arc::new(Mutex::new(None));
+        let store_for_poison = store.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = store_for_poison.lock().unwrap();
+                panic!("test poison");
+            })
+            .join()
+            .is_err()
+        );
+
+        let registration = tool_registration(
+            store,
+            Arc::new(crate::store_workers::StoreWorkerPool::new(
+                crate::STORE_CONCURRENCY,
+            )),
+        )
+        .unwrap();
+        let crate::tools::ToolBackend::Host(tool) = registration.backend else {
+            panic!("todo registration must use the Runtime tool backend");
+        };
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let context = crate::tools::ToolExecutionContext {
+            run: RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(project, None, None).unwrap(),
+                OwnerFence::new(seat, Generation::new(1).unwrap()),
+                Vec::new(),
+            ),
+            attempt: AttemptId::new(),
+            effect: EffectId::new(),
+        };
+        let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
+        let trace_bytes = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .without_time()
+            .with_writer(TraceBuffer(trace_bytes.clone()))
+            .finish();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let outcome = tracing::subscriber::with_default(subscriber, || {
+            executor.block_on(tool.invoke(context, call, CancellationToken::new()))
+        })
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ToolOutcome::Error { ref code, ref message }
+                if code == "runtime_unavailable"
+                    && message == "The todo store is no longer available."
+        ));
+        let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+        assert!(diagnostics.contains("todo tool store mutex is poisoned"));
+        assert!(diagnostics.contains("error=poisoned lock"));
+        assert!(!diagnostics.contains("test poison"));
+    }
 
     #[tokio::test]
     async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
@@ -877,7 +962,40 @@ mod tests {
             .map(|_| ())
     }
 
-
+    async fn assert_host_read_is_project_scoped(
+        runtime: &Runtime,
+        project: ProjectId,
+        seat: SeatId,
+        expected: &hull_core::TodoPlan,
+    ) {
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        assert_eq!(
+            runtime
+                .seat_todo_plan_for_user(&context, project, seat)
+                .await
+                .unwrap(),
+            *expected
+        );
+        let plans = runtime
+            .seat_todo_plans_for_user(&context, project, &[seat])
+            .await
+            .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].as_ref().unwrap(), expected);
+        let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+        assert!(matches!(
+            runtime
+                .seat_todo_plan_for_user(&unrelated, project, seat)
+                .await,
+            Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        ));
+        assert!(matches!(
+            runtime
+                .seat_todo_plans_for_user(&unrelated, project, &[seat])
+                .await,
+            Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        ));
+    }
 
     fn has_nudge_for_titles(messages: &[Vec<(Role, Vec<String>)>], titles: &[&str]) -> bool {
         messages.iter().any(|request| {
@@ -891,7 +1009,52 @@ mod tests {
         })
     }
 
+    fn assert_unfinished_plan_nudge(
+        messages: &[Vec<(Role, Vec<String>)>],
+        active_title: &str,
+        pending_title: &str,
+        expected_user_message: &str,
+    ) {
+        let is_nudge = |text: &str| {
+            text.contains(active_title)
+                && text.contains(pending_title)
+                && text.to_ascii_lowercase().contains("continue")
+                && text.to_ascii_lowercase().contains("blocker")
+        };
+        let nudge_requests = messages
+            .iter()
+            .filter(|request| {
+                request.iter().any(|(role, blocks)| {
+                    *role == Role::System && blocks.iter().any(|text| is_nudge(text))
+                })
+            })
+            .count();
+        assert_eq!(
+            nudge_requests, 1,
+            "unfinished saved work needs one harness nudge"
+        );
 
+        let request = messages
+            .iter()
+            .find(|request| {
+                request.iter().any(|(role, blocks)| {
+                    *role == Role::System && blocks.iter().any(|text| is_nudge(text))
+                })
+            })
+            .expect("the unfinished plan nudge is present");
+        let user_messages = request
+            .iter()
+            .filter(|(role, _)| *role == Role::User)
+            .collect::<Vec<_>>();
+        assert_eq!(user_messages.len(), 1, "nudge must not be a user message");
+        assert!(
+            user_messages
+                .iter()
+                .flat_map(|(_, blocks)| blocks)
+                .any(|text| text == expected_user_message),
+            "only the current user message is present"
+        );
+    }
 
     async fn assert_terminal_plan_does_not_nudge(status: TodoStatus) {
         let root = tempfile::tempdir().unwrap();
@@ -924,7 +1087,26 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn missing_seat_todo_plan_fails_closed_during_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let provider = todo_provider(
+            Vec::new(),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            None,
+        );
+        let (runtime, _) = todo_runtime(root.path(), provider);
 
+        assert!(
+            runtime
+                .unfinished_todo_nudge(ProjectId::new(), SeatId::new())
+                .await
+                .is_err()
+        );
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 
     async fn run_unfinished_plan_fixture() -> (
         tempfile::TempDir,
@@ -1041,11 +1223,169 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
+        let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
+            run_unfinished_plan_fixture().await;
+        assert!(provider.calls.load(Ordering::SeqCst) >= 2);
+        let seat_plan = {
+            let outcomes = provider.observed_outcomes.lock().unwrap();
+            outcomes
+                .iter()
+                .find_map(|outcome| match outcome {
+                    ToolOutcome::Success { content } => {
+                        content.iter().find_map(|block| match block {
+                            ContentBlock::Text { text } => {
+                                serde_json::from_str::<hull_core::TodoPlan>(text).ok()
+                            }
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("the seat receives its saved plan through the todo tool result")
+        };
+        let plan = runtime
+            .inner
+            .store
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+            .unwrap();
+        assert_eq!(plan.revision, 1);
+        assert_eq!(plan.items, vec![active_item.clone(), pending_item.clone()]);
+        assert_eq!(
+            seat_plan, plan,
+            "seat and lead read the same saved projection"
+        );
+        drop(seat_plan);
+        assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
+        let messages = provider.observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(
+            &messages,
+            &active_item.title,
+            &pending_item.title,
+            "Save this todo item",
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 
+    #[tokio::test]
+    async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_replaced() {
+        let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
+            run_unfinished_plan_fixture().await;
+        let original_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(original_plan.revision, 1);
+        assert_eq!(
+            original_plan.items,
+            vec![active_item.clone(), pending_item.clone()]
+        );
 
+        // A new generation starts from replacement history, standing in for history removed by
+        // compaction. The durable plan must be rehydrated independently from Store.
+        let fresh_user_message = "Continue after compacted history";
+        generate_todo_run_with_message(
+            &runtime,
+            RouteId::from("todo-test-route"),
+            project,
+            seat,
+            task,
+            RunId::new(),
+            fresh_user_message,
+        )
+        .await
+        .unwrap();
 
+        let requests = provider.observed_messages.lock().unwrap().clone();
+        let fresh_request = requests.last().expect("fresh generation reaches provider");
+        let user_messages = fresh_request
+            .iter()
+            .filter(|(role, _)| *role == Role::User)
+            .collect::<Vec<_>>();
+        assert_eq!(user_messages.len(), 1);
+        assert_eq!(user_messages[0].1, vec![fresh_user_message.to_owned()]);
+        assert!(
+            !fresh_request.iter().any(|(_, blocks)| blocks
+                .iter()
+                .any(|text| text.contains("Save this todo item"))),
+            "the previous conversation history was replaced"
+        );
+        assert_unfinished_plan_nudge(
+            std::slice::from_ref(fresh_request),
+            &active_item.title,
+            &pending_item.title,
+            fresh_user_message,
+        );
+        let nudge_text = fresh_request
+            .iter()
+            .filter(|(role, _)| *role == Role::System)
+            .flat_map(|(_, blocks)| blocks)
+            .find(|text| text.contains(&active_item.title))
+            .expect("the saved plan is rehydrated as system context");
+        assert!(nudge_text.contains("- active [id="));
+        assert!(nudge_text.contains("- pending [id="));
 
+        let retained_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(retained_plan, original_plan);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_todo_nudge_includes_the_saved_blocker_reason() {
+        let blocker = "Waiting for repository access";
+        let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
+            run_plan_fixture(false, Some(blocker.to_owned())).await;
+
+        let messages = provider.observed_messages.lock().unwrap().clone();
+        assert_unfinished_plan_nudge(
+            &messages,
+            &active_item.title,
+            &pending_item.title,
+            "Save this todo item",
+        );
+        let nudge = messages
+            .iter()
+            .flat_map(|request| request.iter())
+            .find_map(|(role, blocks)| {
+                (*role == Role::System)
+                    .then(|| blocks.iter().find(|text| text.contains(&active_item.title)))
+                    .flatten()
+            })
+            .expect("the saved-plan nudge is included in provider context");
+        assert!(nudge.contains(blocker));
+        let saved_plan = runtime
+            .seat_todo_plan_for_user(
+                &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+                project,
+                seat,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved_plan.items[0].blocked_reason.as_deref(),
+            Some(blocker),
+            "the reason shown to the provider is the persisted plan reason"
+        );
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 
     #[tokio::test]
     async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
@@ -1104,9 +1444,74 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
+        let (root, runtime, project, seat, _task, provider, active_item, pending_item) =
+            run_plan_fixture(true, None).await;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
 
+        let requests = provider.observed_messages.lock().unwrap().clone();
+        let nudge_count = |request: &[(Role, Vec<String>)]| {
+            request
+                .iter()
+                .filter(|(role, blocks)| {
+                    *role == Role::System
+                        && blocks.iter().any(|text| {
+                            text.contains(&active_item.title)
+                                && text.contains(&pending_item.title)
+                                && text.to_ascii_lowercase().contains("continue")
+                                && text.to_ascii_lowercase().contains("blocker")
+                        })
+                })
+                .count()
+        };
+        assert_eq!(
+            nudge_count(&requests[0]),
+            0,
+            "the plan is created on the first call"
+        );
+        assert_eq!(nudge_count(&requests[1]), 1, "the open plan gets one nudge");
+        assert_eq!(
+            nudge_count(&requests[2]),
+            1,
+            "the earlier nudge stays in conversation history but is not added again after completion"
+        );
 
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        let plan = runtime
+            .seat_todo_plan_for_user(&context, project, seat)
+            .await
+            .unwrap();
+        assert_eq!(plan.revision, 2);
+        assert!(
+            plan.items
+                .iter()
+                .all(|item| item.status == TodoStatus::Completed)
+        );
 
+        let transcript = crate::cli::execute(
+            &runtime,
+            project,
+            root.path(),
+            &crate::cli::CliCommand::SeatTranscript {
+                seat: seat.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let transcript = serde_json::to_string(&transcript).unwrap();
+        assert!(transcript.contains(&active_item.title));
+        assert!(transcript.contains(&pending_item.title));
+        assert!(transcript.contains("completed"));
+        assert!(transcript.contains("todo saved"));
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn finished_todo_plan_does_not_receive_an_open_todos_nudge() {
+        assert_terminal_plan_does_not_nudge(TodoStatus::Completed).await;
+    }
 
     #[tokio::test]
     async fn cancelled_todo_plan_does_not_receive_an_open_todos_nudge() {
@@ -1221,5 +1626,40 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
-
+    #[tokio::test]
+    async fn open_todo_nudge_cannot_exceed_the_seat_turn_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = todo_provider(
+            vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Continue only within budget".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            }],
+            outcomes,
+            messages.clone(),
+            None,
+        );
+        let (runtime, route) = todo_runtime(root.path(), provider.clone());
+        create_todo_work(&runtime, project, seat, task).await;
+        runtime
+            .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+            .await
+            .unwrap();
+        assert!(matches!(
+            generate_todo_run(&runtime, route, project, seat, task, RunId::new()).await,
+            Err(RuntimeError::ToolRoundLimit)
+        ));
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert!(
+            !has_nudge_for_titles(&messages.lock().unwrap(), &["Continue only within budget"]),
+            "the nudge cannot trigger another model call beyond the configured turn limit"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 }

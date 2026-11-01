@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(dead_code, unused_imports))]
 //! Runtime-brokered MCP client sessions.
 //!
 //! A session is scoped to a project, canonical project root, endpoint/transport,
