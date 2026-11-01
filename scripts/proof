@@ -92,7 +92,7 @@ deadline=$((SECONDS + 600))
 while [[ ! -f $status_file ]]; do
   if (( SECONDS >= deadline )); then
     launchctl remove "$label" >/dev/null 2>&1 || true
-    echo "Offscreen capture exceeded 10 minutes. Screenshots pending. Output: $output_dir" >&2
+    echo "Offscreen capture timed out. The launchd job was removed. Inspect $log_file, then retry after resolving the capture issue. Output: $output_dir" >&2
     exit 1
   fi
   sleep 1
