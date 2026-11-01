@@ -13,11 +13,11 @@ use hull_core::{
     UserModelRevision,
 };
 
-use super::UserModelView;
 use super::interaction::{
     BeliefRowId, belief_element_id, choice_count_label, correction_form_belongs_to_belief,
     dimension_name, primary_evidence_for_row,
 };
+use super::{EvidenceRenderContext, UserModelView};
 use crate::hull_row::keyboard_focus_ring;
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing};
@@ -134,6 +134,12 @@ impl UserModelView {
         let reveal = selected && self.pending_belief_reveal.get();
         let pending_reveal = self.pending_belief_reveal.clone();
         let scroll_handle = self.scroll_handle.clone();
+        let evidence_context = EvidenceRenderContext {
+            row_id: &row_id,
+            dimension: belief.dimension(),
+            index,
+            theme,
+        };
         let mut row =
             theme
                 .list_row(
@@ -193,7 +199,11 @@ impl UserModelView {
                                 ),
                         )
                         .child(self.render_belief_evidence(
-                            bundle, belief, &row_id, index, theme, window, cx,
+                            bundle,
+                            belief,
+                            &evidence_context,
+                            window,
+                            cx,
                         )),
                     selected,
                 )
