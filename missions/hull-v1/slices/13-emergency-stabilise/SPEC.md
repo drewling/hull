@@ -30,8 +30,8 @@ An outside audit of origin/main found: the build queue is one serialized lane (M
 
 Main-lead assigns owners across the seats for active items 4 and 5. The former instruction to prioritize items 1 and 5 and keep all five items active is superseded by the current owner direction above. Former item 2 continues through the normal queue, as described in the [mission progress](../../PROGRESS.md); it is not a Slice 13 lane.
 
-For Slice 13 only, large cohesive PRs are allowed despite the small-PR rule; exact-head Clippy and tests and a reviewer read remain required.
+For active Slice 13 work, cohesive PRs are allowed where the work needs them, and one reviewer OK remains required. Follow the current [AGENTS.md staging policy](../../../../AGENTS.md): run tests and strict Clippy once per staging head, not per PR. Slice 13 adds no per-PR validation gate.
 
 ## Exit
 
-Items 4 and 5 have their required evidence in reviewed PRs. Items 1 and 3 are closed by owner direction. Former item 2 remains unfinished normal Slice 04 to 11 work, as described in the [mission progress](../../PROGRESS.md), and is not a Slice 13 exit condition. Do not report item 2 or any Slice 04 to 11 slice as accepted because Slice 13 exits. Apply the existing general-rule updates to AGENTS.md and DECISIONS.md once, coordinating with any in-flight documentation changes, then return to slices 04 to 12. Slice 13 remains unaccepted until its active items 4 and 5 meet their proof contracts.
+Exit when items 4 and 5 each meet their proof contracts with evidence in reviewed PRs. Items 1 and 3 are closed from active tracking by owner direction. Former item 2 remains unfinished normal Slice 04 to 11 work, as described in the [mission progress](../../PROGRESS.md), and is not a Slice 13 exit condition. Do not report item 2 or any Slice 04 to 11 slice as accepted because Slice 13 exits. After those proofs are present, return to slices 04 to 12 under the existing staging policy. The historical general-rule updates are not additional Slice 13 exit gates. Until then, Slice 13 remains unaccepted.
