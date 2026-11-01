@@ -12,6 +12,7 @@ State: in progress.
 - `hull seat ID usage` reads bounded persisted usage without a provider call. Missing cache fields remain “Not reported”; no unsupported hit-rate, savings or invoice-cost claims are made.
 - Core/Store persist an optional project-relative working-directory preference per project/seat (schema v49), with exact membership checks, CAS set/clear, command replay and reopen persistence. Store does not resolve or inspect the filesystem.
 - Runtime resolves a saved seat working-directory preference beneath the registered project root, loads project instruction files from each ancestor through the effective directory, and reports that directory in prompt preview and fresh generation context.
+- Runtime exposes `project.set_working_directory` to agents. It validates project-relative paths against the canonical project root, replays authorized run commands before mutable filesystem validation, persists through Store's owner-fenced API, and includes the current CWD revision in preview and provider prompts.
 
 ## Acceptance gaps
 
@@ -20,7 +21,7 @@ State: in progress.
 - Prove the native App truncation warning and real-model flow. Source bounds and warning persistence do not prove recovery of an already admitted run.
 - Prove native Retry interaction and real-provider continuation for a loop-interrupted run. Inbox acknowledgement alone does not resume work; the explicit Retry action must preserve the answer draft and exact command binding.
 - Complete prompt preview acceptance for slash typing, Copy/Retry, small windows and light/dark states. Exact local per-layer token counts and separate tool/MCP schema counts are unavailable; overrides currently affect preview, not generation.
-- Runtime projection tests for effective-directory resolution, root containment, and generation/preview parity have not been run yet. An explicit agent-facing directory-change operation remains pending Store's atomic owner-fenced API.
+- Runtime projection, root-containment, and generation/preview parity tests are committed but remain unrun locally; serialized validation is pending QA.
 - Complete system-prompt/context and prompt-cache requirements. Cache visibility must reflect reported per-turn/per-seat reads and writes only; absent provider or legacy values are not zero.
 
 ## Next
