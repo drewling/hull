@@ -35,7 +35,8 @@ def run_fake_cargo(
             "CARGO_PROFILE_TEST_SPLIT_DEBUGINFO": "packed",
             "CARGO_PROFILE_DEV_INCREMENTAL": "true",
             "CARGO_PROFILE_TEST_INCREMENTAL": "true",
-            "CARGO_BUILD_RUSTC_WRAPPER": "",
+            "CARGO_BUILD_RUSTC_WRAPPER": "dummy-sccache",
+            "RUSTC_WRAPPER": "dummy-sccache",
             "CARGO_TARGET_DIR": str(root / "target"),
             "HULL_CARGO_LOCK_PATH": str(root / "cargo.lock"),
             "HULL_GATE_TEST_OUTPUT": str(output),
@@ -69,6 +70,7 @@ class CargoGateTests(unittest.TestCase):
                 '  "test_incremental=${CARGO_PROFILE_TEST_INCREMENTAL-unset}" \\\n'
                 '  "split=${CARGO_PROFILE_TEST_SPLIT_DEBUGINFO-unset}" \\\n'
                 '  "wrapper=${CARGO_BUILD_RUSTC_WRAPPER-unset}" \\\n'
+                '  "rustc_wrapper=${RUSTC_WRAPPER-unset}" \\\n'
                 '  "workspace_wrapper=${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-unset}" \\\n'
                 '  "legacy_workspace_wrapper=${RUSTC_WORKSPACE_WRAPPER-unset}" > "$HULL_GATE_TEST_OUTPUT"\n',
                 encoding="utf-8",
@@ -87,6 +89,7 @@ class CargoGateTests(unittest.TestCase):
                     "test_incremental=false",
                     "split=unpacked",
                     "wrapper=",
+                    "rustc_wrapper=",
                     f"workspace_wrapper={WORKSPACE / 'scripts' / 'dev-rustc'}",
                     "legacy_workspace_wrapper=unset",
                 ],

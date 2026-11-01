@@ -70,6 +70,7 @@ mod seat_credentials;
 pub mod seat_model;
 pub mod seat_usage;
 mod seat_view;
+mod seat_working_directory_tool;
 mod shell;
 mod skill_preparation;
 mod skill_tool;

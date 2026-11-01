@@ -79,9 +79,9 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
     let user_data_dir = root.path().join("user");
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::create_dir_all(&user_data_dir).unwrap();
-    std::fs::write(
-        project_root.join("hooks.json"),
-        serde_json::to_vec(&serde_json::json!({
+    write_hook_config(
+        &project_root,
+        &serde_json::json!({
             "hooks": {
                 "SessionStart": [{
                     "matcher": "startup",
@@ -91,10 +91,8 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
                     }]
                 }]
             }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+        }),
+    );
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let route = Route::new(
@@ -227,11 +225,7 @@ async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_rest
             }]
         }
     });
-    std::fs::write(
-        user_data_dir.join("hooks.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
+    write_hook_config(&user_data_dir, &config);
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let adapter = Arc::new(PromptCaptureProvider {
@@ -322,11 +316,7 @@ async fn user_prompt_submit_exit_two_prevents_provider_dispatch() {
             }]
         }
     });
-    std::fs::write(
-        user_data_dir.join("hooks.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
+    write_hook_config(&user_data_dir, &config);
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let runtime = test_runtime_with_hooks(
@@ -545,11 +535,7 @@ async fn user_prompt_submit_is_not_replayed_when_same_run_reopens() {
             }]
         }
     });
-    fs::write(
-        user_data_dir.join("hooks.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
+    write_hook_config(&user_data_dir, &config);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let adapter = Arc::new(PromptCaptureProvider {
         requests: requests.clone(),
@@ -625,11 +611,7 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
             }]
         }
     });
-    std::fs::write(
-        project_root.join("hooks.json"),
-        serde_json::to_vec(&hooks_config).unwrap(),
-    )
-    .unwrap();
+    write_hook_config(&project_root, &hooks_config);
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_reason = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with_hooks(
@@ -728,11 +710,7 @@ async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
             }]
         }
     });
-    std::fs::write(
-        project_root.join("hooks.json"),
-        serde_json::to_vec(&hooks_config).unwrap(),
-    )
-    .unwrap();
+    write_hook_config(&project_root, &hooks_config);
     let schema_value = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
