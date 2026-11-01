@@ -11,6 +11,7 @@ Status: active. Per owner direction on 2026-11-01, items 4 and 5 remain active. 
 - Hook tests now share the existing `hooks_acceptance.rs` fixture writer, removing repeated setup in `hooks.rs`. Web fetch retains its child-process nesting test, which checks the same conversion failure and successful process exit; the duplicate direct test is removed. Net 25 code lines removed; `cargo fmt --all -- --check`, 24 hook-filtered Runtime tests, and 20 `web_fetch` tests pass.
 - Runtime `provider_connection.rs` now calls the existing unlocked route initializer directly, removing a private one-call wrapper without changing the error mapping or lock boundary. `cargo fmt --all -- --check` and `cargo test -p hull-runtime generated_default_follows_connection_but_stops_after_config_changes` pass; net 3 more code lines removed, 28 total.
 - Store `seat_model.rs` now uses one `load_selection` helper directly for both connection and transaction callers. The forwarding wrapper is gone, with no change to validation or persistence paths; `cargo fmt --all -- --check` and `cargo test -p hull-store --lib seat_model` pass (3 tests). Net 8 more code lines removed, 36 total.
+- Runtime `context_compaction.rs` imports `read_checkpoint_artifact_beneath` under the existing local helper name instead of forwarding through a private wrapper. The focused context-compaction tests and formatting passed after retrying without the outer rustc wrapper; 7 more code lines removed, 43 total.
 
 ## Item 5: Footprint baseline
 
