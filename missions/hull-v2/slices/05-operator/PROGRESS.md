@@ -1,13 +1,13 @@
 # Slice 05 progress
 
-Planned, not started. After 04. One operator is both staffing agent and helper, running as a separate headless `hull` process beside the app on the same Store. Same harness, no new service, table or crate. Any concrete need for a new table/crate goes to main-lead first.
+Planned, not started. No operator behavior or acceptance is claimed.
 
 ## Next, in order
 
-1. **Two-host ownership and recovery.** Files: existing `crates/runtime/src/cli.rs`, `host_config.rs`, startup/reconcile/shutdown and owner/wake paths in `lib.rs`, existing Store leases, effects and command receipts. Build: open the same data directory with the existing headless Run path and one durable operator identity; scope startup recovery/shutdown to expired or locally owned work so the other host stays live. Reuse atomic wake claims and receipts, handle busy/conflict explicitly. Done check: app and headless host coexist on an isolated store, duplicate operator cannot claim its live seat, one host closing does not interrupt the other's run, races do not duplicate dispatch. No alternate harness or copied queue.
-2. **One operator prompt and staffing tools.** Files: focused new `crates/runtime/src/operator.rs` and prompt asset/module, existing tool/host registration and slice 04 `team.rs`. Build: inject the SPEC's proactive operator prompt; use the same trusted management capabilities and queue to inspect need, request/consume the lead-authored seat definition and set up a seat or explain why existing staffing is sufficient. Done check: one operator identity handles staffing and a repair request, no separate HR seat or UI staffing form, no seat-count or seat spend cap. Show work/results through existing transcript and briefing.
-3. **Repair and restart the desktop app.** Files: `operator.rs`, existing Runtime process/effect machinery, CLI and app lifecycle integration, existing file undo/usage/briefing paths. Build: receive durable problems, run ordinary diagnosis/repair tools, record restart intent and target process identity, gracefully stop and launch only the intended app/data directory, then verify ready state while the operator stays alive. Reconcile interrupted restart against actual process state before retry. Done check: tiny real-model repair with evidence, observed app restart preserving operator task/transcript, failed launch/restart shown honestly, no unrelated process killed or uncertain effect blindly retried. Live sidebar/briefing and safe agent-mediated team undo reuse 04. Normal local checks/review and UI evidence apply, no new gate.
+1. Run one durable operator as a second headless `hull` process against the app's same SQLite Store. Establish shared-host ownership/recovery fencing so either host can close without stealing or interrupting the other's live work.
+2. Add one operator prompt and staffing path that consumes lead-authored seat definitions, uses existing trusted team tools, and reports when current staffing is enough.
+3. Repair through existing tools, then restart only the intended app using process/project/data-directory identity. Persist intent, stop gracefully, verify actual readiness, and keep the operator alive with its task/transcript. Show truthful sidebar/briefing reasons and costs and use existing undo where available.
 
-## Acceptance gaps
+## Open gaps
 
-All SPEC boxes remain unchecked. Existing `hull run` alone does not prove correct simultaneous-host startup recovery or app restart. No PID-only/global-name kill, new daemon, socket or second database is approved. After both slices 04 and 05 are built, design-architect reviews the merged diff against architecture docs and reports follow-through, without adding an acceptance gate.
+All SPEC proof boxes remain open. No live two-host, staffing, repair, restart, recovery, or undo proof exists. Preserve uncertain-effect and send idempotency; do not infer success from a launch request.
