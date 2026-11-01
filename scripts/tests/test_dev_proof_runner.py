@@ -26,6 +26,41 @@ SPEC.loader.exec_module(RUNNER)
 PNG = b"\x89PNG\r\n\x1a\nproof-fixture"
 
 
+class ProofRunnerPrSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.draft = {
+            "number": 1003,
+            "baseRefName": "staging",
+            "headRefOid": "a" * 40,
+            "isDraft": True,
+            "mergeable": "MERGEABLE",
+            "url": "https://example.invalid/pull/1003",
+        }
+        self.other = {
+            "number": 1026,
+            "baseRefName": "staging",
+            "headRefOid": "b" * 40,
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "url": "https://example.invalid/pull/1026",
+        }
+
+    def test_default_selection_still_excludes_drafts(self) -> None:
+        self.assertEqual(RUNNER.eligible_prs([self.draft, self.other]), [
+            {"number": 1026, "head": "b" * 40, "url": self.other["url"]}
+        ])
+
+    def test_explicit_selection_includes_only_the_requested_draft(self) -> None:
+        self.assertEqual(RUNNER.eligible_prs([self.draft, self.other], [1003]), [
+            {"number": 1003, "head": "a" * 40, "url": self.draft["url"]}
+        ])
+
+    def test_explicit_selection_rejects_a_non_mergeable_target(self) -> None:
+        self.draft["mergeable"] = "CONFLICTING"
+        with self.assertRaisesRegex(RUNNER.ProofError, "#1003"):
+            RUNNER.eligible_prs([self.draft, self.other], [1003])
+
+
 def add_bundle_artifacts(run_dir: Path, manifest: dict[str, Any]) -> None:
     app = run_dir / "Hull.app"
     executable = app / "Contents" / "MacOS" / "hull-app"

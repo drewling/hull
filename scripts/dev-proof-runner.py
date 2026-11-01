@@ -217,18 +217,30 @@ def scenario_is_read_only(path: Path) -> bool:
     return shots > 0
 
 
-def eligible_prs(payload: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def eligible_prs(
+    payload: list[dict[str, Any]], include_prs: list[int] | None = None
+) -> list[dict[str, Any]]:
+    selected = set(include_prs or [])
+    explicit_selection = include_prs is not None
     eligible = []
     for pr in payload:
         if pr.get("baseRefName") != "staging":
-            continue
-        if pr.get("isDraft") or pr.get("mergeable") != "MERGEABLE":
             continue
         number = pr.get("number")
         head = pr.get("headRefOid")
         if not isinstance(number, int) or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
             continue
+        if explicit_selection and number not in selected:
+            continue
+        if (pr.get("isDraft") and not explicit_selection) or pr.get("mergeable") != "MERGEABLE":
+            continue
         eligible.append({"number": number, "head": head, "url": pr.get("url", "")})
+    if explicit_selection:
+        found = {pr["number"] for pr in eligible}
+        missing = sorted(selected - found)
+        if missing:
+            numbers = ", ".join(f"#{number}" for number in missing)
+            raise ProofError(f"requested PRs are not open, mergeable staging heads: {numbers}")
     return sorted(eligible, key=lambda pr: pr["number"])
 
 
@@ -334,7 +346,7 @@ def gh_branch_sha(repo: str, branch: str) -> str:
     return value
 
 
-def gh_open_staging_prs(repo: str) -> list[dict[str, Any]]:
+def gh_open_staging_prs(repo: str, include_prs: list[int] | None = None) -> list[dict[str, Any]]:
     result = run([
         "gh", "pr", "list", "--repo", repo, "--base", "staging", "--state", "open",
         "--limit", "100", "--json", "number,baseRefName,headRefOid,isDraft,mergeable,url",
@@ -345,7 +357,7 @@ def gh_open_staging_prs(repo: str) -> list[dict[str, Any]]:
         raise ProofError(f"could not parse GitHub PR list: {error}") from error
     if not isinstance(payload, list):
         raise ProofError("GitHub PR list was not an array")
-    return eligible_prs(payload)
+    return eligible_prs(payload, include_prs)
 
 
 def fingerprint(dev_sha: str, staging_sha: str, prs: list[dict[str, Any]],
@@ -638,7 +650,7 @@ def discover_inputs(args: argparse.Namespace) -> tuple[str, str, str, str, list[
     dev_sha = gh_branch_sha(repo, "dev")
     main_sha = gh_branch_sha(repo, "main")
     staging_sha = gh_branch_sha(repo, "staging")
-    prs = gh_open_staging_prs(repo)
+    prs = gh_open_staging_prs(repo, getattr(args, "include_pr", None))
     fixtures: dict[int, Path] = {}
     fixture_hashes: dict[int, str] = {}
     fixture_root = Path(args.fixture_root).expanduser()
@@ -750,6 +762,13 @@ def parser() -> argparse.ArgumentParser:
     mode = result.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="list eligible heads and fixtures only")
     mode.add_argument("--run", action="store_true", help="integrate, build, capture, and attach evidence")
+    result.add_argument(
+        "--include-pr",
+        action="append",
+        type=int,
+        default=None,
+        help="run once for only these explicitly selected open, mergeable staging PRs, including drafts",
+    )
     result.add_argument("--automation-root", default=os.environ.get("HULL_AUTOMATION_ROOT", str(Path(__file__).resolve().parent.parent)))
     result.add_argument("--canonical-root", default=os.environ.get("HULL_REPO_ROOT", DEFAULT_CANONICAL_ROOT))
     result.add_argument("--proof-root", default=os.environ.get("HULL_DEV_PROOF_ROOT", DEFAULT_PROOF_ROOT))
