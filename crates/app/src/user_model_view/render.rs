@@ -4,13 +4,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontWeight, IntoElement, Render, Window, div,
-    prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, IntoElement, Render,
+    StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Selectable, Sizable, h_flex};
+use gpui_component::{Disableable, InteractiveElementExt as _, Selectable, Sizable, h_flex};
 use hull_core::ModelScope;
 
 use super::UserModelView;
@@ -90,6 +90,9 @@ impl Render for UserModelView {
             .children(self.render_forget_confirmation(&theme, cx))
             .children(self.render_body(&theme, window, cx));
         div()
+            .id("learned-scroll-viewport")
+            .debug_selector(|| "learned-scroll-viewport".to_owned())
+            .track_scroll(&self.scroll_handle)
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 if event.keystroke.key == "tab"
@@ -108,10 +111,12 @@ impl Render for UserModelView {
             .flex_col()
             .w_full()
             .h_full()
-            .overflow_y_scrollbar()
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .vertical_scrollbar(&self.scroll_handle)
             .bg(theme.bg)
             .text_color(theme.text)
-            .child(content)
+            .child(content.flex_none().h_auto().min_h_full())
     }
 }
 
@@ -566,7 +571,7 @@ impl UserModelView {
     fn render_body(
         &self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(bundle) = self.bundle.as_ref() else {

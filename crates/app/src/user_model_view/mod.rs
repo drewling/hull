@@ -14,7 +14,10 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Entity, FocusHandle, Focusable, Task, Window, prelude::*};
+use gpui::{
+    Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, Task, Window, point,
+    prelude::*, px,
+};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::{
     Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
@@ -22,6 +25,7 @@ use hull_core::{
 };
 use hull_runtime::CorrectUserModelEvidenceInput;
 use std::time::Duration;
+use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use crate::shell::runtime_data::{
     ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
@@ -86,9 +90,13 @@ pub(crate) struct UserModelView {
     update_focus: FocusHandle,
     expanded_belief: Option<BeliefRowId>,
     show_all_evidence: Option<BeliefRowId>,
+    show_all_focus: RefCell<Option<(BeliefRowId, FocusHandle)>>,
+    pending_show_all_reveal: Rc<Cell<bool>>,
     selected_belief: Option<BeliefRowId>,
     import_panel: ImportPanelState,
     import_focus: FocusHandle,
+    scroll_handle: ScrollHandle,
+    pending_belief_reveal: Rc<Cell<bool>>,
 }
 
 impl UserModelView {
@@ -112,6 +120,7 @@ impl UserModelView {
                 cx.notify();
             }
         });
+        let scroll_handle = ScrollHandle::new();
         let mut view = Self {
             data,
             selection,
@@ -126,6 +135,8 @@ impl UserModelView {
             expanded: None,
             expanded_belief: None,
             show_all_evidence: None,
+            show_all_focus: RefCell::new(None),
+            pending_show_all_reveal: Rc::new(Cell::new(false)),
             correcting: None,
             pending_list_focus_restore: None,
             forgetting: None,
@@ -146,6 +157,8 @@ impl UserModelView {
             selected_belief: None,
             import_panel: ImportPanelState::default(),
             import_focus: cx.focus_handle().tab_stop(true),
+            scroll_handle,
+            pending_belief_reveal: Rc::new(Cell::new(false)),
         };
         view.reload(cx);
         view
@@ -168,6 +181,7 @@ impl UserModelView {
         self.expanded_belief = None;
         self.show_all_evidence = None;
         self.selected_belief = None;
+        self.pending_belief_reveal.set(false);
         self.correcting = None;
         self.import_panel = ImportPanelState::default();
         self.activity = UserModelActivity::Idle;
@@ -244,6 +258,22 @@ impl UserModelView {
         let Some(current) = current else {
             return false;
         };
+        let entering_show_all = (!backwards && current == UserModelTabStop::Beliefs)
+            || (backwards && current == UserModelTabStop::Import);
+        if entering_show_all && self.shows_belief_list() {
+            let focus = self
+                .show_all_focus
+                .borrow()
+                .as_ref()
+                .filter(|(row_id, _)| self.expanded_belief.as_ref() == Some(row_id))
+                .map(|(_, focus)| focus.clone());
+            if let Some(focus) = focus {
+                focus.focus(window, cx);
+                self.pending_show_all_reveal.set(true);
+                cx.notify();
+                return true;
+            }
+        }
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
@@ -286,6 +316,7 @@ impl UserModelView {
             {
                 self.selected_belief = rows.first().cloned();
             }
+            self.pending_belief_reveal.set(true);
         }
         if current == UserModelTabStop::Import && !backwards {
             window.focus_next(cx);
@@ -788,6 +819,7 @@ impl UserModelView {
                     self.selected_belief.as_ref(),
                     false,
                 ));
+                self.pending_belief_reveal.set(true);
             }
             "k" | "up" => {
                 self.selected_belief = Some(move_belief_selection(
@@ -795,6 +827,7 @@ impl UserModelView {
                     self.selected_belief.as_ref(),
                     true,
                 ));
+                self.pending_belief_reveal.set(true);
             }
             "enter" | "space" => {
                 self.expanded_belief = toggle_selected_belief_expansion(
@@ -803,6 +836,8 @@ impl UserModelView {
                     self.expanded_belief.as_ref(),
                 );
                 self.show_all_evidence = None;
+                self.pending_belief_reveal
+                    .set(self.expanded_belief.is_some());
             }
             "e" | "c" => {
                 if let Some(row) =
@@ -870,5 +905,33 @@ impl UserModelView {
             CorrectionKeyAction::Cancel => self.cancel_correction(window, cx),
             CorrectionKeyAction::Ignore => {}
         }
+    }
+}
+
+fn reveal_scroll_bounds(bounds: Bounds<Pixels>, handle: &ScrollHandle, window: &Window) {
+    let viewport = handle.bounds();
+    let inset = px(crate::theme::spacing::XS);
+    let viewport_top = viewport.origin.y + inset;
+    let viewport_bottom = viewport.origin.y + viewport.size.height;
+    let visible_bottom = viewport_bottom - inset;
+    let visible_height = visible_bottom - viewport_top;
+    let bounds_bottom = bounds.origin.y + bounds.size.height;
+    let offset = handle.offset();
+    let max_offset = handle.max_offset();
+    let target_y = if bounds.size.height > visible_height {
+        // An expanded belief can be taller than the viewport. Keep its header
+        // visible rather than aligning the bottom and scrolling the header away.
+        offset.y + viewport_top - bounds.origin.y
+    } else if bounds.origin.y < viewport_top {
+        offset.y + viewport_top - bounds.origin.y
+    } else if bounds_bottom > visible_bottom {
+        offset.y + visible_bottom - bounds_bottom
+    } else {
+        return;
+    };
+    let target_y = target_y.clamp(-max_offset.y, px(0.));
+    if target_y != offset.y {
+        handle.set_offset(point(offset.x, target_y));
+        window.request_animation_frame();
     }
 }
