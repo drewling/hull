@@ -60,6 +60,8 @@ Up and Down move between visible rows. Right opens a closed row, or moves to its
 - **Loading:** project rows are real, children are skeleton rows. Counts stay blank until known.
 - **Error:** an inline "Couldn't load seats" row with Retry under that project, nothing else changes. If pod grouping fails to load, keep the successfully loaded flat Seats roster rather than inventing groups.
 - **Narrow rail (900 wide):** the rail shows project icons only. Their badge is the project's rolled-up count. Clicking opens the tree as an overlay.
+- **Rail alignment:** Center the project switcher, navigation icons, seat status markers, and Settings control on one shared vertical axis. Keep Appearance in the switcher menu.
+- **Titlebar boundary:** Start the compact rail divider below the titlebar, clear of the macOS traffic lights.
 
 ## Project actions menu (open state)
 

@@ -754,7 +754,7 @@ pub(super) fn narrow_sidebar(
                             rail_index,
                             index,
                         );
-                        rail_seat_row(
+                        centered_rail_item(rail_seat_row(
                             index,
                             status,
                             &name,
@@ -762,15 +762,14 @@ pub(super) fn narrow_sidebar(
                             rail_focus,
                             shell.clone(),
                             &theme,
-                        )
-                        .into_any_element()
+                        ))
                     })
                     .collect::<Vec<_>>()
             })
             .flex_1()
             .w_full(),
         )
-        .child(
+        .child(centered_rail_item(
             HullRow::new("rail-settings", &theme)
                 .selected(destination == AppDestination::Settings)
                 .focusable()
@@ -784,7 +783,16 @@ pub(super) fn narrow_sidebar(
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
                 }),
-        )
+        ))
+}
+
+fn centered_rail_item(child: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(child)
+        .into_any_element()
 }
 
 fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
