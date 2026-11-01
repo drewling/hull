@@ -1,8 +1,8 @@
 use super::{
     CommandId, McpProviderGate, ProjectId, RouteId, Runtime, RuntimeCommand, SeatId,
-    call_log_lines, create_fixture_project, make_mcp_runtime, marker_lines, print_mcp_stage,
-    process_tree_usage, run_fixture_mcp_work, stdio_registration, temporary_root, verify_mcp_stage,
-    wait_for_active_provider_responses, wait_for_marker,
+    call_log_lines, create_fixture_project, make_mcp_runtime, marker_lines, mcp_counts,
+    print_mcp_stage, process_tree_usage, run_fixture_mcp_work, stdio_registration, temporary_root,
+    verify_mcp_stage, wait_for_active_provider_responses, wait_for_marker,
 };
 use hull_runtime::ShutdownMode;
 use std::{
@@ -73,7 +73,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
         .first()
         .copied()
         .ok_or("MCP isolation fixture did not create its seat")?;
-    run_project_a_cycle(
+    let session_ids = run_project_a_cycle(
         runtime.clone(),
         project_a,
         &project_a_seats,
@@ -97,6 +97,7 @@ pub(super) async fn run() -> Result<(), Box<dyn Error>> {
             call_log: &call_log_b,
             start_marker: &start_marker_b,
         },
+        &session_ids,
     )
     .await?;
 
@@ -120,8 +121,10 @@ async fn run_project_b_isolation(
     route: RouteId,
     project_a: McpProjectEvidence<'_>,
     project_b: McpProjectEvidence<'_>,
+    session_ids: &[mcp_counts::SessionId],
 ) -> Result<(), Box<dyn Error>> {
     run_fixture_mcp_work(runtime.clone(), project, seat, route).await?;
+    mcp_counts::verify_stage(runtime, "project-isolation", Some(session_ids), 2).await?;
     if call_log_lines(project_a.call_log) != 22 || call_log_lines(project_b.call_log) != 1 {
         return Err("project-scoped MCP calls were not isolated".into());
     }
@@ -144,7 +147,7 @@ async fn run_project_a_cycle(
     provider_gate: Arc<McpProviderGate>,
     call_log: PathBuf,
     start_marker: PathBuf,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<Vec<mcp_counts::SessionId>, Box<dyn Error>> {
     if seats.len() != 20 {
         return Err(format!("MCP cycle requires 20 durable seats, got {}", seats.len()).into());
     }
@@ -162,6 +165,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    let session_ids = mcp_counts::verify_stage(&runtime, "grow-1", None, 2).await?;
     print_mcp_stage(
         "grow-1",
         &provider_gate,
@@ -184,6 +188,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 20) => result?,
     }
+    mcp_counts::verify_stage(&runtime, "grow-20", Some(&session_ids), 2).await?;
     print_mcp_stage(
         "grow-20",
         &provider_gate,
@@ -205,6 +210,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    mcp_counts::verify_stage(&runtime, "shrink-1", Some(&session_ids), 2).await?;
     print_mcp_stage(
         "shrink-1",
         &provider_gate,
@@ -213,7 +219,7 @@ async fn run_project_a_cycle(
     provider_gate.set_held(false);
     shrink_work.await?;
     verify_mcp_stage(&call_log, &start_marker, 22)?;
-    Ok(())
+    Ok(session_ids)
 }
 
 async fn create_fixture_seats(

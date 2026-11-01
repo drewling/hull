@@ -4,6 +4,8 @@
 //! Acceptance mode splits active Runtime-facade scaling from the production CLI idle lifecycle.
 //! It does not measure the desktop UI or launcher and never calls an external provider.
 
+#[path = "f6_footprint/mcp_counts.rs"]
+mod mcp_counts;
 #[path = "f6_footprint/mcp_cycle.rs"]
 mod mcp_cycle;
 #[path = "f6_footprint/production.rs"]
