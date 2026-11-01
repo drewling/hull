@@ -1,7 +1,6 @@
 use crate::{Runtime, RuntimeError, StoreError};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ProjectId, ProjectRelativePath, RunContext, ToolCall,
-    ToolOutcome,
+    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
 use hull_store::{
     ProjectOperationRef, SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput,
@@ -19,7 +18,6 @@ struct SetWorkingDirectoryArguments {
 
 pub(crate) async fn set_working_directory(
     runtime: &Runtime,
-    project: ProjectId,
     root: PathBuf,
     context: &RunContext,
     attempt: AttemptId,

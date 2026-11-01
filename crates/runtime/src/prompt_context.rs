@@ -233,6 +233,18 @@ impl Runtime {
             revision: preference.revision,
         })
     }
+
+    pub(crate) async fn resolved_seat_working_directory(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        project_root: Option<&Path>,
+    ) -> Result<Option<PathBuf>, RuntimeError> {
+        Ok(self
+            .seat_working_directory(project, seat, project_root)
+            .await?
+            .path)
+    }
 }
 
 struct ResolvedWorkingDirectory {
@@ -715,9 +727,16 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn working_directory_resolution_rejects_symlinks_outside_project_root() {
+    async fn working_directory_resolution_rejects_invalid_saved_paths() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
+        let missing = ProjectRelativePath::new("missing-directory").unwrap();
+        assert!(matches!(
+            resolve_working_directory(Some(root.path()), Some(&missing)).await,
+            Err(RuntimeError::ContextSourceUnavailableCause(_))
+                | Err(RuntimeError::ContextSourceUnavailable)
+        ));
+
         let linked = root.path().join("linked");
         tokio::fs::symlink(outside.path(), &linked).await.unwrap();
         let relative = ProjectRelativePath::new("linked").unwrap();
