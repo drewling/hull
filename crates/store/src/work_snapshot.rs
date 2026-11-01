@@ -38,7 +38,7 @@ pub(super) fn load(
     }
     let acceptance = load_acceptance(transaction, task)?;
     let completion = load_completion(transaction, task, header.revision, acceptance.as_ref())?;
-    let cancellation = load_cancellation(transaction, task, header.revision)?;
+    let cancellation = load_cancellation(transaction, task)?;
     let execution_input = load_execution_input(transaction, project, task)?;
     let cursor = current_cursor(transaction)?;
 
@@ -353,7 +353,6 @@ fn load_completion(
 fn load_cancellation(
     transaction: &Transaction<'_>,
     task: TaskId,
-    current_revision: i64,
 ) -> Result<Option<WorkCancellationRecord>, StoreError> {
     type CancellationRow = (i64, String, String, String, String, String, String, String);
     let row: Option<CancellationRow> = transaction
@@ -376,7 +375,8 @@ fn load_cancellation(
                 source_run: parse_id(&run)?,
                 source_attempt: parse_id(&attempt)?,
                 evidence: serde_json::from_str(&evidence)?,
-                current: i64::try_from(revision).ok() == Some(current_revision),
+                // Evidence attachment advances work revision but does not supersede cancellation.
+                current: true,
             })
         },
     )

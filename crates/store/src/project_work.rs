@@ -182,6 +182,8 @@ pub struct WorkCancellationRecord {
     pub source_run: hull_core::RunId,
     pub source_attempt: hull_core::AttemptId,
     pub evidence: Vec<ArtifactRef>,
+    /// Whether this persisted declaration still governs the work. Evidence attachment may advance
+    /// the work revision without superseding cancellation.
     pub current: bool,
 }
 
