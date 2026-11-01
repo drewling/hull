@@ -305,12 +305,14 @@ impl UserModelView {
             .use_keyed_state(button_id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+        *self.show_all_focus.borrow_mut() = Some((row_id.clone(), button_focus.clone()));
         let label = if show_all {
             "Show fewer".to_owned()
         } else {
             format!("Show all {total}")
         };
         let scroll_handle = self.scroll_handle.clone();
+        let pending_reveal = self.pending_show_all_reveal.clone();
         h_flex()
             .id(belief_element_id(
                 "belief-show-all-anchor",
@@ -319,7 +321,7 @@ impl UserModelView {
             ))
             .debug_selector(|| format!("learned-show-all-{index}"))
             .on_prepaint(move |bounds, window, _cx| {
-                if !button_focus.is_focused(window) {
+                if !pending_reveal.replace(false) || !button_focus.is_focused(window) {
                     return;
                 }
                 super::reveal_scroll_bounds(bounds, &scroll_handle, window);
