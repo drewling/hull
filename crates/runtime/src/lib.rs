@@ -1907,6 +1907,8 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
+                        let completion_landing_already_pending =
+                            completed_work_landing.is_some();
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
@@ -2064,7 +2066,7 @@ impl Runtime {
                         if loop_stop_requested {
                             continue;
                         }
-                        if completed_work_landing_turn {
+                        if completion_landing_already_pending {
                             continue;
                         }
                         if uncertain {

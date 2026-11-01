@@ -194,6 +194,7 @@ struct CompletionFixture {
 async fn completion_fixture(
     propose_tool_on_landing: bool,
     propose_second_tool_on_completion: bool,
+    track_post_tool_hook: bool,
 ) -> CompletionFixture {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -205,20 +206,40 @@ async fn completion_fixture(
     let landing_tools_empty = Arc::new(AtomicBool::new(false));
     let count_calls = Arc::new(AtomicUsize::new(0));
     let arguments = serde_json::json!({"result": "Recorded explicit completion", "evidence": []});
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(landing_request_probe(
-            calls.clone(),
-            saw_result.clone(),
-            arguments,
-            landing_tools_empty.clone(),
-            count_calls.clone(),
-            propose_tool_on_landing,
-            propose_second_tool_on_completion,
-            true,
-        )),
-        vec![ToolRegistration::project_complete_work(project)],
-    );
+    let provider = Arc::new(landing_request_probe(
+        calls.clone(),
+        saw_result.clone(),
+        arguments,
+        landing_tools_empty.clone(),
+        count_calls.clone(),
+        propose_tool_on_landing,
+        propose_second_tool_on_completion,
+        true,
+    ));
+    let tools = vec![ToolRegistration::project_complete_work(project)];
+    let runtime = if track_post_tool_hook {
+        let marker = root.path().join("post-tool-hook-ran");
+        let config = serde_json::json!({
+            "hooks": {
+                "PostToolUse": [{
+                    "matcher": "after_completion.unknown",
+                    "hooks": [{
+                        "type": "command",
+                        "command": format!("touch '{}'", marker.display()),
+                    }]
+                }]
+            }
+        });
+        std::fs::write(
+            root.path().join("hooks.json"),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        test_runtime_with_hooks_and_tools(root.path(), root.path(), root.path(), provider, tools)
+            .await
+    } else {
+        test_runtime_with_tools(root.path(), provider, tools)
+    };
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -278,7 +299,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         attempt: generation_attempt,
         message_id: user_message_id,
-    } = completion_fixture(false, false).await;
+    } = completion_fixture(false, false, false).await;
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -332,7 +353,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
-    let fixture = completion_fixture(true, false).await;
+    let fixture = completion_fixture(true, false, false).await;
     let result = fixture
         .runtime
         .submit(generate_command(
@@ -384,7 +405,7 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
 
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
-    let fixture = completion_fixture(false, true).await;
+    let fixture = completion_fixture(false, true, true).await;
     fixture
         .runtime
         .submit(generate_command(
@@ -454,5 +475,9 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         event.event,
         hull_core::DomainEvent::EffectIntent { call, .. } if call == second_call
     )));
+    assert!(
+        !fixture.root.path().join("post-tool-hook-ran").exists(),
+        "post-tool hooks must not run for a synthesized run_completed result"
+    );
     assert_landing_wrote_final_turn(&fixture.runtime, fixture.project, fixture.run).await;
 }
