@@ -36,7 +36,7 @@ fn route_settings(oauth_provider: Option<AuthProvider>) -> HostProviderRouteSett
 }
 
 #[tokio::test]
-async fn applying_pending_selection_invalidates_observation_of_the_same_effective_target() {
+async fn finishing_active_generation_keeps_pending_route_observation_current() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -104,16 +104,20 @@ async fn applying_pending_selection_invalidates_observation_of_the_same_effectiv
     assert_eq!(observation.effective_target, target);
     assert_eq!(
         observation.status,
-        SeatModelCredentialStatus::StaleSelection
+        SeatModelCredentialStatus::OAuthProfile(OAuthCredentialObservationState::NoSavedSession)
     );
     let current = runtime
         .seat_model_selection(project, seat)
         .await
         .unwrap()
         .selection;
-    assert_eq!(current.current, target);
-    assert_eq!(current.pending, None);
-    assert!(current.revision > observation.selection_revision);
+    assert_eq!(current.current, SeatModelTarget::HostDefault);
+    assert_eq!(current.pending, Some(target));
+    assert_eq!(current.revision, observation.selection_revision);
+    assert_eq!(
+        current.outcome,
+        Some(hull_core::SeatModelSelectionOutcome::Pending)
+    );
 }
 
 #[tokio::test]

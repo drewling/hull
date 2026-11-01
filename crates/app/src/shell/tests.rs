@@ -776,6 +776,122 @@ fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)] // Keep navigation and delayed authorization in one mounted regression flow.
+fn leaving_inbox_for_settings_discards_late_review_link_authorization(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, DecisionId, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-navigation.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox navigation test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox navigation test",
+    );
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        let inbox = cx.new(|cx| {
+            crate::decisions_view::DecisionsView::new(
+                data,
+                DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        shell.update(cx, |shell, _| {
+            shell.destination = super::AppDestination::Inbox;
+            shell.inbox = Some(inbox);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let decision = DecisionId::new();
+    let request_id = window.update(|_, cx| {
+        let inbox = harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .inbox
+            .clone()
+            .expect("mounted inbox");
+        inbox.update(cx, |inbox, _| {
+            inbox.seed_review_link_activation_for_test(decision)
+        })
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let delayed_result = || {
+        Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+            url::Url::parse("https://example.test/after-navigation").expect("test URL is valid"),
+        )))
+    };
+    window.update(|_, cx| {
+        let inbox = harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .inbox
+            .clone()
+            .expect("cached inbox remains alive");
+        inbox.update(cx, |inbox, cx| {
+            inbox.complete_review_link_activation_for_test(
+                request_id,
+                decision,
+                delayed_result(),
+                cx,
+            );
+        });
+    });
+    assert_eq!(window.opened_url(), None);
+}
+
+#[gpui::test]
 fn add_project_picker_cancellation_leaves_project_state_unchanged(
     test_cx: &mut gpui::TestAppContext,
 ) {

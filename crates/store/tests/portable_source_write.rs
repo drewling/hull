@@ -355,6 +355,8 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
                FROM staged_writes_v48;
              DROP TABLE staged_writes_v48;
              CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              PRAGMA user_version=47;
              COMMIT;",
         )
