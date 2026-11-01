@@ -392,6 +392,10 @@ impl AppShell {
                 && self.away.briefing_error.is_some()
     }
 
+    pub(crate) fn away_briefing_failed(&self) -> bool {
+        self.away.briefing_error.is_some()
+    }
+
     pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination != AppDestination::AwayBriefing {
             self.away.return_focus = window.focused(cx);
