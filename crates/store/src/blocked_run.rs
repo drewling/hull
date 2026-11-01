@@ -1012,6 +1012,8 @@ mod tests {
                 "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
                  DROP TABLE IF EXISTS blocked_run_resumes;
                  DROP TABLE IF EXISTS user_behavior_cursors;
+                 ALTER TABLE seats DROP COLUMN working_directory_path;
+                 ALTER TABLE seats DROP COLUMN working_directory_revision;
                  ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
                  PRAGMA user_version=42;",
             )

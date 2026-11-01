@@ -1103,6 +1103,8 @@ fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
     legacy
         .execute_batch(
             "ALTER TABLE runs DROP COLUMN human_control_revision;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              PRAGMA user_version=46;",
         )
         .unwrap();
