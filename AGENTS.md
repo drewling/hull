@@ -24,15 +24,15 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
-4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. Use the shared `dev` build for UI proof when available. Merge compatible and dependent PRs in batches.
-5. Run tests and strict Clippy once per staging head. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
-6. Every pushed branch ends as a merged PR or is deleted. If you push a branch without a PR, delete it when done. Never push review checkouts. Delete finished local branches too.
+4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge compatible and dependent PRs in batches.
+5. Run tests and strict Clippy on the resulting staging head without merging during the run. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
+6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 
-`rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
+`rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check queue ownership and pickup when it matters to the work.
 
 Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
 
-`rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Verify the returned successor receipt and check its queue state for a claim. Report pending delivery honestly without creating an approval gate. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
+`rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Check pickup when it matters and report pending delivery honestly. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
 
 ### Worktrees
 
@@ -79,18 +79,15 @@ Start from the user's job in ia.md, then the proven pattern it names (Linear, Ze
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
-Use `HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=<dev build> scripts/ui-capture/capture.sh ... -- --capture-fixture populated --data-dir <scratch>` for UI proof. Launch seat captures with `launchctl submit` because direct child launches receive SIGTERM. Inspect the frames, attach them with `gh pr comment --attach`, and name the build in one line. Do not create fixture folders or scenario files, perform provenance, hash or custody checks, build per PR, or wait on another seat's capture details. Report real blockers to `main-lead` in one line and keep independent work moving.
-
-- Evidence proves only what it shows: offscreen frames cover the captured state, and behavior tests cover the actions they exercise. Do not repeat custody or hash checks.
+Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof. Launch seat captures with `launchctl submit`, since direct child launches receive SIGTERM. Inspect and attach relevant frames with `gh pr comment --attach`, name the build, and label simulated states. Evidence proves only what it shows. The builder gets useful design feedback and one real review; report concrete blockers and keep independent work moving.
 
 UI quality, kept light (no extra gates, tests or lints):
 
-- Before introducing a new interaction pattern, the designer names the standard macOS, VS Code, Slack or Linear convention it follows; the reviewer rejects nonstandard alternatives.
+- Follow standard macOS, VS Code, Slack or Linear interaction conventions.
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
-- For a new screen, agree on the reference and awkward states up front. Review the shared build and launchd screenshots before shipping. Docs-only changes need no visual re-review.
-- Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.
+- Prefer shared components for repeated UI. Check awkward states and alignment across window sizes where relevant.
 
 Polish bar for every UI PR. Inspect screenshots critically and fix what you find.
 
