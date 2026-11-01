@@ -41,14 +41,14 @@ impl Store {
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
-        path: Option<ProjectRelativePath>,
+        path: Option<&ProjectRelativePath>,
         operation: &ProjectOperationRef,
     ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
         if operation.project() != project {
             return Err(StoreError::InvalidOperationPermit);
         }
         let _operation_use = operation.enter(self, project)?;
-        let command_hash = working_directory_command_hash(project, seat, expected_revision, &path)?;
+        let command_hash = working_directory_command_hash(project, seat, expected_revision, path)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -89,7 +89,8 @@ impl Store {
             return Err(StoreError::InvalidOperationPermit);
         }
         let _operation_use = operation.enter(self, project)?;
-        let command_hash = working_directory_command_hash(project, seat, expected_revision, &path)?;
+        let command_hash =
+            working_directory_command_hash(project, seat, expected_revision, path.as_ref())?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -174,7 +175,7 @@ fn working_directory_command_hash(
     project: ProjectId,
     seat: SeatId,
     expected_revision: u64,
-    path: &Option<ProjectRelativePath>,
+    path: Option<&ProjectRelativePath>,
 ) -> Result<hull_core::ContentHash, StoreError> {
     payload_hash(
         "seat.working_directory.change.v1",
@@ -332,7 +333,7 @@ mod tests {
                 project,
                 seat,
                 initial.revision,
-                first.working_directory.path.clone(),
+                first.working_directory.path.as_ref(),
                 &operation.as_ref(),
             )
             .unwrap()
