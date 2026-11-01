@@ -434,6 +434,7 @@ fn host_tool_registrations_with_user_root(
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_update_lead_seat_instructions(project, project_root),
         crate::web_search::registration(data_dir),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
