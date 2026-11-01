@@ -817,36 +817,21 @@ pub(super) fn narrow_sidebar(
             selection.away.briefing_available,
             shell,
         ))
-        .child(centered_rail_settings_button(&theme, settings_shell))
-}
-
-fn centered_rail_settings_button(
-    theme: &Theme,
-    shell: gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    div()
-        .h(px(SEAT_ROW_HEIGHT))
-        .w(px(SIDEBAR_RAIL_WIDTH))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .child(rail_settings_button(theme, shell))
-}
-
-fn rail_settings_button(theme: &Theme, shell: gpui::WeakEntity<AppShell>) -> impl IntoElement {
-    HullRow::new("rail-settings", theme)
-        .focusable()
-        .size(px(crate::sidebar::RAIL_BUTTON))
-        .flex()
-        .items_center()
-        .justify_center()
-        .accessibility_label("Settings and shortcuts")
-        .tooltip("Settings and shortcuts")
-        .child(settings_sidebar_icon(theme, crate::theme::ICON_SIZE))
-        .on_click(move |_, window, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
-        })
+        .child(
+            HullRow::new("rail-settings", &theme)
+                .selected(destination == AppDestination::Settings)
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .accessibility_label("Settings and shortcuts")
+                .tooltip("Settings and shortcuts")
+                .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
+                .on_click(move |_, window, cx| {
+                    let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                }),
+        )
 }
 
 fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
