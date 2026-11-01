@@ -2,6 +2,7 @@ use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{IconName, kbd::Kbd};
 
 impl DecisionsView {
@@ -414,7 +415,7 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut section = div()
+        let section = div()
             .w_full()
             .flex()
             .flex_col()
@@ -431,7 +432,7 @@ impl DecisionsView {
                 let tooltip = format!("{kind}: {label} · {target}");
                 let accessibility_label = format!("Open {kind}: {label}");
                 let click_link = link.clone();
-                let mut row = HullRow::new(("review-link", index), theme)
+                let row = HullRow::new(("review-link", index), theme)
                     .focusable()
                     .accessibility_label(accessibility_label)
                     .tooltip(tooltip)
