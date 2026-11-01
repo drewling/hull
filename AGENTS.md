@@ -26,7 +26,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. UI changes include proof from the shared `dev` build. Merge compatible and dependent PRs in batches.
 5. Run tests and strict Clippy once per staging head. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
-6. After a feature PR merges into `staging`, delete the merged feature branch locally and remotely, then switch to a new branch inside your seat worktree.
+6. Every pushed branch ends as a merged PR or is deleted. If you push a branch without a PR, delete it when done. Never push review checkouts. Delete finished local branches too.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
 
@@ -38,7 +38,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 - One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).
 - Your own seat folder is permanent. Never remove it, even after a merge. Only remove extra folders you made beyond it, and only when they hold no uncommitted work.
-- After a merge, delete only the merged branch (local and remote) and switch to a new branch inside your seat folder.
+- After a merge, delete the merged remote branch and switch to a new branch inside your seat folder.
 - Never delete another seat's folder or anything with uncommitted work.
 
 ### Building
