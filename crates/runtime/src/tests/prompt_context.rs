@@ -229,8 +229,18 @@ async fn prompt_context_projects_effective_global_and_project_layers_without_pro
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
+type CapturedProviderRequests = Arc<Mutex<Vec<Vec<Message>>>>;
+
+struct ProjectInstructionFixture {
+    _runtime_root: tempfile::TempDir,
+    runtime: Runtime,
+    requests: CapturedProviderRequests,
+    canonical_working_directory: std::path::PathBuf,
+    project: ProjectId,
+    seat: SeatId,
+}
+
+async fn project_instruction_fixture() -> ProjectInstructionFixture {
     let runtime_root = tempfile::tempdir().unwrap();
     let project_root = runtime_root.path().join("project");
     let data_dir = runtime_root.path().join("hull-data");
@@ -254,7 +264,7 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
         .await
         .unwrap();
 
-    let requests = Arc::new(Mutex::new(Vec::new()));
+    let requests: CapturedProviderRequests = Arc::new(Mutex::new(Vec::new()));
     let runtime = test_runtime_with_hooks(
         runtime_root.path(),
         &project_root,
@@ -273,8 +283,75 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
     )
     .await;
 
-    let preview = runtime
-        .prompt_context(project, seat, PromptContextOptions::default())
+    ProjectInstructionFixture {
+        _runtime_root: runtime_root,
+        runtime,
+        requests,
+        canonical_working_directory,
+        project,
+        seat,
+    }
+}
+
+fn captured_system_text(requests: &CapturedProviderRequests) -> Vec<String> {
+    let requests = requests.lock().unwrap();
+    requests[0]
+        .iter()
+        .filter(|message| message.role() == Role::System)
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_project_instruction_order(
+    system_text: &[String],
+    canonical_working_directory: &std::path::Path,
+    revision_line: &str,
+) {
+    assert_eq!(system_text[0], super::super::DEFAULT_SEAT_SYSTEM_PROMPT);
+    let position = |expected: &str| {
+        system_text
+            .iter()
+            .position(|text| text == expected)
+            .unwrap()
+    };
+    let global_position = position("global prompt layer");
+    let project_position = position("project prompt layer");
+    let nested_position = position("nested prompt layer");
+    let environment_position = system_text
+        .iter()
+        .position(|text| text.starts_with("Date: "))
+        .unwrap();
+    assert!(global_position < project_position);
+    assert!(project_position < nested_position);
+    assert!(nested_position < environment_position);
+    assert!(
+        system_text
+            .iter()
+            .all(|text| !text.contains("sibling prompt layer"))
+    );
+    assert!(
+        system_text.iter().any(|text| {
+            text.contains(&format!("CWD: {}", canonical_working_directory.display()))
+        })
+    );
+    assert!(system_text.iter().any(|text| text.contains(revision_line)));
+}
+
+#[tokio::test]
+async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
+    let fixture = project_instruction_fixture().await;
+
+    let preview = fixture
+        .runtime
+        .prompt_context(
+            fixture.project,
+            fixture.seat,
+            PromptContextOptions::default(),
+        )
         .await
         .unwrap();
     let project_layers = preview
@@ -290,11 +367,12 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
     assert!(
         preview
             .combined_prompt
-            .contains(&canonical_working_directory.display().to_string())
+            .contains(&fixture.canonical_working_directory.display().to_string())
     );
     assert!(!preview.combined_prompt.contains("sibling prompt layer"));
-    let cwd_revision = runtime
-        .store_call(move |store| store.seat_working_directory(project, seat))
+    let cwd_revision = fixture
+        .runtime
+        .store_call(move |store| store.seat_working_directory(fixture.project, fixture.seat))
         .await
         .unwrap()
         .revision;
@@ -302,26 +380,28 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
     assert!(preview.combined_prompt.contains(&revision_line));
 
     let task = TaskId::new();
-    runtime
+    fixture
+        .runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
-            project,
+            project: fixture.project,
             task,
             title: "Prompt composition".into(),
             queue_item: QueueItemId::new(),
-            owner: seat,
+            owner: fixture.seat,
         })
         .await
         .unwrap();
 
-    runtime
+    fixture
+        .runtime
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
+            Scope::new(fixture.project, None, None).unwrap(),
+            fixture.seat,
             MessageId::new(),
             "inspect prompt composition",
             Some(16),
@@ -329,48 +409,13 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
         .await
         .unwrap();
 
-    {
-        let requests = requests.lock().unwrap();
-        let system_text = requests[0]
-            .iter()
-            .filter(|message| message.role() == Role::System)
-            .flat_map(Message::content)
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(system_text[0], super::super::DEFAULT_SEAT_SYSTEM_PROMPT);
-        let global_position = system_text
-            .iter()
-            .position(|text| *text == "global prompt layer")
-            .unwrap();
-        let project_position = system_text
-            .iter()
-            .position(|text| *text == "project prompt layer")
-            .unwrap();
-        let nested_position = system_text
-            .iter()
-            .position(|text| *text == "nested prompt layer")
-            .unwrap();
-        let environment_position = system_text
-            .iter()
-            .position(|text| text.starts_with("Date: "))
-            .unwrap();
-        assert!(global_position < project_position);
-        assert!(project_position < nested_position);
-        assert!(nested_position < environment_position);
-        assert!(
-            system_text
-                .iter()
-                .all(|text| !text.contains("sibling prompt layer"))
-        );
-        assert!(system_text.iter().any(|text| {
-            text.contains(&format!("CWD: {}", canonical_working_directory.display()))
-        }));
-        assert!(system_text.iter().any(|text| text.contains(&revision_line)));
-    }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let system_text = captured_system_text(&fixture.requests);
+    assert_project_instruction_order(
+        &system_text,
+        &fixture.canonical_working_directory,
+        &revision_line,
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
