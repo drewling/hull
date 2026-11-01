@@ -152,6 +152,13 @@ impl Store {
             candidates.sort_by_key(|candidate| candidate.envelope.cursor);
             let has_more = candidates.len() > input.limit;
             candidates.truncate(input.limit);
+            projection::attach_tool_activity(
+                &transaction,
+                &projects,
+                start,
+                high_water,
+                &mut candidates,
+            )?;
             for candidate in &candidates {
                 if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
                     return Err(StoreError::LimitExceeded);
@@ -317,13 +324,14 @@ mod tests {
     use super::*;
     use crate::CURRENT_SCHEMA_VERSION;
     use hull_core::{
-        AnswerOrigin, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DecisionAnswer,
-        DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-        DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-        DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
-        OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-        QueueItemId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory,
-        ToolActivityOutcome, ToolActivitySummary,
+        AggregateId, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, CommandId,
+        ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption,
+        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+        DecisionState, DecisionUrgency, DecisionValue, OwnerFence, PresenceMode, ProjectId,
+        ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, RunState, Scope, SeatId,
+        TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary,
+        ToolCallId, ToolCallNoDispatchOutcome,
     };
 
     fn acquire_test_owner(
@@ -615,6 +623,81 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            Store::open(directory.path().join("briefing-many-activity-runs.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "many activity runs")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-many-activity-runs");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let scope = Scope::new(project, None, None).unwrap();
+        store
+            .with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                for _ in 0..4096 {
+                    let synthetic_run = RunId::new();
+                    crate::append_event(
+                        &transaction,
+                        &scope,
+                        AggregateId::Run(synthetic_run),
+                        1,
+                        CommandId::new(),
+                        Actor::User,
+                        hull_core::DomainEvent::ToolCallNotDispatched {
+                            run: synthetic_run,
+                            attempt: AttemptId::new(),
+                            call: ToolCallId::new(),
+                            category: ToolActivityCategory::Team,
+                            outcome: ToolCallNoDispatchOutcome::Denied,
+                        },
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert!(item.tool_activity.contains(&ToolActivitySummary {
+            category: ToolActivityCategory::Team,
+            outcome: ToolActivityOutcome::Denied,
+            count: 1,
+        }));
     }
 
     #[test]
