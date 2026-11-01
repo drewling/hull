@@ -191,6 +191,99 @@ async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
         }));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn project_shell_runs_pwd_and_relative_paths_from_saved_seat_directory() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let project_root = data_dir.path().join("workspace");
+    let nested = project_root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let command = "pwd > cwd-proof.txt && printf 'nested working directory' > relative-proof.txt";
+    let runtime = test_runtime_with_tools(
+        data_dir.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            arguments: serde_json::json!({"command": command}),
+            fragment: serde_json::json!({"command": command}).to_string(),
+        }),
+        vec![ToolRegistration::project_shell()],
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "shell CWD fixture".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    let working_directory = ProjectRelativePath::new("nested").unwrap();
+    runtime
+        .store_call(move |store| {
+            let operation = store.begin_project_operation(project)?;
+            let operation_ref = operation.as_ref();
+            store.set_seat_working_directory(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(working_directory),
+                &operation_ref,
+            )?;
+            operation.complete_without_generation(&store)
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "run from saved directory".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Run a relative-path check",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(nested.join("cwd-proof.txt"))
+            .unwrap()
+            .trim(),
+        nested.canonicalize().unwrap().to_string_lossy()
+    );
+    assert_eq!(
+        fs::read_to_string(nested.join("relative-proof.txt")).unwrap(),
+        "nested working directory"
+    );
+    assert!(!project_root.join("relative-proof.txt").exists());
+}
+
 #[test]
 fn default_seat_system_prompt_uses_soft_guidance_without_approval_categories() {
     assert_eq!(
