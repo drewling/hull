@@ -180,14 +180,79 @@ fn unix_seconds(time: SystemTime) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::openai_windows;
-    
+    use super::{anthropic_windows, openai_windows};
+    use crate::RateLimitWindowKind;
     use reqwest::header::{HeaderMap, HeaderValue};
-    use std::time::UNIX_EPOCH;
+    use std::time::{Duration, UNIX_EPOCH};
 
+    #[test]
+    fn openai_headers_produce_request_and_token_windows_with_reset_times() {
+        let headers = headers(&[
+            ("x-ratelimit-limit-requests", "100"),
+            ("x-ratelimit-remaining-requests", "25"),
+            ("x-ratelimit-reset-requests", "1s"),
+            ("x-ratelimit-limit-tokens", "1000"),
+            ("x-ratelimit-remaining-tokens", "800"),
+            ("x-ratelimit-reset-tokens", "1m0s"),
+        ]);
 
+        let headers = with_headers(
+            headers,
+            &[
+                ("x-ratelimit-limit-project-tokens", "500"),
+                ("x-ratelimit-remaining-project-tokens", "250"),
+                ("x-ratelimit-reset-project-tokens", "3s"),
+            ],
+        );
+        let windows = openai_windows(&headers, UNIX_EPOCH + Duration::from_secs(10));
 
+        assert_eq!(windows[0].kind, RateLimitWindowKind::Requests);
+        assert_eq!(windows[0].used_fraction, Some(0.75));
+        assert_eq!(windows[0].resets_at_unix_seconds, Some(11));
+        assert_eq!(windows[1].kind, RateLimitWindowKind::Tokens);
+        assert_eq!(windows[1].used_fraction, Some(0.2));
+        assert_eq!(windows[1].resets_at_unix_seconds, Some(70));
+        assert_eq!(windows[2].kind, RateLimitWindowKind::ProjectTokens);
+        assert_eq!(windows[2].used_fraction, Some(0.5));
+        assert_eq!(windows[2].resets_at_unix_seconds, Some(13));
+    }
 
+    #[test]
+    fn anthropic_headers_produce_request_and_separate_token_windows() {
+        let headers = headers(&[
+            ("anthropic-ratelimit-requests-limit", "50"),
+            ("anthropic-ratelimit-requests-remaining", "10"),
+            ("anthropic-ratelimit-requests-reset", "2026-10-24T10:00:00Z"),
+            ("anthropic-ratelimit-tokens-limit", "1500"),
+            ("anthropic-ratelimit-tokens-remaining", "500"),
+            ("anthropic-ratelimit-tokens-reset", "2026-10-24T10:01:00Z"),
+            ("anthropic-ratelimit-input-tokens-limit", "1000"),
+            ("anthropic-ratelimit-input-tokens-remaining", "600"),
+            ("anthropic-ratelimit-output-tokens-limit", "300"),
+            ("anthropic-ratelimit-output-tokens-remaining", "300"),
+        ]);
+
+        let windows = anthropic_windows(&headers, UNIX_EPOCH);
+
+        assert_eq!(windows[0].used_fraction, Some(0.8));
+        assert_eq!(
+            windows[0].resets_at_unix_seconds,
+            Some(
+                u64::try_from(
+                    chrono::DateTime::parse_from_rfc3339("2026-10-24T10:00:00Z")
+                        .unwrap()
+                        .timestamp(),
+                )
+                .unwrap()
+            )
+        );
+        assert_eq!(windows[1].kind, RateLimitWindowKind::Tokens);
+        assert_eq!(windows[1].used_fraction, Some(2.0 / 3.0));
+        assert_eq!(windows[2].kind, RateLimitWindowKind::InputTokens);
+        assert_eq!(windows[2].used_fraction, Some(0.4));
+        assert_eq!(windows[3].kind, RateLimitWindowKind::OutputTokens);
+        assert_eq!(windows[3].used_fraction, Some(0.0));
+    }
 
     #[test]
     fn absent_or_invalid_headers_remain_unknown() {
@@ -219,5 +284,13 @@ mod tests {
             .collect()
     }
 
-
+    fn with_headers(mut headers: HeaderMap, values: &[(&str, &str)]) -> HeaderMap {
+        for (name, value) in values {
+            headers.insert(
+                reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
 }

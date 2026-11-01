@@ -261,10 +261,48 @@ impl SseResponseStream {
 mod tests {
     use std::error::Error as _;
 
-    use super::map_transport_error;
-    
+    use super::{map_transport_error, tool_result_text};
+    use hull_core::{ContentBlock, ToolOutcome};
 
-
+    #[test]
+    fn tool_result_text_preserves_success_and_failure_details() {
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Success {
+                content: vec![
+                    ContentBlock::Text {
+                        text: "first".to_owned(),
+                    },
+                    ContentBlock::Text {
+                        text: "second".to_owned(),
+                    },
+                ],
+            }),
+            "first\nsecond"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Error {
+                code: "failed".to_owned(),
+                message: "request failed".to_owned(),
+            }),
+            "request failed"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Denied {
+                reason: "permission denied".to_owned(),
+            }),
+            "permission denied"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Unknown {
+                reason: "result unavailable".to_owned(),
+            }),
+            "result unavailable"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Cancelled),
+            "Tool call cancelled"
+        );
+    }
 
     #[test]
     fn transport_classification_keeps_a_redacted_reqwest_source() {

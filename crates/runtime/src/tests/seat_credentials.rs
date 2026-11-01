@@ -35,9 +35,111 @@ fn route_settings(oauth_provider: Option<AuthProvider>) -> HostProviderRouteSett
     }
 }
 
+#[tokio::test]
+async fn applying_pending_selection_invalidates_observation_of_the_same_effective_target() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(GatedProvider {
+            started: started.clone(),
+            release: release.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let settings = route_settings(Some(AuthProvider::OpenAi));
+    let target = SeatModelTarget::Explicit(
+        SeatModelRoute::new("scripted-route", settings.route_source.clone().unwrap()).unwrap(),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    let runner = runtime.clone();
+    let generation = tokio::spawn(async move {
+        runner
+            .generate_with_seat_model_selection(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: "hi".into() }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let selected = runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
+        .await
+        .unwrap();
+    assert_eq!(selected.selection.pending, Some(target.clone()));
 
+    let observation = runtime
+        .observe_seat_credentials_with(project, seat, |provider, route_id| async move {
+            release.notify_one();
+            tokio::time::timeout(Duration::from_secs(5), generation)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            missing_session(provider, route_id)
+        })
+        .await
+        .unwrap();
 
+    assert!(observation.is_pending);
+    assert_eq!(observation.effective_target, target);
+    assert_eq!(
+        observation.status,
+        SeatModelCredentialStatus::StaleSelection
+    );
+    let current = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert_eq!(current.current, target);
+    assert_eq!(current.pending, None);
+    assert!(current.revision > observation.selection_revision);
+}
 
+#[tokio::test]
+async fn observes_missing_oauth_session_for_effective_next_admission_route() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_project_and_task(&runtime, project, seat, TaskId::new()).await;
+    runtime
+        .set_initial_host_provider_route_settings(route_settings(Some(AuthProvider::OpenAi)))
+        .unwrap();
+
+    let observation = runtime
+        .observe_seat_model_credentials(root.path(), project, seat)
+        .await
+        .unwrap();
+
+    assert_eq!(observation.effective_target, SeatModelTarget::HostDefault);
+    assert!(!observation.is_pending);
+    assert_eq!(observation.route_source, route_settings(None).route_source);
+    assert!(matches!(
+        observation.status,
+        SeatModelCredentialStatus::OAuthProfile(OAuthCredentialObservationState::NoSavedSession)
+    ));
+}
 
 #[tokio::test]
 async fn non_oauth_route_is_unknown_instead_of_inferred_signed_out_or_ready() {
@@ -87,7 +189,59 @@ async fn unavailable_route_is_reported_without_inspecting_credentials() {
     );
 }
 
+#[tokio::test]
+async fn selection_revision_change_discards_observation_even_when_target_returns_to_original() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_project_and_task(&runtime, project, seat, TaskId::new()).await;
+    let settings = route_settings(Some(AuthProvider::OpenAi));
+    let source = settings.route_source.clone().unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
 
+    let inspection_runtime = &runtime;
+    let observation = runtime
+        .observe_seat_credentials_with(project, seat, |provider, route_id| async move {
+            let target =
+                SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", source).unwrap());
+            inspection_runtime
+                .request_seat_model_change(CommandId::new(), project, seat, 0, target)
+                .await
+                .unwrap();
+            inspection_runtime
+                .request_seat_model_change(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    1,
+                    SeatModelTarget::HostDefault,
+                )
+                .await
+                .unwrap();
+            missing_session(provider, route_id)
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        observation.status,
+        SeatModelCredentialStatus::StaleSelection
+    );
+    assert_eq!(observation.selection_revision, 0);
+    assert_eq!(observation.effective_target, SeatModelTarget::HostDefault);
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .revision,
+        2
+    );
+}
 
 #[tokio::test]
 async fn route_configuration_change_discards_local_credential_observation() {
