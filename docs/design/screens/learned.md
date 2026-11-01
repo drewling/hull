@@ -2,8 +2,6 @@
 
 User job: "See what Hull thinks I want, and fix it." Beliefs about how the user decides, with the evidence behind each, correctable and forgettable. Product shape is in [ia.md](../ia.md) and `docs/design/screens/` user model notes. This file is the build target for the Slice 11 learned fixes. Keep what ships: the beliefs list, evidence preview with Show all and Show fewer, Correct, Forget source, import, the learning-off line.
 
-References: Linear settings pages (quiet two-pane list and detail), Apple Settings detail panes, Zed settings rows. Learn only from Zed.
-
 ## Breadcrumb
 
 Title area reads "Learned" as the page title. A breadcrumb is only shown inside a nested view (a belief or an import), as "Learned" then a `ChevronRight` icon at 12 px in `text_faint`, then the belief name. The chevron is an icon, never a typed character, and "Learned" is a link with hover and focus. The top level has no breadcrumb.
@@ -37,7 +35,7 @@ Up and Down move the list, Enter opens, Esc goes up one breadcrumb level, Tab re
 
 ## Evidence
 
-Window-only light and dark frames at the exact head: populated, nested with breadcrumb, Update now in ready, running, disabled and failed states, empty, loading, error. Stills cannot prove motion.
+Window-only light and dark frames from the shared dev build: populated, nested with breadcrumb, Update now in ready, running, disabled and failed states, empty, loading, error. Stills cannot prove motion.
 
 Code: `crates/app/src/user_model_view/`.
 
@@ -49,5 +47,5 @@ No scored labels exist, and no verified path shows Inbox answers feeding the mod
 - **Empty.** "Nothing learned yet", "Import past decisions to give Hull something to learn from." and one ghost small "Import decisions…". No "Go to Inbox" button and no "Answer a few questions in the Inbox" line. This replaces the shipped empty copy.
 - **Confidence chip.** Show what is true: "Not yet checked" while no scored labels exist. Do not show Supported or Tentative as if validated.
 - **Evidence rows.** Each carries its origin chip (Imported, Corrected by you, Hull inferred) and a date. Preview three, "Show all N" and "Show fewer" keep their focus ring. Empty evidence reads "No evidence recorded" with no Show all.
-- **Evidence frames.** SIMULATED annotated mock at `~/.jcode/scratch/learned2/learned-empty-evidence-annotated.png`, drawn over QA's learned frame header, not a running screen. Real frames needed at the exact head.
+- **Evidence frames.** SIMULATED annotated mock at `~/.jcode/scratch/learned2/learned-empty-evidence-annotated.png`, drawn over QA's learned frame header, not a running screen. Real frames from the shared dev build are needed.
 - **Reference.** zedis `src/views/account.rs` (`render_token_rows`): an empty list is one muted small line, no illustration, rows are name, muted meta, inline ghost action. Same restraint here: one muted title and line, one ghost button. Learn pattern only, no code copied.
