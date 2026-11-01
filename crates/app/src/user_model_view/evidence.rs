@@ -5,7 +5,8 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_component::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
 use hull_core::{
@@ -237,6 +238,7 @@ impl UserModelView {
         row_id: &BeliefRowId,
         index: usize,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let dimension = belief.dimension();
@@ -278,50 +280,73 @@ impl UserModelView {
             expansion = expansion.child(render_belief_evidence_line(line, theme));
         }
         if total > EVIDENCE_PREVIEW {
-            expansion = expansion.child(Self::render_evidence_expand_button(
-                row_id, dimension, index, total, show_all, theme, cx,
+            expansion = expansion.child(self.render_evidence_expand_button(
+                row_id, dimension, index, total, show_all, theme, window, cx,
             ));
         }
         expansion
     }
 
     fn render_evidence_expand_button(
+        &self,
         row_id: &BeliefRowId,
         dimension: hull_core::ModelDimension,
         index: usize,
         total: usize,
         show_all: bool,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let weak = cx.entity().downgrade();
         let row_id = row_id.clone();
+        let button_id = belief_element_id("belief-show-all", dimension, index);
+        let button_focus = window
+            .use_keyed_state(button_id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let label = if show_all {
             "Show fewer".to_owned()
         } else {
             format!("Show all {total}")
         };
-        h_flex().w_full().justify_start().child(
-            Button::new(belief_element_id("belief-show-all", dimension, index))
-                .label(label.clone())
-                .accessibility_label(label)
-                .toggled(show_all)
-                .tab_stop(true)
-                .small()
-                .ghost()
-                .focus_visible(|style| style.border_2().border_color(theme.focus))
-                .h(px(CONTROL_HEIGHT_SM))
-                .px(px(spacing::SM))
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |view, cx| {
-                        view.show_all_evidence = toggle_belief_evidence_visibility(
-                            view.show_all_evidence.as_ref(),
-                            &row_id,
-                        );
-                        cx.notify();
-                    });
-                }),
-        )
+        let scroll_handle = self.scroll_handle.clone();
+        h_flex()
+            .id(belief_element_id(
+                "belief-show-all-anchor",
+                dimension,
+                index,
+            ))
+            .debug_selector(|| format!("learned-show-all-{index}"))
+            .on_prepaint(move |bounds, window, _cx| {
+                if !button_focus.is_focused(window) {
+                    return;
+                }
+                super::reveal_scroll_bounds(bounds, &scroll_handle, window);
+            })
+            .w_full()
+            .justify_start()
+            .child(
+                Button::new(button_id)
+                    .label(label.clone())
+                    .accessibility_label(label)
+                    .toggled(show_all)
+                    .tab_stop(true)
+                    .small()
+                    .ghost()
+                    .focus_visible(|style| style.border_2().border_color(theme.focus))
+                    .h(px(CONTROL_HEIGHT_SM))
+                    .px(px(spacing::SM))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |view, cx| {
+                            view.show_all_evidence = toggle_belief_evidence_visibility(
+                                view.show_all_evidence.as_ref(),
+                                &row_id,
+                            );
+                            cx.notify();
+                        });
+                    }),
+            )
     }
 }
 
