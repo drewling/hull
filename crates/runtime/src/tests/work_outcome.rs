@@ -431,16 +431,25 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         .await
         .unwrap()
         .events;
-    assert!(events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::ToolCallNotDispatched {
-            run,
-            attempt,
-            call,
-            outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-            ..
-        } if run == fixture.run && attempt == fixture.attempt && call == second_call
-    )));
+    let no_dispatch_event = events
+        .iter()
+        .find(|event| {
+            matches!(
+                event.event,
+                hull_core::DomainEvent::ToolCallNotDispatched {
+                    run,
+                    attempt,
+                    call,
+                    outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+                    ..
+                } if run == fixture.run && attempt == fixture.attempt && call == second_call
+            )
+        })
+        .expect("the post-completion call should have a durable no-dispatch outcome");
+    assert_eq!(
+        no_dispatch_event.correlation,
+        CommandId::from_uuid(second_call.as_uuid())
+    );
     assert!(!events.iter().any(|event| matches!(
         event.event,
         hull_core::DomainEvent::EffectIntent { call, .. } if call == second_call
