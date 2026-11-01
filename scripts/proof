@@ -105,27 +105,7 @@ if [[ $status != 0 ]]; then
   exit 1
 fi
 
-attachments=()
-add_images() {
-  local directory=$1 label=$2 found=0 image
-  for image in "$directory"/*.png; do
-    [[ -f $image ]] || continue
-    attachments+=(--attach "$image#$label: ${image##*/}")
-    found=1
-  done
-  if [[ $found -eq 0 ]]; then
-    echo "No PNG frames were produced in $directory" >&2
-    return 1
-  fi
-}
-
-add_images "$output_dir/light" "Light, 1280x800"
-add_images "$output_dir/dark" "Dark, 1280x800"
-if [[ $rail -eq 1 ]]; then
-  add_images "$output_dir/rail" "Light rail, 760x480"
-fi
-
-gh pr comment "$pr" --body \
-  "Shared Hull dev build (offscreen-capture, populated fixture). Static offscreen visual evidence only, not live-interaction acceptance." \
-  "${attachments[@]}"
-printf 'Attached offscreen frames for PR #%s. Output: %s\n' "$pr" "$output_dir"
+printf 'Captured generic workbench frames for PR #%s. No PR comment was posted.\n' "$pr"
+printf 'These frames are not PR-specific proof. Inspect them at %s and attach only frames that support the PR claim.\n' "$output_dir"
+printf 'Build: %s\nCapture: offscreen renderer, populated workbench fixture\n' "$app_bin"
+printf 'Example after inspection: gh pr comment %s --body "Describe what this frame shows" --attach "<selected-image>#<truthful frame description>"\n' "$pr"
