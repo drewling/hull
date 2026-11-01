@@ -910,14 +910,22 @@ impl UserModelView {
 
 fn reveal_scroll_bounds(bounds: Bounds<Pixels>, handle: &ScrollHandle, window: &Window) {
     let viewport = handle.bounds();
+    let inset = px(crate::theme::spacing::XS);
+    let viewport_top = viewport.origin.y + inset;
     let viewport_bottom = viewport.origin.y + viewport.size.height;
+    let visible_bottom = viewport_bottom - inset;
+    let visible_height = visible_bottom - viewport_top;
     let bounds_bottom = bounds.origin.y + bounds.size.height;
     let offset = handle.offset();
     let max_offset = handle.max_offset();
-    let target_y = if bounds.origin.y < viewport.origin.y {
-        offset.y + viewport.origin.y - bounds.origin.y
-    } else if bounds_bottom > viewport_bottom {
-        offset.y + viewport_bottom - bounds_bottom
+    let target_y = if bounds.size.height > visible_height {
+        // An expanded belief can be taller than the viewport. Keep its header
+        // visible rather than aligning the bottom and scrolling the header away.
+        offset.y + viewport_top - bounds.origin.y
+    } else if bounds.origin.y < viewport_top {
+        offset.y + viewport_top - bounds.origin.y
+    } else if bounds_bottom > visible_bottom {
+        offset.y + visible_bottom - bounds_bottom
     } else {
         return;
     };
