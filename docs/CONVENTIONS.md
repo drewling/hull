@@ -1,12 +1,10 @@
 # Conventions
 
-These conventions apply to new and touched code. Keep public names stable unless a change intentionally replaces the API. CI runs fmt, clippy and tests; see [AGENTS.md](../AGENTS.md) for workflow and quality requirements.
+These conventions apply to new and touched code. Keep public names stable unless a change intentionally replaces the API. PR CI checks formatting; full Clippy and tests are available by manual CI dispatch. See [AGENTS.md](../AGENTS.md) for local workflow and quality requirements.
 
 ## Naming
 
 | Surface | Convention | Example |
-|---|---|---|
-| Surface | Rule | Example |
 |---|---|---|
 | Crates and Rust | Use existing domain crates; packages use `hull-<domain>`, imports `hull_<domain>`. Rust files and functions use `snake_case`; types use `UpperCamelCase`. | `hull-runtime`, `seat_view.rs`, `DecisionId` |
 | UI | Reuse authoritative action, settings and theme registries. Actions use verb names; stable IDs use lowercase dotted namespaces; tokens are semantic roles. | `OpenPalette`, `settings.theme.dark`, `text_muted` |
