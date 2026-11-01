@@ -211,4 +211,53 @@ mod tests {
             Some(repository)
         );
     }
+
+    #[test]
+    fn executable_repository_takes_precedence_over_build_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let build_repository = root.path().join("build-repo");
+        let executable_repository = root.path().join("executable-repo");
+        let executable_directory = executable_repository.join("target/debug");
+        std::fs::create_dir_all(build_repository.join("crates/runtime")).unwrap();
+        std::fs::create_dir_all(&executable_directory).unwrap();
+        std::fs::write(build_repository.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(
+            build_repository.join("crates/runtime/Cargo.toml"),
+            "[package]\nname = \"hull-runtime\"\n",
+        )
+        .unwrap();
+        std::fs::write(executable_repository.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::create_dir_all(executable_repository.join("crates/runtime")).unwrap();
+        std::fs::write(
+            executable_repository.join("crates/runtime/Cargo.toml"),
+            "[package]\nname = \"hull-runtime\"\n",
+        )
+        .unwrap();
+        let executable = executable_directory.join("hull-app");
+        std::fs::write(&executable, "").unwrap();
+
+        assert_eq!(
+            repository_root_from_paths(Some(&executable), &build_repository.join("crates/runtime")),
+            Some(executable_repository)
+        );
+    }
+
+    #[test]
+    fn missing_build_repository_does_not_discover_an_unrelated_cwd() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root
+            .path()
+            .join("Applications/Hull.app/Contents/MacOS/hull-app");
+        let missing_build_manifest = root.path().join("removed-repo/crates/runtime");
+        let launch_directory = root.path().join("elsewhere");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::create_dir(&launch_directory).unwrap();
+        std::fs::write(&executable, "").unwrap();
+
+        assert_eq!(
+            repository_root_from_paths(Some(&executable), &missing_build_manifest),
+            None
+        );
+        assert_eq!(find_hull_repository(&launch_directory), None);
+    }
 }
