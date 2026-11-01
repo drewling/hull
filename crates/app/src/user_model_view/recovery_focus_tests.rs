@@ -606,7 +606,7 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
         view.update(cx, |view, _| {
             let offset = view.scroll_handle.offset();
             let max_offset = view.scroll_handle.max_offset();
-            let target_top = viewport.origin.y + gpui::px(20.);
+            let target_top = view.scroll_handle.bounds().origin.y + gpui::px(20.);
             let delta = target_top - row.origin.y;
             view.scroll_handle.set_offset(gpui::point(
                 offset.x,
@@ -620,9 +620,13 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
     let row_before_reveal = window
         .debug_bounds("learned-belief-row-12")
         .expect("expanded belief remains rendered");
+    let scroll_viewport_before_reveal = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.read(cx).scroll_handle.bounds()
+    });
     let inset = gpui::px(crate::theme::spacing::XS);
-    assert!(row_before_reveal.origin.y >= viewport.origin.y + inset);
-    assert!(row_before_reveal.origin.y < viewport.origin.y + gpui::px(30.));
+    assert!(row_before_reveal.origin.y >= scroll_viewport_before_reveal.origin.y + inset);
+    assert!(row_before_reveal.origin.y < scroll_viewport_before_reveal.origin.y + gpui::px(30.));
 
     window.simulate_keystrokes("down");
     window.run_until_parked();
@@ -639,14 +643,19 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
     let viewport = window
         .debug_bounds("learned-scroll-viewport")
         .expect("Learned scroll viewport remains rendered");
+    let scroll_viewport_after_reveal = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.read(cx).scroll_handle.bounds()
+    });
     let row_after_reveal = window
         .debug_bounds("learned-belief-row-12")
         .expect("keyboard-revealed belief remains rendered");
     assert!(row_after_reveal.size.height > viewport.size.height);
     assert!(
-        row_after_reveal.origin.y >= viewport.origin.y + inset
-            && row_after_reveal.origin.y <= viewport.origin.y + inset + gpui::px(1.),
-        "oversized row header stays at the inset instead of scrolling out of view; viewport={viewport:?}, row={row_after_reveal:?}"
+        row_after_reveal.origin.y >= scroll_viewport_after_reveal.origin.y + inset
+            && row_after_reveal.origin.y
+                <= scroll_viewport_after_reveal.origin.y + inset + gpui::px(1.),
+        "oversized row header stays at the inset of the tracked scroll viewport; viewport={viewport:?}, row={row_after_reveal:?}, tracked_viewport={scroll_viewport_after_reveal:?}"
     );
 }
 
