@@ -1,7 +1,29 @@
+use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
+use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
-use super::{selected_seat_position, selected_seat_unavailability};
+use super::widgets::{
+    disconnected_banner_visible, inbox_count_is_unknown, status_mark_path, titlebar_leading_inset,
+    visible_inbox_count,
+};
+use super::{
+    PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
+    consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+    inbox_count_project_ids, increase_contrast_override, is_schedule_shortcut,
+    is_seat_control_shortcut, keyboard_row_is_focused, move_narrow_focus_for_tab,
+    roster_handles_vertical_navigation, seat_accessibility_label, seat_name_has_id_suffix,
+    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+    sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
+    toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+};
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
+use crate::palette::{PaletteState, app_palette_results};
+use crate::seat_view::{ControlActionState, ControlPresentation};
+use crate::theme::{
+    SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
+    TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+    TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
+};
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
     px, size,
@@ -335,6 +357,86 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
     });
 }
 
+#[gpui::test]
+fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::project_home::ProjectHomeModel;
+    use crate::shell::runtime_data::{ProjectRecoveryIssue, ProjectSelection, RuntimeProjectData};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
+    let runtime = Runtime::new(
+        Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
+        temp.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test Runtime starts");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Rootless project".to_owned(),
+            root: None,
+        }))
+        .expect("rootless project is created");
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Rootless project",
+        data_dir,
+    );
+    let selection = ProjectSelection::new(project, CommandId::new());
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            let mut home = ProjectHomeModel::new(selection, "Rootless project");
+            home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+            assert!(home.root_recovery_path.is_none());
+            shell.project_home = Some(home);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("project-root-missing-path-notice")
+            .is_some(),
+        "Project Home shows the missing-folder notice without a saved path"
+    );
+    assert!(
+        window.debug_bounds("retry-project-root-recovery").is_none(),
+        "a retry action is not shown when there is no folder path to check"
+    );
+    drop(harness);
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
@@ -359,6 +461,61 @@ impl Render for PaletteActivationHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         gpui::div().size_full().child(self.shell.clone())
     }
+}
+
+struct NewWorkFocusHarness {
+    shell: gpui::Entity<super::AppShell>,
+    opener: FocusHandle,
+}
+
+impl Render for NewWorkFocusHarness {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .size_full()
+            .child(
+                gpui::div()
+                    .track_focus(&self.opener)
+                    .tab_stop(true)
+                    .child("Open New Work"),
+            )
+            .child(self.shell.clone())
+    }
+}
+
+#[gpui::test]
+fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let opener = cx.focus_handle();
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        opener.focus(window, cx);
+        NewWorkFocusHarness { shell, opener }
+    });
+
+    window.update(|window, cx| {
+        let (shell, opener) = {
+            let harness = harness.read(cx);
+            (harness.shell.clone(), harness.opener.clone())
+        };
+        shell.update(cx, |shell, cx| {
+            shell.remember_new_work_focus(window, cx);
+            shell.restore_focus_after_new_work(window, cx);
+        });
+        assert!(opener.contains_focused(window, cx));
+    });
 }
 
 #[gpui::test]
@@ -659,6 +816,626 @@ fn add_project_picker_cancellation_leaves_project_state_unchanged(
 }
 
 #[gpui::test]
+fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let selected_root = tempfile::tempdir().expect("selected workspace directory");
+    let selected_path = selected_root.path().to_path_buf();
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, super::AppShell::create_project_from_picker);
+    });
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|options| {
+        assert!(!options.files);
+        assert!(options.directories);
+        assert!(!options.multiple);
+        assert_eq!(options.prompt.as_deref(), Some("Add project"));
+        Some(vec![selected_path])
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.project_picker_task.is_none());
+        assert!(shell.project_command_task.is_none());
+        assert_eq!(
+            shell.project_notice.as_deref(),
+            Some("Runtime is not connected")
+        );
+    });
+}
+
+fn write_portable_project_fixture(
+    folder: &std::path::Path,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+) {
+    let manifest_dir = folder.join(".hull");
+    let instruction_dir = folder.join("roles");
+    std::fs::create_dir_all(&manifest_dir).expect("create portable manifest directory");
+    std::fs::create_dir_all(&instruction_dir).expect("create portable instructions directory");
+    let manifest = serde_json::json!({
+        "version": 1,
+        "project": {"id": project.to_string(), "name": "Imported Portable Project"},
+        "project_lead_seat_id": lead.to_string(),
+        "seats": [{
+            "id": lead.to_string(),
+            "name": "Builder",
+            "role": "implementer",
+            "instructions": "roles/builder.md"
+        }],
+        "pods": [],
+        "missions": []
+    });
+    std::fs::write(
+        manifest_dir.join("project.json"),
+        serde_json::to_vec(&manifest).expect("serialize portable manifest"),
+    )
+    .expect("write portable manifest");
+    std::fs::write(
+        instruction_dir.join("builder.md"),
+        "Implement the project carefully and verify the result.",
+    )
+    .expect("write portable seat instructions");
+}
+
+#[gpui::test]
+fn opening_portable_folder_selects_and_lists_imported_project(test_cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{ProjectId, SeatId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let data_root = tempfile::tempdir().expect("test data directory");
+    let folder = tempfile::tempdir().expect("portable project folder");
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    write_portable_project_fixture(folder.path(), project, lead);
+    let runtime = Runtime::new(
+        Store::open(data_root.path().join("portable-import.sqlite")).expect("test store"),
+        data_root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        ProjectId::new(),
+        "Before import",
+    );
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, _| shell.runtime_data = Some(data));
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.create_project_from_root(folder.path().to_path_buf(), cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        let finished = window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            shell.project_command_task.is_none()
+                && shell.project_list_task.is_none()
+                && !shell.project_list_loading
+        });
+        if finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "portable project import did not finish in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.project_command_task.is_none());
+        assert_eq!(
+            shell.runtime_data.as_ref().map(RuntimeProjectData::project),
+            Some(project)
+        );
+        assert!(shell.project_items.iter().any(|item| item.id == project));
+        assert!(matches!(
+            shell.destination,
+            super::AppDestination::ProjectHome
+        ));
+        assert_eq!(
+            shell
+                .portable_import_notice
+                .as_ref()
+                .map(|notice| notice.message.as_str()),
+            Some("Imported Portable Project and its team were imported.")
+        );
+    });
+}
+
+#[test]
+fn project_creation_command_preserves_the_selected_folder() {
+    let selected_root = tempfile::tempdir().expect("selected workspace directory");
+    let selected_path = selected_root.path().to_path_buf();
+    let expected_name = selected_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("temporary directory name");
+
+    let (command, (selected_project, selected_name)) =
+        super::project_creation_from_root(selected_path.clone());
+    assert_eq!(selected_name, expected_name);
+    match command {
+        hull_runtime::RuntimeCommand::CreateProject {
+            project,
+            name,
+            root,
+            ..
+        } => {
+            assert_eq!(project, selected_project);
+            assert_eq!(name, expected_name);
+            assert_eq!(root.as_deref(), Some(selected_path.as_path()));
+        }
+        _ => panic!("expected project creation command"),
+    }
+}
+
+#[gpui::test]
+fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime executor");
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        "Shortcut test",
+    );
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        let composer = cx.new(|cx| {
+            crate::shell::runtime_data::new_work::NewWorkComposer::new_closed_for_test(
+                data.clone(),
+                shell.downgrade(),
+                window,
+                cx,
+            )
+        });
+        assert!(!composer.read(cx).is_open());
+        shell.update(cx, |shell, _| shell.new_work = Some(composer));
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.destination = super::AppDestination::Seats;
+            shell.focus_handle.focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("cmd-shift-t");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_eq!(
+            shell.read(cx).palette_notice.as_deref(),
+            Some("Select an available seat to control")
+        );
+        shell.update(cx, |shell, cx| {
+            let seat_id = shell.snapshot.seats[0].id.clone();
+            shell.snapshot.seats[0].status = AppSeatStatus::Running;
+            shell
+                .palette
+                .replace_items(crate::palette::app_palette_results_with_control(
+                    &shell.snapshot,
+                    Some(&seat_id),
+                    None,
+                    Some(ControlActionState {
+                        presentation: ControlPresentation::TakingControl,
+                        can_take_control: false,
+                        can_hand_back_control: false,
+                    }),
+                ));
+            shell.palette.set_query("hand");
+            shell.palette.open();
+            shell.focus_handle.focus(window, cx);
+        });
+    });
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert!(shell.read(cx).palette.is_open());
+        assert_eq!(
+            shell.read(cx).palette_notice.as_deref(),
+            Some("You don't have control yet")
+        );
+        assert!(shell.read(cx).focus_handle.contains_focused(window, cx));
+    });
+    window.simulate_keystrokes("escape cmd-k");
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).palette.is_open());
+    });
+}
+
+#[gpui::test]
+async fn seat_detail_shift_tab_reaches_work_plan_from_the_composer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let (_root, executor, data, runtime_seat, fixture) = seat_detail_focus_fixture();
+    let (harness, test_cx) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, _| {
+            shell.runtime_data = Some(data);
+            shell.runtime_seats = vec![runtime_seat];
+            shell.selected_index = Some(0);
+            shell.destination = super::AppDestination::Seats;
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    test_cx.update(|window, cx| window.draw(cx).clear(cx));
+    test_cx
+        .condition(&harness, |harness, cx| {
+            harness.shell.read(cx).seat_view.is_some()
+        })
+        .await;
+    test_cx.update(|window, cx| window.draw(cx).clear(cx));
+    test_cx.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        let seat_view = shell
+            .seat_view
+            .as_ref()
+            .expect("seat view rendered")
+            .read(cx);
+        assert!(seat_view.composer_contains_focus(window, cx));
+    });
+
+    assert_work_plan_native_focus_traversal(test_cx, &harness, &executor);
+}
+
+fn assert_work_plan_native_focus_traversal(
+    test_cx: &mut gpui::VisualTestContext,
+    harness: &gpui::Entity<PaletteActivationHarness>,
+    executor: &tokio::runtime::Runtime,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        test_cx.run_until_parked();
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let plan_controls_ready = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Collapse work plan")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                })
+        });
+        if plan_controls_ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Work plan controls finish loading"
+        );
+        // Yield to the real Runtime load instead of racing it with fixed draw counts.
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
+
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Refresh provider settings");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Context");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Retry");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Collapse work plan");
+    activate_focused_control_with_space(test_cx);
+    assert_focused_control(test_cx, "Expand work plan");
+
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Retry");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Expand work plan");
+    activate_focused_control_with_space(test_cx);
+    assert_focused_control(test_cx, "Collapse work plan");
+
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Retry");
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Context");
+    test_cx.simulate_keystrokes("tab");
+    test_cx.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        let seat_view = shell
+            .seat_view
+            .as_ref()
+            .expect("seat view rendered")
+            .read(cx);
+        assert!(seat_view.composer_contains_focus(window, cx));
+    });
+}
+
+fn assert_focused_control(test_cx: &mut gpui::VisualTestContext, label: &str) {
+    assert_eq!(
+        focused_accessibility_control(test_cx),
+        Some((label.to_owned(), Some(gpui::Role::Button)))
+    );
+}
+
+fn activate_focused_control_with_space(test_cx: &mut gpui::VisualTestContext) {
+    let space = gpui::Keystroke::parse("space").expect("valid Space key");
+    test_cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: space.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    test_cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+}
+
+fn focused_accessibility_control(
+    test_cx: &mut gpui::VisualTestContext,
+) -> Option<(String, Option<gpui::Role>)> {
+    test_cx.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.focused() == Some(true))
+            .and_then(|snapshot| {
+                snapshot
+                    .label()
+                    .map(|label| (label.to_owned(), snapshot.role()))
+            })
+    })
+}
+
+fn seat_detail_focus_fixture() -> (
+    tempfile::TempDir,
+    tokio::runtime::Runtime,
+    crate::shell::runtime_data::RuntimeProjectData,
+    hull_core::SeatView,
+    crate::fixtures::AppSnapshot,
+) {
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime executor");
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    executor
+        .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateProject {
+            command_id: hull_core::CommandId::new(),
+            project,
+            name: "Focus test".to_owned(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("create test project");
+    executor
+        .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateSeat {
+            command_id: hull_core::CommandId::new(),
+            project,
+            seat: seat_id,
+            name: "Builder".to_owned(),
+            role: "implementer".to_owned(),
+        }))
+        .expect("create test seat");
+    let runtime_seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .expect("load test seat")
+        .seats
+        .into_iter()
+        .next()
+        .expect("test seat exists");
+    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Focus test",
+    );
+    let mut fixture = fixture_snapshot(AppScreen::NoSeats);
+    fixture.screen = AppScreen::Populated;
+    fixture.project_name = Some("Focus test".to_owned());
+    fixture.seats.push(AppSeat {
+        id: seat_id.to_string(),
+        name: "Builder".to_owned(),
+        current_task: None,
+        pod: None,
+        status: AppSeatStatus::Idle,
+        age: String::new(),
+        activity_detail: String::new(),
+        held: None,
+    });
+    (root, executor, data, runtime_seat, fixture)
+}
+
+#[gpui::test]
+fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+    keymap
+        .set(
+            crate::keymap::ActionId::OpenCommandPalette,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("persist test shortcut");
+    test_cx.update(|cx| cx.set_global(keymap));
+
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        assert!(!harness.read(cx).shell.read(cx).palette.is_open());
+    });
+    window.simulate_keystrokes("cmd-p");
+    window.update(|_, cx| {
+        assert!(harness.read(cx).shell.read(cx).palette.is_open());
+    });
+}
+
+#[gpui::test]
+fn command_palette_control_n_and_control_p_move_between_results(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    let initial_selection = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(shell.palette.is_open());
+        shell
+            .palette
+            .selected_id()
+            .cloned()
+            .expect("the populated palette selects an available result")
+    });
+
+    window.simulate_keystrokes("ctrl-n");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_ne!(
+            shell.read(cx).palette.selected_id(),
+            Some(&initial_selection),
+            "Control-N moves to the next palette result"
+        );
+    });
+
+    window.simulate_keystrokes("ctrl-p");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_eq!(
+            shell.read(cx).palette.selected_id(),
+            Some(&initial_selection),
+            "Control-P moves back to the prior palette result"
+        );
+    });
+}
+
+#[gpui::test]
 fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
@@ -725,6 +1502,41 @@ fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAp
         )
     });
     assert_eq!(after_alt, initial);
+}
+
+#[gpui::test]
+fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(shell.destination == super::AppDestination::Settings);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(shortcuts.update(cx, |view, cx| view.filter_has_focus(window, cx)));
+    });
 }
 
 #[gpui::test]
@@ -1264,6 +2076,64 @@ fn rendered_shortcut_reset_and_row_undo_persist_across_reload(test_cx: &mut gpui
     );
 }
 
+#[gpui::test]
+fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell
+                .palette
+                .replace_items(app_palette_results(&shell.snapshot, None, None));
+            shell.palette.set_query("schedule");
+            let schedule_work = crate::palette::PaletteResultId::Command(
+                crate::palette::PaletteCommandId::ScheduleWork,
+            );
+            assert!(shell.palette.select_result(&schedule_work));
+            shell.palette.open();
+            shell.activate_palette_selection(window, cx, false);
+            assert!(!shell.palette.is_open());
+        });
+    });
+}
+
+#[test]
+fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
+    assert!(is_schedule_shortcut(true, true, "s", false));
+    assert!(is_schedule_shortcut(true, true, "S", false));
+    assert!(!is_schedule_shortcut(true, false, "s", false));
+    assert!(!is_schedule_shortcut(false, true, "s", false));
+    assert!(!is_schedule_shortcut(true, true, "x", false));
+    assert!(!is_schedule_shortcut(true, true, "s", true));
+}
+
+#[test]
+fn cmd_shift_t_toggles_seat_control_only_on_a_fresh_platform_shortcut() {
+    assert!(is_seat_control_shortcut(true, true, "t", false));
+    assert!(is_seat_control_shortcut(true, true, "T", false));
+    assert!(!is_seat_control_shortcut(true, false, "t", false));
+    assert!(!is_seat_control_shortcut(false, true, "t", false));
+    assert!(!is_seat_control_shortcut(true, true, "x", false));
+    assert!(!is_seat_control_shortcut(true, true, "t", true));
+}
+
 #[test]
 fn started_run_selects_its_seat_after_the_roster_refresh() {
     let existing_seat = AppSeat {
@@ -1333,6 +2203,20 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
 }
 
 #[test]
+fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
+    let snapshot = fixture_snapshot(AppScreen::Populated);
+    let indices = snapshot
+        .seats
+        .iter()
+        .enumerate()
+        .map(|(fixture_index, _)| fixture_index)
+        .collect::<Vec<_>>();
+
+    assert_eq!(indices.len(), snapshot.seats.len());
+    assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
+}
+
+#[test]
 fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     let seat = AppSeat {
         id: "builder".to_owned(),
@@ -1373,6 +2257,48 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
 }
 
 #[test]
+fn project_header_and_roster_rows_use_their_token_heights() {
+    assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
+    use crate::decisions::InboxCountState;
+
+    assert_eq!(visible_inbox_count(InboxCountState::Loading), None);
+    assert_eq!(visible_inbox_count(InboxCountState::Ready(0)), None);
+    assert_eq!(visible_inbox_count(InboxCountState::Failed), None);
+    assert_eq!(visible_inbox_count(InboxCountState::Ready(3)), Some(3));
+    assert!(inbox_count_is_unknown(InboxCountState::Failed));
+    assert!(!inbox_count_is_unknown(InboxCountState::Ready(0)));
+}
+
+#[test]
+fn inbox_badge_counts_archived_project_membership_too() {
+    let active = hull_runtime::ProjectListItem {
+        id: hull_core::ProjectId::new(),
+        name: "Active".into(),
+        root: None,
+        created_at: None,
+        order: 0,
+        archived_at: None,
+    };
+    let archived = hull_runtime::ProjectListItem {
+        id: hull_core::ProjectId::new(),
+        name: "Archived".into(),
+        root: None,
+        created_at: None,
+        order: 1,
+        archived_at: Some(hull_core::Timestamp::now()),
+    };
+
+    assert_eq!(
+        inbox_count_project_ids(&[active.clone(), archived.clone()]),
+        vec![active.id, archived.id]
+    );
+}
+
+#[test]
 fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
     assert_eq!(
         project_home_activity_label(hull_core::LastActivity::NeverActive),
@@ -1389,6 +2315,210 @@ fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
 }
 
 #[test]
+fn long_names_ending_in_an_index_keep_the_id_visible_when_truncated() {
+    let truncated = truncate_seat_name("worker-123456789012345678901", 18);
+    assert_eq!(truncated.chars().count(), 18);
+    assert!(truncated.contains('…'));
+    assert_eq!(truncated, "worker-12…45678901");
+}
+
+#[test]
+fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
+    let truncated = truncate_seat_name("a-very-long-display-name", 12);
+    assert_eq!(truncated, "a-very-long…");
+    assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
+}
+
+#[test]
+fn longest_populated_fixture_name_remains_intact_for_cell_ellipsis() {
+    let snapshot = fixture_snapshot(AppScreen::Populated);
+    let seat = snapshot
+        .seats
+        .iter()
+        .find(|seat| seat.name == "provider-smoke-20261021-a3f9")
+        .expect("populated fixture should include the long provider seat");
+
+    assert_eq!(seat.status, AppSeatStatus::Stale);
+    assert_eq!(seat.name, "provider-smoke-20261021-a3f9");
+    assert!(seat.name.chars().count() > 18);
+}
+
+#[test]
+fn seat_name_id_suffix_detection_requires_a_numeric_final_segment() {
+    assert!(seat_name_has_id_suffix("worker-123"));
+    assert!(seat_name_has_id_suffix("worker_123"));
+    assert!(!seat_name_has_id_suffix("worker-123-build"));
+    assert!(!seat_name_has_id_suffix("worker-name"));
+}
+
+#[test]
+fn accessibility_label_helper_preserves_full_name_and_status_details() {
+    assert_eq!(
+        seat_accessibility_label(
+            "helper-123456",
+            "Waiting",
+            Some(2),
+            "Last active 2026-10-23 11:20 UTC"
+        ),
+        "helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
+    );
+    assert_eq!(
+        seat_accessibility_label("worker", "Idle", None, "Never active"),
+        "worker, Idle, Never active"
+    );
+}
+
+#[test]
+fn every_seat_status_uses_its_dedicated_svg_asset() {
+    assert_eq!(
+        status_mark_path(AppSeatStatus::Running),
+        "status/running.svg"
+    );
+    assert_eq!(
+        status_mark_path(AppSeatStatus::Waiting),
+        "status/waiting.svg"
+    );
+    assert_eq!(status_mark_path(AppSeatStatus::Idle), "status/idle.svg");
+    assert_eq!(status_mark_path(AppSeatStatus::Unknown), "status/idle.svg");
+    assert_eq!(status_mark_path(AppSeatStatus::Failed), "status/failed.svg");
+    assert_eq!(status_mark_path(AppSeatStatus::Stale), "status/stale.svg");
+    assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
+}
+
+#[gpui::test]
+fn project_home_question_actions_are_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.destination = super::AppDestination::ProjectHome;
+            let (first, _) = crate::decisions::tests::fixture();
+            let mut second = first.clone();
+            second.request.id = hull_core::DecisionId::new();
+            let selection = crate::shell::runtime_data::ProjectSelection::new(
+                hull_core::ProjectId::new(),
+                hull_core::CommandId::new(),
+            );
+            let mut home = crate::project_home::ProjectHomeModel::new(selection, "Focus test");
+            home.needs_you = crate::project_home::ProjectHomeSection::Ready(
+                crate::project_home::NeedsYouSection {
+                    rows: [first, second]
+                        .into_iter()
+                        .map(|decision| crate::project_home::NeedsYouRow {
+                            decision,
+                            requester_name: Some("Reviewer".to_owned()),
+                            waiting_seconds: 60,
+                        })
+                        .collect(),
+                    next: None,
+                },
+            );
+            shell.project_home = Some(home);
+            shell.main_content_focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+
+    window.simulate_keystrokes("tab tab tab");
+
+    let first_question = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window
+            .focused(cx)
+            .expect("first decision question has focus")
+    });
+
+    window.simulate_keystrokes("tab");
+    let answer = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(
+            shell.main_content_focus.contains_focused(window, cx),
+            "Tab must keep focus inside the main pane while reaching Answer"
+        );
+        window.focused(cx).expect("Answer action has focus")
+    });
+    assert_ne!(
+        first_question, answer,
+        "Tab reaches Answer after the question"
+    );
+
+    window.simulate_keystrokes("tab");
+    let snooze = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window.focused(cx).expect("Snooze action has focus")
+    });
+    assert_ne!(answer, snooze, "Tab reaches Snooze after Answer");
+
+    window.simulate_keystrokes("tab");
+    let second_question = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window
+            .focused(cx)
+            .expect("second decision question has focus")
+    });
+    assert_ne!(snooze, second_question, "Tab advances to the next question");
+
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        assert_eq!(window.focused(cx), Some(snooze));
+    });
+}
+
+#[test]
+fn held_enter_repeat_after_palette_close_is_swallowed() {
+    let mut latched = false;
+    assert!(!swallow_held_palette_enter(false, true, &mut latched));
+    assert!(latched);
+    assert!(swallow_held_palette_enter(true, false, &mut latched));
+    assert!(!swallow_held_palette_enter(false, false, &mut latched));
+    assert!(!latched);
+}
+
+#[test]
+fn palette_enter_keyup_is_consumed_after_palette_closes() {
+    let mut latched = false;
+    assert!(!consume_palette_enter_key_up(true, &mut latched));
+
+    assert!(!swallow_held_palette_enter(false, true, &mut latched));
+    assert!(latched);
+    assert!(!consume_palette_enter_key_up(false, &mut latched));
+    assert!(latched);
+
+    assert!(consume_palette_enter_key_up(true, &mut latched));
+    assert!(!latched);
+    assert!(!consume_palette_enter_key_up(true, &mut latched));
+}
+
+#[test]
+fn no_results_query_preview_is_capped_at_32_characters() {
+    let preview = truncate_palette_query("abcdefghijklmnopqrstuvwxyz123456789", 32);
+    assert_eq!(preview.chars().count(), 32);
+    assert!(preview.ends_with('…'));
+    assert_eq!(truncate_palette_query("short", 32), "short");
+}
+
+#[test]
 fn disconnected_roster_marks_every_seat_stale() {
     let snapshot = fixture_snapshot(AppScreen::Disconnected);
     assert!(!snapshot.seats.is_empty());
@@ -1398,6 +2528,191 @@ fn disconnected_roster_marks_every_seat_stale() {
             .iter()
             .all(|seat| seat.status.label() == "Stale")
     );
+}
+
+#[test]
+fn disconnected_banner_visibility_follows_runtime_state() {
+    assert!(disconnected_banner_visible(&fixture_snapshot(
+        AppScreen::Disconnected
+    )));
+    assert!(!disconnected_banner_visible(&fixture_snapshot(
+        AppScreen::Populated
+    )));
+}
+
+#[test]
+fn titlebar_insets_match_each_pane_and_fullscreen_state() {
+    let matches = |actual: f32, expected: f32| (actual - expected).abs() < f32::EPSILON;
+    assert!(matches(TITLEBAR_HEIGHT, 38.0));
+    assert!(matches(TITLEBAR_TOP_PAD, 4.0));
+    assert!(matches!(TITLEBAR_WINDOWED_LEADING_INSET, 88.0));
+    assert!(matches!(TITLEBAR_FULLSCREEN_LEADING_INSET, 12.0));
+    assert!(matches!(TITLEBAR_CONTENT_LEADING_INSET, 16.0));
+    assert!(matches(titlebar_leading_inset(0.0, false), 88.0));
+    assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, false), 16.0));
+    assert!(matches!(
+        titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, false),
+        40.0
+    ));
+
+    assert!(matches(titlebar_leading_inset(0.0, true), 12.0));
+    assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, true), 16.0));
+    assert!(matches!(
+        titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, true),
+        16.0
+    ));
+}
+
+#[test]
+fn palette_selected_row_scroll_index_counts_section_headers() {
+    let snapshot = fixture_snapshot(AppScreen::Populated);
+    let mut palette = PaletteState::new(app_palette_results(
+        &snapshot,
+        None,
+        Some("Open New work first"),
+    ));
+    palette.set_query("waiting");
+    let selected = palette.selected_id().expect("matching row selected");
+
+    let child_index = palette_row_child_index(&palette, selected, false)
+        .expect("selected row has a scroll child index");
+
+    assert_eq!(child_index, 1);
+    assert!(
+        palette
+            .results()
+            .iter()
+            .any(|result| result.id == *selected)
+    );
+}
+
+#[test]
+fn no_match_scroll_index_skips_the_unrendered_section_header() {
+    let snapshot = fixture_snapshot(AppScreen::Populated);
+    let mut palette = PaletteState::new(app_palette_results(
+        &snapshot,
+        None,
+        Some("Open New work first"),
+    ));
+    palette.set_query("no-such-command");
+    let selected = palette.selected_id().expect("clear-search row selected");
+
+    assert_eq!(palette_row_child_index(&palette, selected, true), Some(1));
+}
+
+#[test]
+fn app_local_appearance_override_is_explicit_and_falls_back() {
+    assert_eq!(
+        appearance_override(Some("dark"), gpui::WindowAppearance::Light),
+        gpui::WindowAppearance::Dark
+    );
+    assert_eq!(
+        appearance_override(Some("light"), gpui::WindowAppearance::Dark),
+        gpui::WindowAppearance::Light
+    );
+    assert_eq!(
+        appearance_override(Some("automatic"), gpui::WindowAppearance::Dark),
+        gpui::WindowAppearance::Dark
+    );
+}
+
+#[test]
+fn app_local_increase_contrast_override_is_explicit_and_falls_back() {
+    assert!(increase_contrast_override(Some("1"), false));
+    assert!(!increase_contrast_override(Some("0"), true));
+    assert!(increase_contrast_override(Some("invalid"), true));
+    assert!(!increase_contrast_override(None, false));
+}
+
+#[test]
+fn toggling_sidebar_from_palette_targets_the_new_visible_surface() {
+    let mut roster = RosterUiState::default();
+    assert_eq!(
+        toggle_sidebar_state(&mut roster, true, true),
+        PaletteFocusTarget::SidebarOverlay
+    );
+    assert!(roster.sidebar_overlay);
+    assert!(roster.keyboard_navigation_active);
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
+
+    assert_eq!(
+        toggle_sidebar_state(&mut roster, true, true),
+        PaletteFocusTarget::Shell
+    );
+    assert!(!roster.sidebar_overlay);
+    assert!(roster.keyboard_navigation_active);
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
+}
+
+#[test]
+fn wide_sidebar_toggle_hides_and_restores_the_sidebar_without_an_overlay() {
+    let mut roster = RosterUiState::default();
+
+    assert!(sidebar_is_visible(
+        false,
+        false,
+        roster.wide_sidebar_visibility
+    ));
+    assert_eq!(
+        toggle_sidebar_state(&mut roster, true, false),
+        PaletteFocusTarget::Shell
+    );
+    assert_eq!(
+        roster.wide_sidebar_visibility,
+        WideSidebarVisibility::Hidden
+    );
+    assert!(!roster.sidebar_overlay);
+    assert!(!sidebar_is_visible(
+        false,
+        roster.sidebar_overlay,
+        roster.wide_sidebar_visibility
+    ));
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Detail));
+
+    assert_eq!(
+        toggle_sidebar_state(&mut roster, true, false),
+        PaletteFocusTarget::Shell
+    );
+    assert_eq!(
+        roster.wide_sidebar_visibility,
+        WideSidebarVisibility::Visible
+    );
+    assert!(!roster.sidebar_overlay);
+    assert!(sidebar_is_visible(
+        false,
+        roster.sidebar_overlay,
+        roster.wide_sidebar_visibility
+    ));
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
+}
+
+#[test]
+fn narrow_sidebar_toggle_remains_an_overlay() {
+    assert!(!sidebar_is_visible(
+        true,
+        true,
+        WideSidebarVisibility::Visible
+    ));
+    assert!(sidebar_is_visible(
+        true,
+        false,
+        WideSidebarVisibility::Hidden
+    ));
+}
+
+#[test]
+fn mouse_wide_sidebar_toggle_updates_target_without_showing_focus_ring() {
+    let mut roster = RosterUiState::default();
+
+    toggle_sidebar_state(&mut roster, false, false);
+
+    assert_eq!(
+        roster.wide_sidebar_visibility,
+        WideSidebarVisibility::Hidden
+    );
+    assert!(!roster.keyboard_navigation_active);
+    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Detail));
+    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
 }
 
 #[test]
