@@ -8,8 +8,8 @@ use hull_core::{
     TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_store::{
-    CreateDecisionForRunInput, CreateTaskWithInput, DecisionInboxFilter, GeneratePayloadHashV1,
-    StopRunWithDecisionInput, Store, StoreError,
+    CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput, DecisionInboxFilter,
+    GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store, StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
@@ -40,21 +40,26 @@ fn create_run(
     owner: SeatId,
 ) -> (
     TaskId,
+    QueueItemId,
     OwnerFence,
     RunContext,
     hull_store::ProjectOperationPermit,
 ) {
     let task = TaskId::new();
+    let source_item = QueueItemId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
-        .create_task(
-            CommandId::new(),
-            project,
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
             task,
-            "Replay task",
-            QueueItemId::new(),
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Replay task".into(),
+            outcome: "Complete the replay task".into(),
+            done_condition: "The task is complete".into(),
+            first_obligation: source_item,
             owner,
-        )
+            source_revision: None,
+        })
         .unwrap();
     let operation = store.begin_project_operation(project).unwrap();
     let fence = store
@@ -76,7 +81,7 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, fence, context, operation)
+    (task, source_item, fence, context, operation)
 }
 
 fn start_attempt(
@@ -89,7 +94,23 @@ fn start_attempt(
     AttemptId,
     hull_store::ProjectOperationPermit,
 ) {
-    let (_, fence, context, operation) = create_run(store, project, owner);
+    let (fence, run, attempt, _, _, operation) = start_attempt_with_source(store, project, owner);
+    (fence, run, attempt, operation)
+}
+
+fn start_attempt_with_source(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+) -> (
+    OwnerFence,
+    RunId,
+    AttemptId,
+    TaskId,
+    QueueItemId,
+    hull_store::ProjectOperationPermit,
+) {
+    let (task, source_item, fence, context, operation) = create_run(store, project, owner);
     let run = context.run;
     let revision = context.sources[0].clone();
     store
@@ -112,10 +133,16 @@ fn start_attempt(
             &operation.as_ref(),
         )
         .unwrap();
-    (fence, run, attempt, operation)
+    (fence, run, attempt, task, source_item, operation)
 }
 
-fn run_decision_request(project: ProjectId, owner: SeatId, fence: OwnerFence) -> DecisionRequest {
+fn run_decision_request(
+    project: ProjectId,
+    owner: SeatId,
+    fence: OwnerFence,
+    task: TaskId,
+    source_item: QueueItemId,
+) -> DecisionRequest {
     let now = Timestamp::now();
     DecisionRequest {
         id: DecisionId::new(),
@@ -123,8 +150,8 @@ fn run_decision_request(project: ProjectId, owner: SeatId, fence: OwnerFence) ->
         scope: Scope::new(project, None, None).unwrap(),
         created_at: now,
         origin: DecisionOrigin {
-            task: None,
-            obligation: None,
+            task: Some(task),
+            obligation: Some(source_item),
             requester: owner,
             requester_generation: fence.generation,
         },
@@ -160,17 +187,27 @@ fn start_attempt_with_existing_fence(
     project: ProjectId,
     owner: SeatId,
     fence: OwnerFence,
-) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+) -> (
+    RunId,
+    AttemptId,
+    TaskId,
+    QueueItemId,
+    hull_store::ProjectOperationPermit,
+) {
     let task = TaskId::new();
+    let source_item = QueueItemId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
             task,
-            "Second replay task",
-            QueueItemId::new(),
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Second replay task".into(),
+            outcome: "Complete the second replay task".into(),
+            done_condition: "The second task is complete".into(),
+            first_obligation: source_item,
             owner,
-        )
+            source_revision: None,
+        })
         .unwrap();
     let operation = store.begin_project_operation(project).unwrap();
     let run = RunId::new();
@@ -204,7 +241,7 @@ fn start_attempt_with_existing_fence(
             &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt, operation)
+    (run, attempt, task, source_item, operation)
 }
 
 #[test]
@@ -765,7 +802,8 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
     let command_id = CommandId::new();
     let input = CreateDecisionForRunInput {
         command_id,
@@ -773,7 +811,7 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
         attempt,
         actor: Actor::Seat(owner),
         fence,
-        request: run_decision_request(project, owner, fence),
+        request: run_decision_request(project, owner, fence, task, source_item),
     };
 
     let first = store
@@ -787,13 +825,13 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
         "an exact replay by the still-authorized attempt returns its receipt"
     );
 
-    let (second_run, second_attempt, second_operation) =
+    let (second_run, second_attempt, second_task, second_source, second_operation) =
         start_attempt_with_existing_fence(&store, project, owner, fence);
-    let reused_call = CreateDecisionForRunInput {
-        run: second_run,
-        attempt: second_attempt,
-        ..input.clone()
-    };
+    let mut reused_call = input.clone();
+    reused_call.run = second_run;
+    reused_call.attempt = second_attempt;
+    reused_call.request.origin.task = Some(second_task);
+    reused_call.request.origin.obligation = Some(second_source);
     assert!(matches!(
         store.create_decision_for_run(reused_call, &second_operation.as_ref()),
         Err(StoreError::CommandPayloadConflict)
@@ -820,14 +858,15 @@ fn run_bound_decision_validates_scope_before_receipt_replay() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
         run,
         attempt,
         actor: Actor::Seat(owner),
         fence,
-        request: run_decision_request(project, owner, fence),
+        request: run_decision_request(project, owner, fence, task, source_item),
     };
     store
         .create_decision_for_run(input.clone(), &operation.as_ref())
@@ -847,14 +886,15 @@ fn run_bound_decision_creation_serializes_with_owner_takeover() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
         run,
         attempt,
         actor: Actor::Seat(owner),
         fence,
-        request: run_decision_request(project, owner, fence),
+        request: run_decision_request(project, owner, fence, task, source_item),
     };
     let barrier = Arc::new(Barrier::new(3));
 
@@ -885,6 +925,201 @@ fn run_bound_decision_creation_serializes_with_owner_takeover() {
     let takeover_fence = takeover.join().unwrap().unwrap().fence;
     assert!(takeover_fence.generation.get() > fence.generation.get());
     assert!(matches!(create_result, Ok(_) | Err(StoreError::StaleFence)));
+}
+
+#[test]
+fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, _, _, operation) = start_attempt_with_source(&store, project, owner);
+    let foreign_task = TaskId::new();
+    let foreign_source = QueueItemId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task: foreign_task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Unrelated same-scope task".into(),
+            outcome: "Complete unrelated work".into(),
+            done_condition: "The unrelated task is complete".into(),
+            first_obligation: foreign_source,
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence, foreign_task, foreign_source),
+    };
+
+    assert!(matches!(
+        store.create_decision_for_run(input, &operation.as_ref()),
+        Err(StoreError::InvalidDecisionState)
+    ));
+}
+
+#[test]
+fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence, task, source_item),
+    };
+
+    store
+        .set_human_control_lease(
+            CommandId::new(),
+            project,
+            owner,
+            0,
+            Some(HumanControlLease {
+                project,
+                seat: owner,
+                generation: fence.generation,
+                control_revision: 1,
+                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            }),
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.create_decision_for_run(input.clone(), &operation.as_ref()),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    store
+        .set_human_control_lease(
+            CommandId::new(),
+            project,
+            owner,
+            1,
+            None,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let mut new_command = input.clone();
+    new_command.command_id = CommandId::new();
+    new_command.request.id = DecisionId::new();
+    assert!(matches!(
+        store.create_decision_for_run(new_command, &operation.as_ref()),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert!(matches!(
+        store.create_decision_for_run(input, &operation.as_ref()),
+        Err(StoreError::RevisionConflict)
+    ));
+}
+
+#[test]
+fn run_bound_decision_creation_serializes_with_human_control_takeover() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence, task, source_item),
+    };
+    let barrier = Arc::new(Barrier::new(3));
+
+    let create_store = store.clone();
+    let create_operation = operation.as_ref();
+    let create_barrier = Arc::clone(&barrier);
+    let create = std::thread::spawn(move || {
+        create_barrier.wait();
+        create_store.create_decision_for_run(input, &create_operation)
+    });
+
+    let takeover_store = store.clone();
+    let takeover_operation = operation.as_ref();
+    let takeover_barrier = Arc::clone(&barrier);
+    let takeover = std::thread::spawn(move || {
+        takeover_barrier.wait();
+        takeover_store.set_human_control_lease(
+            CommandId::new(),
+            project,
+            owner,
+            0,
+            Some(HumanControlLease {
+                project,
+                seat: owner,
+                generation: fence.generation,
+                control_revision: 1,
+                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            }),
+            &takeover_operation,
+        )
+    });
+
+    barrier.wait();
+    let create_result = create.join().unwrap();
+    takeover.join().unwrap().unwrap();
+    assert!(matches!(
+        create_result,
+        Ok(_) | Err(StoreError::RevisionConflict)
+    ));
+}
+
+#[test]
+fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, _, _, context, operation) = create_run(&store, project, owner);
+    let run = context.run;
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    drop(operation);
+    drop(store);
+
+    let legacy = rusqlite::Connection::open(&database).unwrap();
+    legacy
+        .execute_batch(
+            "ALTER TABLE runs DROP COLUMN human_control_revision;
+             PRAGMA user_version=46;",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let migrated = Store::open(&database).unwrap();
+    drop(migrated);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let control_revision: i64 = connection
+        .query_row(
+            "SELECT human_control_revision FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(control_revision, 0);
+    assert_eq!(version, 47);
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
@@ -1121,7 +1356,8 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, original_fence, context, operation) = create_run(&store, project, owner);
+    let (task, _source_item, original_fence, context, operation) =
+        create_run(&store, project, owner);
     let run = context.run;
     store
         .begin_run(CommandId::new(), context, &operation.as_ref())
@@ -1320,7 +1556,7 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context, operation) = create_run(&store, project, owner);
+    let (_, _source_item, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     store
         .begin_run(CommandId::new(), context, &operation.as_ref())
