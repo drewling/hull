@@ -1,3 +1,4 @@
+#[cfg(debug_assertions)]
 use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
@@ -7,6 +8,7 @@ use super::{VoiceControlHandlers, VoiceControlProps, VoiceControlState};
 #[cfg(debug_assertions)]
 static CAPTURE_FIXTURE_STATE: OnceLock<Option<VoiceControlState>> = OnceLock::new();
 
+#[cfg(any(debug_assertions, test))]
 fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
     match setting {
         Some("ready") => Some(VoiceControlState::Ready),
@@ -40,6 +42,7 @@ pub(crate) fn capture_fixture_active() -> bool {
     capture_fixture_state().is_some()
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn capture_fixture_busy() -> bool {
     matches!(
         capture_fixture_state(),

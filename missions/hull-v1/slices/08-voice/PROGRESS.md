@@ -20,6 +20,10 @@ State: in progress.
 
 Dictation inserts editable text only. Never auto-run, send or answer. Cancel must discard pending speech without losing unrelated draft text. Missing model, denied permission and transcription failure must report the actual condition, preserve drafts and leave ordinary typing available. Do not change the owner's permissions for acceptance.
 
+## Recent change
+
+- Debug-only simulated voice fixture helpers are gated out of optimized release builds. The fix in 73a9f417 was included in the successful optimized release build of integrated source 08ee0b3. This is compile evidence only; live microphone, Send/Stop and visual proof remain open.
+
 ## Next
 
 1. Complete the approved awake-session live input checks and window-only demo.
