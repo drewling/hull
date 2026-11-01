@@ -61,7 +61,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - Keep each PR cohesive. Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
-- Target `staging`. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build (light and dark where relevant), not a per-PR app build.
+- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build (light and dark where relevant), not a per-PR app build.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. The reviewer pushes back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
