@@ -1,6 +1,6 @@
 # Progress: Hull v1
 
-Current state (2026-10-31): Slice 13, Emergency stabilise, is active under the owner directive. Items 1 and 5 come first; all five need evidence before returning to the normal slice queue. ui-impl supports design-architect on the slice 04-05 gaps and owners after PR #932. See the [Slice 13 SPEC](slices/13-emergency-stabilise/SPEC.md) and [PROGRESS](slices/13-emergency-stabilise/PROGRESS.md).
+Current state (2026-11-01): Slice 13, Emergency stabilise, is active under the owner directive and tracks only items 4 and 5. Items 1 and 3 are closed from active Slice 13 tracking. Former item 2 is not done and remains ordinary Slice 04 to 11 work in the normal queue and each slice's `PROGRESS.md`. This includes every undelivered promise in each full SPEC and every unticked proof-contract box, even if not listed under Acceptance gaps. A slice is done only when its full SPEC is delivered. See the [Slice 13 SPEC](slices/13-emergency-stabilise/SPEC.md) and [PROGRESS](slices/13-emergency-stabilise/PROGRESS.md).
 
 Original v1 status (2026-10-25): slices 04 to 11 retain their existing implementation and acceptance work. Slice 12 is planned, not built. Existing slice-level state, evidence and next steps remain in each slice's `PROGRESS.md`.
 
