@@ -27,11 +27,6 @@ BUILD_SUBCOMMANDS = {
 CARGO_GLOBAL_VALUE_FLAGS = {"--color", "--config", "--manifest-path", "--target", "-Z"}
 
 
-def cargo_subcommand(args: list[str]) -> str | None:
-    index = cargo_subcommand_index(args)
-    return args[index] if index is not None else None
-
-
 def cargo_subcommand_index(args: list[str]) -> int | None:
     skip_next = False
     for index, argument in enumerate(args):
@@ -85,6 +80,9 @@ def cargo_target_dir() -> Path:
 
 def standardize_cargo_environment() -> None:
     os.environ["CARGO_INCREMENTAL"] = "0"
+    # Prevent sccache spawn failures from echoing Cargo's inherited environment.
+    os.environ["CARGO_BUILD_RUSTC_WRAPPER"] = ""
+    os.environ["RUSTC_WRAPPER"] = ""
     for profile in ("DEV", "TEST"):
         os.environ[f"CARGO_PROFILE_{profile}_DEBUG"] = "line-tables-only"
         os.environ[f"CARGO_PROFILE_{profile}_SPLIT_DEBUGINFO"] = "unpacked"
@@ -203,7 +201,8 @@ def main() -> int:
             if is_cargo:
                 cargo_args = clippy_cargo_command(sys.argv[2:])
                 standardize_cargo_environment()
-                if cargo_subcommand(cargo_args) in BUILD_SUBCOMMANDS:
+                index = cargo_subcommand_index(cargo_args)
+                if index is not None and cargo_args[index] in BUILD_SUBCOMMANDS:
                     # Pruning is safe here because this process owns the same
                     # lock for the full Cargo command, so no gated build is active.
                     prune_started = time.monotonic() if timing_enabled else None

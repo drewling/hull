@@ -986,13 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_html_is_rejected_before_recursive_conversion() {
-        let nested = format!("{}text{}", "<div>".repeat(5_000), "</div>".repeat(5_000));
-        let error = render_content("text/html", nested.as_bytes()).unwrap_err();
-        assert_eq!(error.code, "conversion_failed");
-    }
-
-    #[test]
     fn deeply_nested_page_does_not_abort_the_test_process() {
         const CHILD: &str = "HULL_WEB_FETCH_NESTING_CHILD";
         if std::env::var_os(CHILD).is_some() {

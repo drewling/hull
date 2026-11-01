@@ -257,6 +257,11 @@ pub enum DomainEvent {
         pending: Option<crate::SeatModelTarget>,
         outcome: crate::SeatModelSelectionOutcome,
     },
+    SeatWorkingDirectoryChanged {
+        seat: SeatId,
+        revision: u64,
+        path: Option<ProjectRelativePath>,
+    },
     SeatDeliveryPolicyChanged {
         seat: SeatId,
         policy: DeliveryPolicy,
@@ -329,6 +334,15 @@ pub enum DomainEvent {
         attempt: AttemptId,
         revision: u64,
         result: String,
+        evidence: Vec<ArtifactRef>,
+    },
+    WorkCancellationDeclared {
+        task: TaskId,
+        item: QueueItemId,
+        run: RunId,
+        attempt: AttemptId,
+        revision: u64,
+        reason: String,
         evidence: Vec<ArtifactRef>,
     },
     WorkAccepted {

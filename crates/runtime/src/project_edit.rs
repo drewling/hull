@@ -94,7 +94,7 @@ pub(super) fn record_read(
         .record(project, seat, run, tool_round, path.as_str(), hash);
 }
 
-fn take_read_hash(
+pub(super) fn take_read_hash(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
@@ -261,7 +261,7 @@ pub(super) async fn edit(
     }
 }
 
-fn error(code: &str, message: &str) -> ToolOutcome {
+pub(super) fn error(code: &str, message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.into(),
         message: message.into(),
