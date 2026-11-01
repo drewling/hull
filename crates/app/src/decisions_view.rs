@@ -123,7 +123,10 @@ pub(crate) struct DecisionsView {
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     snoozed_toast: Option<DecisionId>,
-    pending_decision: Option<DecisionId>,
+    direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
+    direct_decision_projects: Vec<ProjectId>,
+    direct_decision_request_id: u64,
+    direct_decision_loading: Option<DecisionId>,
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
@@ -260,7 +263,10 @@ impl DecisionsView {
             confirmation: None,
             detail_open: false,
             snoozed_toast: None,
-            pending_decision: None,
+            direct_decision_target: None,
+            direct_decision_projects: Vec::new(),
+            direct_decision_request_id: 0,
+            direct_decision_loading: None,
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
@@ -511,19 +517,6 @@ impl DecisionsView {
                     }),
                     append,
                 );
-                if let Some(id) = this.pending_decision {
-                    if this.state.rows.iter().any(|row| row.request.id == id) {
-                        this.pending_decision = None;
-                        this.state.select(Some(id));
-                        this.detail_open = true;
-                        this.editor_decision = None;
-                        this.refresh_history(cx);
-                    } else if this.state.next.is_some() {
-                        this.reload(true, cx);
-                    } else {
-                        this.pending_decision = None;
-                    }
-                }
                 this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
                 if disconnected {
@@ -856,6 +849,10 @@ impl DecisionsView {
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+            self.direct_decision_target = None;
+            self.direct_decision_projects.clear();
+            self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
             self.inbox_voice = voice::InboxVoice::default();
             self.choice_selection = Some((id, 0));
@@ -898,10 +895,17 @@ impl DecisionsView {
             })
     }
 
-    pub(crate) fn open_decision(&mut self, id: DecisionId, cx: &mut Context<Self>) {
-        self.pending_decision = Some(id);
+    pub(crate) fn open_decision(
+        &mut self,
+        project: Option<ProjectId>,
+        id: DecisionId,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.rows.iter().any(|row| row.request.id == id) {
-            self.pending_decision = None;
+            self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+            self.direct_decision_target = None;
+            self.direct_decision_projects.clear();
+            self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
             self.inbox_voice = voice::InboxVoice::default();
             self.state.select(Some(id));
@@ -910,17 +914,126 @@ impl DecisionsView {
             self.confirmation = None;
             self.refresh_history(cx);
             self.refresh_proposal_evidence(cx);
+        } else if self.state.begin_direct_detail(id) {
+            self.direct_decision_target = Some((project, id));
+            self.direct_decision_projects.clear();
+            self.cancel_answer_recording(cx);
+            self.inbox_voice = voice::InboxVoice::default();
+            self.detail_open = true;
+            self.editor_decision = None;
+            self.confirmation = None;
+            self.history.clear();
+            self.history_for = None;
+            self.notices.error = None;
+            self.load_direct_decision(project, id, cx);
         }
         cx.notify();
     }
 
+    fn load_direct_decision(
+        &mut self,
+        project: Option<ProjectId>,
+        decision: DecisionId,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.begin_direct_detail_refresh(decision) {
+            return;
+        }
+        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+        let request_id = self.direct_decision_request_id;
+        self.direct_decision_target = Some((project, decision));
+        self.direct_decision_loading = Some(decision);
+        self.notices.error = None;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = match load_workspace_projects(&data).await {
+                Ok((projects, _)) => {
+                    let candidates = project.map_or_else(|| projects.clone(), |id| vec![id]);
+                    let mut snapshot = None;
+                    let mut error = None;
+                    for candidate in candidates {
+                        match data
+                            .load_decision_snapshot(projects.clone(), candidate, decision)
+                            .await
+                        {
+                            Ok(Some(found)) => {
+                                snapshot = Some(found);
+                                break;
+                            }
+                            Ok(None) => {}
+                            Err(load_error) => {
+                                error = Some(load_error);
+                                break;
+                            }
+                        }
+                    }
+                    match error {
+                        Some(error) => Err(error),
+                        None => Ok((projects, snapshot)),
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.direct_decision_request_id != request_id
+                    || this.direct_decision_target != Some((project, decision))
+                    || this.state.selected != Some(decision)
+                {
+                    return;
+                }
+                this.direct_decision_loading = None;
+                match result {
+                    Ok((projects, Some(snapshot))) => {
+                        this.direct_decision_projects.clone_from(&projects);
+                        if this.state.finish_direct_detail(decision, Some(snapshot)) {
+                            this.notices.error = None;
+                            this.refresh_history_with_projects(projects, cx);
+                            this.refresh_proposal_evidence(cx);
+                        }
+                    }
+                    Ok((projects, None)) => {
+                        this.direct_decision_projects = projects;
+                        this.state.finish_direct_detail(decision, None);
+                        this.notices.error =
+                            Some("This decision is no longer available.".to_owned());
+                    }
+                    Err(error) => {
+                        this.state.finish_direct_detail(decision, None);
+                        this.notices.error = Some(read_error(&error).to_owned());
+                        if matches!(error, ProjectLoadError::ExecutorStopped) {
+                            this.notices.disconnected = true;
+                            this.state.status = InboxStatus::Disconnected;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.state.selected() else {
+            self.history.clear();
+            return;
+        };
+        let id = selected.request.id;
+        let projects = if self.state.direct_detail_id() == Some(id) {
+            self.direct_decision_projects.clone()
+        } else {
+            self.state.authorized_projects.clone()
+        };
+        self.refresh_history_with_projects(projects, cx);
+    }
+
+    fn refresh_history_with_projects(&mut self, projects: Vec<ProjectId>, cx: &mut Context<Self>) {
         self.refresh_loop_stop_retry(cx);
         self.history.clear();
         let Some(selected) = self.state.selected() else {
             return;
         };
         let id = selected.request.id;
+        self.history_for = Some(id);
         let project = selected.request.scope.project();
         let has_terminal_proposal = selected.model_proposal.as_ref().is_some_and(|proposal| {
             matches!(
@@ -928,8 +1041,6 @@ impl DecisionsView {
                 ModelProposalStatus::Accepted { .. } | ModelProposalStatus::Rejected { .. }
             )
         });
-        self.history_for = Some(id);
-        let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
@@ -1121,11 +1232,11 @@ impl DecisionsView {
                         cx.emit(InboxCountInvalidated {
                             snoozed_decisions: this.state.snoozed.clone(),
                         });
-                        this.reload(false, cx);
+                        this.reload_after_answer(cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         if this.state.finish_rejected_answer(command, reason) {
-                            this.reload(false, cx);
+                            this.reload_after_answer(cx);
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(error)) => {
@@ -1146,10 +1257,17 @@ impl DecisionsView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.proposal_transition.is_some() {
-            self.submit_proposal_transition(cx);
-        } else if let Some(input) = self.state.retry_answer() {
+        if let Some(input) = self.state.retry_answer() {
             self.submit(input, cx);
+        } else if let Some((project, decision)) =
+            self.direct_decision_target.filter(|(_, decision)| {
+                self.state.selected == Some(*decision)
+                    && self.state.direct_detail_id() == Some(*decision)
+            })
+        {
+            self.load_direct_decision(project, decision, cx);
+        } else if self.proposal_transition.is_some() {
+            self.submit_proposal_transition(cx);
         } else if let Some(key) = self.state.selected().and_then(|snapshot| {
             snapshot
                 .model_proposal
@@ -1160,6 +1278,16 @@ impl DecisionsView {
             self.reload(false, cx);
         } else {
             self.reload(false, cx);
+        }
+    }
+
+    fn reload_after_answer(&mut self, cx: &mut Context<Self>) {
+        self.reload(false, cx);
+        if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
+            self.state.selected == Some(*decision)
+                && self.state.direct_detail_id() == Some(*decision)
+        }) {
+            self.load_direct_decision(project, decision, cx);
         }
     }
 }

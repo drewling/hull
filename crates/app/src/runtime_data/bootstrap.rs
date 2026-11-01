@@ -1,3 +1,5 @@
+#[path = "bootstrap/away.rs"]
+mod away;
 #[path = "bootstrap/compact.rs"]
 mod compact;
 #[path = "decisions.rs"]
@@ -323,6 +325,13 @@ impl ReadTracker {
             foreground: true,
             cancellable_id: None,
         })
+    }
+
+    fn is_accepting(&self) -> bool {
+        self.reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .accepting
     }
 
     pub(super) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {

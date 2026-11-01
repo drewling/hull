@@ -8,7 +8,9 @@ use hull_core::{
 };
 use rusqlite::{OptionalExtension, params};
 
-use super::{Candidate, candidate, decision_evidence, load_work_evidence, parse_task};
+use super::{
+    Candidate, briefing_text, candidate, decision_evidence, load_work_evidence, parse_task,
+};
 use crate::StoreError;
 
 #[allow(
@@ -23,6 +25,9 @@ pub(super) struct BriefingProjection {
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
+    task_titles: BTreeMap<TaskId, String>,
+    work_intents: BTreeMap<TaskId, String>,
+    work_outcomes: BTreeMap<(TaskId, hull_core::QueueItemId), String>,
 }
 
 impl BriefingProjection {
@@ -40,6 +45,9 @@ impl BriefingProjection {
             blocked: BTreeMap::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
+            task_titles: BTreeMap::new(),
+            work_intents: BTreeMap::new(),
+            work_outcomes: BTreeMap::new(),
         }
     }
 
@@ -59,6 +67,18 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
+            DomainEvent::TaskCreated { task, title } => {
+                self.task_titles.insert(*task, briefing_text(title));
+            }
+            DomainEvent::WorkIntentRecorded { task, outcome, .. } => {
+                self.work_intents.insert(*task, briefing_text(outcome));
+            }
+            DomainEvent::WorkOutcomeDeclared {
+                task, item, result, ..
+            } => {
+                self.work_outcomes
+                    .insert((*task, *item), briefing_text(result));
+            }
             DomainEvent::EffectIntent {
                 run,
                 effect,
@@ -82,37 +102,44 @@ impl BriefingProjection {
             }
             DomainEvent::QueueItemClosed {
                 task,
-                item,
+                item: queue_item,
                 reason: QueueItemCloseReason::Completed,
                 ..
             } => {
-                let refs = load_work_evidence(transaction, project, *task, *item, envelope.cursor)?;
-                self.push_terminal(candidate(
+                let refs =
+                    load_work_evidence(transaction, project, *task, *queue_item, envelope.cursor)?;
+                let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
                     Some(*task),
                     None,
                     None,
                     refs,
-                ));
-                self.blocked.remove(&(*task, *item));
+                );
+                item.summary = self.task_titles.get(task).cloned();
+                item.detail = self
+                    .work_outcomes
+                    .remove(&(*task, *queue_item))
+                    .or_else(|| self.work_intents.get(task).cloned());
+                self.push_terminal(item);
+                self.blocked.remove(&(*task, *queue_item));
             }
             DomainEvent::QueueItemClosed { task, item, .. }
             | DomainEvent::ObligationUnblocked { task, item } => {
                 self.blocked.remove(&(*task, *item));
             }
-            DomainEvent::ObligationBlocked { task, item, .. } => {
-                self.blocked.insert(
-                    (*task, *item),
-                    candidate(
-                        envelope,
-                        BriefingKind::Waiting,
-                        Some(*task),
-                        None,
-                        None,
-                        Vec::new(),
-                    ),
+            DomainEvent::ObligationBlocked { task, item, reason } => {
+                let mut blocked = candidate(
+                    envelope,
+                    BriefingKind::Waiting,
+                    Some(*task),
+                    None,
+                    None,
+                    Vec::new(),
                 );
+                blocked.summary = self.task_titles.get(task).cloned();
+                blocked.detail = Some(briefing_text(reason));
+                self.blocked.insert((*task, *item), blocked);
             }
             DomainEvent::DecisionCreated { snapshot }
             | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => {
@@ -121,32 +148,33 @@ impl BriefingProjection {
                     return Err(StoreError::MalformedRecord);
                 }
                 if request.state == DecisionState::Open {
-                    self.decisions.insert(
-                        request.id,
-                        candidate(
-                            envelope,
-                            BriefingKind::Waiting,
-                            request.origin.task,
-                            Some(request.id),
-                            None,
-                            decision_evidence(
-                                transaction,
-                                project,
-                                request.id,
-                                event_cursor,
-                                &request.evidence,
-                            )?,
-                        ),
+                    let mut decision = candidate(
+                        envelope,
+                        BriefingKind::Waiting,
+                        request.origin.task,
+                        Some(request.id),
+                        None,
+                        decision_evidence(
+                            transaction,
+                            project,
+                            request.id,
+                            event_cursor,
+                            &request.evidence,
+                        )?,
                     );
+                    decision.summary = Some(briefing_text(&request.question));
+                    decision.detail = (!request.blocked.summary.trim().is_empty())
+                        .then(|| briefing_text(&request.blocked.summary));
+                    self.decisions.insert(request.id, decision);
                 }
             }
-            DomainEvent::DecisionAnswered { snapshot, .. } => {
+            DomainEvent::DecisionAnswered { snapshot, answer } => {
                 let request = &snapshot.request;
                 if request.scope.project() != project {
                     return Err(StoreError::MalformedRecord);
                 }
                 self.decisions.remove(&request.id);
-                self.push_terminal(candidate(
+                let mut decision = candidate(
                     envelope,
                     BriefingKind::DecisionAnswered,
                     request.origin.task,
@@ -159,7 +187,10 @@ impl BriefingProjection {
                         event_cursor,
                         &request.evidence,
                     )?,
-                ));
+                );
+                decision.summary = Some(briefing_text(&request.question));
+                decision.detail = answer_detail(snapshot, answer);
+                self.push_terminal(decision);
             }
             DomainEvent::DecisionCancelled { snapshot, .. } => {
                 let request = &snapshot.request;
@@ -190,14 +221,13 @@ impl BriefingProjection {
                         |row| row.get(0),
                     )
                     .optional()?;
-                self.push_terminal(candidate(
-                    envelope,
-                    kind,
-                    task.map(|task| parse_task(&task)).transpose()?,
-                    None,
-                    Some(*run),
-                    Vec::new(),
-                ));
+                let task_id = task.as_deref().map(parse_task).transpose()?;
+                let summary = task_id
+                    .as_ref()
+                    .and_then(|task| self.task_titles.get(task).cloned());
+                let mut activity = candidate(envelope, kind, task_id, None, Some(*run), Vec::new());
+                activity.summary = summary;
+                self.push_terminal(activity);
             }
             _ => {}
         }
@@ -235,6 +265,47 @@ impl BriefingProjection {
         }
         insert_earliest(&mut self.terminal, candidate, self.candidate_limit);
     }
+}
+
+fn answer_detail(
+    snapshot: &hull_core::DecisionSnapshot,
+    answer: &hull_core::DecisionAnswer,
+) -> Option<String> {
+    let option = snapshot
+        .request
+        .response_options
+        .iter()
+        .find(|option| option.id == answer.selected_option)
+        .map(|option| option.label.clone());
+    let response = match &answer.payload {
+        hull_core::DecisionResponsePayload::Choose {
+            value: hull_core::DecisionValue::Text(value),
+        } => Some(value.clone()),
+        hull_core::DecisionResponsePayload::Choose {
+            value: hull_core::DecisionValue::Count(value),
+        } => Some(value.to_string()),
+        hull_core::DecisionResponsePayload::Choose {
+            value: hull_core::DecisionValue::Scope(value),
+        } => Some(format!("{value:?}")),
+        hull_core::DecisionResponsePayload::ResolveBlock { answer } => Some(answer.clone()),
+        hull_core::DecisionResponsePayload::Reject { reason } => reason.clone(),
+        hull_core::DecisionResponsePayload::Approve => Some("Approved".to_owned()),
+        hull_core::DecisionResponsePayload::Defer { until } => {
+            until.map(|until| format!("Deferred until {}", until.as_utc().to_rfc3339()))
+        }
+    };
+    let mut unique = Vec::new();
+    for part in option
+        .into_iter()
+        .chain(response)
+        .chain(answer.note.clone())
+        .filter(|part| !part.trim().is_empty())
+    {
+        if !unique.contains(&part) {
+            unique.push(part);
+        }
+    }
+    (!unique.is_empty()).then(|| briefing_text(&unique.join(" · ")))
 }
 
 pub(super) fn attach_tool_activity(

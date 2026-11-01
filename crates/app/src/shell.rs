@@ -49,6 +49,9 @@ use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 
+mod away;
+#[cfg(any(test, feature = "offscreen-capture"))]
+mod away_capture;
 mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
@@ -153,8 +156,16 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     hull_conversation_unread: bool,
+    away: AwaySidebarSelection,
     overlay_focus: Option<(usize, FocusHandle)>,
     destination: AppDestination,
+}
+
+#[derive(Clone, Copy)]
+struct AwaySidebarSelection {
+    status: crate::away_footer::AwayFooterStatus,
+    busy: bool,
+    briefing_available: bool,
 }
 
 #[cfg(test)]
@@ -189,6 +200,7 @@ pub struct AppShell {
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
+    away: away::AwayUiState,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
@@ -382,6 +394,7 @@ impl AppShell {
             window_title_is_settings: false,
             snapshot,
             capture_mode: launch.fixture.is_some(),
+            away: away::AwayUiState::default(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_startup_error: None,
@@ -453,6 +466,8 @@ impl AppShell {
             palette_notice: None,
             palette_command_epoch: 0,
         };
+        #[cfg(feature = "offscreen-capture")]
+        shell.initialize_away_capture();
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
         }
@@ -477,6 +492,7 @@ impl AppShell {
                         shell.runtime_startup_error = None;
                         shell.runtime_data = host.selected_project_data();
                         shell.runtime_host = Some(host);
+                        shell.initialize_away(cx);
                         if shell.runtime_data.is_none() {
                             shell.set_destination(AppDestination::HullConversation, cx);
                         }
