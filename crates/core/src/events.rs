@@ -257,6 +257,11 @@ pub enum DomainEvent {
         pending: Option<crate::SeatModelTarget>,
         outcome: crate::SeatModelSelectionOutcome,
     },
+    SeatWorkingDirectoryChanged {
+        seat: SeatId,
+        revision: u64,
+        path: Option<ProjectRelativePath>,
+    },
     SeatDeliveryPolicyChanged {
         seat: SeatId,
         policy: DeliveryPolicy,

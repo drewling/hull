@@ -298,6 +298,8 @@ fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
             .execute_batch(
                 "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
                  DROP TABLE IF EXISTS blocked_run_resumes;
+                 ALTER TABLE seats DROP COLUMN working_directory_path;
+                 ALTER TABLE seats DROP COLUMN working_directory_revision;
                  ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
                  DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; DROP TABLE user_behavior_cursors;",
             )
