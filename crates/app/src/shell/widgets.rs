@@ -415,6 +415,7 @@ pub(super) fn sidebar(
             false,
             selection.away.busy,
             selection.away.briefing_available,
+            selection.away.briefing_error,
             shell.clone(),
         ))
         .child(settings_sidebar_row(
@@ -452,6 +453,7 @@ fn away_sidebar_row(
     compact: bool,
     busy: bool,
     has_briefing: bool,
+    briefing_error: bool,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let toggle_shell = shell.clone();
@@ -461,6 +463,7 @@ fn away_sidebar_row(
         compact,
         busy,
         has_briefing,
+        briefing_error,
         move |checked, window, cx| {
             let _ = toggle_shell.update(cx, |shell, cx| {
                 shell.request_away_mode(*checked, window, cx);
@@ -796,6 +799,7 @@ pub(super) fn narrow_sidebar(
             true,
             selection.away.busy,
             selection.away.briefing_available,
+            selection.away.briefing_error,
             shell,
         ))
         .child(centered_rail_item(

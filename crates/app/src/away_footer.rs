@@ -52,6 +52,7 @@ pub(crate) fn render(
     compact: bool,
     busy: bool,
     has_briefing: bool,
+    briefing_error: bool,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -59,6 +60,17 @@ pub(crate) fn render(
     let disabled = busy || !status.interactive();
     let label = status.accessible_label();
     let tooltip = status.tooltip();
+    let briefing_label = if briefing_error { "Retry" } else { "Briefing" };
+    let briefing_accessibility_label = if briefing_error {
+        "Retry latest Away briefing"
+    } else {
+        "Open latest Away briefing"
+    };
+    let briefing_tooltip = if briefing_error {
+        "The Away briefing could not load. Click to retry."
+    } else {
+        "While you were away"
+    };
     let on_change = std::rc::Rc::new(on_change);
     let on_open = std::rc::Rc::new(on_open);
     let icon = Icon::default().path("icons/moon.svg").size(px(ICON_SIZE));
@@ -106,8 +118,8 @@ pub(crate) fn render(
                     .ghost()
                     .w(px(crate::sidebar::RAIL_BUTTON))
                     .h(px(crate::sidebar::RAIL_BUTTON))
-                    .accessibility_label("Open latest Away briefing")
-                    .tooltip("Open latest Away briefing")
+                    .accessibility_label(briefing_accessibility_label)
+                    .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),
             );
         }
@@ -134,10 +146,11 @@ pub(crate) fn render(
             let on_open = on_open.clone();
             row.child(
                 Button::new("away-briefing-reopen")
-                    .label("Briefing")
+                    .label(briefing_label)
                     .small()
                     .ghost()
-                    .tooltip("While you were away")
+                    .accessibility_label(briefing_accessibility_label)
+                    .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),
             )
         })

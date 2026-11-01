@@ -168,6 +168,7 @@ struct AwaySidebarSelection {
     status: crate::away_footer::AwayFooterStatus,
     busy: bool,
     briefing_available: bool,
+    briefing_error: bool,
 }
 
 #[cfg(test)]

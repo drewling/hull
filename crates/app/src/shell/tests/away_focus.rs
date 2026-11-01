@@ -160,6 +160,41 @@ fn successful_away_retry_returns_focus_to_done(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn failed_away_briefing_exposes_retry_in_wide_and_compact_sidebars(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, _| shell.prepare_failed_away_capture_for_test());
+        PaletteActivationHarness { shell }
+    });
+
+    for width in [900.0, 500.0] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let retry_is_discoverable = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.label() == Some("Retry latest Away briefing")
+                })
+        });
+        assert!(
+            retry_is_discoverable,
+            "missing Retry action at width {width}"
+        );
+    }
+    drop(harness);
+}
+
+#[gpui::test]
 fn partial_away_retry_focuses_done_while_loading(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
