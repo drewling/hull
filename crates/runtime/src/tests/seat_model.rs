@@ -1,5 +1,33 @@
 use super::*;
 
+#[test]
+fn failed_pending_model_is_history_not_an_admission_target() {
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let pending = SeatModelTarget::Explicit(
+        SeatModelRoute::new(
+            "removed-route",
+            SourceRevision::new(
+                ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+                ContentHash::sha256(b"old route settings"),
+            ),
+        )
+        .unwrap(),
+    );
+    let selection = SeatModelSelection {
+        project,
+        seat,
+        revision: 7,
+        current: SeatModelTarget::HostDefault,
+        pending: Some(pending),
+        outcome: Some(SeatModelSelectionOutcome::Failed),
+    };
+
+    let (target, apply_pending) = crate::seat_model::admission_target(&selection);
+    assert_eq!(target, &SeatModelTarget::HostDefault);
+    assert!(!apply_pending);
+}
+
 #[tokio::test]
 async fn seat_model_change_replay_returns_original_receipt_after_route_disappears() {
     let root = tempfile::tempdir().unwrap();
@@ -156,7 +184,7 @@ async fn unconfigured_seat_route_is_rejected_without_replacing_current_selection
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn pending_route_changes_apply_last_target_after_the_admitted_route_finishes() {
+async fn unavailable_pending_route_fails_only_after_active_turn_finishes() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -284,23 +312,111 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     );
     assert_eq!(second_change.selection.pending, Some(route_c_target));
 
+    let unavailable_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v2"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("route-a")),
+            route_source: Some(unavailable_source.clone()),
+            configured_routes: vec![RouteId::from("route-a")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let busy_unavailable = runtime
+        .generate_with_seat_model_selection(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "The pending route is unavailable while the turn is active".into(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        busy_unavailable,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    let still_pending = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        still_pending.selection.current,
+        SeatModelTarget::HostDefault
+    );
+    assert_eq!(
+        still_pending.selection.pending,
+        Some(route_c_target.clone())
+    );
+    assert_eq!(
+        still_pending.selection.outcome,
+        Some(SeatModelSelectionOutcome::Superseded)
+    );
+
     release.notify_one();
     generation.await.unwrap().unwrap();
 
     let final_selection = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
         final_selection.selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-c", source.clone()).unwrap())
+        SeatModelTarget::HostDefault
     );
-    assert_eq!(final_selection.selection.pending, None);
+    assert_eq!(
+        final_selection.selection.pending,
+        Some(route_c_target.clone())
+    );
     assert_eq!(
         final_selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
+        Some(SeatModelSelectionOutcome::Superseded)
+    );
+    let unavailable_after_release = runtime
+        .generate_with_seat_model_selection(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Retry the unavailable pending route after release".into(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        unavailable_after_release,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    let failed_selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        failed_selection.selection.current,
+        SeatModelTarget::HostDefault
+    );
+    assert_eq!(
+        failed_selection.selection.pending,
+        Some(route_c_target.clone())
+    );
+    assert_eq!(
+        failed_selection.selection.outcome,
+        Some(SeatModelSelectionOutcome::Failed)
     );
     assert!(matches!(
         final_selection.current_route,
         SeatModelRouteStatus::Configured { ref route_id, ref model, .. }
-            if route_id.as_str() == "route-c" && model == "model-c"
+            if route_id.as_str() == "route-a" && model == "model-a"
     ));
 
     let attempt_snapshot = runtime
@@ -337,14 +453,27 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     });
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
-        .expect("the next fresh admission should start on the selected route");
+        .expect("the next fresh admission should use the unchanged current route");
     let next_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, next_run, next_attempt))
         .await
         .unwrap();
     let next_admitted_attempt = next_snapshot.latest_attempt.unwrap();
-    assert_eq!(next_admitted_attempt.route.route, "route-c");
-    assert_eq!(next_admitted_attempt.route.source_revision, source);
+    assert_eq!(next_admitted_attempt.route.route, "route-a");
+    assert_eq!(
+        next_admitted_attempt.route.source_revision,
+        unavailable_source
+    );
     release.notify_one();
     next_generation.await.unwrap().unwrap();
+    let applied_selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        applied_selection.selection.current,
+        SeatModelTarget::HostDefault
+    );
+    assert_eq!(applied_selection.selection.pending, Some(route_c_target));
+    assert_eq!(
+        applied_selection.selection.outcome,
+        Some(SeatModelSelectionOutcome::Failed)
+    );
 }
