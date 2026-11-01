@@ -82,6 +82,7 @@ def standardize_cargo_environment() -> None:
     os.environ["CARGO_INCREMENTAL"] = "0"
     # Prevent sccache spawn failures from echoing Cargo's inherited environment.
     os.environ["CARGO_BUILD_RUSTC_WRAPPER"] = ""
+    os.environ["RUSTC_WRAPPER"] = ""
     for profile in ("DEV", "TEST"):
         os.environ[f"CARGO_PROFILE_{profile}_DEBUG"] = "line-tables-only"
         os.environ[f"CARGO_PROFILE_{profile}_SPLIT_DEBUGINFO"] = "unpacked"
