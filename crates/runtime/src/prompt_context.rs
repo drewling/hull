@@ -134,7 +134,7 @@ impl Runtime {
             "System prompt overrides supplied to this inspection affect the preview only; generation continues to use the Runtime base prompt.".into(),
         );
         diagnostics.push(
-            "The registered project root is the only configured working directory; nested cwd-specific instruction files are not loaded.".into(),
+            "Project instructions are loaded from the registered root through the effective working directory.".into(),
         );
         Ok(PromptContextSnapshot {
             layers,
