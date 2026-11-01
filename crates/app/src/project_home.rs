@@ -1552,7 +1552,7 @@ mod tests {
     fn mission_usage_ignores_stale_selection_and_generation_results() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection.clone(), "Project");
+        let mut home = ProjectHomeModel::new(selection, "Project");
         let mission = hull_core::MissionId::new();
         let stale_generation = home.begin_mission_usage_load(mission);
         let current_generation = home.begin_mission_usage_load(mission);
