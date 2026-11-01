@@ -16,6 +16,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 - [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the slice order and Slice 13 context; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each original slice has a `SPEC.md` and `PROGRESS.md`.
 - [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
+- `missions/hull-v1/NOTES.md` is the entry point for V1's 12 slices. `missions/hull-v2/NOTES.md` leads to the V2 mission and current work. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built and what is next).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
