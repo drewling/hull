@@ -145,6 +145,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use runtime_read::ReviewLinkActivation;
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,

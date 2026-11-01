@@ -1,6 +1,7 @@
 //! Runtime read projections and durable project event access.
 
 use hull_core::DecisionSnapshot;
+use std::io::Read;
 
 use super::{
     Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
@@ -9,6 +10,18 @@ use super::{
     ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime, RuntimeError, SeatId,
     SnapshotWithCursor, StoreError, TaskId,
 };
+
+/// A review-link target that has been revalidated for an explicit user action.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReviewLinkActivation {
+    ExternalUrl(url::Url),
+    FilePreview {
+        label: String,
+        file_name: String,
+        media_type: Option<String>,
+        content: Vec<u8>,
+    },
+}
 
 impl Runtime {
     /// Reads recorded mission usage, including work in its slices.
@@ -180,11 +193,67 @@ impl Runtime {
         .await
     }
 
-    /// Revalidates a selected review link against the current authorized decision and returns a
-    /// safe HTTP(S) URL for the caller to open after an explicit user action.
+    /// Revalidates the exact selected link against the current authorized decision. Local files
+    /// are read through no-follow descriptors and returned as bounded preview bytes, never as a
+    /// path that could be replaced between validation and opening.
     ///
-    /// Missing or unauthorized decisions, stale links, unsupported link kinds, and unsafe URLs
-    /// return `Ok(None)`. Store, worker-admission, and shutdown failures remain errors.
+    /// Missing or unauthorized decisions, stale links, unsupported targets, and unsafe or changed
+    /// files return `Ok(None)`. Artifact hashes are checked against bytes from the opened file.
+    ///
+    /// # Errors
+    /// Returns a Runtime or Store error if the current decision cannot be read.
+    pub async fn authorized_review_link_activation(
+        &self,
+        context: &DecisionReadContext,
+        project: ProjectId,
+        decision: DecisionId,
+        selected: &hull_core::ReviewLink,
+    ) -> Result<Option<ReviewLinkActivation>, RuntimeError> {
+        let Some(snapshot) = self.get_decision(context, project, decision).await? else {
+            return Ok(None);
+        };
+        if !snapshot
+            .request
+            .review_links
+            .iter()
+            .any(|current| current == selected)
+        {
+            return Ok(None);
+        }
+
+        match selected {
+            hull_core::ReviewLink::Url { .. } => {
+                Ok(safe_review_link_url(selected).map(ReviewLinkActivation::ExternalUrl))
+            }
+            hull_core::ReviewLink::ProjectFile { target, .. } => {
+                let roster = self.project_roster(project, 1).await?;
+                let Some(root) = roster.project.root else {
+                    return Ok(None);
+                };
+                let target = target.clone();
+                let label = selected.display_label();
+                self.blocking_call(move || {
+                    Ok(read_review_project_file(&root, &target, label)
+                        .map(ReviewLinkActivation::from))
+                })
+                .await
+            }
+            hull_core::ReviewLink::Artifact { target, .. } => {
+                let root = self.inner.artifact_root.clone();
+                let artifact = target.clone();
+                let label = selected.display_label();
+                self.blocking_call(move || {
+                    Ok(read_review_artifact(&root, project, &artifact, label)
+                        .map(ReviewLinkActivation::from))
+                })
+                .await
+            }
+        }
+    }
+
+    /// Revalidates a selected HTTP(S) review link for callers that only handle external URLs.
+    /// Local links intentionally return `Ok(None)`; use [`Self::authorized_review_link_activation`]
+    /// to receive their descriptor-read preview content.
     ///
     /// # Errors
     /// Returns a Runtime or Store error if the current decision cannot be read.
@@ -337,4 +406,87 @@ fn safe_review_link_url(link: &hull_core::ReviewLink) -> Option<url::Url> {
         return None;
     }
     Some(url)
+}
+
+fn read_review_project_file(
+    root: &std::path::Path,
+    relative: &hull_core::ProjectRelativePath,
+    label: String,
+) -> Option<ReviewFilePreview> {
+    let file = crate::project_file_read::open_project_file(root, relative).ok()?;
+    let file_name = std::path::Path::new(relative.as_str())
+        .file_name()?
+        .to_string_lossy()
+        .into_owned();
+    read_review_file(file, label, file_name, None)
+}
+
+fn read_review_artifact(
+    root: &std::path::Path,
+    project: ProjectId,
+    artifact: &hull_core::ArtifactRef,
+    label: String,
+) -> Option<ReviewFilePreview> {
+    if artifact
+        .path
+        .as_str()
+        .split_once('/')
+        .is_none_or(|(namespace, _)| namespace != project.to_string())
+    {
+        return None;
+    }
+    let file = crate::project_file_read::open_project_file(root, &artifact.path).ok()?;
+    let file_name = std::path::Path::new(artifact.path.as_str())
+        .file_name()?
+        .to_string_lossy()
+        .into_owned();
+    let preview = read_review_file(file, label, file_name, artifact.media_type.clone())?;
+    if hull_core::ContentHash::sha256(&preview.content) != artifact.content_hash {
+        return None;
+    }
+    Some(preview)
+}
+
+struct ReviewFilePreview {
+    label: String,
+    file_name: String,
+    media_type: Option<String>,
+    content: Vec<u8>,
+}
+
+impl From<ReviewFilePreview> for ReviewLinkActivation {
+    fn from(preview: ReviewFilePreview) -> Self {
+        Self::FilePreview {
+            label: preview.label,
+            file_name: preview.file_name,
+            media_type: preview.media_type,
+            content: preview.content,
+        }
+    }
+}
+
+fn read_review_file(
+    file: std::fs::File,
+    label: String,
+    file_name: String,
+    media_type: Option<String>,
+) -> Option<ReviewFilePreview> {
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
+        return None;
+    }
+    let capacity = usize::try_from(metadata.len()).ok()?;
+    let mut content = Vec::with_capacity(capacity);
+    file.take((crate::MAX_PROJECT_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut content)
+        .ok()?;
+    if content.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return None;
+    }
+    Some(ReviewFilePreview {
+        label,
+        file_name,
+        media_type,
+        content,
+    })
 }

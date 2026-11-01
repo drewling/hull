@@ -6,7 +6,9 @@ use hull_core::{
     OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId,
     Timestamp,
 };
-use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
+use hull_runtime::{
+    DecisionReadContext, ReviewLinkActivation, Runtime, RuntimeCommand, RuntimeError,
+};
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
     StoreError,
@@ -26,12 +28,21 @@ fn make_runtime(directory: &TempDir, database: &std::path::Path) -> (Runtime, St
 }
 
 async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
+    create_project_and_seat_at_root(runtime, project, seat, std::env::temp_dir()).await;
+}
+
+async fn create_project_and_seat_at_root(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    root: std::path::PathBuf,
+) {
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
             name: "W3b decision acceptance".into(),
-            root: Some(std::env::temp_dir()),
+            root: Some(root),
         })
         .await
         .unwrap();
@@ -164,6 +175,13 @@ async fn create_and_route_to_user_with_review_links(
     let (task, item, fence) = create_work_and_fence(store, project, requester);
     let mut request =
         decision_request(project, requester, task, item, fence.generation, created_at);
+    request.evidence = review_links
+        .iter()
+        .filter_map(|link| match link {
+            ReviewLink::Artifact { target, .. } => Some(target.clone()),
+            _ => None,
+        })
+        .collect();
     request.review_links = review_links;
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
@@ -223,11 +241,44 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     let (runtime, store) = make_runtime(&directory, &database);
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat(&runtime, project, requester).await;
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("README.md"), "project review file").unwrap();
+    let binary_content = vec![0, 255, 13, 10];
+    std::fs::write(project_root.join("binary.dat"), &binary_content).unwrap();
+    std::fs::write(project_root.join("oversized.bin"), vec![0; 1_048_577]).unwrap();
+    let artifact_path = directory
+        .path()
+        .join("artifacts")
+        .join(project.to_string())
+        .join("artifacts/review.txt");
+    std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+    std::fs::write(&artifact_path, "review artifact").unwrap();
+    create_project_and_seat_at_root(&runtime, project, requester, project_root.clone()).await;
 
     let link = ReviewLink::Url {
         label: "Review issue".into(),
         target: "https://example.com/issues/42".into(),
+    };
+    let project_file = ReviewLink::ProjectFile {
+        label: "Readme".into(),
+        target: ProjectRelativePath::new("README.md").unwrap(),
+    };
+    let artifact = ReviewLink::Artifact {
+        label: "Evidence".into(),
+        target: ArtifactRef {
+            path: ProjectRelativePath::new(format!("{project}/artifacts/review.txt")).unwrap(),
+            content_hash: ContentHash::sha256(b"review artifact"),
+            media_type: Some("text/plain".into()),
+        },
+    };
+    let binary_file = ReviewLink::ProjectFile {
+        label: "Binary data".into(),
+        target: ProjectRelativePath::new("binary.dat").unwrap(),
+    };
+    let oversized_file = ReviewLink::ProjectFile {
+        label: "Oversized file".into(),
+        target: ProjectRelativePath::new("oversized.bin").unwrap(),
     };
     let (request, _) = Box::pin(create_and_route_to_user_with_review_links(
         &runtime,
@@ -235,7 +286,13 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
         project,
         requester,
         Timestamp::from_utc(chrono::Utc::now()),
-        vec![link.clone()],
+        vec![
+            link.clone(),
+            project_file.clone(),
+            artifact.clone(),
+            binary_file.clone(),
+            oversized_file.clone(),
+        ],
     ))
     .await;
     let authorized = DecisionReadContext::for_local_user(vec![project]).unwrap();
@@ -246,6 +303,16 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
             .await
             .unwrap(),
         Some(url::Url::parse("https://example.com/issues/42").unwrap())
+    );
+
+    assert_eq!(
+        runtime
+            .authorized_review_link_activation(&authorized, project, request.id, &link)
+            .await
+            .unwrap(),
+        Some(ReviewLinkActivation::ExternalUrl(
+            url::Url::parse("https://example.com/issues/42").unwrap()
+        ))
     );
 
     let stale = ReviewLink::Url {
@@ -269,29 +336,55 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
         None
     );
 
-    let project_file = ReviewLink::ProjectFile {
-        label: "Readme".into(),
-        target: ProjectRelativePath::new("README.md").unwrap(),
-    };
     assert_eq!(
         runtime
-            .authorized_review_link_url(&authorized, project, request.id, &project_file)
+            .authorized_review_link_activation(&authorized, project, request.id, &project_file)
+            .await
+            .unwrap(),
+        Some(ReviewLinkActivation::FilePreview {
+            label: "Readme".into(),
+            file_name: "README.md".into(),
+            media_type: None,
+            content: b"project review file".to_vec(),
+        })
+    );
+
+    assert_eq!(
+        runtime
+            .authorized_review_link_activation(&authorized, project, request.id, &artifact)
+            .await
+            .unwrap(),
+        Some(ReviewLinkActivation::FilePreview {
+            label: "Evidence".into(),
+            file_name: "review.txt".into(),
+            media_type: Some("text/plain".into()),
+            content: b"review artifact".to_vec(),
+        })
+    );
+    assert_eq!(
+        runtime
+            .authorized_review_link_activation(&authorized, project, request.id, &binary_file)
+            .await
+            .unwrap(),
+        Some(ReviewLinkActivation::FilePreview {
+            label: "Binary data".into(),
+            file_name: "binary.dat".into(),
+            media_type: None,
+            content: binary_content,
+        })
+    );
+    assert_eq!(
+        runtime
+            .authorized_review_link_activation(&authorized, project, request.id, &oversized_file)
             .await
             .unwrap(),
         None
     );
 
-    let artifact = ReviewLink::Artifact {
-        label: "Evidence".into(),
-        target: ArtifactRef {
-            path: ProjectRelativePath::new("artifacts/review.txt").unwrap(),
-            content_hash: ContentHash::sha256(b"review artifact"),
-            media_type: Some("text/plain".into()),
-        },
-    };
+    std::fs::write(&artifact_path, "changed artifact").unwrap();
     assert_eq!(
         runtime
-            .authorized_review_link_url(&authorized, project, request.id, &artifact)
+            .authorized_review_link_activation(&authorized, project, request.id, &artifact)
             .await
             .unwrap(),
         None
