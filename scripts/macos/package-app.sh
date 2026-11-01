@@ -106,7 +106,8 @@ if [ -z "$microphone_description" ]; then
 fi
 
 "$repo_root/scripts/sign-dev" app "$app_bundle"
-signed_identifier=$(codesign -dv --verbose=4 "$app_bundle" 2>&1 |
+signature_details=$(codesign -dv --verbose=4 "$app_bundle" 2>&1)
+signed_identifier=$(printf '%s\n' "$signature_details" |
   awk -F= '$1 == "Identifier" { print $2; exit }')
 if [ "$signed_identifier" != "$bundle_identifier" ]; then
   echo "Signed identifier does not match Info.plist: $signed_identifier" >&2
