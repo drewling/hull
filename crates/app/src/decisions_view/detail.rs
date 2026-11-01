@@ -2,7 +2,7 @@ use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
+use gpui_component::{IconName, kbd::Kbd};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -368,7 +368,29 @@ impl DecisionsView {
             );
         }
         if !request.review_links.is_empty() {
-            content = content.child(Self::render_review_links(&request.review_links, theme));
+            content = content.child(self.render_review_links(
+                &request.review_links,
+                request.scope.project(),
+                request.id,
+                theme,
+                cx,
+            ));
+        }
+        if self.review_link_activation_pending == Some(request.id) {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Checking current review link…"),
+            );
+        }
+        if let Some((_, preview)) = self
+            .review_link_preview
+            .as_ref()
+            .filter(|(decision, _)| *decision == request.id)
+        {
+            content = content.child(self.render_review_link_preview(preview, theme, cx));
         }
         if let Some(banner) = self.notices.banner() {
             content = content.child(
@@ -384,8 +406,15 @@ impl DecisionsView {
         self.render_answers(content, snapshot, window, theme, cx)
     }
 
-    fn render_review_links(links: &[hull_core::ReviewLink], theme: &Theme) -> impl IntoElement {
-        div()
+    fn render_review_links(
+        &self,
+        links: &[hull_core::ReviewLink],
+        project: ProjectId,
+        decision: DecisionId,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut section = div()
             .w_full()
             .flex()
             .flex_col()
@@ -398,17 +427,23 @@ impl DecisionsView {
             )
             .children(links.iter().enumerate().map(|(index, link)| {
                 let (kind, target) = Self::review_link_display(link);
-                let label = link.display_label();
+                let label = Self::safe_reference_text(&link.display_label());
                 let tooltip = format!("{kind}: {label} · {target}");
-                div()
-                    .id(("review-link", index))
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                let accessibility_label = format!("Open {kind}: {label}");
+                let click_link = link.clone();
+                let mut row = HullRow::new(("review-link", index), theme)
+                    .focusable()
+                    .accessibility_label(accessibility_label)
+                    .tooltip(tooltip)
                     .w_full()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .gap_2()
                     .py_1()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_review_link(project, decision, click_link.clone(), cx);
+                    }))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
@@ -436,14 +471,187 @@ impl DecisionsView {
                                     .text_color(theme.text_muted)
                                     .child(target),
                             ),
-                    )
-            }))
+                    );
+                let key_link = link.clone();
+                let key_handler =
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.activate_review_link(project, decision, key_link.clone(), cx);
+                        }
+                    });
+                div().on_key_down(key_handler).child(row).into_any_element()
+            }));
+        section
+    }
+
+    fn activate_review_link(
+        &mut self,
+        project: ProjectId,
+        decision: DecisionId,
+        link: hull_core::ReviewLink,
+        cx: &mut Context<Self>,
+    ) {
+        self.notices.error = None;
+        self.notices.toast = None;
+        self.invalidate_review_link_activation();
+        let request_id = self.review_link_activation_request_id;
+        self.review_link_activation_pending = Some(decision);
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .authorized_review_link_activation(projects, project, decision, link)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.review_link_activation_request_id != request_id {
+                    return;
+                }
+                this.review_link_activation_pending = None;
+                match result {
+                    Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(url))) => {
+                        if this.state.selected == Some(decision) {
+                            this.notices.error = None;
+                            cx.open_url(url.as_str());
+                        }
+                    }
+                    Ok(Some(hull_runtime::ReviewLinkActivation::FilePreview {
+                        label,
+                        file_name,
+                        media_type,
+                        content,
+                    })) => {
+                        if this.state.selected == Some(decision) {
+                            this.review_link_preview = Some((
+                                decision,
+                                Self::review_link_preview_from_payload(
+                                    label, file_name, media_type, content,
+                                ),
+                            ));
+                        }
+                    }
+                    Ok(None) => {
+                        if this.state.selected == Some(decision) {
+                            this.notices.error = Some(
+                                "Couldn't open this review link. It may be unavailable, unsafe, or out of date. Refresh the decision and try again."
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    Err(_) => {
+                        if this.state.selected == Some(decision) {
+                            this.notices.error = Some(
+                                "Couldn't verify this review link. Retry before opening it.".to_owned(),
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_review_link_preview(
+        &self,
+        preview: &ReviewLinkPreview,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (label, file_name, media_type) = match preview {
+            ReviewLinkPreview::Text {
+                label,
+                file_name,
+                media_type,
+                ..
+            }
+            | ReviewLinkPreview::Binary {
+                label,
+                file_name,
+                media_type,
+            } => (label, file_name, media_type),
+        };
+        let label = if label.is_empty() {
+            "File preview"
+        } else {
+            label.as_str()
+        };
+        let file_name = if file_name.is_empty() {
+            "Unnamed file"
+        } else {
+            file_name.as_str()
+        };
+        let metadata = media_type
+            .as_deref()
+            .map(|media_type| format!("{file_name} · {media_type}"))
+            .unwrap_or_else(|| file_name.to_owned());
+        let mut panel = div()
+            .id("review-link-preview")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .p_3()
             .child(
                 div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .child("Opening references is not available yet."),
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(label.to_owned()),
+                    )
+                    .child(
+                        Button::new("close-review-link-preview")
+                            .label("Close preview")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.review_link_preview = None;
+                                cx.notify();
+                            })),
+                    ),
             )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(metadata),
+            );
+        panel = match preview {
+            ReviewLinkPreview::Text { content, .. } => panel.child(
+                div()
+                    .id("review-link-preview-content")
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .font_family("monospace")
+                    .text_size(px(META_SIZE))
+                    .child(content.clone()),
+            ),
+            ReviewLinkPreview::Binary { .. } => panel.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("This file is not UTF-8 text, so it cannot be previewed here."),
+            ),
+        };
+        panel
     }
 
     fn review_link_display(link: &hull_core::ReviewLink) -> (&'static str, String) {
@@ -474,6 +682,58 @@ impl DecisionsView {
                     )
             })
             .collect()
+    }
+
+    fn safe_preview_text(text: &str) -> String {
+        use std::fmt::Write as _;
+
+        let mut safe = String::with_capacity(text.len());
+        for character in text.chars() {
+            if matches!(character, '\n' | '\r' | '\t') {
+                safe.push(character);
+            } else if character.is_control()
+                || matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+            {
+                let _ = write!(safe, "\\u{{{:04X}}}", character as u32);
+            } else {
+                safe.push(character);
+            }
+        }
+        safe
+    }
+
+    fn review_link_preview_from_payload(
+        label: String,
+        file_name: String,
+        media_type: Option<String>,
+        content: Vec<u8>,
+    ) -> ReviewLinkPreview {
+        let label = Self::safe_reference_text(&label);
+        let file_name = Self::safe_reference_text(&file_name);
+        let media_type = media_type
+            .as_deref()
+            .map(Self::safe_reference_text)
+            .filter(|value| !value.is_empty());
+        match String::from_utf8(content) {
+            Ok(content) => ReviewLinkPreview::Text {
+                label,
+                file_name,
+                media_type,
+                content: Self::safe_preview_text(&content),
+            },
+            Err(_) => ReviewLinkPreview::Binary {
+                label,
+                file_name,
+                media_type,
+            },
+        }
     }
 
     fn render_answer_status(
@@ -1134,7 +1394,7 @@ mod inbox_shortcut_hint_tests {
 
 #[cfg(test)]
 mod review_link_display_tests {
-    use super::DecisionsView;
+    use super::{DecisionsView, ReviewLinkPreview};
     use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, ReviewLink};
 
     #[test]
@@ -1169,5 +1429,44 @@ mod review_link_display_tests {
         assert_eq!(kind, "Artifact");
         assert!(target.starts_with("artifacts/build.zip · "));
         assert!(target.ends_with(&ContentHash::sha256(b"build").to_string()));
+    }
+
+    #[test]
+    fn text_preview_keeps_lines_and_shows_directional_controls_as_escapes() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Plan".into(),
+            "plan.txt".into(),
+            Some("text/plain".into()),
+            "first line\n\u{202e}second\tline".as_bytes().to_vec(),
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Text {
+                label: "Plan".into(),
+                file_name: "plan.txt".into(),
+                media_type: Some("text/plain".into()),
+                content: "first line\n\\u{202E}second\tline".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_preview_stays_uninterpreted_as_binary() {
+        let preview = DecisionsView::review_link_preview_from_payload(
+            "Archive".into(),
+            "archive.bin".into(),
+            Some("application/octet-stream".into()),
+            vec![0xff, 0x00, 0x80],
+        );
+
+        assert_eq!(
+            preview,
+            ReviewLinkPreview::Binary {
+                label: "Archive".into(),
+                file_name: "archive.bin".into(),
+                media_type: Some("application/octet-stream".into()),
+            }
+        );
     }
 }
