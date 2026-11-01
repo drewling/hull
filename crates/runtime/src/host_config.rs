@@ -1270,13 +1270,14 @@ mod tests {
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "web_search");
-        assert_eq!(tools[4].schema().name, "project.edit");
-        assert_eq!(tools[5].schema().name, "project.grep");
-        assert_eq!(tools[6].schema().name, "project.glob");
-        assert_eq!(tools[7].schema().name, "project.list_dir");
-        assert_eq!(tools[8].schema().name, "project.apply_patch");
-        assert_eq!(tools[9].schema().name, "skill");
+        assert_eq!(tools[3].schema().name, "project.set_working_directory");
+        assert_eq!(tools[4].schema().name, "web_search");
+        assert_eq!(tools[5].schema().name, "project.edit");
+        assert_eq!(tools[6].schema().name, "project.grep");
+        assert_eq!(tools[7].schema().name, "project.glob");
+        assert_eq!(tools[8].schema().name, "project.list_dir");
+        assert_eq!(tools[9].schema().name, "project.apply_patch");
+        assert_eq!(tools[10].schema().name, "skill");
         assert!(tools.iter().any(|tool| tool.schema().name == "web_fetch"));
         assert!(
             tools
