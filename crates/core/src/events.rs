@@ -618,6 +618,7 @@ pub enum FileWriteConflictReason {
     TargetChanged,
     PostInstallHashMismatch,
     ProjectRootChanged,
+    SourceRevisionChanged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

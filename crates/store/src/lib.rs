@@ -65,6 +65,7 @@ mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod staged_write;
+pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
@@ -221,7 +222,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 47;
+pub const CURRENT_SCHEMA_VERSION: i64 = 48;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -278,6 +279,8 @@ pub enum StoreError {
     InvalidHandoffEvidence,
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
+    #[error("portable source reference changed since it was read")]
+    SourceRevisionChanged,
     #[error("portable project definition contains invalid or duplicate graph data")]
     InvalidProjectDefinition,
     #[error("project is archived")]
