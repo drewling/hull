@@ -78,7 +78,7 @@ pub(crate) async fn set_working_directory(
         );
     }
     if let Err(reason) = validate_directory(&root, input.path.as_ref()).await {
-        return error("invalid_working_directory", reason);
+        return error("invalid_working_directory", &reason);
     }
     if cancellation.is_cancelled() {
         return error(
