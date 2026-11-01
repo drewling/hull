@@ -9,6 +9,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 ## Built
 
 - Store: presence history, away intervals and a bounded event-derived briefing with stable high-water pagination. These are storage/projection features, not proof that automatic decisions and the app flow work end to end.
+- Store follow-up candidate (2026-11-01): return-briefing activity aggregation is limited to runs in the returned page; coverage exercises more than 4,096 distinct activity runs and page-two activity at the first page's pinned high-water after a later run is written. Runtime validation and independent review remain pending. History-scaled scan/lookup work and successful-work attribution remain open nits.
 - Store: automatic decision answers are admitted only while Away, checked in the same transaction that records the answer. Manual answers remain available in either mode.
 - Runtime: presence and briefing facade. The complete no-approval app flow is not evidenced here.
 - Runtime: a redacted per-run, per-attempt activity snapshot marks authorized tool dispatch and clears at invocation/run completion. It carries no tool name, arguments, result, path, or raw error. The transcript consumer and full event-record acceptance are still pending.

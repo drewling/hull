@@ -679,5 +679,24 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 45 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS tool_call_no_dispatch(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 run_id TEXT NOT NULL,
+                 attempt_id TEXT NOT NULL,
+                 call_id TEXT NOT NULL,
+                 category_json TEXT NOT NULL,
+                 outcome_json TEXT NOT NULL,
+                 event_cursor INTEGER NOT NULL UNIQUE REFERENCES events(cursor),
+                 PRIMARY KEY(project_id,run_id,attempt_id,call_id),
+                 FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+             );
+             PRAGMA user_version=46;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }

@@ -202,7 +202,7 @@ async fn verify_http_contract(
         .await
         .unwrap();
     assert_eq!(successful_dispatches.load(Ordering::SeqCst), 1);
-    assert_eq!(result.effect_id(), call.effect_id);
+    assert_eq!(result.effect_id(), Some(call.effect_id));
     assert_eq!(log_lines(call_log), 1);
     let auth_entries = fs::read_to_string(auth_log).unwrap();
     assert!(
@@ -341,7 +341,7 @@ async fn verify_stdio_contract(
         .invoke(&call, &authorized(), &CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(result.effect_id(), call.effect_id);
+    assert_eq!(result.effect_id(), Some(call.effect_id));
     assert_eq!(log_lines(call_log), 1);
 
     fs::write(schema_change, "changed").unwrap();
