@@ -14,6 +14,8 @@ mod read;
 mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
+#[cfg(feature = "footprint-proof")]
+pub(crate) use command::automatic_work_start_plan;
 pub(crate) use command::available_seat_ids;
 #[cfg(test)]
 use command::work_input;

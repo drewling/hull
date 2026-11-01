@@ -1,6 +1,4 @@
-use super::{
-    CommandId, PROJECT_SEAT_LIMIT, RuntimeCommand, RuntimeProjectData, SeatId, SeatMessageResult,
-};
+use super::{PROJECT_SEAT_LIMIT, RuntimeProjectData, SeatId};
 use hull_runtime::McpSessionCount;
 use serde_json::{Value, json};
 use std::{
@@ -27,7 +25,8 @@ const PROOF_PROMPT: &str = "Use the available local fixture tool once, then repo
 
 #[derive(Default)]
 struct RunState {
-    prepared_seats: Vec<SeatId>,
+    prepared_seat_count: usize,
+    started_seats: Vec<SeatId>,
     prepared: bool,
     start_requested: bool,
     active: usize,
@@ -194,33 +193,19 @@ fn prepare(
     if existing.seats.len().saturating_add(count) > PROJECT_SEAT_LIMIT {
         return Err("project seat limit would be exceeded".to_owned());
     }
-    let mut seats = Vec::with_capacity(count);
-    for index in 0..count {
-        let seat = SeatId::new();
-        project
-            .executor
-            .block_on(project.runtime.submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: project.project,
-                seat,
-                name: format!("Footprint cohort {}", index + 1),
-                role: "Builder".to_owned(),
-            }))
-            .map_err(|_| "proof seat could not be created".to_owned())?;
-        seats.push(seat);
-    }
     let runtime_event_count_before_work = count_runtime_events(project)?;
     let mut current = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    current.prepared_seats = seats;
+    current.prepared_seat_count = count;
+    current.started_seats.clear();
     current.prepared = true;
     current.runtime_event_count_before_work = Some(runtime_event_count_before_work);
     Ok(json!({"cohort_seats": count, "project_ready": true}))
 }
 
 fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<Value, String> {
-    let seats = {
+    let seat_count = {
         let mut current = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -231,43 +216,31 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
             return Err("prepare the proof cohort before starting work".to_owned());
         }
         current.start_requested = true;
-        current.prepared_seats.clone()
+        current.prepared_seat_count
     };
-    if seats.is_empty() {
+    if seat_count == 0 {
         return Ok(json!({"started": 0}));
     }
-    let snapshot = project
-        .executor
-        .block_on(
-            project
-                .runtime
-                .seat_view_snapshot(project.project, PROJECT_SEAT_LIMIT),
-        )
-        .map_err(|_| "project seat snapshot is unavailable".to_owned())?;
-    for seat_id in &seats {
-        let seat = snapshot
-            .seats
-            .iter()
-            .find(|seat| seat.seat == *seat_id)
-            .cloned()
-            .ok_or_else(|| "a proof cohort seat is missing".to_owned())?;
-        let started = match project
+    for _ in 0..seat_count {
+        let candidate = SeatId::new();
+        let plan =
+            super::new_work::automatic_work_start_plan(project.project, candidate, PROOF_PROMPT)
+                .ok_or_else(|| "normal New Work plan could not be prepared".to_owned())?;
+        let started = project
             .executor
-            .block_on(project.start_seat_work(seat, PROOF_PROMPT.to_owned(), None))
-            .map_err(|_| "normal New Work orchestration stopped".to_owned())?
-        {
-            SeatMessageResult::Started(started) => started,
-            SeatMessageResult::Compacted
-            | SeatMessageResult::Held
-            | SeatMessageResult::LocalNotice(_) => {
-                return Err("normal New Work orchestration did not start the request".to_owned());
-            }
-        };
+            .block_on(project.start_work_with_progress(plan, None))
+            .map_err(|error| {
+                error.report(project.project);
+                "normal New Work orchestration stopped".to_owned()
+            })?;
         {
             let mut current = state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             current.active += 1;
+            if !current.started_seats.contains(&started.owner) {
+                current.started_seats.push(started.owner);
+            }
         }
         let completion = started.completion;
         let state = Arc::clone(state);
@@ -284,7 +257,15 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
             }
         });
     }
-    Ok(json!({"started": seats.len()}))
+    let current = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if current.started_seats.len() != seat_count {
+        return Err(
+            "normal New Work reused a seat before reaching the requested cohort size".into(),
+        );
+    }
+    Ok(json!({"started": seat_count, "cohort_seats": current.started_seats.len()}))
 }
 
 fn snapshot(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<Value, String> {
@@ -316,7 +297,7 @@ fn snapshot(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Resul
                 .map(|baseline| runtime_event_count.saturating_sub(baseline)),
         },
         "proof_work": {
-            "cohort_seats": current.prepared_seats.len(),
+            "cohort_seats": current.started_seats.len(),
             "active_work": current.active,
             "completed_work": current.completed,
             "failed_work": current.failed,
