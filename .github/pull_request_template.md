@@ -16,7 +16,7 @@ In a few lines: what you compared against, what awkward cases you tried (long te
 
 ## Checked
 - [ ] Formatting CI passed.
-- [ ] Tests and strict Clippy passed on the staging head for this merge batch (run once per staging head, not per PR).
+- [ ] Tests and strict Clippy passed on the staging head after this batch merged (record once per head, not as a per-PR pre-merge gate).
 - [ ] Slice PROGRESS.md updated when the PR changes slice implementation or status.
 
 <details><summary>Details for reviewers</summary>
