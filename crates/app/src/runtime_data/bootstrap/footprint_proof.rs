@@ -22,6 +22,7 @@ const MAX_COHORT_SEATS: usize = 20;
 const MAX_RUNTIME_EVENT_PAGES: usize = 100;
 const MAX_WAIT_SECONDS: u64 = 120;
 const PROOF_PROMPT: &str = "Use the available local fixture tool once, then report its result.";
+const MCP_CYCLE_STAGES: [usize; 3] = [1, 20, 1];
 
 #[derive(Default)]
 struct RunState {
@@ -29,6 +30,8 @@ struct RunState {
     started_seats: Vec<SeatId>,
     prepared: bool,
     start_requested: bool,
+    mcp_cycle_stage: usize,
+    mcp_cycle_stage_counts: Vec<usize>,
     active: usize,
     completed: usize,
     failed: usize,
@@ -149,6 +152,14 @@ fn handle_request(
             prepare(project, state, usize::try_from(count).unwrap_or(usize::MAX))
         }
         Some("start") => start(project, state),
+        Some("start_mcp_cycle_stage") => {
+            let count = request
+                .get("seat_count")
+                .and_then(Value::as_u64)
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(usize::MAX);
+            start_mcp_cycle_stage(project, state, count)
+        }
         Some("snapshot") => snapshot(project, state),
         Some("wait_idle") => {
             let seconds = request
@@ -199,6 +210,9 @@ fn prepare(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     current.prepared_seat_count = count;
     current.started_seats.clear();
+    current.mcp_cycle_stage = 0;
+    current.mcp_cycle_stage_counts.clear();
+    current.start_requested = false;
     current.prepared = true;
     current.runtime_event_count_before_work = Some(runtime_event_count_before_work);
     Ok(json!({"cohort_seats": count, "project_ready": true}))
@@ -209,7 +223,7 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
         let mut current = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if current.start_requested {
+        if current.start_requested || current.mcp_cycle_stage > 0 {
             return Err("proof work has already been started".to_owned());
         }
         if !current.prepared {
@@ -221,6 +235,60 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
     if seat_count == 0 {
         return Ok(json!({"started": 0}));
     }
+    start_work_batch(project, state, seat_count, seat_count)
+}
+
+fn start_mcp_cycle_stage(
+    project: &RuntimeProjectData,
+    state: &Arc<Mutex<RunState>>,
+    seat_count: usize,
+) -> Result<Value, String> {
+    let (stage_index, expected) = {
+        let current = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !current.prepared || current.prepared_seat_count != MAX_COHORT_SEATS {
+            return Err("prepare a 20-seat cohort before the MCP cycle".to_owned());
+        }
+        if current.start_requested {
+            return Err("single-stage proof work has already been started".to_owned());
+        }
+        if current.active != 0 {
+            return Err("wait for the current MCP cycle stage to become idle".to_owned());
+        }
+        let Some(expected) = MCP_CYCLE_STAGES.get(current.mcp_cycle_stage).copied() else {
+            return Err("the MCP cycle has already completed".to_owned());
+        };
+        (current.mcp_cycle_stage, expected)
+    };
+    if seat_count != expected {
+        return Err(format!(
+            "MCP cycle stage {} requires {expected} active seat(s)",
+            stage_index + 1
+        ));
+    }
+
+    let result = start_work_batch(project, state, seat_count, expected)?;
+    let mut current = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    current.mcp_cycle_stage += 1;
+    current.mcp_cycle_stage_counts.push(seat_count);
+    Ok(json!({
+        "stage": stage_index + 1,
+        "stage_seats": seat_count,
+        "started": &result["started"],
+        "mcp_cycle_stages_started": &current.mcp_cycle_stage_counts,
+    }))
+}
+
+fn start_work_batch(
+    project: &RuntimeProjectData,
+    state: &Arc<Mutex<RunState>>,
+    seat_count: usize,
+    required_unique_seats: usize,
+) -> Result<Value, String> {
+    let mut stage_seats = Vec::with_capacity(seat_count);
     for _ in 0..seat_count {
         let candidate = SeatId::new();
         let plan =
@@ -241,6 +309,9 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
             if !current.started_seats.contains(&started.owner) {
                 current.started_seats.push(started.owner);
             }
+            if !stage_seats.contains(&started.owner) {
+                stage_seats.push(started.owner);
+            }
         }
         let completion = started.completion;
         let state = Arc::clone(state);
@@ -260,12 +331,16 @@ fn start(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<V
     let current = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if current.started_seats.len() != seat_count {
+    if stage_seats.len() != required_unique_seats {
         return Err(
-            "normal New Work reused a seat before reaching the requested cohort size".into(),
+            "normal New Work reused a seat before reaching the requested stage size".into(),
         );
     }
-    Ok(json!({"started": seat_count, "cohort_seats": current.started_seats.len()}))
+    Ok(json!({
+        "started": seat_count,
+        "stage_seats": stage_seats.len(),
+        "cohort_seats": current.started_seats.len(),
+    }))
 }
 
 fn snapshot(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Result<Value, String> {
@@ -301,6 +376,7 @@ fn snapshot(project: &RuntimeProjectData, state: &Arc<Mutex<RunState>>) -> Resul
             "active_work": current.active,
             "completed_work": current.completed,
             "failed_work": current.failed,
+            "mcp_cycle_stages_started": &current.mcp_cycle_stage_counts,
         },
     }))
 }
