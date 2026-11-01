@@ -4,7 +4,7 @@ Restart path: read `AGENTS.md`, then `docs/design/ia.md`, then the active slice'
 
 Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan item from before this is void. Only what is on main counts.
 
-- The original 12 slices were accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, and 12 harness completeness. Work 04 to 12 in order; if a step is blocked, take the next independent step. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for what is built and next. The remaining acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
+- The original 12 slices follow the planned numeric order: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, and 12 harness completeness. Acceptance remains incomplete for slices 04 to 12: slices 04 to 11 still have gaps and remain normal slice work outside Slice 13; Slice 12 is planned, not built. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for current status and next steps. The acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
 - Slice 13, Emergency stabilise, is the active owner-directed priority. Its plan is in [SPEC](slices/13-emergency-stabilise/SPEC.md), and its status is in [PROGRESS.md](PROGRESS.md).
 - Tayo judges only the running app, at the Zed and Zeron bar.
 - Decisions made for Tayo are in `DECISIONS.md`.
