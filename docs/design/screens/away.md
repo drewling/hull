@@ -48,6 +48,6 @@ Tab order: Done, then rows with an action in order, then Retry or Load more. Row
 
 At about 700 px: header title and Done stay on one line, the title may wrap onto two before Done wraps. Long reference text truncates, never wraps the row beyond two lines. Fifty rows scroll inside the page, header stays put if the page uses the shared page scroll. The page is a single scroll area, not nested scrollers.
 
-## Frames for QA (one exact head, window-only, light and dark)
+## Frames for QA (shared dev build, window-only, light and dark)
 
 A1 With rows, including one failure, one uncertain and one decision with Open decision. A2 Loading. A3 Empty interval. A4 No interval. A5 Failed, nothing loaded, then Retry pressed. A6 Failed after rows ("Some items could not be loaded."). A7 Multi-page with "{count} shown" and Load more, then Load more in flight. A8 About 700 px wide with the long scope note and long references. A9 Keyboard: Done focused on open, Tab to Open decision, ring visible. Needs a controlled Away fixture, no live Runtime read.
