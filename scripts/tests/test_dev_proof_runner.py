@@ -26,6 +26,90 @@ SPEC.loader.exec_module(RUNNER)
 PNG = b"\x89PNG\r\n\x1a\nproof-fixture"
 
 
+class ProofRunnerPrSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.draft = {
+            "number": 1003,
+            "baseRefName": "staging",
+            "headRefOid": "a" * 40,
+            "isDraft": True,
+            "mergeable": "MERGEABLE",
+            "url": "https://example.invalid/pull/1003",
+        }
+        self.other = {
+            "number": 1026,
+            "baseRefName": "staging",
+            "headRefOid": "b" * 40,
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "url": "https://example.invalid/pull/1026",
+        }
+
+    def test_default_selection_still_excludes_drafts(self) -> None:
+        self.assertEqual(RUNNER.eligible_prs([self.draft, self.other]), [
+            {"number": 1026, "head": "b" * 40, "url": self.other["url"]}
+        ])
+
+    def test_explicit_selection_includes_only_the_requested_draft(self) -> None:
+        self.assertEqual(RUNNER.eligible_prs([self.draft, self.other], [1003]), [
+            {"number": 1003, "head": "a" * 40, "url": self.draft["url"]}
+        ])
+
+    def test_explicit_selection_rejects_a_non_mergeable_target(self) -> None:
+        self.draft["mergeable"] = "CONFLICTING"
+        with self.assertRaisesRegex(RUNNER.ProofError, "#1003"):
+            RUNNER.eligible_prs([self.draft, self.other], [1003])
+
+    def test_explicit_selection_allows_a_conflicting_head_already_in_dev(self) -> None:
+        self.draft["mergeable"] = "CONFLICTING"
+        head = self.draft["headRefOid"]
+        self.assertEqual(RUNNER.eligible_prs([self.draft, self.other], [1003], {head}), [
+            {"number": 1003, "head": head, "url": self.draft["url"]}
+        ])
+
+    def test_explicit_conflict_requires_a_successful_integrated_head_comparison(self) -> None:
+        self.draft["mergeable"] = "CONFLICTING"
+        listed_prs = json.dumps([self.draft, self.other])
+        for status in ("ahead", "identical"):
+            with self.subTest(status=status):
+                responses = [
+                    subprocess.CompletedProcess([], 0, listed_prs, ""),
+                    subprocess.CompletedProcess([], 0, status + "\n", ""),
+                ]
+                with patch.object(RUNNER, "run", side_effect=responses) as run_command:
+                    self.assertEqual(RUNNER.gh_open_staging_prs("owner/repo", "c" * 40, [1003]), [
+                        {"number": 1003, "head": self.draft["headRefOid"], "url": self.draft["url"]}
+                    ])
+                self.assertIn("compare/" + self.draft["headRefOid"] + "..." + "c" * 40,
+                              run_command.call_args_list[1].args[0][2])
+
+    def test_explicit_conflict_rejects_unintegrated_or_unverified_heads(self) -> None:
+        self.draft["mergeable"] = "CONFLICTING"
+        listed_prs = json.dumps([self.draft, self.other])
+        responses = [
+            (subprocess.CompletedProcess([], 0, "behind\n", ""), "behind"),
+            (subprocess.CompletedProcess([], 0, "diverged\n", ""), "diverged"),
+            (subprocess.CompletedProcess([], 1, "", "GitHub API unavailable"), "api error"),
+        ]
+        for comparison, label in responses:
+            with self.subTest(comparison=label):
+                with patch.object(RUNNER, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, listed_prs, ""), comparison
+                ]):
+                    with self.assertRaisesRegex(RUNNER.ProofError, "#1003"):
+                        RUNNER.gh_open_staging_prs("owner/repo", "c" * 40, [1003])
+
+    def test_explicit_nonconflicting_selection_skips_comparison_and_unselected_prs(self) -> None:
+        unselected_conflict = dict(self.other, mergeable="CONFLICTING")
+        listed_prs = json.dumps([self.draft, unselected_conflict])
+        with patch.object(RUNNER, "run", return_value=subprocess.CompletedProcess(
+                [], 0, listed_prs, "")) as run_command:
+            self.assertEqual(RUNNER.gh_open_staging_prs("owner/repo", "c" * 40, [1003]), [
+                {"number": 1003, "head": self.draft["headRefOid"], "url": self.draft["url"]}
+            ])
+        run_command.assert_called_once()
+
+
 def add_bundle_artifacts(run_dir: Path, manifest: dict[str, Any]) -> None:
     app = run_dir / "Hull.app"
     executable = app / "Contents" / "MacOS" / "hull-app"
