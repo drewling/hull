@@ -76,10 +76,22 @@ class DevelopmentSigning(unittest.TestCase):
         commands = self.log.read_text().splitlines()
         self.assertEqual(len(commands), 2)
         self.assertIn(
-            f"--entitlements {SCRIPTS / 'macos' / 'Hull.entitlements'}",
+            f"--sign ABCDEF --identifier com.hull.desktop.app --entitlements {SCRIPTS / 'macos' / 'Hull.entitlements'} {target}",
             commands[0],
         )
-        self.assertEqual(commands[1], f"--verify --strict {target}")
+        self.assertEqual(commands[1], f"--verify --deep --strict {target}")
+
+    def test_packaged_app_requires_a_development_identity(self):
+        self.command("security", "exit 1")
+        target = self.root / "Hull.app"
+        target.mkdir()
+        result = subprocess.run(
+            [str(SCRIPTS / "sign-dev"), "app", str(target)],
+            env=self.env, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no valid Apple Development identity", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_cache_discovery_never_signs_existing_outputs(self):
         (self.root / "hull-deadbeef").write_text("previous executable")
