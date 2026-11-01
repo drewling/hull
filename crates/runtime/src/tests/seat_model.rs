@@ -310,26 +310,27 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
         second_change.selection.outcome,
         Some(SeatModelSelectionOutcome::Superseded)
     );
-    assert_eq!(second_change.selection.pending, Some(route_c_target));
+    assert_eq!(
+        second_change.selection.pending,
+        Some(route_c_target.clone())
+    );
 
     release.notify_one();
     generation.await.unwrap().unwrap();
 
-    let final_selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    let selection_after_release = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
-        final_selection.selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-c", source.clone()).unwrap())
+        selection_after_release.selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a", source.clone()).unwrap())
     );
-    assert_eq!(final_selection.selection.pending, None);
     assert_eq!(
-        final_selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
+        selection_after_release.selection.pending,
+        Some(route_c_target.clone())
     );
-    assert!(matches!(
-        final_selection.current_route,
-        SeatModelRouteStatus::Configured { ref route_id, ref model, .. }
-            if route_id.as_str() == "route-c" && model == "model-c"
-    ));
+    assert_eq!(
+        selection_after_release.selection.outcome,
+        Some(SeatModelSelectionOutcome::Superseded)
+    );
 
     let attempt_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
@@ -337,7 +338,7 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
         .unwrap();
     let admitted_attempt = attempt_snapshot.latest_attempt.unwrap();
     assert_eq!(admitted_attempt.route.route, "route-a");
-    assert_eq!(admitted_attempt.route.source_revision, source);
+    assert_eq!(admitted_attempt.route.source_revision, source.clone());
 
     let next_run = RunId::new();
     let next_attempt = AttemptId::new();
@@ -366,6 +367,21 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
         .expect("the next fresh admission should start on the selected route");
+    let applied_selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        applied_selection.selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-c", source.clone()).unwrap())
+    );
+    assert_eq!(applied_selection.selection.pending, None);
+    assert_eq!(
+        applied_selection.selection.outcome,
+        Some(SeatModelSelectionOutcome::Applied)
+    );
+    assert!(matches!(
+        applied_selection.current_route,
+        SeatModelRouteStatus::Configured { ref route_id, ref model, .. }
+            if route_id.as_str() == "route-c" && model == "model-c"
+    ));
     let next_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, next_run, next_attempt))
         .await
