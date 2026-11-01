@@ -31,6 +31,7 @@ mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod mcp_session_counts;
+mod portable_instruction_update;
 mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;

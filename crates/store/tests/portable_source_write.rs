@@ -47,6 +47,7 @@ fn fixture() -> Fixture {
             name: "Source revision fixture".to_owned(),
             root: root.clone(),
             source_hash: ContentHash::sha256(b"definition"),
+            manifest_hash: ContentHash::sha256(b"manifest"),
             project_lead_seat_id: lead,
             seats: vec![ImportProjectDefinitionSeat {
                 id: lead,
@@ -169,6 +170,13 @@ fn update_reference(
 #[test]
 fn lead_instruction_write_updates_hash_at_the_same_path_and_replays_once() {
     let fixture = fixture();
+    let manifest_hash = fixture
+        .store
+        .portable_project_definition_sources(fixture.project)
+        .expect("read portable project definition")
+        .expect("portable metadata")
+        .manifest_hash
+        .expect("manifest digest for new import");
     let command_id = CommandId::new();
     let input = command(
         &fixture,
@@ -209,6 +217,15 @@ fn lead_instruction_write_updates_hash_at_the_same_path_and_replays_once() {
         ContentHash::sha256(b"new instructions")
     );
     assert_eq!(current.entity, fixture.expected.entity);
+    assert_eq!(
+        fixture
+            .store
+            .portable_project_definition_sources(fixture.project)
+            .expect("read portable project definition after update")
+            .expect("portable metadata after update")
+            .manifest_hash,
+        Some(manifest_hash)
+    );
     assert_eq!(
         fixture
             .store

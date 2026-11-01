@@ -457,6 +457,10 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_read_seat_plan(project));
     tools.push(ToolRegistration::project_create_routine(project));
+    tools.push(ToolRegistration::project_update_lead_seat_instructions(
+        project,
+        project_root,
+    ));
     tools
 }
 
@@ -1288,6 +1292,11 @@ mod tests {
             tools
                 .iter()
                 .any(|tool| tool.schema().name == "project.set_seat_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.update_lead_seat_instructions")
         );
     }
 
