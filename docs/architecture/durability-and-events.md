@@ -23,20 +23,7 @@ Compaction remains file-first and does not claim an atomic transaction across fi
 
 ### Migration coordination
 
-Snapshot 2026-10-31, main `94424b14` (`CURRENT_SCHEMA_VERSION = 42`). Candidate numbers are provisional, not reservations. The first reviewed migration PR to land claims the next version or versions; later migration branches forward-merge current main and renumber before exact-head checks. Before registering a migration, check current main and all in-flight candidates, then update this table as work lands.
-
-| Version | Change | Owner | PR / status |
-|---|---|---|---|
-| 40 | Store schema before durable work outcomes | Store | Historical; no longer current |
-| 41 | Durable work outcomes | core-store-split | #884 merged 2026-10-30; migration runs from v40 to v41 |
-| 42 | Routine send operations and admission receipts | core-store-split | #930 merged 2026-10-30; migration runs from v41 to v42; current on main |
-| Candidate next versions | Dispatch certainty (proposed v43) and blocked-run marker/trigger (proposed v44) | core-store-split | Active uncommitted candidate; not reserved. If another reviewed migration lands first, merge updated main and renumber. |
-| Candidate next version | Learning enable cursor and revision | core-lint-and-panics | `feat/slice06-learning-cursor-20261030` now uses v43 from current main v42; not reserved. If another reviewed migration lands first, merge updated main and renumber. |
-| None | Saved-plan Runtime continuity | core-runtime-split | Runtime confirms it adds no Store migration and consumes the Store admission/replay API. |
-| TBD | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; migration necessity and version not confirmed |
-| TBD | Durable tool activity, if migration needed | core-store-split | Planned; migration necessity and version not confirmed |
-
-Cache-token changes currently affect persisted JSON, not the schema version. Do not treat candidate numbers as final or assume a planned migration is needed.
+The Store migration chain and `CURRENT_SCHEMA_VERSION` in `crates/store/src` are authoritative. Before adding a migration, check the current staging base and in-flight changes; use the next contiguous version and forward-merge and renumber a later branch if another migration lands first.
 
 ## Transaction contract
 

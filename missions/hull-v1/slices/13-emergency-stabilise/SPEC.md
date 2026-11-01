@@ -16,7 +16,7 @@ Current owner direction (2026-11-01): items 1 and 3 are complete and closed from
 
 ## Why
 
-An outside audit of origin/main found: the build queue is one serialized lane (Mac load about 28, seats yielding Cargo, zero merges in some hours), 12 slices are open and none closed, docs and status churn has crept back (295 docs commits vs 196 feature commits in 7 days), the backend is large for what GOAL asks (Runtime ~93k lines, Store ~58k, app ~63k, ~1,500 tests), and GOAL item 13 (stays light) has no accepted footprint baseline after a month.
+The October 31 outside audit of origin/main found: the build queue is one serialized lane (Mac load about 28, seats yielding Cargo, zero merges in some hours), 12 slices are open and none closed, docs and status churn has crept back (295 docs commits vs 196 feature commits in 7 days), the backend is large for what GOAL asks (Runtime ~93k lines, Store ~58k, app ~63k, ~1,500 tests), and GOAL item 13 (stays light) has no accepted footprint baseline after a month.
 
 ## Original five items
 

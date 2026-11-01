@@ -14,7 +14,7 @@ Square full-width list rows from `Theme::list_row`, 1 px `border` between, no in
 
 ## Empty state
 
-Shipped and correct, keep: the shared empty state with the Calendar icon, "No routines yet" and "Schedule work to run on its own, like a daily review." New routine stays in the header as the one primary button. An earlier old frame showed a blank list, treat that frame as stale. Re-capture at the exact head to confirm.
+Shipped and correct, keep: the shared empty state with the Calendar icon, "No routines yet" and "Schedule work to run on its own, like a daily review." New routine stays in the header as the one primary button. An earlier old frame showed a blank list, treat that frame as stale. Re-capture from the shared dev build to confirm.
 
 ## Other states
 
@@ -28,6 +28,6 @@ Up and Down move rows, Enter opens Edit, Cmd-N New routine, M or Shift-F10 opens
 
 ## Evidence
 
-Window-only light and dark frames at the exact head: populated, empty, loading, error, long names, compact width, row menu open, delete confirm. Stills cannot prove hover or motion.
+Window-only light and dark frames from the shared dev build: populated, empty, loading, error, long names, compact width, row menu open, delete confirm. Stills cannot prove hover or motion.
 
 Code: `crates/app/src/routines_view.rs`, `routines_view/presentation.rs`.
