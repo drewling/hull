@@ -2,8 +2,6 @@
 
 User job: "Run this every morning, or once on Friday." A list per project of recurring or one-off work for a seat. Product shape is in [ia.md](../ia.md) (Routines row). This file is the build target for the Slice 11 Routines fixes. Keep what ships: the bordered row list, New routine, Edit, Delete with confirm, Load more, schedule preview with timezone.
 
-References: Codex automations list (name, schedule in words, next run, state), Linear project list (quiet rows). Learn only from Zed.
-
 ## Header
 
 "Routines" title, project name muted, New routine as the one primary button on the right (disabled with a visible reason when the project has no seat: "Add a seat to this project before creating a routine."). A more menu (Ellipsis) in a row has a tooltip and Run now, Pause or Resume, Edit, then a divider and Delete in `status_error`.
