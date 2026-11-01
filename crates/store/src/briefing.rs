@@ -968,6 +968,7 @@ mod tests {
             }],
             evidence: vec![pinned.clone()],
             proposal: None,
+            review_links: Vec::new(),
         };
         store
             .create_decision(crate::CreateDecisionInput {

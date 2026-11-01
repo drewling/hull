@@ -218,5 +218,6 @@ fn decision_request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
