@@ -15,11 +15,11 @@ The team is managed by agents; the only manual team-setting UI control is changi
 ## How work flows
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
-2. Work in your own `.worktrees/<seat>` worktree, branched from main. Switch branches inside it. Merge `origin/main` into your branch if it moves.
-3. Core-app-split owns the disposable integration preview in its seat worktree. For each pass, reset it to `origin/main` and merge ready PR heads. Never merge integration into main or cherry-pick from it.
-4. Build and check (see Building).
-5. Open one PR (see Pull requests). One reviewer OK, then merge to main.
-6. Delete the merged branch, local and remote. Take the next step.
+2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
+3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
+4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. UI changes include proof from the shared `dev` build. Merge compatible and dependent PRs in batches.
+5. Run tests and strict Clippy once per staging head. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
+6. After a feature PR merges into `staging`, delete the merged feature branch locally and remotely, then switch to a new branch inside your seat worktree.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
 
@@ -36,12 +36,11 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Building
 
-- While iterating and before handoff, use `scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo fmt`.
-- Seats open reviewed PRs against main. Core-app-split runs one combined build, Clippy and test pass on the integration preview every few ready or merged PRs, or when a seat needs a running build. Run `scripts/integrate-check` and use `scripts/cargo-gate` for the build, Clippy and tests. Share the artifact with QA. If a pass fails, name the affected crate and hold only its PR.
-- Never build or test a branch with no change since its last green run. For combined validation, the integrated head is the branch for this rule.
-- All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Apple Silicon uses Xcode's ld-prime linker. Do not override the target directory or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
-- On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
-- If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
+- `dev` and `staging` use separate `CARGO_TARGET_DIR`s (for example, `~/.hull-target-dev` and `~/.hull-target-staging`) and may build in parallel. The shared `scripts/cargo-gate` and `/tmp/hull-cargo.lock` gate are retired. Do not build a separate app per PR; use the shared `dev` build for UI review and screenshots.
+- Run tests and strict Clippy once on each staging head, not per PR. If a change breaks staging, revert or drop it from staging, then validate the new head.
+- Use a scratch `--data-dir` for every native app launch. Preserve scratch native data and existing proof apps.
+- On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild.
+- If sccache fails, prefix the Cargo command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example, `CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app`). Keep the selected `CARGO_TARGET_DIR` set.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
 
 ### Tests
@@ -54,13 +53,12 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- One PR per working slice of code, tests and docs together. No docs-only PRs unless a design blocks someone.
-- Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. If a change feels bigger or more elaborate than the problem needs, stop and simplify or split it before asking for review. The reviewer pushes back on anything that adds complexity without a clear reason. Never trade away reliability on data-loss or send paths.
-- Make it a PR a person can see working: a whole screen, command or capability, not one tweak. Fold small fixes into the PR they belong to or the next real one. Ship small only for an urgent break on main.
+- Keep each PR cohesive. Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
+- Target `staging`. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build (light and dark where relevant), not a per-PR app build.
+- Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. The reviewer pushes back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
-- Description: written for Tayo, not another engineer. Every PR shows what it built: a screenshot if visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template).
-- A UI PR must attach its screenshots (light and dark where relevant), not just say they were captured. No image, not ready.
-- CI is fmt only.
+- Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
+- Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
 - Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence. Main-lead checks both.
 - Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
@@ -113,10 +111,8 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - Default to the simplest implementation that delivers the goal; remove special cases, affordances, guards, abstractions and compatibility paths without a real user or `GOAL.md`/`GOAL-V2.md` need, and justify remaining complexity against a goal.
 
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
-- Never force-push or rebase.
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
-- One heavy Cargo build at a time on this machine (`scripts/cargo-gate` handles it).
 - Attach PR screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
 
 ## Leave it tidier
