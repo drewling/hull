@@ -144,6 +144,22 @@ pub(super) fn validate_work_revision(
     Ok(())
 }
 
+pub(super) fn validate_work_not_cancelled(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<(), StoreError> {
+    let cancelled: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_cancellations WHERE task_id=?1)",
+        [task.to_string()],
+        |row| row.get(0),
+    )?;
+    if cancelled {
+        Err(StoreError::WorkAlreadyCancelled)
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn validate_evidence_obligation(
     transaction: &Transaction<'_>,
     task: TaskId,

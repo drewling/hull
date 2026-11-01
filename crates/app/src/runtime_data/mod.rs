@@ -2,6 +2,8 @@ mod bootstrap;
 mod hull_conversation;
 mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
+#[cfg(feature = "footprint-proof")]
+pub(crate) use bootstrap::FootprintProofControl;
 pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
 pub(crate) use bootstrap::TodoPlanLoadState;

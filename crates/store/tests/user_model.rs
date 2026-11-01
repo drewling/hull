@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     store
         .create_decision(CreateDecisionInput {
@@ -508,6 +509,8 @@ fn schema_42_migration_backfills_active_source_cursor_without_history() {
         .execute_batch(
             "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
              DROP TABLE user_behavior_cursors;",
         )
@@ -555,6 +558,8 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
         .execute_batch(
             "DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
              DROP TABLE blocked_run_resumes;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
              PRAGMA user_version=43;",
         )
@@ -583,7 +588,6 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
     assert_eq!(cursor_after, cursor_before);
     assert!(certainty_is_unknown);
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(version, 47);
 }
 
 fn record(
@@ -1666,6 +1670,8 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         .execute_batch(
             "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
              DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
         )
@@ -1720,6 +1726,8 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
         .execute_batch(
             "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
              ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision;

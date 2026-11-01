@@ -6,7 +6,7 @@ use super::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
     validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
-    validate_work_revision, work_scope, work_snapshot,
+    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -296,6 +296,7 @@ impl Store {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
+            validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, item, fence)?;
             let scope = work_scope(&transaction, task)?;
             let mut first_cursor = None;
@@ -382,6 +383,7 @@ impl Store {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
+            validate_work_not_cancelled(&transaction, task)?;
             let scope = work_scope(&transaction, task)?;
             let last_state: String = transaction
                 .query_row(

@@ -39,6 +39,54 @@ pub struct SeatModelSelectionView {
 }
 
 impl Runtime {
+    pub(crate) async fn fail_unavailable_pending_selection(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        target: &SeatModelTarget,
+        operation: Option<&crate::project_operation::ProjectOperationOwner>,
+    ) -> Result<bool, RuntimeError> {
+        let command_id = CommandId::new();
+        let target = target.clone();
+        if let Some(operation) = operation {
+            let operation = operation.reference();
+            return self
+                .store_call(move |store| {
+                    store.fail_pending_seat_model_change(
+                        command_id,
+                        project,
+                        seat,
+                        expected_revision,
+                        &target,
+                        &operation,
+                    )
+                })
+                .await
+                .map(|receipt| receipt.is_some());
+        }
+
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| {
+                store.fail_pending_seat_model_change(
+                    command_id,
+                    project,
+                    seat,
+                    expected_revision,
+                    &target,
+                    &operation_ref,
+                )
+            })
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(receipt), Ok(())) => Ok(receipt.is_some()),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
+    }
+
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.
     /// The returned configuration status is not an authentication or connectivity check.
     ///
@@ -133,6 +181,17 @@ impl Runtime {
             }
         }
     }
+}
+
+pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {
+    let apply_pending = selection.pending.is_some()
+        && selection.outcome != Some(hull_core::SeatModelSelectionOutcome::Failed);
+    let target = if apply_pending {
+        selection.pending.as_ref().unwrap_or(&selection.current)
+    } else {
+        &selection.current
+    };
+    (target, apply_pending)
 }
 
 pub(crate) fn resolve_target_route(
