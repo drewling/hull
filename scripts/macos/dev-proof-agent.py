@@ -64,6 +64,7 @@ def build_plist(python: str, runner: Path, automation_root: Path, canonical_root
         "StartInterval": INTERVAL_SECONDS,
         "EnvironmentVariables": launchd_environment(
             home, canonical_root, automation_root, proof_root, target_root),
+        "WorkingDirectory": str(canonical_root),
         "StandardOutPath": str(log),
         "StandardErrorPath": str(log),
     }
