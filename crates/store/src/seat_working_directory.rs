@@ -134,6 +134,47 @@ impl Store {
         })
     }
 
+    /// Looks up a prior run-bound working-directory command without changing state.
+    ///
+    /// Call this before Runtime validates the path against the filesystem. It validates the
+    /// operation, active run attempt, owner fence, and source handoff before inspecting the
+    /// receipt, so an old owner cannot use replay to bypass current authorization.
+    ///
+    /// # Errors
+    /// Returns an error when the operation/run/fence is invalid, the attempt has been handed off,
+    /// the command ID conflicts, or the persisted receipt/event cannot be decoded.
+    pub fn replay_seat_working_directory_for_run(
+        &self,
+        input: &SetSeatWorkingDirectoryForRunInput,
+        operation: &ProjectOperationRef,
+    ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
+        let _operation_use = operation.enter_run(self, input.run)?;
+        let project = operation.project();
+        let command_hash = working_directory_run_command_hash(project, input)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_working_directory_run(&transaction, input, project)?;
+            let Some(receipt) =
+                replay_receipt::<CommitReceipt>(&transaction, input.command_id, &command_hash)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let working_directory = working_directory_from_command(
+                &transaction,
+                input.command_id,
+                project,
+                input.fence.seat,
+            )?;
+            transaction.commit()?;
+            Ok(Some(SeatWorkingDirectoryReceipt {
+                receipt,
+                working_directory,
+            }))
+        })
+    }
+
     /// Saves or clears the calling seat's project-relative working directory for its active run.
     ///
     /// The operation project, active run attempt, and owner fence are checked in the same
@@ -155,22 +196,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-            // Authorization precedes receipt lookup as well as the write. A stale owner must not
-            // be able to replay a command after another generation has taken ownership.
-            crate::execution::validate_operation_run(&transaction, input.run, project)?;
-            let (run_project, handed_off) = crate::validate_run_attempt_fence(
-                &transaction,
-                input.run,
-                input.attempt,
-                input.fence,
-            )?;
-            if run_project != project {
-                return Err(StoreError::InvalidOperationPermit);
-            }
-            if handed_off {
-                return Err(StoreError::WrongOwner);
-            }
+            validate_working_directory_run(&transaction, &input, project)?;
 
             set_working_directory_in_transaction(
                 transaction,
@@ -186,6 +212,26 @@ impl Store {
             )
         })
     }
+}
+
+fn validate_working_directory_run(
+    transaction: &rusqlite::Transaction<'_>,
+    input: &SetSeatWorkingDirectoryForRunInput,
+    project: ProjectId,
+) -> Result<(), StoreError> {
+    // Authorization precedes receipt lookup as well as mutation. A stale owner must not be able
+    // to replay a command after another generation has taken ownership or its source was handed
+    // off.
+    crate::execution::validate_operation_run(transaction, input.run, project)?;
+    let (run_project, handed_off) =
+        crate::validate_run_attempt_fence(transaction, input.run, input.attempt, input.fence)?;
+    if run_project != project {
+        return Err(StoreError::InvalidOperationPermit);
+    }
+    if handed_off {
+        return Err(StoreError::WrongOwner);
+    }
+    Ok(())
 }
 
 fn working_directory_command_hash(
@@ -391,6 +437,7 @@ mod tests {
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
+        let successor_seat = SeatId::new();
         let task = hull_core::TaskId::new();
         let source_item = hull_core::QueueItemId::new();
         store
@@ -398,6 +445,15 @@ mod tests {
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+        store
+            .create_seat(
+                CommandId::new(),
+                project,
+                successor_seat,
+                "Successor",
+                "successor",
+            )
             .unwrap();
         store
             .create_work(super::super::CreateWorkInput {
@@ -467,6 +523,12 @@ mod tests {
             expected_revision: 0,
             path: Some(ProjectRelativePath::new("apps/worker").unwrap()),
         };
+        assert_eq!(
+            store
+                .replay_seat_working_directory_for_run(&input, &operation.as_ref())
+                .unwrap(),
+            None
+        );
         let changed = store
             .set_seat_working_directory_for_run(input.clone(), &operation.as_ref())
             .unwrap();
@@ -474,21 +536,54 @@ mod tests {
         assert_eq!(changed.working_directory.seat, seat);
         assert_eq!(changed.working_directory.revision, 1);
         assert_eq!(changed.working_directory.path, input.path);
+        assert_eq!(
+            store
+                .replay_seat_working_directory_for_run(&input, &operation.as_ref())
+                .unwrap(),
+            Some(changed.clone())
+        );
 
         let wrong_owner_replay = SetSeatWorkingDirectoryForRunInput {
             fence: OwnerFence::new(SeatId::new(), fence.generation),
             ..input.clone()
         };
         assert!(matches!(
+            store.replay_seat_working_directory_for_run(&wrong_owner_replay, &operation.as_ref()),
+            Err(StoreError::StaleFence)
+        ));
+        assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_owner_replay, &operation.as_ref()),
             Err(StoreError::StaleFence)
         ));
+        let conflicting_replay = SetSeatWorkingDirectoryForRunInput {
+            path: Some(ProjectRelativePath::new("apps/another-worker").unwrap()),
+            ..input.clone()
+        };
+        assert!(matches!(
+            store.replay_seat_working_directory_for_run(&conflicting_replay, &operation.as_ref()),
+            Err(StoreError::CommandPayloadConflict)
+        ));
         assert_eq!(
             store
-                .set_seat_working_directory_for_run(input, &operation.as_ref())
+                .set_seat_working_directory_for_run(input.clone(), &operation.as_ref())
                 .unwrap(),
             changed
         );
+        store
+            .handoff(
+                CommandId::new(),
+                task,
+                source_item,
+                hull_core::QueueItemId::new(),
+                seat,
+                successor_seat,
+                fence,
+            )
+            .unwrap();
+        assert!(matches!(
+            store.replay_seat_working_directory_for_run(&input, &operation.as_ref()),
+            Err(StoreError::WrongOwner)
+        ));
 
         let event_json: String = store
             .with_connection(|connection| {
