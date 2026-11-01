@@ -1072,6 +1072,13 @@ fn briefing_item(
     let project_reference = project
         .map(|project| format!("Project: {}", project.name))
         .unwrap_or_else(|| "Project activity".to_owned());
+    let marker_color = match item.kind {
+        BriefingKind::Failure => theme.status_error,
+        BriefingKind::Blocked | BriefingKind::Uncertain => theme.status_waiting,
+        BriefingKind::WorkCompleted | BriefingKind::DecisionAnswered | BriefingKind::Waiting => {
+            theme.text_faint
+        }
+    };
     let mut reference_labels = vec![project_reference];
     if item.task.is_some() {
         reference_labels.push("Task activity".to_owned());
@@ -1107,26 +1114,12 @@ fn briefing_item(
                 .gap(px(spacing::XS))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::MEDIUM)
-                .when(item.kind == BriefingKind::Failure, |line| {
-                    line.child(
-                        div()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(theme.status_error)
-                            .flex_shrink_0(),
-                    )
-                })
-                .when(
-                    matches!(item.kind, BriefingKind::Uncertain | BriefingKind::Blocked),
-                    |line| {
-                        line.child(
-                            div()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(theme.status_waiting)
-                                .flex_shrink_0(),
-                        )
-                    },
+                .child(
+                    div()
+                        .size(px(spacing::SM))
+                        .rounded_full()
+                        .bg(marker_color)
+                        .flex_shrink_0(),
                 )
                 .child(div().min_w_0().flex_1().truncate().child(kind)),
         );
@@ -1187,9 +1180,7 @@ fn briefing_item(
         .border_color(theme.border)
         .py(px(spacing::MD))
         .child(heading)
-        .when(item.summary.is_some() || item.detail.is_some(), |row| {
-            row.child(briefing_facts(item, theme))
-        })
+        .child(briefing_facts(item, theme))
         .child(
             div()
                 .min_w_0()
@@ -1236,6 +1227,16 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(detail.clone()),
+        );
+    }
+    if item.summary.is_none() && item.detail.is_none() {
+        facts = facts.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("No details recorded."),
         );
     }
     facts
