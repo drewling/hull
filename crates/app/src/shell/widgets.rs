@@ -798,7 +798,7 @@ pub(super) fn narrow_sidebar(
             selection.away.briefing_available,
             shell,
         ))
-        .child(
+        .child(centered_rail_item(
             HullRow::new("rail-settings", &theme)
                 .selected(destination == AppDestination::Settings)
                 .focusable()
@@ -812,7 +812,16 @@ pub(super) fn narrow_sidebar(
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
                 }),
-        )
+        ))
+}
+
+fn centered_rail_item(child: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(child)
+        .into_any_element()
 }
 
 fn narrow_rail_seat_list(
@@ -836,7 +845,7 @@ fn narrow_rail_seat_list(
                     rail_index,
                     index,
                 );
-                rail_seat_row(
+                centered_rail_item(rail_seat_row(
                     index,
                     status,
                     &name,
@@ -844,8 +853,7 @@ fn narrow_rail_seat_list(
                     rail_focus,
                     shell.clone(),
                     &theme,
-                )
-                .into_any_element()
+                ))
             })
             .collect::<Vec<_>>()
     })
