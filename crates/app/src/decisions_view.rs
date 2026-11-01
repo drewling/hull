@@ -338,7 +338,7 @@ impl DecisionsView {
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_first_row_pending = true;
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
-            self.detail_open = false;
+            self.close_detail();
         }
         if self.state.selected().is_none() {
             if let Some(id) = first_visible_decision_id(&self.state) {
@@ -791,7 +791,7 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::CloseDetail => {
-                self.detail_open = false;
+                self.close_detail();
                 cx.notify();
                 window.prevent_default();
                 true
@@ -966,6 +966,17 @@ impl DecisionsView {
             self.review_link_activation_request_id.wrapping_add(1);
         self.review_link_preview = None;
         self.review_link_activation_pending = None;
+    }
+
+    fn close_detail(&mut self) {
+        self.detail_open = false;
+        self.invalidate_review_link_activation();
+    }
+
+    fn review_link_activation_is_current(&self, request_id: u64, decision: DecisionId) -> bool {
+        self.review_link_activation_request_id == request_id
+            && self.detail_open
+            && self.state.selected == Some(decision)
     }
 
     fn load_direct_decision(
