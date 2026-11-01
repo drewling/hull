@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: scripts/proof <pr-number> [--rail]" >&2
+}
+
+if [[ ${1:-} == "--help" || ${1:-} == "-h" ]]; then
+  usage
+  exit 0
+fi
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^[1-9][0-9]*$ ]]; then
+  usage
+  exit 2
+fi
+
+pr=$1
+rail=0
+if [[ $# -eq 2 ]]; then
+  if [[ $2 != "--rail" ]]; then
+    usage
+    exit 2
+  fi
+  rail=1
+fi
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+app_bin=${HULL_APP_BIN:-"$HOME/.hull-target-dev/release/hull-app"}
+scenario="$root/scripts/ui-capture/workbench.scn"
+capture_script="$root/scripts/ui-capture/capture.sh"
+scratch_root=${JCODE_SCRATCH_DIR:-"$HOME/.jcode/scratch"}
+output_root="$root/target/shots"
+
+if [[ ! -x $app_bin ]]; then
+  echo "Shared dev app is missing or not executable: $app_bin" >&2
+  exit 1
+fi
+if [[ ! -x $capture_script || ! -f $scenario ]]; then
+  echo "Hull's existing UI capture helper or workbench scenario is missing." >&2
+  exit 1
+fi
+gh pr view "$pr" --json number >/dev/null
+
+mkdir -p "$scratch_root" "$output_root"
+data_dir=$(mktemp -d "$scratch_root/hull-proof-data.XXXXXX")
+output_dir=$(mktemp -d "$output_root/pr-$pr.XXXXXX")
+worker=$(mktemp "$scratch_root/hull-proof-job.XXXXXX")
+status_file="$output_dir/launchd.status"
+log_file="$output_dir/launchd.log"
+label="hull.cap.$pr.$$"
+trap 'rm -f "$worker"' EXIT
+
+{
+  printf '#!/bin/bash\nset -euo pipefail\n'
+  printf 'export PATH=%q\n' "${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+  printf 'export HOME=%q\n' "$HOME"
+  printf 'export HULL_APP_BIN=%q\n' "$app_bin"
+  printf 'export HULL_CAPTURE_OFFSCREEN=1\n'
+  printf 'export HULL_CAPTURE_TIMEOUT=%q\n' "${HULL_CAPTURE_TIMEOUT:-120}"
+  printf 'capture_script=%q\n' "$capture_script"
+  printf 'scenario=%q\n' "$scenario"
+  printf 'data_dir=%q\n' "$data_dir"
+  printf 'output_dir=%q\n' "$output_dir"
+  printf 'status_file=%q\n' "$status_file"
+  printf 'log_file=%q\n' "$log_file"
+  printf 'rail=%s\n' "$rail"
+  cat <<'WORKER'
+exec >>"$log_file" 2>&1
+finish() {
+  code=$?
+  printf '%s\n' "$code" >"$status_file"
+}
+trap finish EXIT
+capture() {
+  local output=$1 theme=$2 size=$3
+  "$capture_script" "$output" "$theme" "$size" "$scenario" \
+    -- --capture-fixture populated --data-dir "$data_dir"
+}
+capture "$output_dir/light" light 1280x800
+capture "$output_dir/dark" dark 1280x800
+if [[ $rail -eq 1 ]]; then
+  capture "$output_dir/rail" light 760x480
+fi
+WORKER
+} >"$worker"
+bash -n "$worker"
+
+launchctl submit -l "$label" -- /bin/bash "$worker"
+deadline=$((SECONDS + 600))
+while [[ ! -f $status_file ]]; do
+  if (( SECONDS >= deadline )); then
+    launchctl remove "$label" >/dev/null 2>&1 || true
+    echo "Offscreen capture exceeded 10 minutes. Screenshots pending. Output: $output_dir" >&2
+    exit 1
+  fi
+  sleep 1
+done
+sleep 1
+launchctl remove "$label" >/dev/null 2>&1 || true
+status=$(cat "$status_file")
+if [[ $status != 0 ]]; then
+  echo "Offscreen capture failed (exit $status). See $log_file" >&2
+  exit 1
+fi
+
+attachments=()
+add_images() {
+  local directory=$1 label=$2 found=0 image
+  for image in "$directory"/*.png; do
+    [[ -f $image ]] || continue
+    attachments+=(--attach "$image#$label: ${image##*/}")
+    found=1
+  done
+  if [[ $found -eq 0 ]]; then
+    echo "No PNG frames were produced in $directory" >&2
+    return 1
+  fi
+}
+
+add_images "$output_dir/light" "Light, 1280x800"
+add_images "$output_dir/dark" "Dark, 1280x800"
+if [[ $rail -eq 1 ]]; then
+  add_images "$output_dir/rail" "Light rail, 760x480"
+fi
+
+gh pr comment "$pr" --body \
+  "Shared Hull dev build (offscreen-capture, populated fixture). Static offscreen visual evidence only, not live-interaction acceptance." \
+  "${attachments[@]}"
+printf 'Attached offscreen frames for PR #%s. Output: %s\n' "$pr" "$output_dir"
