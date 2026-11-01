@@ -118,6 +118,20 @@ pub(super) fn work_start_plan(
     })
 }
 
+#[cfg(feature = "footprint-proof")]
+pub(crate) fn automatic_work_start_plan(
+    project: ProjectId,
+    owner: SeatId,
+    ask: &str,
+) -> Option<crate::shell::runtime_data::WorkStartPlan> {
+    let draft = WorkDraft {
+        project: Some(project),
+        ask: ask.to_owned(),
+        ..WorkDraft::default()
+    };
+    work_start_plan(&draft, owner)
+}
+
 fn task_title(ask: &str) -> String {
     let first_line = ask.lines().next().unwrap_or(ask).trim();
     let mut title = first_line

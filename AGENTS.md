@@ -45,7 +45,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 - `dev` and `staging` use separate `CARGO_TARGET_DIR`s (for example, `~/.hull-target-dev` and `~/.hull-target-staging`) and may build in parallel. Do not build a separate app per PR; use the shared `dev` build for UI review and screenshots.
 - Run tests and strict Clippy once on each staging head, not per PR. If a change breaks staging, revert or drop it from staging, then validate the new head.
-- Use a scratch `--data-dir` for every native app launch. Preserve scratch native data and existing proof apps.
+- Native launches and the shared dev build use the normal Hull data directory, so sign-ins and keys persist. There is no real user data to protect yet, so a scratch `--data-dir` is optional, for tests that need a clean state. Revisit this rule when Hull leaves alpha. Preserve existing scratch native data and proof apps.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild.
 - If sccache fails, prefix the Cargo command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example, `CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app`). Keep the selected `CARGO_TARGET_DIR` set.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
@@ -62,6 +62,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 - Keep each PR cohesive. Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
 - Target `staging`. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build (light and dark where relevant), not a per-PR app build.
+- Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. The reviewer pushes back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
@@ -86,7 +87,7 @@ UI quality, kept light (no extra gates, tests or lints):
 
 - Before introducing a new interaction pattern, the designer names the standard macOS, VS Code, Slack or Linear convention it follows; the reviewer rejects nonstandard alternatives.
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
-- Apply source licenses: MIT and Apache references may be adapted; GPL references are learn-only. Hand-roll only with a reason.
+- Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
 - Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.

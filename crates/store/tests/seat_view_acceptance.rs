@@ -12,6 +12,8 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+#[path = "seat_view_acceptance/mission_usage.rs"]
+mod mission_usage;
 #[path = "usage_pages.rs"]
 mod usage_pages;
 
