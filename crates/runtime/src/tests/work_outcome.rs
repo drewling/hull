@@ -4,6 +4,7 @@ struct LandingRequestProbe {
     inner: ConfigurableToolProvider,
     landing_tools_empty: Arc<AtomicBool>,
     propose_tool_on_landing: bool,
+    propose_second_tool_on_completion: bool,
     count_calls: Arc<AtomicUsize>,
     force_landing_compaction: bool,
 }
@@ -41,6 +42,53 @@ impl Provider for LandingRequestProbe {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        if self.propose_second_tool_on_completion && self.inner.calls.load(Ordering::SeqCst) == 0 {
+            let calls = self.inner.calls.clone();
+            let completion_arguments = self.inner.arguments.clone();
+            return Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let completion_call_id = ProviderCallId::new("completion-call").unwrap();
+                let second_call_id = ProviderCallId::new("after-completion-call").unwrap();
+                let completion_name = "project.complete_work".to_owned();
+                let second_name = "after_completion.unknown".to_owned();
+                let completion_fragment = serde_json::to_string(&completion_arguments).unwrap();
+                let second_arguments = serde_json::json!({"unused": true});
+                let second_fragment = serde_json::to_string(&second_arguments).unwrap();
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: completion_call_id.clone(),
+                        name: completion_name.clone(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: completion_fragment,
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id: completion_call_id,
+                        name: completion_name,
+                        arguments: completion_arguments,
+                    }),
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 1,
+                        provider_call_id: second_call_id.clone(),
+                        name: second_name.clone(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 1,
+                        fragment: second_fragment,
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 1,
+                        provider_call_id: second_call_id,
+                        name: second_name,
+                        arguments: second_arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
         if self.inner.calls.load(Ordering::SeqCst) > 0 {
             if request.messages().iter().any(|message| {
                 message
@@ -109,6 +157,7 @@ fn landing_request_probe(
     landing_tools_empty: Arc<AtomicBool>,
     count_calls: Arc<AtomicUsize>,
     propose_tool_on_landing: bool,
+    propose_second_tool_on_completion: bool,
     force_landing_compaction: bool,
 ) -> LandingRequestProbe {
     LandingRequestProbe {
@@ -120,6 +169,7 @@ fn landing_request_probe(
         },
         landing_tools_empty,
         propose_tool_on_landing,
+        propose_second_tool_on_completion,
         count_calls,
         force_landing_compaction,
     }
@@ -141,7 +191,10 @@ struct CompletionFixture {
     message_id: MessageId,
 }
 
-async fn completion_fixture(propose_tool_on_landing: bool) -> CompletionFixture {
+async fn completion_fixture(
+    propose_tool_on_landing: bool,
+    propose_second_tool_on_completion: bool,
+) -> CompletionFixture {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -161,6 +214,7 @@ async fn completion_fixture(propose_tool_on_landing: bool) -> CompletionFixture 
             landing_tools_empty.clone(),
             count_calls.clone(),
             propose_tool_on_landing,
+            propose_second_tool_on_completion,
             true,
         )),
         vec![ToolRegistration::project_complete_work(project)],
@@ -224,7 +278,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         command_id: generation_command_id,
         attempt: generation_attempt,
         message_id: user_message_id,
-    } = completion_fixture(false).await;
+    } = completion_fixture(false, false).await;
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -278,7 +332,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
-    let fixture = completion_fixture(true).await;
+    let fixture = completion_fixture(true, false).await;
     let result = fixture
         .runtime
         .submit(generate_command(
@@ -326,4 +380,79 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
             matches!(block, ContentBlock::Text { text } if text.contains("Unattended turn limit reached"))
         })
     }));
+}
+
+#[tokio::test]
+async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
+    let fixture = completion_fixture(false, true).await;
+    fixture
+        .runtime
+        .submit(generate_command(
+            fixture.command_id,
+            fixture.run,
+            fixture.attempt,
+            fixture.task,
+            Scope::new(fixture.project, None, None).unwrap(),
+            fixture.seat,
+            fixture.message_id,
+            "Complete the work explicitly",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    let snapshot = fixture
+        .runtime
+        .work_snapshot(fixture.project, fixture.task, 16)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.completion.unwrap().result,
+        "Recorded explicit completion"
+    );
+    let transcript = fixture
+        .runtime
+        .load_transcript_history(fixture.run)
+        .await
+        .unwrap();
+    let second_call = transcript
+        .iter()
+        .flat_map(|message| message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "after_completion.unknown" => {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .expect("provider turn should contain the call proposed after completion");
+    let events = fixture
+        .runtime
+        .events_after(fixture.project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let no_dispatch_event = events
+        .iter()
+        .find(|event| {
+            matches!(
+                event.event,
+                hull_core::DomainEvent::ToolCallNotDispatched {
+                    run,
+                    attempt,
+                    call,
+                    outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+                    ..
+                } if run == fixture.run && attempt == fixture.attempt && call == second_call
+            )
+        })
+        .expect("the post-completion call should have a durable no-dispatch outcome");
+    assert_eq!(
+        no_dispatch_event.correlation,
+        CommandId::from_uuid(second_call.as_uuid())
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call, .. } if call == second_call
+    )));
+    assert_landing_wrote_final_turn(&fixture.runtime, fixture.project, fixture.run).await;
 }

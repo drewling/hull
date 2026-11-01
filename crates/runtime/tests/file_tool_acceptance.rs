@@ -524,7 +524,7 @@ fn assert_persisted_file_tool_correlation(
         ContentBlock::ToolResult(result)
             if result.call_id() == persisted_call.id()
                 && result.call_id() == effect_call.1
-                && result.effect_id() == effect_call.0
+                && result.effect_id() == Some(effect_call.0)
                 && matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
     )));
 }
