@@ -643,7 +643,7 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                         project,
                         run: update_run,
                         project_root: root,
-                        expected_source: expected_source,
+                        expected_source,
                         bytes: updated_bytes,
                         fence: update_fence,
                         tool_round: None,
