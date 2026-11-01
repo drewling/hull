@@ -509,52 +509,65 @@ impl DecisionsView {
                 .authorized_review_link_activation(projects, project, decision, link)
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if !this.review_link_activation_is_current(request_id, decision) {
-                    return;
-                }
-                this.review_link_activation_pending = None;
-                match result {
-                    Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(url))) => {
-                        if this.state.selected == Some(decision) {
-                            this.notices.error = None;
-                            cx.open_url(url.as_str());
-                        }
-                    }
-                    Ok(Some(hull_runtime::ReviewLinkActivation::FilePreview {
-                        label,
-                        file_name,
-                        media_type,
-                        content,
-                    })) => {
-                        if this.state.selected == Some(decision) {
-                            this.review_link_preview = Some((
-                                decision,
-                                Self::review_link_preview_from_payload(
-                                    label, file_name, media_type, content,
-                                ),
-                            ));
-                        }
-                    }
-                    Ok(None) => {
-                        if this.state.selected == Some(decision) {
-                            this.notices.error = Some(
-                                "Couldn't open this review link. It may be unavailable, unsafe, or out of date. Refresh the decision and try again."
-                                    .to_owned(),
-                            );
-                        }
-                    }
-                    Err(_) => {
-                        if this.state.selected == Some(decision) {
-                            this.notices.error = Some(
-                                "Couldn't verify this review link. Retry before opening it.".to_owned(),
-                            );
-                        }
-                    }
-                }
-                cx.notify();
+                this.complete_review_link_activation(request_id, decision, result, cx);
             });
         })
         .detach();
+    }
+
+    fn complete_review_link_activation(
+        &mut self,
+        request_id: u64,
+        decision: DecisionId,
+        result: Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.review_link_activation_is_current(request_id, decision) {
+            return;
+        }
+        self.review_link_activation_pending = None;
+        match result {
+            Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(url))) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = None;
+                    cx.open_url(url.as_str());
+                }
+            }
+            Ok(Some(hull_runtime::ReviewLinkActivation::FilePreview {
+                label,
+                file_name,
+                media_type,
+                content,
+            })) => {
+                if self.state.selected == Some(decision) {
+                    self.review_link_preview = Some((
+                        decision,
+                        Self::review_link_preview_from_payload(
+                            label, file_name, media_type, content,
+                        ),
+                    ));
+                }
+            }
+            Ok(None) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = Some(
+                        "Couldn't open this review link. It may be unavailable, unsafe, or out of date. Refresh the decision and try again."
+                            .to_owned(),
+                    );
+                }
+            }
+            Err(_) => {
+                if self.state.selected == Some(decision) {
+                    self.notices.error = Some(
+                        "Couldn't verify this review link. Retry before opening it.".to_owned(),
+                    );
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn render_review_link_preview(
@@ -1498,6 +1511,7 @@ mod review_link_display_tests {
                 view.state.inbox_count = crate::decisions::InboxCountState::Ready(2);
                 assert!(view.state.select(Some(decision)));
                 view.detail_open = true;
+                view.detail_visible = true;
                 view.review_link_activation_request_id = 1;
                 view.review_link_activation_pending = Some(decision);
                 assert!(view.review_link_activation_is_current(1, decision));
@@ -1533,6 +1547,140 @@ mod review_link_display_tests {
             assert_eq!(view.review_link_activation_pending, None);
             assert!(!view.review_link_activation_is_current(navigation_request_id, other_decision));
         });
+    }
+
+    #[gpui::test]
+    fn wide_auto_selected_detail_opens_url_but_late_result_after_resize_does_not(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::runtime_data::RuntimeProjectData;
+        use gpui::{px, size};
+        use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+
+        let root = tempfile::tempdir().expect("test data directory");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("wide-review-link.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Wide review-link visibility test".into(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Wide review-link visibility test",
+        );
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        window.simulate_resize(size(px(1280.), px(900.)));
+
+        let (decision, opened_url, stale_url) = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.load_task = None;
+                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
+                snapshot.request.review_links = vec![ReviewLink::Url {
+                    label: "Review issue".into(),
+                    target: "https://example.test/issues/42".into(),
+                }];
+                let decision = snapshot.request.id;
+                view.state.rows = vec![snapshot];
+                view.state.authorized_projects = vec![project];
+                view.state.status = crate::decisions::InboxStatus::Ready;
+                view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+                assert!(view.state.select(Some(decision)));
+                // Wide presentation renders the selected detail without opening
+                // the narrow-pane detail state.
+                view.detail_open = false;
+                (
+                    decision,
+                    "https://example.test/issues/42",
+                    "https://example.test/issues/43",
+                )
+            })
+        });
+
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let first_request_id = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                assert!(!view.detail_open);
+                assert!(view.detail_visible);
+                view.review_link_activation_request_id = 1;
+                view.review_link_activation_pending = Some(decision);
+                1
+            })
+        });
+        let url_result = |target: &str| -> Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        > {
+            Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+                url::Url::parse(target).expect("valid test URL"),
+            )))
+        };
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.complete_review_link_activation(
+                    first_request_id,
+                    decision,
+                    url_result(opened_url),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+
+        let stale_request_id = window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.review_link_activation_request_id = 2;
+                view.review_link_activation_pending = Some(decision);
+                2
+            })
+        });
+        window.simulate_resize(size(px(760.), px(600.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.detail_visible);
+                assert_eq!(view.review_link_activation_pending, None);
+                view.complete_review_link_activation(
+                    stale_request_id,
+                    decision,
+                    url_result(stale_url),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(window.opened_url().as_deref(), Some(opened_url));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).review_link_activation_pending),
+            None
+        );
     }
 
     #[test]
