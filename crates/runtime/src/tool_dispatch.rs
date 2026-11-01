@@ -53,6 +53,36 @@ impl Runtime {
         Ok(())
     }
 
+    pub(super) async fn record_completed_work_tool_call_not_dispatched(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        call: &ToolCall,
+        completion_command_id: CommandId,
+        outcome_revision: u64,
+        operation: ProjectOperationRef,
+    ) -> Result<(), RuntimeError> {
+        let input = hull_store::RecordToolCallNotDispatchedInput {
+            command_id: CommandId::from_uuid(call.id().as_uuid()),
+            run: context.run,
+            attempt,
+            call: call.id(),
+            category: hull_core::tool_activity::classify_tool_name(call.name()),
+            outcome: ToolCallNoDispatchOutcome::NotDispatched,
+            fence: context.owner,
+        };
+        self.store_call(move |store| {
+            store.record_completed_work_tool_call_not_dispatched(
+                input,
+                completion_command_id,
+                outcome_revision,
+                &operation,
+            )
+        })
+        .await?;
+        Ok(())
+    }
+
     async fn not_dispatched_result(
         &self,
         context: &RunContext,

@@ -1907,17 +1907,20 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
-                        let completion_landing_already_pending =
-                            completed_work_landing.is_some();
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-                        let (effective_call, tool_result) = if completion_landing_already_pending {
-                            self.record_tool_call_not_dispatched(
+                        let (effective_call, tool_result) = if let Some((
+                            completion_command_id,
+                            outcome_revision,
+                        )) = completed_work_landing
+                        {
+                            self.record_completed_work_tool_call_not_dispatched(
                                 &context,
                                 attempt,
                                 &call,
-                                hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+                                completion_command_id,
+                                outcome_revision,
                                 operation_ref.clone(),
                             )
                             .await?;
