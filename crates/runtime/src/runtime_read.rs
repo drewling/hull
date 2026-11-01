@@ -11,6 +11,19 @@ use super::{
 };
 
 impl Runtime {
+    /// Reads recorded mission usage, including work in its slices.
+    ///
+    /// # Errors
+    /// Returns an error if the mission is absent or the Store cannot read its usage.
+    pub async fn mission_usage(
+        &self,
+        project: ProjectId,
+        mission: hull_core::MissionId,
+    ) -> Result<hull_core::SeatUsage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.mission_usage(project, mission))
+            .await
+    }
     /// Reads one run by its exact ID without loading project history.
     ///
     /// # Errors

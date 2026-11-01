@@ -41,6 +41,7 @@ mod lifecycle;
 mod manual_compact_caller;
 mod manual_context_compaction;
 mod migration;
+mod mission_usage;
 mod persistence;
 mod project_active_work;
 mod project_definition;
