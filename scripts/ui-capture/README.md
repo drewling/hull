@@ -68,6 +68,17 @@ scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scri
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
+For typed review-link rows and bounded in-app previews, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+REVIEW_LINK_DATA=$(mktemp -d "$SCRATCH_ROOT/inbox-review-links.XXXXXX")
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
+HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
+```
+
+The single open decision contains an `example.com` URL, a project note, and a matching bounded artifact. The URL is inert until explicitly activated; local targets are previewed in the app.
+
 For a Runtime-backed project sidebar capture with two pods, assigned and unassigned seats, and nested mission/slice rows, seed a fresh scratch directory with the dedicated fixture. The fourth seat is intentionally unassigned so the multi-pod view shows `Ungrouped` from the stored roster. The fixture also creates two missions and multiple slices for scope navigation and parent-key checks:
 
 ```sh
