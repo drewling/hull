@@ -31,6 +31,7 @@ gpui-component = { version = "=0.8.0", default-features = false, features = ["te
 tempfile.workspace = true
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 
 [features]
 # Plays a capture scenario in-process against a hidden window and writes PNGs read back from

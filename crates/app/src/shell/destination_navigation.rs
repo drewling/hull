@@ -56,6 +56,12 @@ impl AppShell {
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
         }
+        if self.destination == AppDestination::Inbox
+            && destination != AppDestination::Inbox
+            && let Some(inbox) = &self.inbox
+        {
+            inbox.update(cx, |inbox, _| inbox.invalidate_review_link_activation());
+        }
         self.prepare_away_navigation_change(self.destination, destination);
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
