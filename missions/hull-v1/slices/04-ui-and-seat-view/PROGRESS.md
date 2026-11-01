@@ -6,13 +6,13 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 
 - Keyboard-first app shell, Cmd-K palette, native menus, project sidebar, Project Home, Inbox, New Work and seat view.
 - Runtime-backed project, seat, work and decision views with bounded loading, empty, unavailable and error states.
-- Store-backed lead seat-instruction content revisions use a staged journal with full old-source-reference CAS and restart-safe recovery; Runtime facade wiring remains open.
+- Store-backed lead seat-instruction content revisions use a staged journal with full old-source-reference CAS and restart-safe recovery. The Runtime facade now exposes a lead-only updater for existing portable sources; Runtime coverage exercises read-before-update and retry generation pinning, while Store coverage exercises CAS and staged recovery. Updates invalidate undo state when the source revision changes.
 - Seat takeover and handback flow with an explicit control request, active-run drain, confirmation and handback. Runtime coverage proves held messages replay once after handback; the production composer guard is implemented.
 - Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
 
 ## Acceptance gaps
 
-- Complete the Store seat-instruction journal path through the Runtime facade and verify the real caller's admission, source-reference conflict, retry and recovery behavior. Store tests do not close this integration gap.
+- No release-app or real-model acceptance run has been performed. Current Runtime and Store unit coverage does not close end-to-end evidence for lead admission, stale-source conflict, retry pinning, staged recovery and undo invalidation.
 - Release-app takeover, handback and composer typing-guard proof, including keyboard and pointer interaction, remain open. Runtime tests do not substitute for this journey.
 - Review current release screens and awkward states against Zed and Zeron in light and dark. Project overflow actions, multi-pod and mission/slice routes, and project reordering need the relevant current evidence.
 - Measure launch-to-usable-shell under 500 ms median against a displayed frame; the readiness event alone is not presentation evidence.
@@ -21,6 +21,6 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 
 ## Next
 
-1. Wire the Store seat-instruction revision journal through the Runtime facade, then validate its caller path.
+1. Validate the portable instruction updater through the production caller, including source conflict, retry, staged recovery and undo invalidation; report any real-model acceptance separately.
 2. Regrade the current projects-first sidebar, including multi-pod, Ungrouped and mission/slice routes.
 3. Complete the release-app interaction, performance, onboarding and visual evidence, then obtain independent review.
