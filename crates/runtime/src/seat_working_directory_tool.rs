@@ -66,7 +66,7 @@ pub(crate) async fn set_working_directory(
     {
         Ok(Some(receipt)) => return success(receipt),
         Ok(None) => {}
-        Err(error) => return store_error(error),
+        Err(error) => return store_error(&error),
     }
 
     if cancellation.is_cancelled() {
@@ -90,7 +90,7 @@ pub(crate) async fn set_working_directory(
         .await
     {
         Ok(receipt) => success(receipt),
-        Err(error) => store_error(error),
+        Err(error) => store_error(&error),
     }
 }
 
@@ -121,10 +121,10 @@ async fn validate_directory(
 
 fn success(receipt: SeatWorkingDirectoryReceipt) -> ToolOutcome {
     let saved = receipt.working_directory;
-    let path = saved
-        .path
-        .as_ref()
-        .map_or_else(|| "project root".to_owned(), |path| path.to_string());
+    let path = saved.path.as_ref().map_or_else(
+        || "project root".to_owned(),
+        std::string::ToString::to_string,
+    );
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {
             text: format!(
@@ -142,7 +142,7 @@ fn error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
-fn store_error(store_error: RuntimeError) -> ToolOutcome {
+fn store_error(store_error: &RuntimeError) -> ToolOutcome {
     match store_error {
         RuntimeError::Store(StoreError::RevisionConflict) => error(
             "working_directory_revision_conflict",
