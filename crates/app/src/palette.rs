@@ -7,7 +7,8 @@ pub use results::{
     label_match_ranges,
 };
 pub(crate) use results::{
-    app_palette_results_with_control, append_prompt_commands, apply_keymap_shortcuts,
+    app_palette_results_with_control, append_prompt_command_diagnostics,
+    append_prompt_command_retry, append_prompt_commands, apply_keymap_shortcuts,
 };
 use results::{cap_seat_results, visible_results};
 
@@ -317,13 +318,15 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, app_palette_results_with_control, append_prompt_commands,
-        rank_results,
+        app_palette_results, app_palette_results_with_control, append_prompt_command_diagnostics,
+        append_prompt_command_retry, append_prompt_commands, rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use crate::keymap::{self, ActionId};
     use crate::seat_view::{ControlActionState, ControlPresentation};
-    use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
+    use hull_runtime::commands::{
+        CommandDiagnostic, CommandDiagnosticKind, CommandEntry, CommandKind, CommandScope,
+    };
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
@@ -483,6 +486,80 @@ mod tests {
             commands[2].detail,
             "User skill · Use when reviewing a visual design"
         );
+    }
+
+    #[test]
+    fn empty_prompt_registry_shows_project_guidance() {
+        let mut results = Vec::new();
+
+        append_prompt_commands(&mut results, &[]);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, PaletteResultId::PromptCommandEmpty);
+        assert_eq!(results[0].label, "No commands or skills found.");
+    }
+
+    #[test]
+    fn skipped_definitions_are_explained_without_hiding_valid_commands() {
+        let valid = CommandEntry {
+            name: "review-diff".to_owned(),
+            description: "Review the current change".to_owned(),
+            source: Some("project/.agents/commands/review-diff.md".into()),
+            kind: CommandKind::Custom,
+            scope: Some(CommandScope::Project),
+            shadowed_sources: Vec::new(),
+        };
+        let diagnostics = [CommandDiagnostic {
+            source: "project/.agents/commands/bad name.md".into(),
+            message: "command filename must use lowercase letters, digits, hyphens or underscores"
+                .to_owned(),
+            kind: CommandDiagnosticKind::Definition,
+        }];
+        let mut results = Vec::new();
+
+        append_prompt_commands(&mut results, &[valid]);
+        append_prompt_command_diagnostics(&mut results, &diagnostics);
+
+        let diagnostic = results
+            .iter()
+            .find(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
+            .expect("the skipped definition remains discoverable");
+        assert_eq!(diagnostic.label, "1 definition skipped");
+        let Availability::Unavailable(details) = &diagnostic.availability else {
+            panic!("diagnostics cannot be activated as commands");
+        };
+        assert!(details.contains("bad name.md"));
+        assert!(details.contains("lowercase letters"));
+        assert_eq!(
+            rank_results(&results, "/review")[0].id,
+            PaletteResultId::PromptCommand("review-diff".to_owned())
+        );
+        let mut diagnostic_palette = PaletteState::new(results);
+        diagnostic_palette.set_query("malformed");
+        diagnostic_palette.open();
+        let Some(super::PaletteEffect::Unavailable(details)) =
+            diagnostic_palette.handle_key(PaletteKey::Enter)
+        else {
+            panic!("Enter should explain the skipped definition without running it");
+        };
+        assert!(details.contains("bad name.md"));
+        assert!(details.contains("lowercase letters"));
+    }
+
+    #[test]
+    fn entering_the_retry_row_executes_retry_without_dismissing_palette() {
+        let mut results = Vec::new();
+        append_prompt_command_retry(&mut results, "registry unavailable");
+        let mut palette = PaletteState::new(results);
+        palette.open();
+
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(
+                PaletteResultId::PromptCommandRetry
+            ))
+        );
+        assert!(palette.is_open());
     }
 
     #[test]
