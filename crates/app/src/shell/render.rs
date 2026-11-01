@@ -521,22 +521,7 @@ impl AppShell {
             );
         }
         if self.destination == AppDestination::Inbox {
-            if let Some(inbox) = &self.inbox {
-                return div()
-                    .flex_1()
-                    .h_full()
-                    .min_h_0()
-                    .child(inbox.clone())
-                    .into_any_element();
-            }
-            if let Some(error) = self.runtime_startup_error.clone() {
-                return self.render_runtime_startup_error(error, theme, cx);
-            }
-            return div()
-                .flex_1()
-                .p_6()
-                .child("Connecting to Runtime…")
-                .into_any_element();
+            return self.render_inbox_main_content(theme, cx);
         }
         if self.destination == AppDestination::AwayBriefing {
             return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
@@ -597,6 +582,25 @@ impl AppShell {
         } else {
             content
         }
+    }
+
+    fn render_inbox_main_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(inbox) = &self.inbox {
+            return div()
+                .flex_1()
+                .h_full()
+                .min_h_0()
+                .child(inbox.clone())
+                .into_any_element();
+        }
+        if let Some(error) = self.runtime_startup_error.clone() {
+            return self.render_runtime_startup_error(error, theme, cx);
+        }
+        div()
+            .flex_1()
+            .p_6()
+            .child("Connecting to Runtime…")
+            .into_any_element()
     }
 
     fn render_runtime_startup_error(
