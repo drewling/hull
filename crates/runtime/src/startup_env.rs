@@ -25,6 +25,11 @@ pub enum StartupEnvError {
 /// # Safety
 ///
 /// Call before starting worker threads or allowing concurrent process environment access.
+///
+/// # Errors
+///
+/// Returns an error if `HULL_REPO_ROOT` is set to a path that is not the Hull repository, or if
+/// the repository's `.env` file cannot be read or parsed. A missing `.env` file is not an error.
 pub unsafe fn load_startup_dotenv() -> Result<(), StartupEnvError> {
     let Some(repo_root) = repository_root()? else {
         return Ok(());
@@ -150,10 +155,9 @@ mod tests {
         std::fs::write(root.path().join(".env"), "EXA_API_KEY=parent\n").unwrap();
         let inherited = HashSet::new();
 
-        assert!(
-            read_allowed_values(&working_directory, &inherited)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            read_allowed_values(&working_directory, &inherited).unwrap(),
+            Vec::<(String, String)>::new()
         );
 
         std::fs::write(working_directory.join(".env"), "EXA_API_KEY=project\n").unwrap();
