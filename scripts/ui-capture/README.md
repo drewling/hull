@@ -74,7 +74,7 @@ For typed review-link rows and bounded in-app previews, seed a fresh Runtime-bac
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 REVIEW_LINK_DATA=$(mktemp -d "$SCRATCH_ROOT/inbox-review-links.XXXXXX")
 scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
-HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
 ```
 
 The single open decision contains an `example.com` URL, a project note, and a matching bounded artifact. The URL is inert until explicitly activated; local targets are previewed in the app.

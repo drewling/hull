@@ -38,6 +38,11 @@ done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
 
+if [[ "$BIN" == "$HOME/.hull-target-dev/release/hull-app" && "${HULL_CAPTURE_OFFSCREEN:-}" != 1 ]]; then
+  echo "HULL_CAPTURE_OFFSCREEN=1 is required for the shared dev release app; refusing window-mode fallback." >&2
+  exit 2
+fi
+
 if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   mkdir -p "$OUT"
   LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
