@@ -28,8 +28,9 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        app_palette_results, app_palette_results_with_control, append_prompt_commands,
-        apply_keymap_shortcuts, label_match_ranges,
+        app_palette_results, app_palette_results_with_control, append_prompt_command_diagnostics,
+        append_prompt_command_retry, append_prompt_commands, apply_keymap_shortcuts,
+        label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
@@ -1047,8 +1048,12 @@ impl AppShell {
                     Ok(registry) => {
                         shell.palette_notice = registry.incomplete_discovery_warning();
                         append_prompt_commands(&mut items, registry.entries());
+                        append_prompt_command_diagnostics(&mut items, registry.diagnostics());
                     }
-                    Err(error) => shell.palette_notice = Some(error),
+                    Err(error) => {
+                        shell.palette_notice = None;
+                        append_prompt_command_retry(&mut items, &error);
+                    }
                 }
                 shell.palette.replace_items(items);
                 shell.palette.prioritize_running_seats(&snapshot.seats);

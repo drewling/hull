@@ -1,5 +1,6 @@
 use crate::fixtures::{AppSeat, AppSnapshot};
 use crate::seat_view::{ControlActionState, ControlPresentation};
+use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
 use std::{collections::HashMap, ops::Range};
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -39,6 +40,9 @@ pub enum PaletteCommandId {
 pub enum PaletteResultId {
     Command(PaletteCommandId),
     PromptCommand(String),
+    PromptCommandRetry,
+    PromptCommandEmpty,
+    PromptCommandDiagnostics,
     Seat(String),
 }
 
@@ -169,6 +173,10 @@ pub(crate) fn append_prompt_commands(
 ) {
     use hull_runtime::commands::CommandKind;
 
+    let visible_count = entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, CommandKind::Custom | CommandKind::Skill))
+        .count();
     for entry in entries
         .iter()
         .filter(|entry| matches!(entry.kind, CommandKind::Custom | CommandKind::Skill))
@@ -207,6 +215,64 @@ pub(crate) fn append_prompt_commands(
             Availability::Available,
         ));
     }
+
+    if visible_count == 0 {
+        results.push(PaletteResult::new(
+            PaletteResultId::PromptCommandEmpty,
+            "Commands and skills",
+            "No commands or skills found.".to_owned(),
+            "Add a project or user command or skill to see it here.".to_owned(),
+            &["empty", "none"],
+            None,
+            Availability::Unavailable("No commands or skills found.".to_owned()),
+        ));
+    }
+}
+
+pub(crate) fn append_prompt_command_retry(results: &mut Vec<PaletteResult>, error: &str) {
+    results.push(PaletteResult::new(
+        PaletteResultId::PromptCommandRetry,
+        "Commands and skills",
+        "Could not load commands or skills.".to_owned(),
+        error.to_owned(),
+        &["retry", "reload", "commands", "skills"],
+        None,
+        Availability::Available,
+    ));
+}
+
+pub(crate) fn append_prompt_command_diagnostics(
+    results: &mut Vec<PaletteResult>,
+    diagnostics: &[CommandDiagnostic],
+) {
+    let definition_diagnostics = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::Definition)
+        .collect::<Vec<_>>();
+    if definition_diagnostics.is_empty() {
+        return;
+    }
+
+    let count = definition_diagnostics.len();
+    let details = definition_diagnostics
+        .iter()
+        .map(|diagnostic| format!("{}: {}", diagnostic.source.display(), diagnostic.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let label = if count == 1 {
+        "1 definition skipped".to_owned()
+    } else {
+        format!("{count} definitions skipped")
+    };
+    results.push(PaletteResult::new(
+        PaletteResultId::PromptCommandDiagnostics,
+        "Commands and skills",
+        label,
+        "Press Enter to view paths and reasons".to_owned(),
+        &["malformed", "invalid", "duplicate", "shadowed"],
+        None,
+        Availability::Unavailable(details),
+    ));
 }
 
 fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {

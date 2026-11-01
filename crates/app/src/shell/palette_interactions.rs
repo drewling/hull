@@ -183,6 +183,11 @@ impl AppShell {
             PaletteResultId::PromptCommand(name) => {
                 self.execute_prompt_command(&name, window, cx);
             }
+            PaletteResultId::PromptCommandRetry => {
+                self.palette_notice = None;
+                self.refresh_palette_commands(cx);
+            }
+            PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics => {}
             PaletteResultId::Seat(seat_id) => {
                 self.palette.remember_seat(&seat_id);
                 self.started_seat_to_select = None;
@@ -384,6 +389,12 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::prompt_command_arguments;
+    use crate::palette::{
+        PaletteEffect, PaletteKey, PaletteResultId, PaletteState, append_prompt_commands,
+    };
+    use hull_runtime::commands::CommandRegistry;
+    use hull_runtime::skills::SkillRegistry;
+    use std::path::Path;
 
     #[test]
     fn prompt_command_keeps_arguments_typed_after_palette_selection() {
@@ -394,6 +405,43 @@ mod tests {
         assert_eq!(
             prompt_command_arguments("/review-diffish", "review-diff"),
             ""
+        );
+    }
+
+    #[test]
+    fn shared_discovery_command_keeps_palette_to_new_work_invocation() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
+        let project = fixture.join("project");
+        let user = fixture.join("user");
+        let skills = SkillRegistry::discover(Some(&project), Some(&user));
+        let registry = CommandRegistry::discover(Some(&project), Some(&user), &skills);
+        let command = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "review-diff")
+            .expect("the shared discovery fixture defines review-diff");
+        let mut results = Vec::new();
+        append_prompt_commands(&mut results, std::slice::from_ref(command));
+        let mut palette = PaletteState::new(results);
+        palette.set_query("/review-diff inspect src/main.rs");
+        palette.open();
+
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(PaletteEffect::Execute(PaletteResultId::PromptCommand(
+                "review-diff".to_owned()
+            )))
+        );
+        assert_eq!(
+            prompt_command_arguments(palette.query(), "review-diff"),
+            "inspect src/main.rs"
+        );
+        assert!(
+            command
+                .source
+                .as_ref()
+                .is_some_and(|source| source.ends_with("project/.agents/commands/review-diff.md"))
         );
     }
 }
