@@ -13,11 +13,11 @@ use hull_core::{
     UserModelRevision,
 };
 
-use super::UserModelView;
 use super::interaction::{
     BeliefRowId, belief_element_id, choice_count_label, correction_form_belongs_to_belief,
     dimension_name, primary_evidence_for_row,
 };
+use super::{EvidenceRenderContext, UserModelView};
 use crate::hull_row::keyboard_focus_ring;
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing};
@@ -134,72 +134,81 @@ impl UserModelView {
         let reveal = selected && self.pending_belief_reveal.get();
         let pending_reveal = self.pending_belief_reveal.clone();
         let scroll_handle = self.scroll_handle.clone();
-        let mut row =
-            theme
-                .list_row(
-                    div()
-                        .id(belief_element_id("belief-row", row_id.dimension, index))
-                        .debug_selector(|| format!("learned-belief-row-{index}"))
-                        .on_prepaint(move |bounds, window, _cx| {
-                            if !reveal || !pending_reveal.replace(false) {
-                                return;
-                            }
-                            super::reveal_scroll_bounds(bounds, &scroll_handle, window);
-                        })
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .p(px(spacing::SM))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .child(
-                            h_flex()
-                                .debug_selector(|| format!("learned-belief-header-{index}"))
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(spacing::XS))
-                                        .child(
-                                            div()
-                                                .text_size(px(BODY_SIZE))
-                                                .child(belief.belief().to_owned()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child(belief.condition().to_owned()),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap(px(spacing::XS))
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(choice_count_label(choices))
-                                        .child(self.render_belief_menu(
-                                            bundle, belief, &row_id, index, cx,
-                                        )),
-                                ),
-                        )
-                        .child(self.render_belief_evidence(
-                            bundle, belief, &row_id, index, theme, window, cx,
-                        )),
-                    selected,
-                )
-                .when(focused, |this| {
-                    this.shadow(vec![keyboard_focus_ring(theme)])
-                });
+        let evidence_context = EvidenceRenderContext {
+            row_id: &row_id,
+            dimension: belief.dimension(),
+            index,
+            theme,
+        };
+        let mut row = theme
+            .list_row(
+                div()
+                    .id(belief_element_id("belief-row", row_id.dimension, index))
+                    .debug_selector(|| format!("learned-belief-row-{index}"))
+                    .on_prepaint(move |bounds, window, _cx| {
+                        if !reveal || !pending_reveal.replace(false) {
+                            return;
+                        }
+                        super::reveal_scroll_bounds(bounds, &scroll_handle, window);
+                    })
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .p(px(spacing::SM))
+                    .when(index > 0, |this| {
+                        this.border_t_1().border_color(theme.border)
+                    })
+                    .child(
+                        h_flex()
+                            .debug_selector(|| format!("learned-belief-header-{index}"))
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(spacing::SM))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(spacing::XS))
+                                    .child(
+                                        div()
+                                            .text_size(px(BODY_SIZE))
+                                            .child(belief.belief().to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(belief.condition().to_owned()),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(spacing::XS))
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(choice_count_label(choices))
+                                    .child(
+                                        self.render_belief_menu(bundle, belief, &row_id, index, cx),
+                                    ),
+                            ),
+                    )
+                    .child(self.render_belief_evidence(
+                        bundle,
+                        belief,
+                        &evidence_context,
+                        window,
+                        cx,
+                    )),
+                selected,
+            )
+            .when(focused, |this| {
+                this.shadow(vec![keyboard_focus_ring(theme)])
+            });
         if let Some(episode) = row_id
             .primary_evidence()
             .filter(|_| correction_form_belongs_to_belief(self.correcting.as_ref(), &row_id))

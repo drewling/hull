@@ -41,6 +41,13 @@ use interaction::{
     update_disabled_reason, update_key_action,
 };
 
+struct EvidenceRenderContext<'a> {
+    row_id: &'a BeliefRowId,
+    dimension: hull_core::ModelDimension,
+    index: usize,
+    theme: &'a crate::theme::Theme,
+}
+
 /// Lets native captures show the failed Update now notice without dispatching a provider request.
 #[cfg(debug_assertions)]
 fn user_model_update_error_capture_fixture() -> bool {
