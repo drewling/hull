@@ -1,11 +1,10 @@
-#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     Actor, AttemptId, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
     DecisionState, DecisionUrgency, DecisionValue, EvidenceEpisode, EvidenceEpisodeId,
-    EvidenceEpisodeInput, EvidenceTrust, LearningControls,
+    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelProposalConfidence,
     ModelProposalReplayKey, ModelScope, ModelSource, ModelSourceId, ModelStateRevision, ProjectId,
     ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SourcePermissions, SourceRevision,
     SourceStatus, TaskId, Timestamp, UserModelId, UserModelProposalId, UserModelRevisionId,
@@ -15,7 +14,7 @@ use hull_providers::{
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    DecisionReadContext, GenerateDecisionProposalInput,
+    DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState,
     ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
     RuntimeCommand, RuntimeError, ShutdownMode, TransitionDecisionProposalInput,
 };
@@ -28,7 +27,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use std::{future::Future, pin::Pin};
+use std::{fs, future::Future, pin::Pin};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -244,7 +243,41 @@ async fn default_user_model_identity_and_controls_survive_runtime_restart() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn runtime_import_preview_is_local_and_leaves_candidates_pending() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("preferences.md");
+    std::fs::write(
+        &source,
+        "Prefer reversible changes.\n\nAsk before deleting data.",
+    )
+    .unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
 
+    let preview = runtime
+        .preview_user_model_import(vec![source])
+        .await
+        .unwrap();
+
+    assert_eq!(preview.candidate_count(), 2);
+    assert!(
+        preview
+            .sources()
+            .iter()
+            .flat_map(hull_runtime::ImportSourcePreview::candidates)
+            .all(|candidate| candidate.state() == ImportCandidateState::Pending)
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("preferences.md")).unwrap(),
+        "Prefer reversible changes.\n\nAsk before deleting data."
+    );
+}
 
 struct ImportFixture {
     _directory: tempfile::TempDir,
@@ -314,7 +347,67 @@ async fn prepare_import_fixture() -> ImportFixture {
     }
 }
 
+#[tokio::test]
+async fn adopted_imports_keep_attribution_and_deduplicate_reimported_evidence() {
+    let fixture = prepare_import_fixture().await;
+    let receipt = fixture
+        .runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.expected_state,
+            vec![fixture.source_path.clone()],
+            fixture.preview.clone(),
+            vec![fixture.selection.clone()],
+        )
+        .await
+        .unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let adopted = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(adopted.episodes.len(), 1);
+    assert_eq!(
+        adopted.episodes[0].trust(),
+        hull_core::EvidenceTrust::ImportedAttributed
+    );
+    assert_eq!(adopted.episodes[0].actor(), Actor::System);
+    assert_eq!(adopted.episodes[0].selection_or_correction(), "keep");
 
+    let current = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let fresh_preview = fixture
+        .runtime
+        .preview_user_model_import(vec![fixture.source_path.clone()])
+        .await
+        .unwrap();
+    let duplicate = fixture
+        .runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            current.state_revision,
+            vec![fixture.source_path],
+            fresh_preview,
+            vec![fixture.selection],
+        )
+        .await
+        .unwrap();
+    assert!(duplicate.first_cursor.is_none());
+    let after_reimport = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after_reimport.episodes.len(), 1);
+}
 
 #[tokio::test]
 async fn import_command_replay_is_idempotent_and_pins_its_selection() {
@@ -370,11 +463,112 @@ async fn import_command_replay_is_idempotent_and_pins_its_selection() {
     ));
 }
 
+#[tokio::test]
+async fn changed_and_plain_text_sources_are_rejected_before_adoption() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let model = UserModelId::new();
+    let scope = ModelScope::OwnerGlobal;
+    let permissions = SourcePermissions::new(true, false);
+    let text_path = directory.path().join("notes.md");
+    fs::write(&text_path, "Prefer reversible changes.").unwrap();
+    let text_preview = runtime
+        .preview_user_model_import(vec![text_path.clone()])
+        .await
+        .unwrap();
+    let text_error = adopt_preview(
+        &runtime,
+        model,
+        scope.clone(),
+        text_path,
+        text_preview,
+        "candidate-1",
+        permissions.clone(),
+    )
+    .await;
+    assert!(matches!(
+        text_error,
+        Err(RuntimeError::UserModelImport(
+            hull_runtime::ImportParseError::NotAdoptable
+        ))
+    ));
 
+    let jsonl_path = directory.path().join("decisions.jsonl");
+    fs::write(&jsonl_path, decision_jsonl("keep")).unwrap();
+    let preview = runtime
+        .preview_user_model_import(vec![jsonl_path.clone()])
+        .await
+        .unwrap();
+    fs::write(&jsonl_path, decision_jsonl("replace")).unwrap();
+    let changed_error = adopt_preview(
+        &runtime,
+        model,
+        scope.clone(),
+        jsonl_path,
+        preview,
+        "d1",
+        permissions,
+    )
+    .await;
+    assert!(matches!(
+        changed_error,
+        Err(RuntimeError::UserModelImport(
+            hull_runtime::ImportParseError::ChangedSincePreview
+        ))
+    ));
+    let snapshot = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    assert_eq!(snapshot.evidence_cursor.get(), 0);
+    assert_eq!(
+        runtime
+            .user_model_sources_page(model, scope, None, 10)
+            .await
+            .unwrap()
+            .sources
+            .len(),
+        0
+    );
+}
 
+async fn adopt_preview(
+    runtime: &Runtime,
+    model: UserModelId,
+    scope: ModelScope,
+    path: std::path::PathBuf,
+    preview: hull_runtime::ImportPreview,
+    candidate_id: &str,
+    permissions: SourcePermissions,
+) -> Result<hull_store::CommitReceipt, RuntimeError> {
+    runtime
+        .adopt_user_model_import(
+            CommandId::new(),
+            model,
+            scope,
+            ModelStateRevision::new(0),
+            vec![path],
+            preview,
+            vec![hull_runtime::ImportAdoptionSelection::new(
+                0,
+                vec![candidate_id.to_owned()],
+                permissions,
+            )],
+        )
+        .await
+}
 
-
-
+fn decision_jsonl(selection: &str) -> String {
+    format!(
+        "{{\"schema_version\":1,\"decision_id\":\"d1\",\"situation\":\"Keep or replace?\",\"selection_or_correction\":\"{selection}\"}}\n"
+    )
+}
 
 #[test]
 fn imported_evidence_batch_rolls_back_all_new_rows_after_a_late_identity_conflict() {
@@ -895,17 +1089,379 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn failed_learning_registration_is_reported_without_blocking_manual_answer() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
 
+    let connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_learning_source
+             BEFORE INSERT ON user_model_sources
+             BEGIN SELECT RAISE(FAIL, 'fixture rejects learning registration'); END;",
+        )
+        .unwrap();
+    drop(connection);
 
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let submission = fixture
+        .runtime
+        .answer_decision_with_learning(answer)
+        .await
+        .unwrap();
+    assert_eq!(submission.learning, ManualAnswerLearningStatus::Unavailable);
 
+    let project = fixture.manual.scope.project();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let decision = fixture
+        .runtime
+        .get_decision(&context, project, fixture.manual.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.request.state, DecisionState::Answered);
+}
 
+#[tokio::test]
+async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer_payload(
+            &fixture.manual,
+            Actor::User,
+            hull_core::AnswerOrigin::Manual,
+        )))
+        .await
+        .unwrap();
+    let ingested = fixture
+        .runtime
+        .ingest_user_behavior(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.source.clone(),
+            fixture.before_answers.event_cursor,
+            fixture.before_answers.state_revision,
+            100,
+        )
+        .await
+        .unwrap();
+    let before = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    let original = before.episodes[0].clone();
+    let command_id = CommandId::new();
+    let correction = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::new(),
+        source: fixture.source.id(),
+        source_revision: fixture.source.revision().clone(),
+        origin_event: None,
+        dedup_key: format!("correction-{command_id}"),
+        scope: fixture.scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ExplicitUser,
+        situation: original.situation().to_owned(),
+        options: original.options().to_vec(),
+        selection_or_correction: "replace is correct after all".to_owned(),
+        rationale: Some("I corrected the earlier answer".to_owned()),
+        supersedes: Some(original.id()),
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
+    let input = hull_runtime::CorrectUserModelEvidenceInput {
+        command_id,
+        model: fixture.model,
+        scope: fixture.scope.clone(),
+        expected_state: ingested.state_revision,
+        source: fixture.source.clone(),
+        episode: correction,
+    };
 
+    let receipt = fixture
+        .runtime
+        .correct_user_model(input.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.command_id, command_id);
+    let replay = fixture.runtime.correct_user_model(input).await.unwrap();
+    assert_eq!(replay, receipt);
 
+    assert_changed_correction_payload_conflicts(
+        &fixture,
+        &original,
+        command_id,
+        ingested.state_revision,
+    )
+    .await;
 
+    let after = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(after.episodes.len(), 2);
+    assert_eq!(after.episodes[0], original);
+    let recorded_correction = &after.episodes[1];
+    assert_eq!(recorded_correction.actor(), Actor::User);
+    assert_eq!(recorded_correction.trust(), EvidenceTrust::ExplicitUser);
+    assert_eq!(recorded_correction.origin_event(), None);
+    assert_eq!(recorded_correction.supersedes(), Some(original.id()));
+    assert_eq!(recorded_correction.source(), original.source());
+    assert_eq!(after.high_water.get(), before.high_water.get() + 1);
+    assert_correction_event(&fixture, recorded_correction.id(), original.id());
+}
 
+async fn assert_changed_correction_payload_conflicts(
+    fixture: &IngestionFixture,
+    original: &EvidenceEpisode,
+    command_id: CommandId,
+    expected_state: hull_core::ModelStateRevision,
+) {
+    let changed_episode = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::new(),
+        source: fixture.source.id(),
+        source_revision: fixture.source.revision().clone(),
+        origin_event: None,
+        dedup_key: format!("changed-correction-{command_id}"),
+        scope: fixture.scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ExplicitUser,
+        situation: original.situation().to_owned(),
+        options: original.options().to_vec(),
+        selection_or_correction: "a different correction".to_owned(),
+        rationale: None,
+        supersedes: Some(original.id()),
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
+    let conflict = fixture
+        .runtime
+        .correct_user_model(hull_runtime::CorrectUserModelEvidenceInput {
+            command_id,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: fixture.source.clone(),
+            episode: changed_episode,
+        })
+        .await;
+    assert!(matches!(
+        conflict,
+        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+    ));
+}
 
+fn assert_correction_event(
+    fixture: &IngestionFixture,
+    corrected: EvidenceEpisodeId,
+    superseded: EvidenceEpisodeId,
+) {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project scoped"),
+    };
+    let journal = fixture
+        .store
+        .events_after(project, fixture.before_answers.event_cursor, 100)
+        .unwrap();
+    assert!(journal.events.iter().any(|event| {
+        matches!(
+            &event.event,
+            hull_core::DomainEvent::UserModelChanged { change }
+                if change.actor == Actor::User
+                    && matches!(
+                        &change.event,
+                        hull_core::UserModelEvent::EvidenceCorrected {
+                            episode,
+                            supersedes,
+                            ..
+                        } if *episode == corrected && *supersedes == superseded
+                    )
+        )
+    }));
+}
 
+#[tokio::test]
+async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
+    let outcome = fixture
+        .runtime
+        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
+        .await
+        .unwrap();
 
+    let active = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, ModelScope::Project(project))
+        .await
+        .unwrap();
+    assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
+    assert_eq!(outcome.revision.beliefs().len(), 1);
+    assert_eq!(fixture.streams.load(Ordering::SeqCst), 1);
+    assert!(fixture.saw_text_only_low_effort.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This acceptance journey verifies generation, bounded Inbox projection, replay, and exact manual acceptance together."
+)]
+async fn proposal_uses_configured_route_without_disclosure_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let (project, task, _) = prepare_rewrite(&fixture).await;
+    let rewrite = fixture
+        .runtime
+        .rewrite_user_model(rewrite_input(
+            &fixture,
+            project,
+            task,
+            fixture
+                .runtime
+                .user_model_snapshot(fixture.model, fixture.scope.clone())
+                .await
+                .unwrap()
+                .state_revision,
+        ))
+        .await
+        .unwrap();
+    let snapshot = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    let project = match fixture.scope {
+        ModelScope::Project(project) => project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project scoped"),
+    };
+    assert_eq!(
+        snapshot.active_revision.as_ref().unwrap().id(),
+        rewrite.revision.id()
+    );
+    let key = proposal_replay_key(&fixture, project, &snapshot, evidence.episodes[0].id());
+    let input = GenerateDecisionProposalInput {
+        context: DecisionReadContext::for_local_user(vec![project]).unwrap(),
+        replay_key: key,
+        task,
+        owner: fixture.requester,
+    };
+    let before_streams = fixture.streams.load(Ordering::SeqCst);
+    let receipt = Box::pin(fixture.runtime.generate_decision_proposal(input.clone()))
+        .await
+        .unwrap();
+    let after_generation = fixture.streams.load(Ordering::SeqCst);
+    assert_eq!(after_generation, before_streams + 1);
+    assert_eq!(
+        receipt.proposal.confidence,
+        ModelProposalConfidence::Unevaluated
+    );
+    assert!(matches!(
+        receipt.proposal.content,
+        hull_core::ModelProposalContent::Suggested(_)
+    ));
+
+    let inbox = input.context.clone();
+    let waiting = fixture
+        .runtime
+        .decision_inbox_page(
+            &inbox,
+            hull_store::DecisionInboxFilter::WaitingOnYou,
+            None,
+            20,
+        )
+        .await
+        .unwrap();
+    let snapshot_row = waiting
+        .decisions
+        .iter()
+        .find(|row| row.request.id == fixture.automatic.id)
+        .unwrap();
+    assert_eq!(snapshot_row.request.state, DecisionState::Open);
+    assert_eq!(
+        snapshot_row.model_proposal.as_ref().unwrap().pin(),
+        receipt.proposal.pin()
+    );
+
+    let replay = Box::pin(fixture.runtime.generate_decision_proposal(input))
+        .await
+        .unwrap();
+    assert_eq!(replay.proposal.id, receipt.proposal.id);
+    assert_eq!(fixture.streams.load(Ordering::SeqCst), after_generation);
+
+    let suggested = match &receipt.proposal.content {
+        hull_core::ModelProposalContent::Suggested(answer) => answer,
+        hull_core::ModelProposalContent::Abstained { .. } => panic!("fixture should suggest"),
+    };
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: fixture.automatic.id,
+                expected_revision: DecisionRevision::new(2).unwrap(),
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: suggested.option,
+                payload: suggested.payload.clone(),
+                proposal: None,
+                model_proposal: Some(receipt.proposal.pin()),
+                note: None,
+            },
+            fence: None,
+            continuation_wake: None,
+        }))
+        .await
+        .unwrap();
+    let answered = fixture
+        .runtime
+        .decision_inbox_page(&inbox, hull_store::DecisionInboxFilter::Answered, None, 20)
+        .await
+        .unwrap();
+    let row = answered
+        .decisions
+        .iter()
+        .find(|row| row.request.id == fixture.automatic.id)
+        .unwrap();
+    assert!(matches!(
+        row.model_proposal.as_ref().unwrap().status,
+        hull_core::ModelProposalStatus::Accepted { .. }
+    ));
+}
 
 #[tokio::test]
 async fn stale_proposal_remains_visible_and_free_form_answer_does_not_need_model() {

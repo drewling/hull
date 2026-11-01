@@ -228,12 +228,14 @@ use hull_providers::{
 #[cfg(test)]
 use hull_store::GeneratePayloadHashV1;
 #[cfg(test)]
-use hull_store::HumanControlLease;
+use hull_store::{HumanControlLease, SeatLifecycleState};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeState, WakeStopReason};
 #[cfg(test)]
-use lifecycle::IdlePolicy;
+use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
+#[cfg(test)]
+use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet},
