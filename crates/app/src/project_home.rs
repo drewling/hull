@@ -7,8 +7,8 @@ use crate::shell::runtime_data::{
     ProjectRootRecoveryOutcome, ProjectSelection,
 };
 use hull_core::{
-    CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
-    UsageCoverage, ViewAvailability,
+    CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatUsage, SeatView, SeatViewSnapshot,
+    UsageCoverage, UsageStatus, ViewAvailability,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecentlyDoneSnapshot, ProjectRecord};
@@ -82,6 +82,105 @@ pub(crate) struct ProjectCostSummary {
     pub coverage: ProjectCostCoverage,
     /// Known totals by currency. Empty amounts do not imply zero when coverage is unknown.
     pub amounts: Vec<CostAmount>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionUsageSummary {
+    pub cost_line: String,
+    pub token_line: String,
+}
+
+#[derive(Default)]
+pub(crate) struct MissionUsageRefresh {
+    in_flight: bool,
+    pending: bool,
+}
+
+impl MissionUsageRefresh {
+    /// Returns true when a read should start. Any number of overlapping requests become one follow-up.
+    pub(crate) fn request(&mut self) -> bool {
+        if self.in_flight {
+            self.pending = true;
+            false
+        } else {
+            self.in_flight = true;
+            true
+        }
+    }
+
+    /// Ends the current read and reports whether one coalesced follow-up is needed.
+    pub(crate) fn finish(&mut self) -> bool {
+        self.in_flight = false;
+        std::mem::take(&mut self.pending)
+    }
+}
+
+pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
+    if usage.status == UsageStatus::Unknown {
+        return MissionUsageSummary {
+            cost_line: "Cost —".to_owned(),
+            token_line: "Tokens —".to_owned(),
+        };
+    }
+
+    let estimated = usage.status == UsageStatus::Estimated;
+    let cost_line = match usage.cost_coverage {
+        UsageCoverage::Unknown => "Cost —".to_owned(),
+        coverage => {
+            let amounts = if usage.costs.is_empty() {
+                "$0.00".to_owned()
+            } else {
+                usage
+                    .costs
+                    .iter()
+                    .map(mission_cost_amount_label)
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            };
+            let mut prefix = String::new();
+            if coverage == UsageCoverage::Partial {
+                prefix.push_str("At least ");
+            }
+            if estimated {
+                prefix.push_str("est. ");
+            }
+            format!("Cost {prefix}{amounts}")
+        }
+    };
+
+    let token_line = match (usage.token_coverage, usage.tokens) {
+        (UsageCoverage::Unknown, _) | (_, None) => "Tokens —".to_owned(),
+        (coverage, Some(tokens)) => match tokens.input.checked_add(tokens.output) {
+            Some(total) => {
+                let mut prefix = String::new();
+                if coverage == UsageCoverage::Partial {
+                    prefix.push_str("At least ");
+                }
+                if estimated {
+                    prefix.push_str("est. ");
+                }
+                format!("Tokens {prefix}{total}")
+            }
+            None => "Tokens —".to_owned(),
+        },
+    };
+
+    MissionUsageSummary {
+        cost_line,
+        token_line,
+    }
+}
+
+fn mission_cost_amount_label(amount: &CostAmount) -> String {
+    let major = amount.micros / 1_000_000;
+    let minor = (amount.micros % 1_000_000) / 10_000;
+    match amount.currency.as_str() {
+        "USD" => format!("${major}.{minor:02} USD"),
+        "EUR" => format!("€{major}.{minor:02} EUR"),
+        "GBP" => format!("£{major}.{minor:02} GBP"),
+        "JPY" => format!("¥{major}.{minor:02} JPY"),
+        currency => format!("{currency} {major}.{minor:02}"),
+    }
 }
 
 impl ProjectCostSummary {
@@ -162,6 +261,9 @@ pub(crate) struct ProjectHomeModel {
     pub recently_done_expanded: Option<bool>,
     pub opened_recently_done: Option<hull_core::TaskId>,
     pub cost: ProjectCostSummary,
+    pub mission_usage: ProjectHomeSection<SeatUsage>,
+    pub mission_usage_mission: Option<hull_core::MissionId>,
+    mission_usage_generation: u64,
     pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
     lead_cursor: Option<hull_core::EventCursor>,
@@ -246,6 +348,9 @@ impl ProjectHomeModel {
             recently_done_expanded: None,
             opened_recently_done: None,
             cost: ProjectCostSummary::unknown(),
+            mission_usage: ProjectHomeSection::Loading,
+            mission_usage_mission: None,
+            mission_usage_generation: 0,
             snoozed: HashSet::new(),
             metadata_cursor: None,
             lead_cursor: None,
@@ -256,6 +361,33 @@ impl ProjectHomeModel {
             needs_you_cursor: None,
             recently_done_cursor: None,
         }
+    }
+
+    pub(crate) fn begin_mission_usage_load(&mut self, mission: hull_core::MissionId) -> u64 {
+        self.mission_usage_generation = self.mission_usage_generation.wrapping_add(1);
+        self.mission_usage = ProjectHomeSection::Loading;
+        self.mission_usage_mission = Some(mission);
+        self.mission_usage_generation
+    }
+
+    pub(crate) fn apply_mission_usage(
+        &mut self,
+        selection: &ProjectSelection,
+        mission: hull_core::MissionId,
+        generation: u64,
+        result: Result<SeatUsage, ProjectLoadError>,
+    ) -> bool {
+        if &self.selection != selection
+            || self.mission_usage_mission != Some(mission)
+            || self.mission_usage_generation != generation
+        {
+            return false;
+        }
+        self.mission_usage = match result {
+            Ok(usage) => ProjectHomeSection::Ready(usage),
+            Err(error) => ProjectHomeSection::Failed(error),
+        };
+        true
     }
 
     pub(crate) fn visible_needs_you_rows(&self) -> Option<Vec<&NeedsYouRow>> {
@@ -1197,6 +1329,136 @@ mod tests {
             micros,
             currency: hull_core::CurrencyCode::new(currency).unwrap(),
         }
+    }
+
+    fn mission_usage(
+        status: UsageStatus,
+        cost_coverage: UsageCoverage,
+        token_coverage: UsageCoverage,
+        costs: Vec<CostAmount>,
+        tokens: Option<hull_core::TokenUsage>,
+    ) -> SeatUsage {
+        SeatUsage {
+            status,
+            token_coverage,
+            tokens,
+            cost_coverage,
+            costs,
+            catalog_revisions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn mission_usage_summary_distinguishes_unknown_from_reported_zero() {
+        let unknown = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Unknown,
+            UsageCoverage::Unknown,
+            Vec::new(),
+            None,
+        );
+        assert_eq!(
+            mission_usage_summary(&unknown),
+            MissionUsageSummary {
+                cost_line: "Cost —".to_owned(),
+                token_line: "Tokens —".to_owned(),
+            }
+        );
+
+        let zero = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Complete,
+            UsageCoverage::Complete,
+            vec![cost(0, "USD")],
+            Some(hull_core::TokenUsage::default()),
+        );
+        assert_eq!(
+            mission_usage_summary(&zero),
+            MissionUsageSummary {
+                cost_line: "Cost $0.00 USD".to_owned(),
+                token_line: "Tokens 0".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn mission_usage_summary_marks_partial_estimates_and_separates_currencies() {
+        let usage = mission_usage(
+            UsageStatus::Estimated,
+            UsageCoverage::Partial,
+            UsageCoverage::Partial,
+            vec![cost(1_230_000, "USD"), cost(500_000, "EUR")],
+            Some(hull_core::TokenUsage {
+                input: 2,
+                output: 3,
+                ..Default::default()
+            }),
+        );
+
+        assert_eq!(
+            mission_usage_summary(&usage),
+            MissionUsageSummary {
+                cost_line: "Cost At least est. $1.23 USD · €0.50 EUR".to_owned(),
+                token_line: "Tokens At least est. 5".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn mission_usage_refresh_coalesces_overlapping_requests() {
+        let mut refresh = MissionUsageRefresh::default();
+        assert!(refresh.request());
+        assert!(!refresh.request());
+        assert!(!refresh.request());
+        assert!(refresh.finish());
+        assert!(refresh.request());
+        assert!(!refresh.finish());
+    }
+
+    #[test]
+    fn mission_usage_ignores_stale_selection_and_generation_results() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection.clone(), "Project");
+        let mission = hull_core::MissionId::new();
+        let stale_generation = home.begin_mission_usage_load(mission);
+        let current_generation = home.begin_mission_usage_load(mission);
+        let usage = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Complete,
+            UsageCoverage::Complete,
+            vec![cost(250_000, "USD")],
+            Some(hull_core::TokenUsage::default()),
+        );
+
+        assert!(!home.apply_mission_usage(
+            &selection,
+            mission,
+            stale_generation,
+            Ok(usage.clone()),
+        ));
+        assert!(matches!(home.mission_usage, ProjectHomeSection::Loading));
+        assert!(home.apply_mission_usage(
+            &selection,
+            mission,
+            current_generation,
+            Ok(usage.clone())
+        ));
+        let other_mission = hull_core::MissionId::new();
+        assert!(!home.apply_mission_usage(
+            &selection,
+            other_mission,
+            current_generation,
+            Ok(usage.clone())
+        ));
+
+        let other_selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        assert!(!home.apply_mission_usage(
+            &other_selection,
+            mission,
+            current_generation,
+            Ok(usage),
+        ));
     }
 
     #[test]
