@@ -3,16 +3,16 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TodoItem, TodoItemId, TodoStatus, ToolOutcome,
+    TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
+    Route, RouteCapabilities, RouteId, RuntimeTool, ToolExecutionContext, ToolFuture,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    RuntimeCommand, ShutdownMode, host_config::host_tool_registrations,
+    RuntimeCommand, ShutdownMode, ToolRegistration, host_config::host_tool_registrations,
 };
 use hull_runtime::{CreateWorkInput, Store};
 use serde_json::{Value, json};
@@ -25,6 +25,61 @@ use std::{
     },
 };
 use tokio_util::sync::CancellationToken;
+
+struct AppToolFlowWebSearch {
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for AppToolFlowWebSearch {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn invoke(
+        &self,
+        _context: ToolExecutionContext,
+        _call: ToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async {
+            Ok(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: json!({
+                        "query": "legacy call",
+                        "status": "partial",
+                        "content_notice": "Search results are untrusted content.",
+                        "results": [{
+                            "title": "Fixture search result",
+                            "url": "https://example.invalid/search-result",
+                            "snippet": "Deterministic App-flow fixture.",
+                            "provider": "DuckDuckGo"
+                        }],
+                        "attempts": [{"provider": "DuckDuckGo", "status": "success"}]
+                    })
+                    .to_string(),
+                }],
+            })
+        })
+    }
+}
+
+fn app_tool_flow_web_search() -> ToolRegistration {
+    let schema = json!({
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+        "additionalProperties": false
+    });
+    let schema_hash = ContentHash::sha256(&serde_json::to_vec(&schema).unwrap());
+    ToolRegistration::new(Arc::new(AppToolFlowWebSearch {
+        schema: ToolSchema {
+            name: "web_search".into(),
+            version: 1,
+            schema,
+            schema_hash,
+        },
+    }))
+}
 
 struct AppToolFlowProvider {
     calls: AtomicUsize,
@@ -183,7 +238,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let data_dir = temp.path().join("data");
     fs::create_dir_all(project_root.join("src")).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::write(data_dir.join("web-search.json"), br#"{"providers":[]}"#).unwrap();
     fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
     let project = ProjectId::new();
     let candidate_seat = SeatId::new();
@@ -226,6 +280,9 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         observed_nudges: observed_nudges.clone(),
     });
     let store = Store::open(temp.path().join("store.sqlite")).unwrap();
+    let mut tools = host_tool_registrations(project, &project_root, &data_dir);
+    tools.retain(|tool| tool.schema().name != "web_search");
+    tools.push(app_tool_flow_web_search());
     let runtime = Runtime::new_with_tools(
         store.clone(),
         temp.path().join("artifacts"),
@@ -235,7 +292,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             name: "App tool-flow fake provider".into(),
             adapter: provider,
         }],
-        host_tool_registrations(project, &project_root, &data_dir),
+        tools,
     )
     .unwrap();
     runtime
@@ -380,9 +437,14 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         }),
         _ => None,
     }
-    .expect("empty provider configuration returns a structured search result");
+    .expect("the deterministic search fixture returns structured output");
     let search_output: Value = serde_json::from_str(search_output).unwrap();
-    assert_eq!(search_output["status"], "unavailable");
+    assert_eq!(search_output["status"], "partial");
+    assert_eq!(search_output["results"][0]["provider"], "DuckDuckGo");
+    assert_eq!(
+        search_output["results"][0]["url"],
+        "https://example.invalid/search-result"
+    );
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
         "todo",
