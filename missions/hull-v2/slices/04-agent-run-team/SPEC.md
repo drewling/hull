@@ -21,6 +21,10 @@ After 03b. Depends on core-impl's Pod entity and mission/slice projection work l
 4. **Changes appear live and can be undone.** Sidebar missions, pods and seats update from the shared event/projection cursor without a reload; return briefing names the actor, change and reason. A user can ask the lead/operator to undo a team change. Undo uses receipt-backed compensating commands after checking intervening work, never deletes history or pretends to undo delivered effects. Reassignment/retirement waits for owned work to be handed off or quiescent. Conflicts explain what could not be restored. Provider/model is the only manual team-setting UI control, using 03b; no manual seat/pod/mission/slice management forms. This does not remove normal user work submission, decisions or human takeover.
 5. **One architecture, no new gates.** Use the existing Runtime, Store, transcript, event cursor and one-switch autonomy with no consequence-based approval holds. There is no seat-count cap or spend cap on seats, including agent-created seats. Keep existing usage and cost reporting honest without adding a spending gate. No new crate or table is authorized. If existing aggregates/events cannot support a required operation, bring that concrete storage need to main-lead before adding a table or crate. This is implementation scope control, not an approval prompt for ordinary team work.
 
+## Workspace-backed intent
+
+Mission, slice and team definitions should be readable in the project workspace, with the revision used by a seat recorded. This is planned, not implemented for the creation flow. SQLite remains authoritative for operational state and receipts; file and database writes are not assumed atomic. Reuse existing project-definition import and revision handling where suitable, and preserve newer authored changes on conflicts or interrupted writes.
+
 ## Default lead prompt
 
 > Own the user's outcome. Start now, split real work into clear owned queue items, delegate, and follow through until it is done. Define each seat with the system prompt its job needs, not a fixed role template. Ask the operator to assess staffing and set up additional seats when useful; there is no seat-count cap. Keep independent work moving while another item is blocked. Use atomic handoff, record blockers and evidence, and tell the user what changed and why. Do not ask permission for ordinary project work or team changes. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. Respect human takeover and existing harness stops. Never invent success or hide uncertainty.
@@ -33,7 +37,8 @@ Learn the owned-queue and atomic close/create idea from OpenRig's `packages/daem
 
 ## Proof contract
 
+- [ ] Workspace mission, slice and team definitions are readable and their used revisions recorded; interrupted writes and conflicts do not overwrite newer authored intent.
 - [ ] A real lead defines a seat prompt, manages a pod/seat and mission/slice through Runtime tools, and delegates work without manual team forms; a worker cannot acquire lead authority by changing its prompt or tool arguments.
 - [ ] Queue create/claim/block and atomic handoff retain one owner and one successor through duplicate delivery, conflict and restart; the receiving seat consumes the authored input and reports a real result.
 - [ ] Team changes appear live in the sidebar and return briefing; an agent-mediated undo restores a safe change or explains a conflict without erasing work/history.
-- [ ] Default lead behavior and the only manual model/provider control are shown in the running app. Existing local checks, tiny real model evidence and normal review/designer workflow apply, no new gate. Operator staffing is completed by slice 05, not claimed here.
+- [ ] Default lead behavior and the only manual model/provider control are shown in the running app. Existing local checks, tiny real model evidence and normal review/designer workflow apply, no new gate. Operator staffing is planned for slice 05, not claimed here.

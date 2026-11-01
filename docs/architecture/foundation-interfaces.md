@@ -14,6 +14,8 @@ The Rust source defines concrete signatures. This index replaces the foundation'
 
 ## Cross-crate contracts
 
+The saved seat plan remains Store authority across compaction and restart. Re-read it for continuation rather than reconstructing it from a summary; the project's lead reads that same plan through `project.read_seat_plan`. Actual compaction and restart proof remains open in [Slice 12](../../missions/hull-v1/slices/12-harness-completeness/PROGRESS.md).
+
 - [Durability and events](durability-and-events.md) owns transaction, filesystem reconciliation, effect settlement and cursor rules.
 - [Domain](domain.md) owns task, obligation, seat and scope meaning. Queue completion is not task acceptance.
 - [Autonomy](autonomy.md) owns the single-switch policy. Transport callbacks and owner fences protect dispatch and replay, not per-action approval.

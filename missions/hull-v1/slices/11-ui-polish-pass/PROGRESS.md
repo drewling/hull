@@ -1,6 +1,8 @@
 # Slice 11 progress
 
-## Current state
+## Recorded changes and evidence
+
+The entries below are dated implementation and review records, not current-head build or acceptance claims. See **Next** and the acceptance checklist for remaining work, and verify current source before acting.
 
 Shared UI tokens are defined: `SURFACE_RADIUS` replaces `POPOVER_RADIUS` and the project-home/rail-specific aliases, and `Theme::list_row` applies square full-width interaction fills. Routines and learned/user-model surfaces use shared radius tokens. The reusable `HullRow` backs Inbox decision rows and routine-editor Tab/Shift-Tab cycling uses the shared focus helper. Sidebar project, seat, Inbox, Routines and learned rows plus palette results now use HullRow, including an inset focus ring and a clearer dark selected state. Wide keyboard focus is visible in the main pane, roster arrows no longer move the roster after focus enters the detail area, and HullRow focus rendering does not panic while building its ring. The deterministic focus cycle and dark selected/hover contrast tests pass. Shortcuts Up/Down now uses shared clamped list stepping while filter text remains editable and navigation keeps its own focus transition. This is the shared foundation, not Slice 11 completion.
 
