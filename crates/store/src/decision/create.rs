@@ -5,7 +5,8 @@ use super::{
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
     Actor, AggregateId, AttemptId, ContentHash, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, RunId,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ProjectId, QueueItemId, RunId,
+    TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior};
 
@@ -67,10 +68,32 @@ fn validate_run_decision_authority(
     crate::execution::validate_operation_run(transaction, run, project)?;
     let run_project = crate::validate_run_attempt_fence(transaction, run, attempt, input.fence)?.0;
     let context = crate::load_run_context(transaction, run)?;
+    let (run_task_text, source_item_text, run_control_revision): (String, Option<String>, i64) =
+        transaction.query_row(
+            "SELECT task_id,source_queue_item_id,human_control_revision FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+    let run_task: TaskId = crate::parse_id(&run_task_text)?;
+    let source_item: Option<QueueItemId> = source_item_text
+        .as_deref()
+        .map(crate::parse_id)
+        .transpose()?;
+    let run_control_revision = u64::try_from(run_control_revision)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    if run_control_revision
+        != crate::current_human_control_revision(transaction, project, input.fence.seat)?
+    {
+        return Err(StoreError::RevisionConflict);
+    }
     if run_project != project
+        || context.task != run_task
         || input.actor != Actor::Seat(input.fence.seat)
         || input.request.origin.requester != input.fence.seat
         || input.request.origin.requester_generation != input.fence.generation
+        || input.request.origin.task != Some(run_task)
+        || source_item.is_none()
+        || input.request.origin.obligation != source_item
         || input.request.scope != context.scope
     {
         return Err(StoreError::InvalidDecisionState);
