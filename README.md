@@ -160,16 +160,7 @@ Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) and [`missions/hu
 
 ### Workflow
 
-1. Take the next step from a slice's `PROGRESS.md`.
-2. Check while you work with `cargo check -p <crate>`.
-3. Before a PR, run clippy and tests for the crates you touched:
-   ```sh
-   scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings
-   scripts/cargo-gate cargo test -p <crate>
-   cargo fmt
-   ```
-4. Open one PR per working piece of the app. The title says what a person can now do, for example `feat(app): Projects now show their seats in the sidebar`. UI PRs attach light and dark screenshots from `scripts/ui-capture`.
-5. Update the slice's `PROGRESS.md` in the same PR. One review, then merge.
+Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the reviewed, staging-first PR and promotion workflow, see [AGENTS.md](AGENTS.md#how-work-flows).
 
 ## Docs
 
