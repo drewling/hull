@@ -69,6 +69,20 @@ fn project_event_decision_changes(
         .collect()
 }
 
+fn project_event_changes_mission_usage(
+    project: ProjectId,
+    mission: hull_core::MissionId,
+    events: &[hull_core::EventEnvelope],
+) -> bool {
+    events.iter().any(|envelope| {
+        matches!(
+            &envelope.event,
+            hull_core::DomainEvent::UsageRecorded { usage, .. }
+                if usage.scope.project() == project && usage.scope.mission() == Some(mission)
+        )
+    })
+}
+
 fn project_event_selection_is_current(
     current_project: Option<ProjectId>,
     current_generation: u64,
@@ -154,6 +168,7 @@ impl AppShell {
         }
         home.snoozed = snoozed;
         self.project_home = Some(home);
+        self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
@@ -290,7 +305,7 @@ impl AppShell {
                     break 'consumer;
                 }
                 cursor = page.next_cursor;
-                let cursor_saved = this.update(cx, |shell, _| {
+                let cursor_saved = this.update(cx, |shell, shell_cx| {
                     if shell.project_event_generation != generation
                         || shell
                             .runtime_data
@@ -300,6 +315,7 @@ impl AppShell {
                         return false;
                     }
                     shell.project_event_progress.acknowledge(cursor);
+                    shell.refresh_mission_usage_after_ack(project, &page.events, shell_cx);
                     true
                 });
                 if !matches!(cursor_saved, Ok(true)) {
@@ -313,6 +329,85 @@ impl AppShell {
                 }
             });
         }));
+    }
+
+    pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(scope) = self.destination.scope() else {
+            return;
+        };
+        if scope.slice().is_some() {
+            return;
+        }
+        let project = scope.project();
+        let Some(mission) = scope.mission() else {
+            return;
+        };
+        let Some(data) = self
+            .runtime_data
+            .as_ref()
+            .filter(|data| data.project() == project)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(model) = self
+            .project_home
+            .as_mut()
+            .filter(|model| model.project == project)
+        else {
+            return;
+        };
+        if !self.mission_usage_refresh.request() {
+            return;
+        }
+
+        let selection = model.selection.clone();
+        let generation = model.begin_mission_usage_load(mission);
+        let destination_generation = self.destination_generation;
+        self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.load_mission_usage(mission).await;
+            let _ = this.update(cx, |shell, cx| {
+                let is_current = shell.destination_generation == destination_generation
+                    && shell.destination.scope().is_some_and(|current| {
+                        current.project() == project
+                            && current.mission() == Some(mission)
+                            && current.slice().is_none()
+                    });
+                let applied = is_current
+                    && shell.project_home.as_mut().is_some_and(|model| {
+                        model.apply_mission_usage(&selection, mission, generation, result)
+                    });
+                drop(shell.mission_usage_task.take());
+                let refresh_again = shell.mission_usage_refresh.finish();
+                if refresh_again {
+                    shell.refresh_selected_mission_usage(cx);
+                }
+                if applied {
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn refresh_mission_usage_after_ack(
+        &mut self,
+        project: ProjectId,
+        events: &[hull_core::EventEnvelope],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scope) = self.destination.scope() else {
+            return;
+        };
+        if scope.project() != project || scope.slice().is_some() {
+            return;
+        }
+        let Some(mission) = scope.mission() else {
+            return;
+        };
+        if project_event_changes_mission_usage(project, mission, events) {
+            self.refresh_selected_mission_usage(cx);
+        }
     }
 
     fn refresh_inbox_for_project_events(
