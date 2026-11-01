@@ -156,6 +156,7 @@ mod tests {
                 name: "Concurrent source update".to_owned(),
                 root: root.clone(),
                 source_hash: ContentHash::sha256(b"definition"),
+                manifest_hash: ContentHash::sha256(b"manifest"),
                 project_lead_seat_id: lead,
                 seats: vec![ImportProjectDefinitionSeat {
                     id: lead,
