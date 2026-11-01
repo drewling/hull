@@ -7,6 +7,7 @@ State: in progress.
 - Work creation, listing and status are available in the App and CLI. Authored input is persisted separately from dispatch; no eligible route leaves work queued, and occupied seats reject duplicate starts.
 - Runtime and Store persist routine schedules, command receipts, outcomes and recovery state. Replay reuses receipts instead of duplicating sends; uncertain provider outcomes remain distinct from confirmed delivery.
 - The App supports project routines, editing, pause/resume, Run now, delete confirmation and next-run previews. Scheduler catch-up, coalescing and last-run projection are implemented.
+- The routine editor shows the saved weekly weekday and time zone, preserves them during unrelated edits, and carries explicit frequency changes through conflict-draft review.
 - Runtime team and project tools persist membership and enforce project scope. The App has a sidebar destination for confirmed pod membership in progress.
 - Seats can declare bounded work outcomes with selected evidence; assignment closure remains distinct from user acceptance. Decision answers and continuations use durable receipts and recovery.
 - Runtime and Store expose mission-scoped recorded usage across direct and slice work, with currency-separated amounts and incomplete coverage. App presentation and end-to-end mission-cost acceptance remain open.
