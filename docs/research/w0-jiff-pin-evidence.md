@@ -7,7 +7,7 @@ Historical scratch-crate evidence retained for library selection. The run used R
 - Dependency line: `jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }`
 - Companion pin, used only to read the bundled version: `jiff-tzdb = "=0.1.9"`
 - Resolved features (`cargo tree -e features -i jiff`): `alloc`, `std`, `tzdb-bundle-always`. No `default` features.
-- Historical command: `cargo +1.88.0 run --quiet -j 4`, under the former directory-based lock convention. Current local Cargo serialization uses `docs/scripts/cargo-gate` and a kernel advisory lock.
+- Historical command: `cargo +1.88.0 run --quiet -j 4`, under the former directory-based lock convention. See [AGENTS.md](../../AGENTS.md) for the current build workflow.
 
 ## Lock pins (Cargo.lock)
 - jiff 0.2.38
