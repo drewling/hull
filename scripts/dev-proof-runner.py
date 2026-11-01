@@ -358,6 +358,7 @@ def integrate(repo_root: Path, repo_slug: str, dev_sha: str, main_sha: str, stag
     merge_args = git + ["-c", "user.name=Hull Dev Proof", "-c", "user.email=dev-proof@hull.invalid",
                         "merge", "--no-ff", "--no-edit"]
     run_logged(merge_args + [main_sha], cwd=repo_root, env=merge_env, log=run_dir / "git.log")
+    run_logged(merge_args + [staging_sha], cwd=repo_root, env=merge_env, log=run_dir / "git.log")
     for pr in prs:
         ref = f"refs/dev-proof/pull/{pr['number']}"
         run_logged(git + ["fetch", "origin", f"+refs/pull/{pr['number']}/head:{ref}"],
@@ -366,6 +367,11 @@ def integrate(repo_root: Path, repo_slug: str, dev_sha: str, main_sha: str, stag
         if head != pr["head"]:
             raise ProofError(f"PR #{pr['number']} head moved during discovery; retry next interval")
         run_logged(merge_args + [ref], cwd=repo_root, env=merge_env, log=run_dir / "git.log")
+    for label, revision in [("main", main_sha), ("staging", staging_sha), ("dev", dev_sha),
+                            *((f"PR #{pr['number']}", pr["head"]) for pr in prs)]:
+        ancestry = run(git + ["merge-base", "--is-ancestor", revision, "HEAD"], check=False)
+        if ancestry.returncode:
+            raise ProofError(f"integrated source does not contain the discovered {label} revision {revision}")
     commit = run(git + ["rev-parse", "HEAD"]).stdout.strip()
     tree = run(git + ["rev-parse", "HEAD^{tree}"]).stdout.strip()
     manifest.update(main_base=main_sha, source_commit=commit, source_tree=tree, status="integrated")
@@ -493,7 +499,7 @@ def verify_signed_app(app: Path) -> None:
         raise ProofError("packaged app is missing its microphone prompt description")
 
 
-def capture_fixture(automation_root: Path, app: Path, fixture: Path, pr_number: int,
+def capture_fixture(canonical_root: Path, automation_root: Path, app: Path, fixture: Path, pr_number: int,
                     run_dir: Path, env: dict[str, str], manifest: dict[str, Any],
                     manifest_path: Path) -> list[Path]:
     scenario = next(fixture.glob("SIMULATED-*.scn"))
@@ -532,7 +538,7 @@ def capture_fixture(automation_root: Path, app: Path, fixture: Path, pr_number: 
             capture_env.update(HULL_APP_BIN=str(app / "Contents" / "MacOS" / "hull-app"),
                                HULL_CAPTURE_OFFSCREEN="1", HULL_CAPTURE_TIMEOUT="120")
             run_logged([str(capture_script), str(output), theme, SCREEN_SIZE, str(scenario),
-                        "--", "--data-dir", str(data_dir)], cwd=automation_root,
+                        "--", "--data-dir", str(data_dir)], cwd=canonical_root,
                        env=capture_env, log=run_dir / "capture.log")
             images = sorted(output.glob("*.png"))
         if not images:
@@ -575,7 +581,8 @@ def attach_proof(repo: str, pr: dict[str, Any], images: list[Path], marker: str,
         return
     included = ", ".join(f"#{item['number']} `{item['head'][:12]}`" for item in manifest["prs"])
     body = "\n".join([
-        "Automated shared-dev visual proof.",
+        "Automated simulated/offscreen fixture screenshots from the shared-dev app. These are not live-session or user-profile captures.",
+        "The app rendered copied, read-only fixture data; the images do not prove live interactive behavior.",
         "",
         f"Integrated source: `{manifest['source_commit']}` (tree `{manifest['source_tree']}`).",
         f"Included PR heads: {included or 'none'}.",
@@ -588,7 +595,7 @@ def attach_proof(repo: str, pr: dict[str, Any], images: list[Path], marker: str,
     command = ["gh", "pr", "comment", str(number), "--repo", repo, "--body", body]
     for image in images:
         theme = "dark" if "/dark/" in image.as_posix() else "light"
-        command.extend(["--attach", f"{image}#Hull {theme} mode"])
+        command.extend(["--attach", f"{image}#Simulated offscreen {theme} fixture screenshot"])
     run(command)
 
 
@@ -648,7 +655,22 @@ def process(args: argparse.Namespace) -> int:
         fingerprint_root = proof_root / "runs" / run_fingerprint
         run_dir = next_attempt(fingerprint_root)
         manifest_path = run_dir / "provenance.json"
-        manifest = read_manifest(manifest_path) or {
+        manifest = read_manifest(manifest_path)
+        if manifest and manifest.get("status") == "complete":
+            if completed_artifacts_valid(run_dir, manifest):
+                print(json.dumps({**summary, "source_commit": manifest.get("source_commit"),
+                                  "source_tree": manifest.get("source_tree"),
+                                  "binary_sha256": manifest.get("binary_sha256"),
+                                  "app_sha256": manifest.get("app_sha256"),
+                                  "app_bundle": manifest.get("app_bundle"),
+                                  "run_dir": str(run_dir), "reused": True},
+                                 indent=2, sort_keys=True))
+                return 0
+            # Preserve artifacts that changed after next_attempt checked them.
+            run_dir = next_attempt(fingerprint_root)
+            manifest_path = run_dir / "provenance.json"
+            manifest = read_manifest(manifest_path)
+        manifest = manifest or {
             "repo": repo, "dev_base": dev_sha, "main_base": main_sha, "staging_base": staging_sha,
             "prs": prs, "fixture_fingerprints": {str(k): v for k, v in fixture_hashes.items()},
             "fingerprint": run_fingerprint, "automation_commit": run(
@@ -669,7 +691,7 @@ def process(args: argparse.Namespace) -> int:
             fixture = fixtures.get(pr["number"])
             if not fixture:
                 continue
-            images = capture_fixture(repo_root, app, fixture, pr["number"], run_dir, env,
+            images = capture_fixture(canonical_root, repo_root, app, fixture, pr["number"], run_dir, env,
                                      manifest, manifest_path)
             marker = comment_marker(run_fingerprint, pr["number"])
             attach_proof(repo, pr, images, marker, manifest, run_fingerprint)
