@@ -12,7 +12,7 @@ use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
-    DecisionOutboxPage,
+    DecisionOutboxPage, ReviewLinkActivation,
 };
 use hull_runtime::{DecisionReadContext, RuntimeError, TransitionDecisionProposalInput};
 use std::collections::HashSet;
@@ -255,6 +255,32 @@ impl RuntimeHostData {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
                 runtime.get_decision(&context, project, decision).await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn authorized_review_link_activation(
+        &self,
+        projects: Vec<ProjectId>,
+        project: ProjectId,
+        decision: DecisionId,
+        selected: hull_core::ReviewLink,
+    ) -> Result<Option<ReviewLinkActivation>, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime
+                    .authorized_review_link_activation(&context, project, decision, &selected)
+                    .await
             })
             .await
             .map_err(super::map_join_error)?

@@ -1968,39 +1968,15 @@ async fn seeded_ingestion_fixture(
     }
 }
 
-async fn create_routed_decision(
-    runtime: &Runtime,
-    store: &Store,
+fn routed_decision_request(
     project: ProjectId,
     requester: SeatId,
+    task: TaskId,
+    item: QueueItemId,
+    generation: hull_core::Generation,
+    now: Timestamp,
 ) -> DecisionRequest {
-    let task = TaskId::new();
-    let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Answer the test decision".into(),
-            outcome: "The decision is recorded".into(),
-            done_condition: "The decision is answered".into(),
-            first_obligation: item,
-            owner: requester,
-            source_revision: None,
-        })
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let operation = store.begin_project_operation(project).unwrap();
-    let fence = store
-        .acquire_owner(
-            requester,
-            "user-model-ingestion-test",
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
-        )
-        .unwrap()
-        .fence;
-    let request = DecisionRequest {
+    DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
         scope: Scope::new(project, None, None).unwrap(),
@@ -2009,7 +1985,7 @@ async fn create_routed_decision(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: fence.generation,
+            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -2042,7 +2018,43 @@ async fn create_routed_decision(
         }],
         evidence: Vec::new(),
         proposal: None,
-    };
+        review_links: Vec::new(),
+    }
+}
+
+async fn create_routed_decision(
+    runtime: &Runtime,
+    store: &Store,
+    project: ProjectId,
+    requester: SeatId,
+) -> DecisionRequest {
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Answer the test decision".into(),
+            outcome: "The decision is recorded".into(),
+            done_condition: "The decision is answered".into(),
+            first_obligation: item,
+            owner: requester,
+            source_revision: None,
+        })
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let operation = store.begin_project_operation(project).unwrap();
+    let fence = store
+        .acquire_owner(
+            requester,
+            "user-model-ingestion-test",
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    let request = routed_decision_request(project, requester, task, item, fence.generation, now);
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),

@@ -31,7 +31,7 @@ composition:
     - ref: slices/09-headless-cli/slice.yaml
       order: 90
       active: true
-    - ref: slices/10-seat-harness-tools/slice.yaml
+    - ref: slices/10-harness-tools/slice.yaml
       order: 100
       active: true
     - ref: slices/11-ui-polish-pass/slice.yaml

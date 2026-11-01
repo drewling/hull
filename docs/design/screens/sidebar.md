@@ -1,6 +1,6 @@
 # Sidebar
 
-User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level. References: Zed's threads sidebar (project groups with a chevron, a waiting count on the header, 20 px indent per level in its panels), Linear's sidebar (a team expands to its views), and the WAI-ARIA tree view pattern for keyboard behaviour.
+User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level.
 
 ## Display only
 
@@ -60,6 +60,8 @@ Up and Down move between visible rows. Right opens a closed row, or moves to its
 - **Loading:** project rows are real, children are skeleton rows. Counts stay blank until known.
 - **Error:** an inline "Couldn't load seats" row with Retry under that project, nothing else changes. If pod grouping fails to load, keep the successfully loaded flat Seats roster rather than inventing groups.
 - **Narrow rail (900 wide):** the rail shows project icons only. Their badge is the project's rolled-up count. Clicking opens the tree as an overlay.
+- **Rail alignment:** Center the project switcher, navigation icons, seat status markers, and Settings control on one shared vertical axis. Keep Appearance in the switcher menu.
+- **Titlebar boundary:** Start the compact rail divider below the titlebar, clear of the macOS traffic lights.
 
 ## Project actions menu (open state)
 
@@ -72,7 +74,7 @@ Today the `...` button toggles an inline row of four small ghost buttons under t
 - **Disabled.** Move up is disabled on the first project, Move down on the last, shown muted rather than hidden, with a tooltip "Already first" or "Already last". All items disabled with the shared loader on the trigger while a project command runs.
 - **Keyboard.** Enter or Space on the focused trigger opens it with focus on Rename. Up and Down move, Enter runs and closes, Esc closes and returns focus to the trigger, Tab closes. Typing a letter jumps to the item starting with it. Menu stays open on hover-out until a click outside or Esc.
 - **Rename** closes the menu and opens the existing rename dialog.
-- **Evidence.** Window-only light and dark frames at the exact head: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
+- **Evidence.** Window-only light and dark frames from the shared dev build: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
 
 Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code today: `crates/app/src/shell/sidebar_rendering.rs` (`project_menu`).
 

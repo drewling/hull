@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
     ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-    ProviderRequest, ProviderStream, RateLimitWindowKind,
+    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
@@ -219,6 +219,116 @@ impl Provider for AnthropicAdapter {
             .collect()
     }
 
+    fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
+        (route.provider == self.provider_id
+            && route.endpoint().trim_end_matches('/') == self.base_url
+            && self.base_url == API_BASE_URL.trim_end_matches('/')
+            && matches!(
+                route.model.as_str(),
+                "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5"
+            )
+            && route.credential.is_some())
+        .then_some("anthropic")
+    }
+
+    fn native_web_search(
+        &self,
+        route: &Route,
+        query: &str,
+        max_results: usize,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        let client = self.client.clone();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+        let route = route.clone();
+        let query = query.to_owned();
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            if route.provider != provider_id
+                || route.endpoint().trim_end_matches('/') != base_url
+                || base_url != API_BASE_URL.trim_end_matches('/')
+                || !matches!(
+                    route.model.as_str(),
+                    "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5"
+                )
+                || !(1..=20).contains(&max_results)
+                || query.trim().is_empty()
+                || query.len() > 512
+            {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            let credential_ref = route
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let (secret, oauth) = match credentials {
+                AnthropicCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
+                    false,
+                ),
+                AnthropicCredentials::Subscription(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|source| {
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::KeychainAccessDenied
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
+                        })?,
+                    true,
+                ),
+            };
+            let mut body = json!({
+                "model": route.model,
+                "max_tokens": 256,
+                "messages": [{"role": "user", "content": format!("Search the web once for sources matching this query. For each source, return its short cited text as a snippet, without a general answer: {query}")}],
+                "tools": [{
+                    "type": "web_search_20250305",
+                    "name": "web_search",
+                    "max_uses": 1,
+                    "allowed_callers": ["direct"]
+                }],
+                "tool_choice": {"type": "tool", "name": "web_search"}
+            });
+            if oauth {
+                body["system"] = json!([{"type":"text", "text": CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]);
+            }
+            let request = client
+                .post(Self::messages_url(&base_url, oauth))
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json");
+            let request = if oauth {
+                request
+                    .header("authorization", format!("Bearer {}", secret.expose()))
+                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
+            } else {
+                request.header("x-api-key", secret.expose())
+            };
+            let response =
+                super::shared::send_cancellable(request.json(&body), &cancellation).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |status, source, body| {
+                    ProviderError::HttpResponse {
+                        status,
+                        error_type: anthropic_error_type(body),
+                        source: Box::new(source),
+                    }
+                })
+                .await?;
+            let value = super::shared::response_json_bounded(response, &cancellation).await?;
+            Ok(parse_anthropic_native_results(&value, max_results))
+        })
+    }
+
     fn oauth_rate_limit_window_kinds(
         &self,
         route: &crate::Route,
@@ -364,6 +474,66 @@ impl Provider for AnthropicAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+fn parse_anthropic_native_results(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
+    let cited_snippets = anthropic_cited_snippets(value);
+    value
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("web_search_tool_result"))
+        .flat_map(|block| {
+            block
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter(|result| result.get("type").and_then(Value::as_str) == Some("web_search_result"))
+        .filter_map(|result| {
+            let (title, url) = (
+                result.get("title").and_then(Value::as_str)?,
+                result.get("url").and_then(Value::as_str)?,
+            );
+            let snippet = result
+                .get("snippet")
+                .or_else(|| result.get("cited_text"))
+                .and_then(Value::as_str)
+                .or_else(|| cited_snippets.get(url).map(String::as_str))?;
+            if snippet.trim().is_empty() {
+                return None;
+            }
+            Some(ProviderSearchResult {
+                title: title.to_owned(),
+                url: url.to_owned(),
+                snippet: snippet.to_owned(),
+            })
+        })
+        .take(max_results)
+        .collect()
+}
+
+fn anthropic_cited_snippets(value: &Value) -> BTreeMap<String, String> {
+    value
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|block| {
+            block
+                .get("citations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|citation| {
+            let url = citation.get("url").and_then(Value::as_str)?;
+            let cited_text = citation.get("cited_text").and_then(Value::as_str)?;
+            (!cited_text.trim().is_empty()).then(|| (url.to_owned(), cited_text.to_owned()))
+        })
+        .collect()
 }
 
 pub(super) fn map_anthropic_session_expiry_error(source: AnthropicOAuthError) -> ProviderError {
@@ -960,4 +1130,34 @@ fn number(value: &Value, key: &str) -> Result<u64, ProviderError> {
         .get(key)
         .and_then(Value::as_u64)
         .ok_or(ProviderError::Protocol)
+}
+
+#[cfg(test)]
+mod native_search_tests {
+    use super::parse_anthropic_native_results;
+    use serde_json::json;
+
+    #[test]
+    fn native_sources_are_attributed_and_bounded() {
+        let response = json!({
+            "content": [{
+                "type": "web_search_tool_result",
+                "content": [
+                    {"type": "web_search_result", "title": "First", "url": "https://example.com/1"},
+                    {"type": "web_search_result", "title": "Second", "url": "https://example.com/2"}
+                ]
+            }, {
+                "type": "text",
+                "text": "A short cited excerpt.",
+                "citations": [{"type": "web_search_result_location", "url": "https://example.com/1", "cited_text": "A short cited excerpt."}]
+            }]
+        });
+
+        let results = parse_anthropic_native_results(&response, 2);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "First");
+        assert_eq!(results[0].url, "https://example.com/1");
+        assert_eq!(results[0].snippet, "A short cited excerpt.");
+    }
 }

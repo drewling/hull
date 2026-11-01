@@ -62,7 +62,7 @@ There is also a `hull` command line that shares the app's data, so you can check
 
 ## Where it is today
 
-Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
+Hull is built in slices under [V1](missions/hull-v1/NOTES.md) and [V2](missions/hull-v2/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
 
 **Working now**
 
@@ -156,20 +156,11 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) holds the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
+Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) and [`missions/hull-v2`](missions/hull-v2/NOTES.md) hold the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
 
 ### Workflow
 
-1. Take the next step from a slice's `PROGRESS.md`.
-2. Check while you work with `cargo check -p <crate>`.
-3. Before a PR, run clippy and tests for the crates you touched:
-   ```sh
-   scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings
-   scripts/cargo-gate cargo test -p <crate>
-   cargo fmt
-   ```
-4. Open one PR per working piece of the app. The title says what a person can now do, for example `feat(app): Projects now show their seats in the sidebar`. UI PRs attach light and dark screenshots from `scripts/ui-capture`.
-5. Update the slice's `PROGRESS.md` in the same PR. One review, then merge.
+Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the reviewed, staging-first PR and promotion workflow, see [AGENTS.md](AGENTS.md#how-work-flows).
 
 ## Docs
 

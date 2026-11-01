@@ -198,6 +198,11 @@ impl Render for DecisionsView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        let detail_visible = self.inbox_detail_is_visible(window);
+        if self.detail_visible && !detail_visible {
+            self.invalidate_review_link_activation();
+        }
+        self.detail_visible = detail_visible;
         self.schedule_pending_row_focus(window, cx);
         self.focus_confirmation_if_pending(window, cx);
         let tabs = self.render_tabs(&theme, cx);
@@ -218,7 +223,7 @@ impl Render for DecisionsView {
                             .small()
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.detail_open = false;
+                                this.close_detail();
                                 cx.notify();
                             })),
                     ),

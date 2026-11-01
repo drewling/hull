@@ -4,11 +4,15 @@ Restart path: read `AGENTS.md`, then `docs/design/ia.md`, then the active slice'
 
 Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan item from before this is void. Only what is on main counts.
 
-- The original 12 slices follow the planned numeric order: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, and 12 harness completeness. Acceptance remains incomplete for slices 04 to 12: slices 04 to 11 still have gaps and remain normal slice work outside Slice 13; Slice 12 is planned, not built. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for current status and next steps. The acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
+- The original 12 slices follow the planned numeric order: 01 research and spec, 02 architecture, 03 foundation, 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 harness tools, 11 UI polish pass, and 12 harness completeness. Acceptance remains incomplete for slices 04 to 12. Slice 12 has substantial implementation but retains acceptance gaps. Each original slice has a `SPEC.md` for what done means and a `PROGRESS.md` for current status and next steps. The acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
 - Slice 13, Emergency stabilise, is the active owner-directed priority. Its plan is in [SPEC](slices/13-emergency-stabilise/SPEC.md), and its status is in [PROGRESS.md](PROGRESS.md).
 - Tayo judges only the running app, at the Zed and Zeron bar.
 - Decisions made for Tayo are in `DECISIONS.md`.
 - Brand mark: the Hull icon is in `assets/icon/` (`Hull.icon`, `icon.svg`, same file as `Hull-Icon/Assets/icon.svg`). The sidebar already renders the H mark from `icon.svg`. Remaining placements are empty states, the splash and the sign-in callback page (slice 09 item 8). Add those in the PR that next touches those surfaces (ui-impl), small and in Zed/Zeron taste, not as a separate task. Keep it sharp at any size and theme-tinted for light and dark. Do not recolor or redraw it, and show a screenshot in the PR.
+
+## Strip candidates
+
+- Away briefing tool-activity projection (`crates/store/src/briefing.rs` and `crates/store/src/briefing/projection.rs`): per-page history rescans and effect lookups add work to derive facts already recorded in the journal and, where applicable, transcript. Simplify attribution while preserving the truthful return briefing, decisions, failures and uncertainty, project authorization, pinned high-water and cursor semantics, bounded paging, and redacted category/outcome output.
 
 ## Open nits
 
@@ -24,7 +28,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
-- Store briefing pagination failed with `LimitExceeded` on the parent candidate `5727e6cb` for Away intervals above 4,096 distinct tool-activity runs. Store's bounded-page candidate `fda6e034` has owner-reported passing pagination regression, full Store tests, Clippy, and formatting; keep open until Store publishes and merges it. core-store-split, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
 - Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
@@ -52,6 +55,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Restyle passive Hull/seat chips as metadata instead of bordered controls, unless a real action is supplied (comment 6416982452). #650, ui-impl-2, UI.
 - Add an Inbox title or reposition the Runtime startup error so it reads as page content. #977, design-designer, UI.
 - Add an actionable next step for users when startup Retry continues to fail. #977, design-designer, UI.
+- Clarify the custom-day frequency chip's control affordance, show multi-day custom schedules, and capture custom-to-Daily/Weekdays, conflict/error, and keyboard states. #1013 follow-up, ui-impl, UI.
+- While voice dictation is listening, the New work composer shows three adjacent controls (mic, stop square, X) that look heavy and unclear. Show one control for the current state and style it like the other composer actions. Owner voice test, 2026-11-01, design-designer, UI.
 
 Reconciled through #652 at merge `f5320758`: #580 closes the old #550 first-row focus nit; #615/#635 supply offscreen hover/held-press capture; #623 closes all #622 page-token follow-ups and the later named-64-token request; #621 closes its initial singular/banner/group-gap/raw-token notes; #629 closes #616 conflict wording, and merged Undo uses theme tokens; #650 closes #599 pending-control feedback and composer traversal. #652 delivers the selected-project event consumer, with reviewer-cleared retry and stale-selection regressions at `761b1bb9` and designer-attributed Home state update/busy evidence at `54bdbed6`. The follow-on A2 consumer change extends that same feed to selected Project Home metadata, Needs You, saved plans and selected SeatTodo plan projection. Its cursor-bearing seat snapshot is a lower-bound barrier, not an atomic composite: each section keeps independent failure and freshness state, and the page is acknowledged only after the required projections are available and applied. Broader A2 remains incomplete: global ProjectCreated/Archived/Reordered effects on project/sidebar lists and Inbox counts, Inbox/decision history, Routines, User Model and provider usage remain outside this selected-project batch. Startup, project switch/reselect, New Work project selection and explicit Retry loads remain as necessary baselines for independent reads. The separate 100 ms seat control-lease drain poll is not a project projection poll. No refresh path is proven safe to remove; main-lead owns the next scope decision.
 
