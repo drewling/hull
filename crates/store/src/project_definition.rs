@@ -84,12 +84,12 @@ pub struct PortableProjectDefinitionSources {
 }
 
 #[derive(Serialize)]
+// Keep this v1 payload stable. manifest_hash is persisted separately, not receipt identity.
 struct ImportPayload<'a> {
     project: ProjectId,
     name: &'a str,
     root: &'a str,
     source_hash: &'a ContentHash,
-    manifest_hash: &'a ContentHash,
     project_lead_seat_id: SeatId,
     seats: &'a [ImportProjectDefinitionSeat],
     pods: &'a [ImportProjectDefinitionPod],
@@ -121,7 +121,6 @@ impl Store {
                 name: &normalized_name,
                 root: root_text,
                 source_hash: &input.source_hash,
-                manifest_hash: &input.manifest_hash,
                 project_lead_seat_id: input.project_lead_seat_id,
                 seats: &input.seats,
                 pods: &input.pods,
@@ -960,6 +959,45 @@ mod tests {
             reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
                 && reference.source.path.as_str() == "roles/lead.md"
         }));
+    }
+
+    #[test]
+    fn portable_import_receipt_replays_after_manifest_hash_migration() {
+        let (directory, store) = open_store();
+        let database = directory.path().join("store.sqlite");
+        let input = definition(directory.path().join("workspace"));
+        let created = store
+            .import_project_definition(input.clone())
+            .expect("import portable project before upgrade");
+        assert!(matches!(
+            created,
+            ProjectDefinitionImportOutcome::Created(_)
+        ));
+        drop(store);
+
+        Connection::open(&database)
+            .expect("open legacy database")
+            .execute_batch(
+                "ALTER TABLE portable_project_definitions DROP COLUMN manifest_hash;
+                 PRAGMA user_version=50;",
+            )
+            .expect("restore the pre-v51 schema shape");
+
+        let upgraded = Store::open(&database).expect("upgrade legacy Store database");
+        assert_eq!(
+            upgraded
+                .import_project_definition(input.clone())
+                .expect("replay original import after upgrade"),
+            created
+        );
+        assert_eq!(
+            upgraded
+                .portable_project_definition_sources(input.project)
+                .expect("read migrated portable metadata")
+                .expect("portable metadata remains")
+                .manifest_hash,
+            None
+        );
     }
 
     #[test]
