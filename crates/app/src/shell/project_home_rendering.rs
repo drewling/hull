@@ -448,6 +448,7 @@ fn project_home_sections(
                 let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
                 let waiting = waiting_time_label(row.waiting_seconds);
                 let decision_id = row.decision.request.id;
+                let project = row.decision.request.scope.project();
                 let group_id = format!("project-home-needs-row-{index}");
                 let weak = shell.clone();
                 let weak_answer = shell.clone();
@@ -513,7 +514,7 @@ fn project_home_sections(
                                 )
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(decision_id, window, cx);
+                                        shell.open_inbox_decision(project, decision_id, window, cx);
                                     });
                                 }),
                         )
@@ -527,7 +528,7 @@ fn project_home_sections(
                                 .focus(|style| style.opacity(1.))
                                 .on_click(move |_, window, cx| {
                                     let _ = weak_answer.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(decision_id, window, cx);
+                                        shell.open_inbox_decision(project, decision_id, window, cx);
                                     });
                                 }),
                         )

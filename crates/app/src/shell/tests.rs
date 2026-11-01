@@ -35,6 +35,9 @@ mod focus_navigation;
 #[path = "tests/keymap_dispatch.rs"]
 mod keymap_dispatch;
 
+#[path = "tests/away_focus.rs"]
+mod away_focus;
+
 #[path = "tests/hull_navigation.rs"]
 mod hull_navigation;
 
