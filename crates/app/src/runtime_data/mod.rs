@@ -21,7 +21,9 @@ pub(crate) use bootstrap::{
     ProjectListSnapshotLoadOutcome, SeatControlRequest, SeatMessageResult, StartedRun,
     WorkStartPlan, routines, user_model,
 };
-pub(crate) use bootstrap::{ProjectHomeLoadOutcome, ProjectRecoveryIssue};
+pub(crate) use bootstrap::{
+    ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
+};
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeHostData, RuntimeProjectData,

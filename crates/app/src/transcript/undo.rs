@@ -198,6 +198,11 @@ impl TranscriptView {
             .border_color(theme.border)
             .bg(theme.surface)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                #[cfg(test)]
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    this.undo_activation_capture_count
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 match confirmation_key_action(
                     event.keystroke.key.as_str(),
                     this.undo_confirm_focus.is_focused(window),
@@ -246,7 +251,12 @@ impl TranscriptView {
                         .label("Undo")
                         .small()
                         .primary()
-                        .on_click(cx.listener(|this, _, _, cx| this.confirm_undo_file_changes(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            #[cfg(test)]
+                            this.undo_button_click_count
+                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            this.confirm_undo_file_changes(cx);
+                        })),
                 ),
                 &undo_focus,
                 window,
@@ -259,6 +269,9 @@ impl TranscriptView {
                         .small()
                         .ghost()
                         .on_click(cx.listener(|this, _, window, cx| {
+                            #[cfg(test)]
+                            this.undo_button_click_count
+                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             this.undo_phase = UndoPhase::Ready;
                             let focus = this.undo_button_focus.clone();
                             cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
@@ -507,6 +520,7 @@ mod tests {
     ) {
         use super::super::{TranscriptView, UndoPhase};
         use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+        use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
         use hull_core::{CommandId, ProjectId, SeatId};
         use hull_runtime::{Runtime, RuntimeCommand, Store};
         use std::sync::atomic::Ordering;
@@ -581,17 +595,25 @@ mod tests {
                 });
             });
             window.update(|window, cx| window.draw(cx).clear(cx));
-            window.update(|window, cx| {
-                view.update(cx, |view, cx| {
-                    let focus = if confirm {
-                        view.undo_confirm_focus.clone()
+            let wrapper_focused = (0..32).any(|_| {
+                window.update(|window, cx| {
+                    let focused = view.read(cx);
+                    let wrapper_focused = if confirm {
+                        focused.undo_confirm_focus.is_focused(window)
                     } else {
-                        view.undo_cancel_focus.clone()
+                        focused.undo_cancel_focus.is_focused(window)
                     };
-                    focus.focus(window, cx);
-                });
+                    if !wrapper_focused {
+                        window.focus_next(cx);
+                        window.draw(cx).clear(cx);
+                    }
+                    wrapper_focused
+                })
             });
-            window.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                wrapper_focused,
+                "Tab traversal reaches the selected action wrapper"
+            );
             let (undo_focused, cancel_focused) = window.update(|window, cx| {
                 let view = view.read(cx);
                 (
@@ -607,17 +629,58 @@ mod tests {
                 cancel_focused, !confirm,
                 "focus matches the selected Cancel action"
             );
-            window.simulate_keystrokes(key);
+            let target_wrapper = window.update(|_, cx| {
+                let view = view.read(cx);
+                if confirm {
+                    view.undo_confirm_focus.clone()
+                } else {
+                    view.undo_cancel_focus.clone()
+                }
+            });
+            let button_focused = (0..32).any(|_| {
+                window.update(|window, cx| {
+                    let nested_button_focused = window.focused(cx).is_some_and(|focused| {
+                        !target_wrapper.is_focused(window)
+                            && target_wrapper.contains(&focused, window)
+                    });
+                    if !nested_button_focused {
+                        window.focus_next(cx);
+                        window.draw(cx).clear(cx);
+                    }
+                    nested_button_focused
+                })
+            });
+            assert!(
+                button_focused,
+                "Tab traversal reaches the rendered Button inside its focus wrapper"
+            );
+            let keystroke = Keystroke::parse(key).unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(KeyUpEvent { keystroke });
             window.update(|window, cx| window.draw(cx).clear(cx));
             window.run_until_parked();
 
-            let (phase, dispatches) = window.update(|_, cx| {
+            let (phase, dispatches, captures, button_clicks) = window.update(|_, cx| {
                 let view = view.read(cx);
                 (
                     view.undo_phase,
                     view.undo_dispatch_count.load(Ordering::SeqCst),
+                    view.undo_activation_capture_count.load(Ordering::SeqCst),
+                    view.undo_button_click_count.load(Ordering::SeqCst),
                 )
             });
+            assert_eq!(
+                captures, 1,
+                "the activation key reaches the transcript capture handler"
+            );
+            assert_eq!(
+                button_clicks, 1,
+                "the focused rendered Button activates once"
+            );
             if confirm {
                 assert_eq!(dispatches, 1, "the focused Undo action dispatches once");
             } else {
@@ -630,6 +693,7 @@ mod tests {
                 (
                     view.undo_phase,
                     view.undo_dispatch_count.load(Ordering::SeqCst),
+                    view.undo_button_click_count.load(Ordering::SeqCst),
                 )
             });
             if confirm {
@@ -638,7 +702,7 @@ mod tests {
                     "completion does not dispatch the focused Undo action twice"
                 );
             } else {
-                assert_eq!(final_state, (UndoPhase::Ready, 0));
+                assert_eq!(final_state, (UndoPhase::Ready, 0, 1));
             }
         }
     }

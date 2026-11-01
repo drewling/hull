@@ -82,6 +82,50 @@ struct FailingTool {
     calls: Arc<AtomicUsize>,
 }
 
+fn assert_repeated_failure_messages(messages: &[Vec<Message>]) -> hull_core::ToolCallId {
+    assert!(messages[2].iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::Text { text }
+                    if text.contains("LOOP_PROTECTION_WARNING")
+                        && text.contains("failed three times")
+            )
+        })
+    }));
+    let loop_call_id = messages[5]
+        .iter()
+        .flat_map(Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "loop_detected") =>
+            {
+                assert!(result.effect_id().is_none());
+                Some(result.call_id())
+            }
+            _ => None,
+        })
+        .expect("loop-protected call result is present");
+    assert!(messages[5].iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::Text { text }
+                    if text.contains("LOOP_PROTECTION_BLOCK")
+                        && text.contains("rest of this user request")
+            )
+        })
+    }));
+    assert!(messages[6].iter().any(|message| {
+        message.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "temporarily_unavailable")
+        ))
+    }));
+    loop_call_id
+}
+
 impl RuntimeTool for FailingTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
@@ -137,11 +181,14 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+
     runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
+            run,
+            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -152,43 +199,32 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
         .await
         .unwrap();
 
-    let messages = observed_messages.lock().unwrap();
     assert_eq!(provider_calls.load(Ordering::SeqCst), 7);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 6);
-    assert!(messages[2].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(
-                block,
-                ContentBlock::Text { text }
-                    if text.contains("LOOP_PROTECTION_WARNING")
-                        && text.contains("failed three times")
-            )
-        })
-    }));
-    assert!(messages[5].iter().any(|message| {
-        message.content().iter().any(|block| matches!(
-            block,
-            ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "loop_detected")
-        ))
-    }));
-    assert!(messages[5].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(
-                block,
-                ContentBlock::Text { text }
-                    if text.contains("LOOP_PROTECTION_BLOCK")
-                        && text.contains("rest of this user request")
-            )
-        })
-    }));
-    assert!(messages[6].iter().any(|message| {
-        message.content().iter().any(|block| matches!(
-            block,
-            ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "temporarily_unavailable")
-        ))
-    }));
+    let loop_call_id = {
+        let messages = observed_messages.lock().unwrap();
+        assert_repeated_failure_messages(&messages)
+    };
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            run: event_run,
+            attempt: event_attempt,
+            call: event_call,
+            outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+            ..
+        } if event_run == run && event_attempt == attempt && event_call == loop_call_id
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call: event_call, .. }
+            if event_call == loop_call_id
+    )));
 }
 
 #[tokio::test]

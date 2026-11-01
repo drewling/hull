@@ -444,7 +444,7 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let root = tempfile::tempdir().unwrap();
-    let (runtime, _project, run, project_root, submission) = Box::pin(run_hooked_project_write(
+    let (runtime, project, run, project_root, submission) = Box::pin(run_hooked_project_write(
         root.path(),
         initial.clone(),
         "cat >/dev/null; exit 2",
@@ -455,16 +455,48 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
         "veto should be returned as a tool result: {submission:?}"
     );
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Denied { .. }))
+    let denied_call = transcript
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Denied { .. }) =>
+            {
+                assert!(result.effect_id().is_none());
+                Some(result.call_id())
+            }
+            _ => None,
         })
-    }));
+        .expect("PreToolUse veto result is present");
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            call,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+            ..
+        } if call == denied_call
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call, .. } if call == denied_call
+    )));
     assert!(!project_root.join("original.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn pre_tool_use_transform_cannot_escape_project_root() {
     let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
     let traversal = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",

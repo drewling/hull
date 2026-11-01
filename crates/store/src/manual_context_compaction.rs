@@ -264,6 +264,18 @@ mod tests {
                 .count(),
             1
         );
+        let dividers = source
+            .store
+            .context_checkpoint_dividers(source.project, source.seat)
+            .unwrap();
+        assert_eq!(dividers.len(), 1);
+        assert_eq!(dividers[0].revision, receipt.revision);
+        assert_eq!(dividers[0].checkpoint_hash, receipt.checkpoint_hash);
+        assert_eq!(dividers[0].cursor, receipt.cursor);
+        assert_eq!(
+            dividers[0].kind,
+            crate::ContextCheckpointDividerKind::Manual
+        );
     }
 
     #[test]

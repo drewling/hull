@@ -10,7 +10,10 @@ use hull_providers::{
     ModelCapabilities, Provider, ProviderEffort, ProviderError, ProviderRequest, Route,
     model_capabilities,
 };
-use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission, StoreError};
+use hull_store::{
+    ContextCheckpointAdmission, ContextCheckpointDivider, ManualContextCheckpointAdmission,
+    StoreError,
+};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -529,6 +532,23 @@ pub(super) fn prune_old_tool_outputs(messages: &mut [Message]) {
 }
 
 impl Runtime {
+    /// List durable automatic and manual checkpoint dividers for one project seat.
+    ///
+    /// The Store event cursor provides stable chronological ordering across both admission paths.
+    /// This reads admitted events only and does not infer a divider from a checkpoint file.
+    ///
+    /// # Errors
+    /// Returns an error if the seat is not registered in the project or a durable event is
+    /// malformed or unavailable.
+    pub async fn context_checkpoint_dividers(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Vec<ContextCheckpointDivider>, RuntimeError> {
+        self.store_call(move |store| store.context_checkpoint_dividers(project, seat))
+            .await
+    }
+
     /// List validated admitted continuity files for one project seat.
     ///
     /// The returned paths are canonical paths beneath this Runtime's artifact root. This lists
@@ -861,6 +881,7 @@ impl Runtime {
             effort,
             what_to_keep,
             cancellation,
+            dispatch_context,
         } = request;
         let request_messages = build_summary_request(&older, what_to_keep.as_deref())
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
@@ -904,6 +925,8 @@ impl Runtime {
                 Some(summary_output_limit),
                 effort,
                 cancellation,
+                false,
+                dispatch_context,
                 false,
             )
             .await;
@@ -1241,6 +1264,7 @@ pub(super) struct SummaryRequest {
     pub effort: Option<ProviderEffort>,
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
+    pub dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
 }
 
 pub(super) struct SaveSummaryCandidateRequest<'a> {
@@ -1523,7 +1547,7 @@ mod tests {
     fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
         let call =
             ToolCall::new(hull_core::ToolCallId::new(), "inspect", json!({"p":"x"})).unwrap();
-        let result = ToolResult::new(call.id(), EffectId::new(), ToolOutcome::Cancelled);
+        let result = ToolResult::new(call.id(), None, ToolOutcome::Cancelled);
         let messages = vec![
             text_message("old"),
             Message::new(
@@ -1554,7 +1578,7 @@ mod tests {
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
                 call_id,
-                effect_id,
+                Some(effect_id),
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text { text: output }],
                 },
@@ -1565,7 +1589,7 @@ mod tests {
             panic!("tool result retained")
         };
         assert_eq!(result.call_id(), call_id);
-        assert_eq!(result.effect_id(), effect_id);
+        assert_eq!(result.effect_id(), Some(effect_id));
         let ToolOutcome::Success { content } = result.outcome() else {
             panic!("successful output retained")
         };

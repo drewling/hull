@@ -149,6 +149,7 @@ pub enum BriefingKind {
     WorkCompleted,
     DecisionAnswered,
     Failure,
+    Blocked,
     Waiting,
     Uncertain,
 }
@@ -163,6 +164,8 @@ pub struct BriefingItem {
     pub decision: Option<DecisionId>,
     pub run: Option<RunId>,
     pub evidence: Vec<ArtifactRef>,
+    #[serde(default)]
+    pub tool_activity: Vec<crate::ToolActivitySummary>,
 }
 
 #[cfg(test)]

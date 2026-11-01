@@ -115,7 +115,7 @@ pub(super) fn occurrence_run_transition(
         return Err(StoreError::MalformedRecord);
     }
     match state {
-        RunState::Running => return Err(StoreError::InvalidTransition),
+        RunState::Running | RunState::Blocked => return Err(StoreError::InvalidTransition),
         RunState::Interrupted => occurrence.disposition = OccurrenceDisposition::Interrupted,
         RunState::Completed => {
             occurrence.finished_at = Some(at);

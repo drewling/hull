@@ -78,6 +78,7 @@ mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
+mod project_root_recovery;
 mod seat_control_feedback;
 mod sidebar_rendering;
 mod sidebar_rows;
@@ -162,6 +163,10 @@ struct SidebarSelection {
 #[path = "shell/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "shell/runtime_startup_tests.rs"]
+mod runtime_startup_tests;
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
@@ -182,6 +187,7 @@ pub struct AppShell {
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
+    destination_generation: u64,
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
@@ -189,6 +195,7 @@ pub struct AppShell {
     #[cfg(feature = "footprint-proof")]
     _footprint_proof_controller: Option<FootprintProofControl>,
     runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
     provider_usage_task: Option<Task<()>>,
@@ -230,6 +237,7 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    project_root_recovery_task: Option<Task<()>>,
     usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost,
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
@@ -242,6 +250,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
+    project_home_title_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
     new_work_return_focus: Option<WeakFocusHandle>,
@@ -338,6 +347,7 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
+        let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(
@@ -372,11 +382,13 @@ impl AppShell {
             new_work_subscription: None,
             new_work_notice: None,
             destination: initial_destination(&launch),
+            destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
             capture_mode: launch.fixture.is_some(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
+            runtime_startup_error: None,
             runtime_data: None,
             #[cfg(feature = "footprint-proof")]
             _footprint_proof_controller: None,
@@ -420,6 +432,7 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_root_recovery_task: None,
             usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost::default(),
             project_event_task: None,
             project_event_generation: 0,
@@ -435,6 +448,7 @@ impl AppShell {
             focus_handle,
             window_handle,
             main_content_focus,
+            project_home_title_focus,
             overlay_focus_handle,
             palette_return_focus: None,
             new_work_return_focus: None,
@@ -457,47 +471,56 @@ impl AppShell {
         {
             return;
         }
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let data_dir = self.runtime_data_dir.clone();
-        let worker = std::thread::Builder::new()
-            .name("hull-runtime-bootstrap".to_owned())
-            .spawn(move || {
-                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
-                let _ = ready_tx.send(host);
-            });
-        if worker.is_err() {
-            self.snapshot = AppSnapshot::load_error("Hull".to_owned());
-            cx.notify();
-            return;
-        }
+        let bootstrap = cx.background_spawn(async move {
+            data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at)
+        });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
-            let result = ready_rx
-                .await
-                .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
+            let result = bootstrap.await;
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
-                if let Ok(host) = result {
-                    shell.runtime_data = host.selected_project_data();
-                    #[cfg(feature = "footprint-proof")]
-                    if let Some(socket) = crate::launch::footprint_proof_socket_from_environment() {
-                        match host.start_footprint_proof(socket) {
-                            Ok(controller) => shell._footprint_proof_controller = Some(controller),
-                            Err(error) => eprintln!("Hull footprint proof setup failed: {error}"),
+                match result {
+                    Ok(host) => {
+                        shell.runtime_startup_error = None;
+                        shell.runtime_data = host.selected_project_data();
+                        #[cfg(feature = "footprint-proof")]
+                        if let Some(socket) =
+                            crate::launch::footprint_proof_socket_from_environment()
+                        {
+                            match host.start_footprint_proof(socket) {
+                                Ok(controller) => {
+                                    shell._footprint_proof_controller = Some(controller)
+                                }
+                                Err(error) => {
+                                    eprintln!("Hull footprint proof setup failed: {error}")
+                                }
+                            }
                         }
+                        shell.runtime_host = Some(host);
+                        if shell.runtime_data.is_none() {
+                            shell.set_destination(AppDestination::HullConversation, cx);
+                        }
+                        shell.request_project_list(cx);
+                        shell.request_project_entry_load(cx);
+                        shell.request_provider_usage_snapshot(cx);
                     }
-                    shell.runtime_host = Some(host);
-                    if shell.runtime_data.is_none() {
-                        shell.set_destination(AppDestination::HullConversation, cx);
+                    Err(error) => {
+                        shell.runtime_startup_error = Some(error);
+                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                        shell.set_destination(AppDestination::Inbox, cx);
+                        cx.notify();
                     }
-                    shell.request_project_list(cx);
-                    shell.request_project_entry_load(cx);
-                    shell.request_provider_usage_snapshot(cx);
-                } else {
-                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                    cx.notify();
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
+        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+            return;
+        }
+        self.start_runtime_host(cx);
     }
 
     fn request_provider_usage_snapshot(&mut self, cx: &mut Context<Self>) {

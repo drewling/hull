@@ -9,9 +9,9 @@ use hull_core::{
     UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CURRENT_SCHEMA_VERSION, CreateDecisionInput,
-    RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
-    Store, StoreError,
+    AdvanceDecisionRouteInput, AdvanceUserBehaviorCursorInput, AnswerDecisionInput,
+    CURRENT_SCHEMA_VERSION, CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput,
+    RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
 };
 use std::cell::RefCell;
 use tempfile::TempDir;
@@ -22,6 +22,7 @@ struct Fixture {
     store: Store,
     scope: ModelScope,
     model: UserModelId,
+    answer_command: CommandId,
     origin_event: hull_core::EventId,
     non_choice_event: hull_core::EventId,
     operations: RefCell<Vec<hull_store::ProjectOperationPermit>>,
@@ -130,12 +131,13 @@ fn fixture() -> Fixture {
             user_override_reason: None,
         })
         .unwrap();
+    let answer_command = CommandId::new();
     store
         .answer_decision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
                 expected_revision: hull_core::DecisionRevision::new(2).unwrap(),
-                command: CommandId::new(),
+                command: answer_command,
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
                 selected_option: option,
@@ -170,10 +172,18 @@ fn fixture() -> Fixture {
         store,
         scope: ModelScope::Project(project),
         model: UserModelId::new(),
+        answer_command,
         origin_event,
         non_choice_event,
         operations: RefCell::new(Vec::new()),
     }
+}
+
+fn journal_head(store: &Store, project: ProjectId) -> EventCursor {
+    store
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .next_cursor
 }
 
 fn source(fixture: &Fixture, id: ModelSourceId) -> ModelSource {
@@ -245,6 +255,335 @@ fn enable_learning(fixture: &Fixture) -> ModelStateRevision {
         })
         .unwrap();
     ModelStateRevision::new(1)
+}
+
+fn register_source(
+    fixture: &Fixture,
+    source: &hull_core::ModelSource,
+    expected_state: ModelStateRevision,
+    before_answer: Option<CommandId>,
+    reactivate_removed: bool,
+) -> hull_store::CommitReceipt {
+    fixture
+        .store
+        .register_model_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            before_answer,
+            reactivate_removed,
+            source: source.clone(),
+        })
+        .unwrap()
+}
+
+#[test]
+fn source_registration_starts_at_head_and_reenable_moves_learning_floor() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let initial_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    fixture
+        .store
+        .register_model_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: initial_state,
+            before_answer: None,
+            reactivate_removed: false,
+            source: source.clone(),
+        })
+        .unwrap();
+
+    // The answer in this fixture predates registration, so its event is below the new floor.
+    let registered = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(registered.checkpoint_cursor, registered.enable_cursor);
+    assert!(registered.checkpoint_cursor.get() > 0);
+
+    let next_event = fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Cursor advance",
+            "worker",
+        )
+        .unwrap()
+        .last_cursor
+        .unwrap();
+    let advanced = fixture
+        .store
+        .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+            project,
+            model: fixture.model,
+            source: source.id(),
+            expected_checkpoint_revision: registered.checkpoint_revision,
+            expected_control_revision: registered.control_revision,
+            checkpoint_cursor: next_event,
+        })
+        .unwrap();
+    assert_eq!(advanced.checkpoint_cursor, next_event);
+    assert_eq!(
+        advanced.checkpoint_revision,
+        registered.checkpoint_revision + 1
+    );
+
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(2),
+            controls: LearningControls::new(false, true),
+        })
+        .unwrap();
+    let disabled_head = journal_head(&fixture.store, project);
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: advanced.checkpoint_revision,
+                expected_control_revision: advanced.control_revision,
+                checkpoint_cursor: next_event,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(3),
+            controls: LearningControls::new(true, true),
+        })
+        .unwrap();
+    let reenabled = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(reenabled.enable_cursor, disabled_head);
+    assert_eq!(reenabled.checkpoint_cursor, disabled_head);
+    assert_eq!(reenabled.control_revision, advanced.control_revision + 2);
+}
+
+#[test]
+fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let mut expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let late_registration = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        false,
+    );
+    assert!(late_registration.first_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    register_source(&fixture, &source, expected_state, None, false);
+    expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    let original_cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    fixture
+        .store
+        .remove_model_source(RemoveModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.id(),
+        })
+        .unwrap();
+
+    let retry = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        true,
+    );
+    assert!(retry.first_cursor.is_none());
+    assert!(retry.last_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    let expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    let head_before_reactivation = journal_head(&fixture.store, project);
+    register_source(&fixture, &source, expected_state, None, true);
+    let cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    let project_head = journal_head(&fixture.store, project);
+    assert_eq!(cursor.enable_cursor, head_before_reactivation);
+    assert_eq!(cursor.checkpoint_cursor, head_before_reactivation);
+    assert!(project_head > head_before_reactivation);
+    assert!(cursor.control_revision > original_cursor.control_revision);
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: original_cursor.checkpoint_revision,
+                expected_control_revision: original_cursor.control_revision,
+                checkpoint_cursor: cursor.checkpoint_cursor,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
+}
+
+#[test]
+fn schema_42_migration_backfills_active_source_cursor_without_history() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode(&fixture, &source, "migration-cursor-backfill");
+    fixture
+        .store
+        .record_evidence(RecordEvidenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.clone(),
+            episode: evidence,
+        })
+        .unwrap();
+    let database = fixture.database.clone();
+    drop(fixture.store);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             DROP TABLE user_behavior_cursors;",
+        )
+        .unwrap();
+    connection.pragma_update(None, "user_version", 42).unwrap();
+    drop(connection);
+
+    let migrated = Store::open(&database).unwrap();
+    let cursor = migrated
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    let project_head = migrated
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .next_cursor;
+    assert_eq!(cursor.enable_cursor, project_head);
+    assert_eq!(cursor.checkpoint_cursor, project_head);
+    assert_eq!(cursor.checkpoint_revision, 0);
+    assert_eq!(cursor.control_revision, 1);
+}
+
+#[test]
+fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    register_source(&fixture, &source, expected_state, None, false);
+    let cursor_before = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(cursor_before.checkpoint_cursor, cursor_before.enable_cursor);
+    assert!(cursor_before.enable_cursor.get() > 0);
+    let (run, attempt) = completed_generation(&fixture);
+    let database = fixture.database.clone();
+    drop(fixture.operations.into_inner());
+    drop(fixture.store);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             PRAGMA user_version=43;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(&database).unwrap();
+    let cursor_after = migrated
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    drop(migrated);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let certainty_is_unknown: bool = connection
+        .query_row(
+            "SELECT provider_dispatch_certainty IS NULL FROM attempts
+             WHERE run_id=?1 AND attempt_id=?2",
+            rusqlite::params![run.to_string(), attempt.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+
+    assert_eq!(cursor_after, cursor_before);
+    assert!(certainty_is_unknown);
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(version, 46);
 }
 
 fn record(
@@ -1303,6 +1642,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP TABLE seat_turn_limits;
          DROP TABLE user_model_revisions;
          DROP TABLE user_model_episodes;
+         DROP TABLE user_behavior_cursors;
          DROP TABLE user_model_sources;
          DROP TABLE user_model_aggregates;
          DROP TABLE routine_occurrences;
@@ -1324,7 +1664,10 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         .unwrap();
     connection
         .execute_batch(
-            "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
+            "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
@@ -1375,7 +1718,10 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
     let connection = rusqlite::Connection::open(&fixture.database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+            "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
@@ -1383,6 +1729,7 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
              DROP TABLE manual_compact_caller_requests;
              DROP TABLE routine_send_command_reservations;
              DROP TABLE routine_send_operations;
+             DROP TABLE user_behavior_cursors;
              PRAGMA user_version=37;",
         )
         .unwrap();
