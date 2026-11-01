@@ -70,6 +70,7 @@ pub(super) fn sidebar_overlay(
         overlay_focus: None,
         destination: selection.destination,
         hull_conversation_unread: selection.hull_conversation_unread,
+        away: selection.away,
     };
     let sidebar = sidebar(
         window,
@@ -406,11 +407,21 @@ pub(super) fn sidebar(
                 selection,
             ));
     }
-    sidebar = sidebar.child(settings_sidebar_row(
-        theme,
-        selection.destination == AppDestination::Settings,
-        shell.clone(),
-    ));
+    sidebar = sidebar
+        .child(div().flex_1())
+        .child(away_sidebar_row(
+            theme,
+            selection.away.status,
+            false,
+            selection.away.busy,
+            selection.away.briefing_available,
+            shell.clone(),
+        ))
+        .child(settings_sidebar_row(
+            theme,
+            selection.destination == AppDestination::Settings,
+            shell.clone(),
+        ));
     sidebar.child(provider_usage_footer(provider_usage, theme))
 }
 
@@ -433,6 +444,32 @@ pub(super) fn provider_usage_footer(
                 crate::provider_usage::provider_chip(provider, theme).into_any_element()
             }))
     })
+}
+
+fn away_sidebar_row(
+    theme: &Theme,
+    status: crate::away_footer::AwayFooterStatus,
+    compact: bool,
+    busy: bool,
+    has_briefing: bool,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let toggle_shell = shell.clone();
+    crate::away_footer::render(
+        theme,
+        status,
+        compact,
+        busy,
+        has_briefing,
+        move |checked, window, cx| {
+            let _ = toggle_shell.update(cx, |shell, cx| {
+                shell.request_away_mode(*checked, window, cx);
+            });
+        },
+        move |window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
+        },
+    )
 }
 
 pub(super) fn settings_sidebar_row(
@@ -489,6 +526,7 @@ pub(super) fn sidebar_seat_roster(
         keyboard_navigation_active: selection.keyboard_navigation_active,
         selected_index: selection.selected_index,
         hull_conversation_unread: selection.hull_conversation_unread,
+        away: selection.away,
         overlay_focus: selection.overlay_focus.clone(),
         destination: selection.destination,
     };
@@ -711,6 +749,7 @@ pub(super) fn narrow_sidebar(
         })
         .collect::<Vec<_>>();
     let settings_shell = shell.clone();
+    let rail_shell = shell.clone();
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
         .h_full()
@@ -760,7 +799,7 @@ pub(super) fn narrow_sidebar(
                             &name,
                             selected,
                             rail_focus,
-                            shell.clone(),
+                            rail_shell.clone(),
                             &theme,
                         )
                         .into_any_element()
@@ -770,6 +809,14 @@ pub(super) fn narrow_sidebar(
             .flex_1()
             .w_full(),
         )
+        .child(away_sidebar_row(
+            &theme,
+            selection.away.status,
+            true,
+            selection.away.busy,
+            selection.away.briefing_available,
+            shell,
+        ))
         .child(
             HullRow::new("rail-settings", &theme)
                 .selected(destination == AppDestination::Settings)
