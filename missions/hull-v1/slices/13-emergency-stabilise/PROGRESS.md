@@ -8,6 +8,7 @@ Status: active. Per owner direction on 2026-11-01, items 4 and 5 remain active. 
 - The largest Runtime and Store modules were ranked against GOAL requirements and protected failures. Send, persistence, recovery, project-scoped credentials and distinct adversarial coverage remain protected; no quota-driven cuts are justified.
 - Continue the OpenAI SIWC lifecycle trim only where it preserves OAuth guarantees. Callback bounds, state/nonce/PKCE, ID-token checks, profile epochs, cross-process refresh locks, redaction, atomic persistence, refresh/revocation and local credential clearing still require review.
 - The broader audit of hooks, skills and unused stages/types/variants is still open. Continue only where a concrete safe deletion is supported; report each removal with its code change and evidence. The roughly 30% combined-size goal is a target, not permission to weaken safety.
+- Hook test setup now shares one `hooks.json` fixture writer instead of repeating serialization in Runtime hook tests; net 18 lines removed without changing assertions or hook behavior. `cargo fmt --all -- --check` and 24 hook-filtered Runtime tests passed.
 
 ## Item 5: Footprint baseline
 
