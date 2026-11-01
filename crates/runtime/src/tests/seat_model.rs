@@ -184,7 +184,7 @@ async fn unconfigured_seat_route_is_rejected_without_replacing_current_selection
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn unavailable_pending_route_fails_only_after_active_turn_finishes() {
+async fn pending_route_changes_apply_last_target_after_the_admitted_route_finishes() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -312,111 +312,23 @@ async fn unavailable_pending_route_fails_only_after_active_turn_finishes() {
     );
     assert_eq!(second_change.selection.pending, Some(route_c_target));
 
-    let unavailable_source = SourceRevision::new(
-        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
-        ContentHash::sha256(b"host route registry v2"),
-    );
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("route-a")),
-            route_source: Some(unavailable_source.clone()),
-            configured_routes: vec![RouteId::from("route-a")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let busy_unavailable = runtime
-        .generate_with_seat_model_selection(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "The pending route is unavailable while the turn is active".into(),
-                }],
-            )],
-            Some(32),
-            None,
-        )
-        .await;
-    assert!(matches!(
-        busy_unavailable,
-        Err(RuntimeError::SeatModelRouteUnavailable)
-    ));
-    let still_pending = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(
-        still_pending.selection.current,
-        SeatModelTarget::HostDefault
-    );
-    assert_eq!(
-        still_pending.selection.pending,
-        Some(route_c_target.clone())
-    );
-    assert_eq!(
-        still_pending.selection.outcome,
-        Some(SeatModelSelectionOutcome::Superseded)
-    );
-
     release.notify_one();
     generation.await.unwrap().unwrap();
 
     let final_selection = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
         final_selection.selection.current,
-        SeatModelTarget::HostDefault
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-c", source.clone()).unwrap())
     );
-    assert_eq!(
-        final_selection.selection.pending,
-        Some(route_c_target.clone())
-    );
+    assert_eq!(final_selection.selection.pending, None);
     assert_eq!(
         final_selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Superseded)
-    );
-    let unavailable_after_release = runtime
-        .generate_with_seat_model_selection(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Retry the unavailable pending route after release".into(),
-                }],
-            )],
-            Some(32),
-            None,
-        )
-        .await;
-    assert!(matches!(
-        unavailable_after_release,
-        Err(RuntimeError::SeatModelRouteUnavailable)
-    ));
-    let failed_selection = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(
-        failed_selection.selection.current,
-        SeatModelTarget::HostDefault
-    );
-    assert_eq!(
-        failed_selection.selection.pending,
-        Some(route_c_target.clone())
-    );
-    assert_eq!(
-        failed_selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Failed)
+        Some(SeatModelSelectionOutcome::Applied)
     );
     assert!(matches!(
         final_selection.current_route,
         SeatModelRouteStatus::Configured { ref route_id, ref model, .. }
-            if route_id.as_str() == "route-a" && model == "model-a"
+            if route_id.as_str() == "route-c" && model == "model-c"
     ));
 
     let attempt_snapshot = runtime
@@ -453,27 +365,217 @@ async fn unavailable_pending_route_fails_only_after_active_turn_finishes() {
     });
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
-        .expect("the next fresh admission should use the unchanged current route");
+        .expect("the next fresh admission should start on the selected route");
     let next_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, next_run, next_attempt))
         .await
         .unwrap();
     let next_admitted_attempt = next_snapshot.latest_attempt.unwrap();
-    assert_eq!(next_admitted_attempt.route.route, "route-a");
-    assert_eq!(
-        next_admitted_attempt.route.source_revision,
-        unavailable_source
-    );
+    assert_eq!(next_admitted_attempt.route.route, "route-c");
+    assert_eq!(next_admitted_attempt.route.source_revision, source);
     release.notify_one();
     next_generation.await.unwrap().unwrap();
-    let applied_selection = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(
-        applied_selection.selection.current,
-        SeatModelTarget::HostDefault
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn failed_pending_route_preserves_current_route_for_the_next_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(GatedProvider {
+            started: started.clone(),
+            release: release.clone(),
+        }),
     );
-    assert_eq!(applied_selection.selection.pending, Some(route_c_target));
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let initial_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v1"),
+    );
+    let mut pending_route = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&RouteId::from("scripted-route"))
+        .unwrap()
+        .clone();
+    pending_route.id = RouteId::from("route-b");
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(RouteId::from("route-b"), pending_route);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(initial_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route"), RouteId::from("route-b")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let active_run = RunId::new();
+    let active_attempt = AttemptId::new();
+    let active_runtime = runtime.clone();
+    let active_generation = tokio::spawn(async move {
+        active_runtime
+            .generate_with_seat_model_selection(
+                CommandId::new(),
+                active_run,
+                active_attempt,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Hold the active turn".into(),
+                    }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the active generation should start");
+
+    let pending_target =
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-b", initial_source).unwrap());
+    let pending = runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
+        .await
+        .unwrap();
     assert_eq!(
-        applied_selection.selection.outcome,
+        pending.selection.outcome,
+        Some(SeatModelSelectionOutcome::Pending)
+    );
+    let current_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v2"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(current_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let busy_selection = runtime
+        .generate_with_seat_model_selection(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "The active turn must keep the pending intent".into(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        busy_selection,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .outcome,
+        Some(SeatModelSelectionOutcome::Pending)
+    );
+
+    release.notify_one();
+    active_generation.await.unwrap().unwrap();
+    let unavailable = runtime
+        .generate_with_seat_model_selection(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Reject the unavailable pending route".into(),
+                }],
+            )],
+            Some(32),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        unavailable,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    let failed = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(failed.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(failed.selection.pending, Some(pending_target));
+    assert_eq!(
+        failed.selection.outcome,
         Some(SeatModelSelectionOutcome::Failed)
     );
+
+    let next_run = RunId::new();
+    let next_attempt = AttemptId::new();
+    let next_runtime = runtime.clone();
+    let next_generation = tokio::spawn(async move {
+        next_runtime
+            .generate_with_seat_model_selection(
+                CommandId::new(),
+                next_run,
+                next_attempt,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Use the current route after the failed pending request".into(),
+                    }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the next admission should use the current route");
+    let snapshot = runtime
+        .store_call(move |store| store.generation_retry_snapshot(project, next_run, next_attempt))
+        .await
+        .unwrap();
+    let admitted_attempt = snapshot.latest_attempt.unwrap();
+    assert_eq!(admitted_attempt.route.route, "scripted-route");
+    assert_eq!(admitted_attempt.route.source_revision, current_source);
+    release.notify_one();
+    next_generation.await.unwrap().unwrap();
 }
