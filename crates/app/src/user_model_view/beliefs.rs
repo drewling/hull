@@ -53,6 +53,7 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        *self.show_all_focus.borrow_mut() = None;
         let mut list = div()
             .w_full()
             .flex()

@@ -25,7 +25,7 @@ use hull_core::{
 };
 use hull_runtime::CorrectUserModelEvidenceInput;
 use std::time::Duration;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use crate::shell::runtime_data::{
     ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
@@ -90,6 +90,8 @@ pub(crate) struct UserModelView {
     update_focus: FocusHandle,
     expanded_belief: Option<BeliefRowId>,
     show_all_evidence: Option<BeliefRowId>,
+    show_all_focus: RefCell<Option<(BeliefRowId, FocusHandle)>>,
+    pending_show_all_reveal: Rc<Cell<bool>>,
     selected_belief: Option<BeliefRowId>,
     import_panel: ImportPanelState,
     import_focus: FocusHandle,
@@ -133,6 +135,8 @@ impl UserModelView {
             expanded: None,
             expanded_belief: None,
             show_all_evidence: None,
+            show_all_focus: RefCell::new(None),
+            pending_show_all_reveal: Rc::new(Cell::new(false)),
             correcting: None,
             pending_list_focus_restore: None,
             forgetting: None,
@@ -254,6 +258,22 @@ impl UserModelView {
         let Some(current) = current else {
             return false;
         };
+        let entering_show_all = (!backwards && current == UserModelTabStop::Beliefs)
+            || (backwards && current == UserModelTabStop::Import);
+        if entering_show_all && self.shows_belief_list() {
+            let focus = self
+                .show_all_focus
+                .borrow()
+                .as_ref()
+                .filter(|(row_id, _)| self.expanded_belief.as_ref() == Some(row_id))
+                .map(|(_, focus)| focus.clone());
+            if let Some(focus) = focus {
+                focus.focus(window, cx);
+                self.pending_show_all_reveal.set(true);
+                cx.notify();
+                return true;
+            }
+        }
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
