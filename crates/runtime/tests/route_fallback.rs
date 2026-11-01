@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     AttemptId, AttemptState, CacheWriteDetails, CommandId, ContentBlock, ContentHash, EventCursor,
@@ -26,9 +25,13 @@ struct FallbackProvider {
     rate_limited: bool,
 }
 
+struct AuthenticationFailureProvider {
+    calls: AtomicUsize,
+}
 
-
-
+struct ToolThenTransientProvider {
+    calls: AtomicUsize,
+}
 
 struct WaitingProvider {
     calls: AtomicUsize,
@@ -285,7 +288,67 @@ fn tool_route(route: &str, provider: &str, model: &str) -> Route {
     )
 }
 
-
+async fn setup_runtime(
+    root: &tempfile::TempDir,
+    primary: Arc<dyn Provider>,
+    secondary: Arc<dyn Provider>,
+    secondary_route: Route,
+) -> (Runtime, ProjectId, TaskId, SeatId) {
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let primary_route = route("primary-route", "primary-provider", "primary-model");
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
+        vec![primary_route, secondary_route],
+        vec![
+            ProviderRegistration {
+                id: ProviderId::from("primary-provider"),
+                name: "primary".to_owned(),
+                adapter: primary,
+            },
+            ProviderRegistration {
+                id: ProviderId::from("secondary-provider"),
+                name: "secondary".to_owned(),
+                adapter: secondary,
+            },
+        ],
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Fallback behavior project".to_owned(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Fallback owner".to_owned(),
+            role: "implementer".to_owned(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Verify provider fallback behavior".to_owned(),
+            queue_item: QueueItemId::new(),
+            owner,
+        })
+        .await
+        .unwrap();
+    (runtime, project, task, owner)
+}
 
 fn route_source() -> SourceRevision {
     SourceRevision::new(
@@ -554,15 +617,302 @@ async fn public_runtime_falls_back_after_transient_failure_and_replays_from_sqli
     replay_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn public_runtime_falls_back_after_rate_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let primary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: true,
+        rate_limited: true,
+    });
+    let secondary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: false,
+        rate_limited: false,
+    });
+    let (runtime, project, task, owner) = setup_runtime(
+        &root,
+        primary.clone(),
+        secondary.clone(),
+        route("secondary-route", "secondary-provider", "secondary-model"),
+    )
+    .await;
+    runtime
+        .submit(generate_routes_command(GenerationIds {
+            command_id: CommandId::new(),
+            project,
+            task,
+            owner,
+            run: RunId::new(),
+            attempts: [AttemptId::new(), AttemptId::new()],
+            message_id: MessageId::new(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn public_runtime_tries_more_than_four_valid_fallback_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let providers = (0..6)
+        .map(|index| {
+            Arc::new(FallbackProvider {
+                calls: AtomicUsize::new(0),
+                failure: index < 5,
+                rate_limited: false,
+            })
+        })
+        .collect::<Vec<_>>();
+    let routes = (0..6)
+        .map(|index| {
+            route(
+                &format!("route-{index}"),
+                &format!("provider-{index}"),
+                &format!("model-{index}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        routes,
+        providers
+            .iter()
+            .enumerate()
+            .map(|(index, provider)| {
+                let name = format!("provider-{index}");
+                ProviderRegistration {
+                    id: ProviderId::from(name.as_str()),
+                    name,
+                    adapter: provider.clone(),
+                }
+            })
+            .collect(),
+    )
+    .unwrap();
+    create_project_and_task(
+        &runtime,
+        project,
+        task,
+        owner,
+        "Long fallback sequence",
+        "Reach the final configured provider",
+    )
+    .await;
+    let attempts = (0..6).map(|_| AttemptId::new()).collect::<Vec<_>>();
+    runtime
+        .submit(RuntimeCommand::GenerateRoutes {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner,
+            routes: attempts
+                .iter()
+                .enumerate()
+                .map(|(index, attempt)| {
+                    let route_id = format!("route-{index}");
+                    (*attempt, RouteId::from(route_id.as_str()))
+                })
+                .collect(),
+            route_source: route_source(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "answer briefly".to_owned(),
+                }],
+            )],
+            max_output_tokens: Some(32),
+        })
+        .await
+        .unwrap();
 
+    for provider in &providers {
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn public_runtime_does_not_fallback_after_authentication_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let primary = Arc::new(AuthenticationFailureProvider {
+        calls: AtomicUsize::new(0),
+    });
+    let secondary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: false,
+        rate_limited: false,
+    });
+    let (runtime, project, task, owner) = setup_runtime(
+        &root,
+        primary.clone(),
+        secondary.clone(),
+        route("secondary-route", "secondary-provider", "secondary-model"),
+    )
+    .await;
+    let run = RunId::new();
+    let result = runtime
+        .submit(generate_routes_command(GenerationIds {
+            command_id: CommandId::new(),
+            project,
+            task,
+            owner,
+            run,
+            attempts: [AttemptId::new(), AttemptId::new()],
+            message_id: MessageId::new(),
+        }))
+        .await;
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Provider(ProviderError::Authentication))
+    ));
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(secondary.calls.load(Ordering::SeqCst), 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn public_runtime_uses_configured_fallback_without_disclosure_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let primary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: true,
+        rate_limited: false,
+    });
+    let secondary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: false,
+        rate_limited: false,
+    });
+    let (runtime, project, task, owner) = setup_runtime(
+        &root,
+        primary.clone(),
+        secondary.clone(),
+        route("secondary-route", "secondary-provider", "secondary-model"),
+    )
+    .await;
+    let result = runtime
+        .submit(generate_routes_command(GenerationIds {
+            command_id: CommandId::new(),
+            project,
+            task,
+            owner,
+            run: RunId::new(),
+            attempts: [AttemptId::new(), AttemptId::new()],
+            message_id: MessageId::new(),
+        }))
+        .await;
+    assert!(result.is_ok(), "the configured fallback route should run");
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
-
-
-
-
+#[tokio::test]
+async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let primary = Arc::new(ToolThenTransientProvider {
+        calls: AtomicUsize::new(0),
+    });
+    let secondary = Arc::new(FallbackProvider {
+        calls: AtomicUsize::new(0),
+        failure: false,
+        rate_limited: false,
+    });
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![
+            tool_route("primary-route", "primary-provider", "primary-model"),
+            tool_route("secondary-route", "secondary-provider", "secondary-model"),
+        ],
+        vec![
+            ProviderRegistration {
+                id: ProviderId::from("primary-provider"),
+                name: "primary".to_owned(),
+                adapter: primary.clone(),
+            },
+            ProviderRegistration {
+                id: ProviderId::from("secondary-provider"),
+                name: "secondary".to_owned(),
+                adapter: secondary.clone(),
+            },
+        ],
+        vec![hull_runtime::ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Committed effect project".to_owned(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Effect owner".to_owned(),
+            role: "implementer".to_owned(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Do not replay a committed tool effect".to_owned(),
+            queue_item: QueueItemId::new(),
+            owner,
+        })
+        .await
+        .unwrap();
+    let result = runtime
+        .submit(generate_routes_command(GenerationIds {
+            command_id: CommandId::new(),
+            project,
+            task,
+            owner,
+            run: RunId::new(),
+            attempts: [AttemptId::new(), AttemptId::new()],
+            message_id: MessageId::new(),
+        }))
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Transient))
+        ),
+        "expected the primary provider's transient error, got {result:?}"
+    );
+    assert_eq!(primary.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(secondary.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes/fallback.txt")).unwrap(),
+        "primary effect committed"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
 #[tokio::test]
 async fn public_runtime_cancellation_prevents_the_next_fallback_route() {
@@ -808,6 +1158,15 @@ async fn public_runtime_accumulates_multiturn_usage_and_persists_catalog_cost() 
     Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Reported)).await;
 }
 
+#[tokio::test]
+async fn public_runtime_suppresses_cost_when_later_completed_turn_omits_usage() {
+    Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Missing)).await;
+}
 
-
-
+#[tokio::test]
+async fn public_runtime_suppresses_cost_when_later_failed_turn_omits_usage() {
+    Box::pin(assert_multiturn_usage_cost(
+        SecondUsageTurn::FailedWithoutUsage,
+    ))
+    .await;
+}

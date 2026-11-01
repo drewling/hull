@@ -990,9 +990,54 @@ mod tests {
         );
     }
 
+    #[test]
+    fn failed_source_write_rolls_back_the_entire_imported_graph() {
+        let (root, store) = open_store();
+        let input = definition(root.path().join("workspace"));
+        store
+            .with_connection(|connection| {
+                connection.execute_batch(
+                    "CREATE TRIGGER reject_portable_source BEFORE INSERT ON portable_definition_sources
+                     BEGIN SELECT RAISE(ABORT,'injected import failure'); END;",
+                )?;
+                Ok(())
+            })
+            .expect("install test-only failure trigger");
 
+        assert!(matches!(
+            store.import_project_definition(input.clone()),
+            Err(StoreError::Sqlite(_))
+        ));
+        assert!(matches!(
+            store.project_roster(input.project, 10),
+            Err(StoreError::ProjectNotFound)
+        ));
+        assert_eq!(
+            store
+                .portable_project_definition_sources(input.project)
+                .expect("query rolled-back metadata"),
+            None
+        );
+    }
 
-
+    #[test]
+    fn invalid_membership_is_rejected_before_any_graph_write() {
+        let (root, store) = open_store();
+        let mut input = definition(root.path().join("workspace"));
+        input.pods.push(ImportProjectDefinitionPod {
+            id: PodId::new(),
+            name: "Second pod".to_owned(),
+            members: vec![input.seats[1].id],
+        });
+        assert!(matches!(
+            store.import_project_definition(input.clone()),
+            Err(StoreError::InvalidProjectDefinition)
+        ));
+        assert!(matches!(
+            store.project_roster(input.project, 10),
+            Err(StoreError::ProjectNotFound)
+        ));
+    }
 
     #[test]
     fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
