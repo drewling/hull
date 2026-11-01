@@ -8,8 +8,8 @@ use hull_core::{
     TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_store::{
-    CreateTaskWithInput, DecisionInboxFilter, GeneratePayloadHashV1, StopRunWithDecisionInput,
-    Store, StoreError,
+    CreateDecisionForRunInput, CreateTaskWithInput, DecisionInboxFilter, GeneratePayloadHashV1,
+    StopRunWithDecisionInput, Store, StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
@@ -113,6 +113,98 @@ fn start_attempt(
         )
         .unwrap();
     (fence, run, attempt, operation)
+}
+
+fn run_decision_request(project: ProjectId, owner: SeatId, fence: OwnerFence) -> DecisionRequest {
+    let now = Timestamp::now();
+    DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope: Scope::new(project, None, None).unwrap(),
+        created_at: now,
+        origin: DecisionOrigin {
+            task: None,
+            obligation: None,
+            requester: owner,
+            requester_generation: fence.generation,
+        },
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            count: 0,
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Which option should we use?".into(),
+        response_options: vec![DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Use the proposed option".into(),
+            constraints: Vec::new(),
+            action: None,
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+    }
+}
+
+fn start_attempt_with_existing_fence(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+    fence: OwnerFence,
+) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Second replay task",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let run = RunId::new();
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        fence,
+        vec![SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        )],
+    );
+    store
+        .begin_run(CommandId::new(), context.clone(), &operation.as_ref())
+        .unwrap();
+    let attempt = AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                route: "fixture-route".into(),
+                model: "fixture-model".into(),
+                source_revision: context.sources[0].clone(),
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    (run, attempt, operation)
 }
 
 #[test]
@@ -665,6 +757,134 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
             .count(),
         1
     );
+}
+
+#[test]
+fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let command_id = CommandId::new();
+    let input = CreateDecisionForRunInput {
+        command_id,
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence),
+    };
+
+    let first = store
+        .create_decision_for_run(input.clone(), &operation.as_ref())
+        .unwrap();
+    assert_eq!(
+        store
+            .create_decision_for_run(input.clone(), &operation.as_ref())
+            .unwrap(),
+        first,
+        "an exact replay by the still-authorized attempt returns its receipt"
+    );
+
+    let (second_run, second_attempt, second_operation) =
+        start_attempt_with_existing_fence(&store, project, owner, fence);
+    let reused_call = CreateDecisionForRunInput {
+        run: second_run,
+        attempt: second_attempt,
+        ..input.clone()
+    };
+    assert!(matches!(
+        store.create_decision_for_run(reused_call, &second_operation.as_ref()),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
+    release_owner(&store, project, fence, "replay-test-owner");
+    store
+        .acquire_owner(
+            owner,
+            "replacement-replay-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.create_decision_for_run(input, &operation.as_ref()),
+        Err(StoreError::StaleFence)
+    ));
+}
+
+#[test]
+fn run_bound_decision_validates_scope_before_receipt_replay() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence),
+    };
+    store
+        .create_decision_for_run(input.clone(), &operation.as_ref())
+        .unwrap();
+    let mut mismatched_replay = input;
+    mismatched_replay.request.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
+
+    assert!(matches!(
+        store.create_decision_for_run(mismatched_replay, &operation.as_ref()),
+        Err(StoreError::InvalidDecisionState)
+    ));
+}
+
+#[test]
+fn run_bound_decision_creation_serializes_with_owner_takeover() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        fence,
+        request: run_decision_request(project, owner, fence),
+    };
+    let barrier = Arc::new(Barrier::new(3));
+
+    let create_store = store.clone();
+    let create_operation = operation.as_ref();
+    let create_barrier = Arc::clone(&barrier);
+    let create = std::thread::spawn(move || {
+        create_barrier.wait();
+        create_store.create_decision_for_run(input, &create_operation)
+    });
+
+    let takeover_store = store.clone();
+    let takeover_operation = operation.as_ref();
+    let takeover_barrier = Arc::clone(&barrier);
+    let takeover = std::thread::spawn(move || {
+        takeover_barrier.wait();
+        takeover_store.release_owner(fence, "replay-test-owner", &takeover_operation)?;
+        takeover_store.acquire_owner(
+            owner,
+            "racing-replacement-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &takeover_operation,
+        )
+    });
+
+    barrier.wait();
+    let create_result = create.join().unwrap();
+    let takeover_fence = takeover.join().unwrap().unwrap().fence;
+    assert!(takeover_fence.generation.get() > fence.generation.get());
+    assert!(matches!(create_result, Ok(_) | Err(StoreError::StaleFence)));
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
