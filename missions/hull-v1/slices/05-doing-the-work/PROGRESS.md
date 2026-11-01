@@ -10,7 +10,7 @@ State: in progress.
 - The routine editor shows the saved weekly weekday and time zone, preserves them during unrelated edits, and carries explicit frequency changes through conflict-draft review.
 - Runtime team and project tools persist membership and enforce project scope. The App has a sidebar destination for confirmed pod membership in progress.
 - Seats can declare bounded work outcomes with selected evidence; assignment closure remains distinct from user acceptance. Decision answers and continuations use durable receipts and recovery.
-- Runtime and Store expose mission-scoped recorded usage across direct and slice work, with currency-separated amounts and incomplete coverage. App presentation and end-to-end mission-cost acceptance remain open.
+- Runtime and Store expose mission-scoped recorded usage across direct and slice work, with currency-separated amounts and incomplete coverage. The App's selected-mission header shows cost and tokens separately, preserves known values when status is unknown, labels partial and estimated amounts, and refreshes when scoped attempts start or usage is recorded. Focused app tests cover stale refreshes, partial/unknown amounts and sub-cent costs; visual acceptance remains open.
 - Store persists durable run-bound ask-user decisions, validates the exact active run/attempt and owner fence before replay, and binds command receipts to both IDs. Runtime integration remains pending.
 - New Work streams provisional output and preserves authored work through restart/recovery. Seat control holds accepted delivery until handback, then replays it once.
 
@@ -19,7 +19,7 @@ State: in progress.
 - Complete model-backed Routine intent in the App: clarify an ambiguous schedule, confirm persisted target/time zone/next run, and verify unavailable lead/provider and failed-send recovery without losing draft or toggle state. CLI and fake-provider coverage do not prove this journey.
 - Verify the Routines screen's empty, enabled, paused and unavailable states, truthful time-zone/next-run details, selected-routine controls, failure retry, and missed-run history after the app was stopped.
 - Verify provider fallback through real App and CLI entrypoints with controlled failures, distinct attempts and no replay after uncertain effects. Preserve drafts and explain when no safe alternate exists.
-- Verify mission cost across slices, excluding unrelated work and duplicate reports while including distinct billed attempts; cover complete, partial, unknown and mixed-currency amounts without presenting missing values as zero or estimates as invoices.
+- Complete mission-cost acceptance in the running release app across direct and slice work: exclude unrelated work and duplicate reports while including distinct billed attempts; verify complete, partial, unknown and mixed-currency states, known values with unknown status, positive sub-cent values, and attempt-start refresh. Automated selected-mission tests and app compilation pass, but visual and end-to-end acceptance remain unproven.
 - Release-app takeover, handback, typing guard and held-message replay remain unproven. App sidebar rendering of confirmed pod membership and the combined end-to-end proof remain open.
 - Seat-owned routine create/list/cancel, mission and agent wake semantics, and restart/replay behavior remain unproven.
 
