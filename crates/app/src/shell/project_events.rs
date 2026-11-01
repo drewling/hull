@@ -469,7 +469,6 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_event_sections(projection.home, projection_is_current);
         }
-        super::project_recently_done_detail::refresh_if_changed(self, cx);
         if projection_is_current {
             self.apply_project_event_seat_snapshot(snapshot);
         }
