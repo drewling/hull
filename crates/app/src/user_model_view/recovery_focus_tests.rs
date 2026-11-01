@@ -2,18 +2,20 @@
 //! reach the control the body actually draws (Retry or Import), never a
 //! belief list that is not on screen.
 
+use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
+use crate::shell::runtime_data::RuntimeProjectData;
 use gpui::{
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
     VisualTestContext, Window, div, prelude::*,
 };
-
-use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
-use crate::shell::runtime_data::RuntimeProjectData;
 use hull_core::{
-    AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceEpisodeId,
-    ModelDimension, ModelRevision, RunId, Timestamp, UserModelRevision, UserModelRevisionId,
-    UserModelRevisionInput,
+    Actor, AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, ContentHash,
+    EvidenceEpisode, EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, ModelDimension,
+    ModelRevision, ModelSourceId, ProjectRelativePath, RunId, SourceRevision, Timestamp,
+    UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
+
+const SHOW_ALL_BELIEF_INDEX: usize = 12;
 
 /// Stands in for the shell around the page: it falls back to native window
 /// tab order when the page does not route Tab itself, as `AppShell` does.
@@ -100,16 +102,24 @@ fn open_page<'a>(
 }
 
 fn install_one_belief(view: &mut UserModelView) {
+    install_beliefs(view, 1);
+}
+
+fn install_beliefs(view: &mut UserModelView, count: usize) {
     let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
-    let belief = ConditionalBelief::new(ConditionalBeliefInput {
-        dimension: ModelDimension::Priorities,
-        condition: "When answering a project question".to_owned(),
-        belief: "Prefer a concrete next step".to_owned(),
-        supporting: vec![EvidenceEpisodeId::new()],
-        counterexamples: Vec::new(),
-        uncertainty: BeliefUncertainty::Supported,
-    })
-    .expect("valid test belief");
+    let beliefs = (0..count)
+        .map(|index| {
+            ConditionalBelief::new(ConditionalBeliefInput {
+                dimension: ModelDimension::Priorities,
+                condition: format!("When answering project question {index}"),
+                belief: format!("Prefer a concrete next step for question {index}"),
+                supporting: vec![EvidenceEpisodeId::new()],
+                counterexamples: Vec::new(),
+                uncertainty: BeliefUncertainty::Supported,
+            })
+            .expect("valid test belief")
+        })
+        .collect();
     let revision = UserModelRevision::new(UserModelRevisionInput {
         model: snapshot.model,
         id: UserModelRevisionId::new(),
@@ -119,7 +129,7 @@ fn install_one_belief(view: &mut UserModelView) {
         expected_state: snapshot.state_revision,
         evidence_cursor: snapshot.evidence_cursor,
         policy_revision: 1,
-        beliefs: vec![belief],
+        beliefs,
         insufficient_dimensions: vec![
             ModelDimension::Tradeoffs,
             ModelDimension::Risk,
@@ -139,6 +149,520 @@ fn install_one_belief(view: &mut UserModelView) {
         .snapshot
         .active_revision = Some(revision);
     view.selected_belief = None;
+}
+
+fn install_show_all_belief(view: &mut UserModelView) -> BeliefRowId {
+    const SUPPORT_COUNT: usize = 8;
+    const COUNTEREXAMPLE_COUNT: usize = 8;
+    const EVIDENCE_COUNT: usize = SUPPORT_COUNT + COUNTEREXAMPLE_COUNT;
+    let scope = view.scope.clone();
+    let source = ModelSourceId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("notes/show-all-test.md").expect("valid relative path"),
+        ContentHash::sha256(b"show all test evidence"),
+    );
+    let timestamp = Timestamp::now();
+    let evidence_ids = (0..EVIDENCE_COUNT)
+        .map(|_| EvidenceEpisodeId::new())
+        .collect::<Vec<_>>();
+    let episodes = evidence_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            EvidenceEpisode::new(EvidenceEpisodeInput {
+                id: *id,
+                source,
+                source_revision: source_revision.clone(),
+                origin_event: None,
+                dedup_key: format!("show-all-{index}"),
+                scope: scope.clone(),
+                actor: Actor::User,
+                trust: EvidenceTrust::ObservedUserChoice,
+                situation: format!("Project decision {index}"),
+                options: vec!["Option A".into(), "Option B".into()],
+                selection_or_correction: format!("Choice {index}"),
+                rationale: Some(format!("A detailed reason for choice {index}")),
+                supersedes: None,
+                occurred_at: Some(timestamp),
+                recorded_at: timestamp,
+            })
+            .expect("valid test episode")
+        })
+        .collect();
+    let belief = ConditionalBelief::new(ConditionalBeliefInput {
+        dimension: ModelDimension::Priorities,
+        condition: "When choosing a project direction".into(),
+        belief: "Prefer a concrete next step".into(),
+        supporting: evidence_ids[..SUPPORT_COUNT].to_vec(),
+        counterexamples: evidence_ids[SUPPORT_COUNT..].to_vec(),
+        uncertainty: BeliefUncertainty::Supported,
+    })
+    .expect("valid test belief");
+    let row_id = BeliefRowId::from_belief(&belief);
+    let mut beliefs = (0..36)
+        .map(|index| {
+            ConditionalBelief::new(ConditionalBeliefInput {
+                dimension: ModelDimension::Priorities,
+                condition: format!("When answering preceding question {index}"),
+                belief: format!("Prefer a concrete next step for preceding question {index}"),
+                supporting: vec![EvidenceEpisodeId::new()],
+                counterexamples: Vec::new(),
+                uncertainty: BeliefUncertainty::Supported,
+            })
+            .expect("valid preceding test belief")
+        })
+        .collect::<Vec<_>>();
+    beliefs.insert(SHOW_ALL_BELIEF_INDEX, belief);
+    let bundle = view.bundle.as_mut().expect("loaded model");
+    bundle.evidence.episodes = episodes;
+    let snapshot = &bundle.snapshot;
+    let revision = UserModelRevision::new(UserModelRevisionInput {
+        model: snapshot.model,
+        id: UserModelRevisionId::new(),
+        revision: ModelRevision::new(1).expect("positive revision"),
+        previous: None,
+        scope: snapshot.scope.clone(),
+        expected_state: snapshot.state_revision,
+        evidence_cursor: snapshot.evidence_cursor,
+        policy_revision: 1,
+        beliefs,
+        insufficient_dimensions: vec![
+            ModelDimension::Tradeoffs,
+            ModelDimension::Risk,
+            ModelDimension::Taste,
+            ModelDimension::Communication,
+        ],
+        generation_run: RunId::new(),
+        generation_attempt: AttemptId::new(),
+        schema_version: 1,
+        counting_revision: 1,
+        committed_at: timestamp,
+    })
+    .expect("valid test revision");
+    bundle.snapshot.active_revision = Some(revision);
+    view.selected_belief = Some(row_id.clone());
+    view.expanded_belief = Some(row_id.clone());
+    view.pending_belief_reveal.set(false);
+    row_id
+}
+
+#[gpui::test]
+fn tab_into_show_all_reveals_once_and_keeps_manual_scroll_while_focused(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    let row_id = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let row_id = view.update(cx, |view, cx| {
+            let row_id = install_show_all_belief(view);
+            view.list_focus.focus(window, cx);
+            cx.notify();
+            row_id
+        });
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, _| {
+            let max_offset = view.scroll_handle.max_offset();
+            view.scroll_handle
+                .set_offset(gpui::point(gpui::px(0.0), -max_offset.y));
+        });
+        window.draw(cx).clear(cx);
+        row_id
+    });
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered");
+    let show_all_bounds_before_tab = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control is rendered");
+    assert!(
+        show_all_bounds_before_tab.origin.y < viewport.origin.y
+            || show_all_bounds_before_tab.origin.y + show_all_bounds_before_tab.size.height
+                > viewport.origin.y + viewport.size.height,
+        "Show all starts outside the visible viewport"
+    );
+
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        let focused = {
+            let view = host.read(cx).view.read(cx);
+            let button_focus = view
+                .show_all_focus
+                .borrow()
+                .as_ref()
+                .filter(|(focused_row, _)| focused_row == &row_id)
+                .map(|(_, focus)| focus.clone())
+                .expect("expanded evidence renders its Show all control");
+            button_focus.is_focused(window)
+        };
+        assert!(focused, "Tab focuses Show all");
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    assert!(!window.update(|_, cx| { host.read(cx).view.read(cx).pending_show_all_reveal.get() }));
+    let show_all_bounds_after_tab = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control remains rendered");
+    assert!(
+        show_all_bounds_after_tab.origin.y >= viewport.origin.y
+            && show_all_bounds_after_tab.origin.y + show_all_bounds_after_tab.size.height
+                <= viewport.origin.y + viewport.size.height,
+        "Tab-triggered prepaint brings Show all into the viewport"
+    );
+    let show_all_button = show_all_bounds_after_tab;
+    let show_all_position = gpui::point(
+        show_all_button.origin.x + gpui::px(48.0),
+        show_all_button.origin.y + show_all_button.size.height / 2.0,
+    );
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: show_all_position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: show_all_position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let (show_all, focused) = {
+            let view = host.read(cx).view.read(cx);
+            let button_focus = view
+                .show_all_focus
+                .borrow()
+                .as_ref()
+                .map(|(_, focus)| focus.clone())
+                .expect("Show fewer remains available");
+            (
+                view.show_all_evidence.as_ref() == Some(&row_id),
+                button_focus.is_focused(window),
+            )
+        };
+        assert!(show_all);
+        assert!(focused);
+        window.draw(cx).clear(cx);
+    });
+
+    let scroll_position = gpui::point(
+        viewport.origin.x + viewport.size.width / 2.0,
+        viewport.origin.y + viewport.size.height / 2.0,
+    );
+    let before_scroll = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll_position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-400.0))),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    window.run_until_parked();
+    let manually_scrolled =
+        window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    assert_ne!(
+        manually_scrolled, before_scroll,
+        "wheel input changes the scroll offset"
+    );
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let after_followup_prepaint =
+        window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        let button_focus = view
+            .show_all_focus
+            .borrow()
+            .as_ref()
+            .map(|(_, focus)| focus.clone())
+            .expect("Show fewer remains rendered");
+        assert!(button_focus.is_focused(window));
+    });
+    assert_eq!(after_followup_prepaint, manually_scrolled);
+}
+
+#[gpui::test]
+fn clicking_show_all_does_not_trigger_a_keyboard_scroll_reveal(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_show_all_belief(view);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered");
+    let show_all = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control is rendered");
+    let inset = gpui::px(crate::theme::spacing::XS);
+    let visible_bottom = viewport.origin.y + viewport.size.height - inset;
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| {
+            let offset = view.scroll_handle.offset();
+            let max_offset = view.scroll_handle.max_offset();
+            let delta = if show_all.origin.y < viewport.origin.y + inset {
+                viewport.origin.y + inset - show_all.origin.y
+            } else if show_all.origin.y + show_all.size.height > visible_bottom {
+                visible_bottom - show_all.origin.y - show_all.size.height
+            } else {
+                gpui::px(0.)
+            };
+            view.scroll_handle.set_offset(gpui::point(
+                offset.x,
+                (offset.y + delta).clamp(-max_offset.y, gpui::px(0.)),
+            ));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport remains rendered");
+    let show_all = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control is visible for the mouse click");
+    assert!(show_all.origin.y >= viewport.origin.y + inset);
+    assert!(
+        show_all.origin.y + show_all.size.height
+            <= viewport.origin.y + viewport.size.height - inset
+    );
+    let click = gpui::point(
+        show_all.origin.x + gpui::px(48.),
+        show_all.origin.y + show_all.size.height / 2.,
+    );
+    let before_click = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: click,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: click,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+
+    let view = window.update(|_, cx| host.read(cx).view.clone());
+    let (show_all, pending_reveal, after_click) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.show_all_evidence.is_some(),
+            view.pending_show_all_reveal.get(),
+            view.scroll_handle.offset(),
+        )
+    });
+    assert!(show_all, "mouse click expands all evidence");
+    assert!(
+        !pending_reveal,
+        "mouse click does not request a focus reveal"
+    );
+    assert_eq!(
+        after_click, before_click,
+        "mouse click does not move the viewport"
+    );
+}
+
+#[gpui::test]
+fn keyboard_navigation_keeps_the_selected_belief_inside_the_scroll_viewport(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    const ROW_COUNT: usize = 36;
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_beliefs(view, ROW_COUNT);
+            view.selected_belief = view.belief_rows().first().cloned();
+            view.pending_belief_reveal.set(true);
+            view.list_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    for _ in 1..ROW_COUNT {
+        window.simulate_keystrokes("down");
+    }
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered");
+    let selected = window
+        .debug_bounds("learned-belief-row-35")
+        .expect("last belief row is rendered");
+    let scroll_offset = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    let scroll_max = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.max_offset());
+    let selected_row = window.update(|_, cx| {
+        host.read(cx)
+            .view
+            .read(cx)
+            .selected_belief
+            .clone()
+            .expect("keyboard navigation selects a belief")
+    });
+    let last_row = window.update(|_, cx| {
+        host.read(cx)
+            .view
+            .read(cx)
+            .belief_rows()
+            .get(ROW_COUNT - 1)
+            .cloned()
+            .expect("last belief row")
+    });
+    assert_eq!(selected_row, last_row);
+    let inset = gpui::px(crate::theme::spacing::XS);
+    assert!(
+        selected.origin.y >= viewport.origin.y + inset
+            && selected.origin.y + selected.size.height
+                <= viewport.origin.y + viewport.size.height - inset,
+        "keyboard-selected belief row must be visible with focus-ring clearance; viewport={viewport:?}, selected={selected:?}, scroll_offset={scroll_offset:?}, scroll_max={scroll_max:?}"
+    );
+}
+
+#[gpui::test]
+fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(700.)));
+    wait_until(&host, window, |view| !view.loading);
+
+    let row_id = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let row_id = view.update(cx, |view, cx| {
+            let row_id = install_show_all_belief(view);
+            view.show_all_evidence = Some(row_id.clone());
+            view.selected_belief = Some(
+                view.belief_rows()
+                    .get(SHOW_ALL_BELIEF_INDEX - 1)
+                    .cloned()
+                    .expect("preceding belief row"),
+            );
+            view.list_focus.focus(window, cx);
+            cx.notify();
+            row_id
+        });
+        window.draw(cx).clear(cx);
+        row_id
+    });
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered at 700pt");
+    let row = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("expanded belief row is rendered");
+    assert!(
+        row.size.height > viewport.size.height,
+        "fixture row exceeds viewport"
+    );
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| {
+            let offset = view.scroll_handle.offset();
+            let max_offset = view.scroll_handle.max_offset();
+            let target_top = view.scroll_handle.bounds().origin.y + gpui::px(20.);
+            let delta = target_top - row.origin.y;
+            view.scroll_handle.set_offset(gpui::point(
+                offset.x,
+                (offset.y + delta).clamp(-max_offset.y, gpui::px(0.)),
+            ));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+
+    let row_before_reveal = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("expanded belief remains rendered");
+    let scroll_viewport_before_reveal = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.read(cx).scroll_handle.bounds()
+    });
+    let inset = gpui::px(crate::theme::spacing::XS);
+    assert!(row_before_reveal.origin.y >= scroll_viewport_before_reveal.origin.y + inset);
+    assert!(row_before_reveal.origin.y < scroll_viewport_before_reveal.origin.y + gpui::px(30.));
+
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let selected_belief =
+        window.update(|_, cx| host.read(cx).view.read(cx).selected_belief.clone());
+    assert_eq!(
+        selected_belief,
+        Some(row_id),
+        "Down selects the expanded row"
+    );
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport remains rendered");
+    let scroll_viewport_after_reveal = window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.read(cx).scroll_handle.bounds()
+    });
+    let row_after_reveal = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("keyboard-revealed belief remains rendered");
+    let header_after_reveal = window
+        .debug_bounds("learned-belief-header-12")
+        .expect("keyboard-revealed belief header remains rendered");
+    assert!(row_after_reveal.size.height > viewport.size.height);
+    assert!(
+        header_after_reveal.origin.y >= scroll_viewport_after_reveal.origin.y + inset
+            && header_after_reveal.origin.y
+                <= scroll_viewport_after_reveal.origin.y + inset + gpui::px(1.)
+            && header_after_reveal.origin.y + header_after_reveal.size.height
+                <= scroll_viewport_after_reveal.origin.y + scroll_viewport_after_reveal.size.height
+                    - inset,
+        "oversized row header stays at the inset and visible in the tracked scroll viewport; viewport={viewport:?}, row={row_after_reveal:?}, header={header_after_reveal:?}, tracked_viewport={scroll_viewport_after_reveal:?}"
+    );
 }
 
 /// Focuses Update, presses Tab and returns what took focus.
