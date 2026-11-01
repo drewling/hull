@@ -650,12 +650,18 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
     let row_after_reveal = window
         .debug_bounds("learned-belief-row-12")
         .expect("keyboard-revealed belief remains rendered");
+    let header_after_reveal = window
+        .debug_bounds("learned-belief-header-12")
+        .expect("keyboard-revealed belief header remains rendered");
     assert!(row_after_reveal.size.height > viewport.size.height);
     assert!(
-        row_after_reveal.origin.y >= scroll_viewport_after_reveal.origin.y + inset
-            && row_after_reveal.origin.y
-                <= scroll_viewport_after_reveal.origin.y + inset + gpui::px(1.),
-        "oversized row header stays at the inset of the tracked scroll viewport; viewport={viewport:?}, row={row_after_reveal:?}, tracked_viewport={scroll_viewport_after_reveal:?}"
+        header_after_reveal.origin.y >= scroll_viewport_after_reveal.origin.y + inset
+            && header_after_reveal.origin.y
+                <= scroll_viewport_after_reveal.origin.y + inset + gpui::px(1.)
+            && header_after_reveal.origin.y + header_after_reveal.size.height
+                <= scroll_viewport_after_reveal.origin.y + scroll_viewport_after_reveal.size.height
+                    - inset,
+        "oversized row header stays at the inset and visible in the tracked scroll viewport; viewport={viewport:?}, row={row_after_reveal:?}, header={header_after_reveal:?}, tracked_viewport={scroll_viewport_after_reveal:?}"
     );
 }
 
