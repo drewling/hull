@@ -8,7 +8,7 @@ use super::{VoiceControlHandlers, VoiceControlProps, VoiceControlState};
 #[cfg(debug_assertions)]
 static CAPTURE_FIXTURE_STATE: OnceLock<Option<VoiceControlState>> = OnceLock::new();
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
     match setting {
         Some("ready") => Some(VoiceControlState::Ready),
