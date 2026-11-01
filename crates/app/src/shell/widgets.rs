@@ -781,34 +781,15 @@ pub(super) fn narrow_sidebar(
             shell.clone(),
             AppDestination::UserModel,
         ))
-        .child(
-            uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
-                range
-                    .map(|index| {
-                        let (status, name) = statuses[index].clone();
-                        let selected =
-                            destination != AppDestination::Inbox && selected_index == Some(index);
-                        let rail_focus = keyboard_row_is_focused(
-                            keyboard_navigation_active && destination == AppDestination::Seats,
-                            rail_index,
-                            index,
-                        );
-                        rail_seat_row(
-                            index,
-                            status,
-                            &name,
-                            selected,
-                            rail_focus,
-                            rail_shell.clone(),
-                            &theme,
-                        )
-                        .into_any_element()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .flex_1()
-            .w_full(),
-        )
+        .child(narrow_rail_seat_list(
+            statuses,
+            destination,
+            selected_index,
+            keyboard_navigation_active,
+            rail_index,
+            rail_shell,
+            &theme,
+        ))
         .child(away_sidebar_row(
             &theme,
             selection.away.status,
@@ -832,6 +813,44 @@ pub(super) fn narrow_sidebar(
                     let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
                 }),
         )
+}
+
+fn narrow_rail_seat_list(
+    statuses: Vec<(AppSeatStatus, String)>,
+    destination: AppDestination,
+    selected_index: Option<usize>,
+    keyboard_navigation_active: bool,
+    rail_index: usize,
+    shell: gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let theme = *theme;
+    uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
+        range
+            .map(|index| {
+                let (status, name) = statuses[index].clone();
+                let selected =
+                    destination != AppDestination::Inbox && selected_index == Some(index);
+                let rail_focus = keyboard_row_is_focused(
+                    keyboard_navigation_active && destination == AppDestination::Seats,
+                    rail_index,
+                    index,
+                );
+                rail_seat_row(
+                    index,
+                    status,
+                    &name,
+                    selected,
+                    rail_focus,
+                    shell.clone(),
+                    &theme,
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<_>>()
+    })
+    .flex_1()
+    .w_full()
 }
 
 fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
