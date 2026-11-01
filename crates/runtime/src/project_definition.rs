@@ -252,12 +252,36 @@ impl Runtime {
         let Some(sources) = sources else {
             return Ok(None);
         };
-        let source = sources
+        let Some(source) = sources
             .references
             .into_iter()
             .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
             .map(|reference| reference.source)
-            .ok_or(RuntimeError::ContextSourceUnavailable)?;
+        else {
+            let roster = self.project_roster(project, 1).await?;
+            let Some(root) = roster.project.root else {
+                return Err(RuntimeError::ContextSourceUnavailable);
+            };
+            let manifest_has_seat = tokio::task::spawn_blocking(move || {
+                let definition = discover_project_definition(&root)
+                    .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+                if definition.manifest.project.id != project {
+                    return Err(RuntimeError::ContextSourceUnavailable);
+                }
+                Ok(definition
+                    .manifest
+                    .seats
+                    .iter()
+                    .any(|entry| entry.id == seat))
+            })
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??;
+            return if manifest_has_seat {
+                Err(RuntimeError::ContextSourceUnavailable)
+            } else {
+                Ok(None)
+            };
+        };
         let roster = self.project_roster(project, 1).await?;
         let Some(root) = roster.project.root else {
             return Err(RuntimeError::ContextSourceUnavailable);
