@@ -35,7 +35,6 @@ def run_fake_cargo(
             "CARGO_PROFILE_TEST_SPLIT_DEBUGINFO": "packed",
             "CARGO_PROFILE_DEV_INCREMENTAL": "true",
             "CARGO_PROFILE_TEST_INCREMENTAL": "true",
-            "CARGO_BUILD_RUSTC_WRAPPER": "",
             "CARGO_TARGET_DIR": str(root / "target"),
             "HULL_CARGO_LOCK_PATH": str(root / "cargo.lock"),
             "HULL_GATE_TEST_OUTPUT": str(output),
