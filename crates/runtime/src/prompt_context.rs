@@ -103,7 +103,7 @@ impl Runtime {
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
             root.as_deref(),
-            working_directory.as_deref(),
+            working_directory.path.as_deref(),
             data_dir,
             seat_source.as_ref(),
         )
@@ -123,7 +123,10 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.as_deref())),
+            Some(environment_layer(
+                working_directory.path.as_deref(),
+                working_directory.revision,
+            )),
         );
         let combined_prompt = layers
             .iter()
@@ -162,7 +165,7 @@ impl Runtime {
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
             project_root.as_deref(),
-            working_directory.as_deref(),
+            working_directory.path.as_deref(),
             data_dir,
             seat_source.as_ref(),
         )
@@ -184,7 +187,10 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.as_deref())),
+            Some(environment_layer(
+                working_directory.path.as_deref(),
+                working_directory.revision,
+            )),
         );
         Ok((
             system_messages(
@@ -218,12 +224,20 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
         project_root: Option<&Path>,
-    ) -> Result<Option<PathBuf>, RuntimeError> {
+    ) -> Result<ResolvedWorkingDirectory, RuntimeError> {
         let preference = self
             .store_call(move |store| store.seat_working_directory(project, seat))
             .await?;
-        resolve_working_directory(project_root, preference.path.as_ref()).await
+        Ok(ResolvedWorkingDirectory {
+            path: resolve_working_directory(project_root, preference.path.as_ref()).await?,
+            revision: preference.revision,
+        })
     }
+}
+
+struct ResolvedWorkingDirectory {
+    path: Option<PathBuf>,
+    revision: u64,
 }
 
 fn ordered_layers(
@@ -482,16 +496,17 @@ async fn load_project_instruction_source(
     read_instruction_file(canonical, Some(expected_hash), budget).await
 }
 
-fn environment_layer(working_directory: Option<&Path>) -> String {
+fn environment_layer(working_directory: Option<&Path>, revision: u64) -> String {
     let cwd = working_directory.map_or_else(
         || "unavailable (project has no registered root)".to_owned(),
         |working_directory| working_directory.display().to_string(),
     );
     format!(
-        "Date: {}\nOS: {}\nCWD: {}\nBranch: unavailable (branch discovery is not configured)",
+        "Date: {}\nOS: {}\nCWD: {}\nCWD revision: {}\nBranch: unavailable (branch discovery is not configured)",
         chrono::Local::now().format("%Y-%m-%d"),
         std::env::consts::OS,
-        cwd
+        cwd,
+        revision
     )
 }
 
@@ -530,6 +545,14 @@ fn context_source_error(error: std::io::Error) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_context_exposes_working_directory_revision_for_cas() {
+        let environment = environment_layer(Some(Path::new("/project/apps/api")), 7);
+
+        assert!(environment.contains("CWD: /project/apps/api"));
+        assert!(environment.contains("CWD revision: 7"));
+    }
 
     #[test]
     fn prompt_layers_keep_stable_order_and_mark_local_counts_unavailable() {
