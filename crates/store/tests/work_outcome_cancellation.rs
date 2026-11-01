@@ -281,6 +281,66 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
 }
 
 #[test]
+fn cancellation_remains_current_after_evidence_attachment_and_reopen() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("cancellation-evidence.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Cancellation evidence project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    store
+        .declare_work_cancelled_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            before.revision,
+            fence,
+            "Work is no longer needed".to_owned(),
+            Vec::new(),
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let declared = store.work_snapshot(project, task, 10).unwrap();
+    let declaration = declared.cancellation.as_ref().unwrap().clone();
+    assert!(declaration.current);
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("evidence/after-cancellation.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"evidence attached after cancellation"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    store
+        .attach_work_evidence(
+            CommandId::new(),
+            task,
+            item,
+            declared.revision,
+            fence,
+            evidence,
+        )
+        .unwrap();
+
+    let attached = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(attached.revision, declared.revision + 1);
+    assert_eq!(attached.evidence.len(), 1);
+    let cancellation = attached.cancellation.as_ref().unwrap();
+    assert_eq!(cancellation.revision, declaration.revision);
+    assert!(cancellation.current);
+
+    drop(operation);
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    let persisted = reopened.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(persisted.revision, attached.revision);
+    assert_eq!(persisted.cancellation, attached.cancellation);
+    assert!(persisted.cancellation.as_ref().unwrap().current);
+    assert_eq!(persisted.evidence.len(), 1);
+}
+
+#[test]
 fn cancellation_declaration_rejects_a_foreign_owner_fence() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("foreign-owner.sqlite3")).unwrap();
