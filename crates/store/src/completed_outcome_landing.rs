@@ -658,14 +658,14 @@ mod tests {
                             fixture.attempt.to_string(),
                             call.to_string()
                         ],
-                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<String>>(2)?)),
                     )
                     .map_err(Into::into)
             })
             .unwrap();
         assert_eq!(activity_rows, 1);
         assert_eq!(effect_rows, 0);
-        assert_eq!(certainty, "not_dispatched");
+        assert_eq!(certainty, None);
 
         let columns = fixture
             .store
