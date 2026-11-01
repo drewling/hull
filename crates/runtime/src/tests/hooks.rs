@@ -457,7 +457,7 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let denied_call = transcript
         .iter()
-        .flat_map(|message| message.content())
+        .flat_map(hull_core::Message::content)
         .find_map(|block| match block {
             ContentBlock::ToolResult(result)
                 if matches!(result.outcome(), ToolOutcome::Denied { .. }) =>
@@ -487,8 +487,16 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     )));
     assert!(!project_root.join("original.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn pre_tool_use_transform_cannot_escape_project_root() {
     let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
     let traversal = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
