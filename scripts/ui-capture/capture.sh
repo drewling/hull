@@ -14,6 +14,8 @@
 #   HULL_CAPTURE_OFFSCREEN=1 plays the scenario inside the app against a hidden window and reads
 #   frames back from the renderer. Needs a binary built with `--features offscreen-capture`.
 #   No window, Space, focus or Accessibility involved. Pointer coordinates are window points.
+#   Windowed mode clears the four currently recognized offscreen control
+#   variables. Those offscreen controls are managed by this script.
 #   HULL_CAPTURE_ORIGIN=x,y keeps the window visible for pointer-hover evidence. Without it,
 #   the existing off-screen behavior is unchanged.
 #
@@ -35,12 +37,22 @@ while (($#)); do
   ENV_ARGS+=("$1")
   shift
 done
+if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
+  for arg in "${ENV_ARGS[@]}"; do
+    case "$arg" in
+      HULL_CAPTURE_OFFSCREEN=*|HULL_OFFSCREEN_*=*)
+        echo "capture mode variables are controlled by capture.sh: $arg" >&2
+        exit 2
+        ;;
+    esac
+  done
+fi
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
 
 if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   mkdir -p "$OUT"
-  LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
+  LAUNCH_ARGS=(-u HULL_CAPTURE_OFFSCREEN "HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
     "HULL_OFFSCREEN_SIZE=$SIZE")
   if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
     LAUNCH_ARGS+=("${ENV_ARGS[@]}")
@@ -80,7 +92,8 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
   echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
-LAUNCH_ARGS=("HULL_APPEARANCE=$THEME")
+LAUNCH_ARGS=(-u HULL_CAPTURE_OFFSCREEN -u HULL_OFFSCREEN_SCENARIO -u HULL_OFFSCREEN_OUT -u HULL_OFFSCREEN_SIZE
+  "HULL_APPEARANCE=$THEME")
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
   LAUNCH_ARGS+=("${ENV_ARGS[@]}")
 fi
@@ -91,13 +104,8 @@ fi
 env "${LAUNCH_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
-for _ in $(seq 50); do
-  WIN=$("$TOOLS/wid" "$PID" | awk 'NR==1{print $1}')
-  [ -n "$WIN" ] && break; sleep 0.2
-done
-[ -n "${WIN:-}" ] || { echo "no window for pid $PID" >&2; exit 4; }
-
-# Size and position the window through Accessibility. It remains in the background.
+# Size and position the first Accessibility window before resolving its CG window ID.
+# CGWindowList order can include a menu-bar window before the actual app window.
 if [ -n "${HULL_CAPTURE_ORIGIN:-}" ]; then
   IFS=, read -r CAPTURE_X CAPTURE_Y <<<"$HULL_CAPTURE_ORIGIN"
   "$TOOLS/park" "$PID" "$W" "$H" "$CAPTURE_X" "$CAPTURE_Y" || exit 5
@@ -105,6 +113,26 @@ else
   "$TOOLS/park" "$PID" "$W" "$H" || exit 5
 fi
 sleep 1.5
+
+# AX and CG expose separate window lists. Use exact requested bounds to locate one
+# candidate. A missing or ambiguous match is a setup failure, not a reason to guess.
+WINDOWS=""
+MATCHES=""
+for _ in $(seq 25); do
+  WINDOWS=$("$TOOLS/wid" "$PID")
+  MATCHES=$(printf '%s\n' "$WINDOWS" | awk -v w="$W" -v h="$H" 'NF == 3 && ($2 + 0) == (w + 0) && ($3 + 0) == (h + 0)')
+  MATCH_COUNT=$(printf '%s\n' "$MATCHES" | awk 'NF { count++ } END { print count + 0 }')
+  [ "$MATCH_COUNT" -eq 1 ] && break
+  sleep 0.2
+done
+[ "${MATCH_COUNT:-0}" -eq 1 ] || {
+  echo "expected one $W x $H window for pid $PID; found $MATCH_COUNT matching candidates" >&2
+  echo "PID-owned layer-0 windows (id width height):" >&2
+  printf '%s\n' "$WINDOWS" >&2
+  exit 4
+}
+read -r WIN WIN_W WIN_H <<<"$MATCHES"
+echo "capture window: pid=$PID id=$WIN bounds=${WIN_W}x${WIN_H}"
 
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
