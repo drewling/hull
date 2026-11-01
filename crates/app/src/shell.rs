@@ -172,6 +172,10 @@ struct AwaySidebarSelection {
 #[path = "shell/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "shell/runtime_startup_tests.rs"]
+mod runtime_startup_tests;
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
@@ -199,6 +203,7 @@ pub struct AppShell {
     away: away::AwayUiState,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
     provider_usage_task: Option<Task<()>>,
@@ -392,6 +397,7 @@ impl AppShell {
             away: away::AwayUiState::default(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
+            runtime_startup_error: None,
             runtime_data: None,
             provider_usage,
             provider_usage_task: None,
@@ -473,41 +479,44 @@ impl AppShell {
         {
             return;
         }
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let data_dir = self.runtime_data_dir.clone();
-        let worker = std::thread::Builder::new()
-            .name("hull-runtime-bootstrap".to_owned())
-            .spawn(move || {
-                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
-                let _ = ready_tx.send(host);
-            });
-        if worker.is_err() {
-            self.snapshot = AppSnapshot::load_error("Hull".to_owned());
-            cx.notify();
-            return;
-        }
+        let bootstrap = cx.background_spawn(async move {
+            data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at)
+        });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
-            let result = ready_rx
-                .await
-                .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
+            let result = bootstrap.await;
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
-                if let Ok(host) = result {
-                    shell.runtime_data = host.selected_project_data();
-                    shell.runtime_host = Some(host);
-                    shell.initialize_away(cx);
-                    if shell.runtime_data.is_none() {
-                        shell.set_destination(AppDestination::HullConversation, cx);
+                match result {
+                    Ok(host) => {
+                        shell.runtime_startup_error = None;
+                        shell.runtime_data = host.selected_project_data();
+                        shell.runtime_host = Some(host);
+                        shell.initialize_away(cx);
+                        if shell.runtime_data.is_none() {
+                            shell.set_destination(AppDestination::HullConversation, cx);
+                        }
+                        shell.request_project_list(cx);
+                        shell.request_project_entry_load(cx);
+                        shell.request_provider_usage_snapshot(cx);
                     }
-                    shell.request_project_list(cx);
-                    shell.request_project_entry_load(cx);
-                    shell.request_provider_usage_snapshot(cx);
-                } else {
-                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                    cx.notify();
+                    Err(error) => {
+                        shell.runtime_startup_error = Some(error);
+                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                        shell.set_destination(AppDestination::Inbox, cx);
+                        cx.notify();
+                    }
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
+        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+            return;
+        }
+        self.start_runtime_host(cx);
     }
 
     fn request_provider_usage_snapshot(&mut self, cx: &mut Context<Self>) {

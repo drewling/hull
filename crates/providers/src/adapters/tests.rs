@@ -1080,7 +1080,7 @@ async fn orphan_tool_result_is_rejected_before_network_request() {
     let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
     let result = ToolResult::new(
         ToolCallId::new(),
-        EffectId::new(),
+        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "done".to_owned(),
@@ -1742,7 +1742,7 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
         .with_provider_call_id(ProviderCallId::new("toolu_kept").expect("nonempty provider ID"));
     let result = ToolResult::new(
         call_id,
-        EffectId::new(),
+        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "found".to_owned(),
