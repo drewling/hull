@@ -75,11 +75,21 @@ fn project_event_changes_mission_usage(
     events: &[hull_core::EventEnvelope],
 ) -> bool {
     events.iter().any(|envelope| {
-        matches!(
-            &envelope.event,
-            hull_core::DomainEvent::UsageRecorded { usage, .. }
-                if usage.scope.project() == project && usage.scope.mission() == Some(mission)
-        )
+        let matches_mission_scope = envelope.scope.project() == Some(project)
+            && envelope
+                .scope
+                .project_scope()
+                .is_some_and(|scope| scope.mission() == Some(mission));
+        match &envelope.event {
+            hull_core::DomainEvent::UsageRecorded { usage, .. } => {
+                usage.scope.project() == project && usage.scope.mission() == Some(mission)
+            }
+            hull_core::DomainEvent::AttemptTransitioned {
+                state: hull_core::AttemptState::Running,
+                ..
+            } => matches_mission_scope,
+            _ => false,
+        }
     })
 }
 
@@ -580,16 +590,17 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectEventProgress, home_projection_covers_page, project_event_selection_is_current,
+        ProjectEventProgress, home_projection_covers_page, project_event_changes_mission_usage,
+        project_event_selection_is_current,
     };
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{
-        Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
-        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        Actor, AggregateId, AttemptId, AttemptState, BlockedWorkContext, CommandId, DecisionId,
+        DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
         DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
-        JournalScope, MissionId, ProjectId, Scope, SeatId, Timestamp,
+        JournalScope, MissionId, ProjectId, RunId, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
@@ -976,6 +987,59 @@ mod tests {
             super::project_event_decision_changes(foreign_project, &[event]),
             Vec::<DecisionId>::new()
         );
+    }
+
+    #[test]
+    fn running_mission_attempt_invalidates_complete_usage_before_a_report_exists() {
+        let project = ProjectId::new();
+        let mission = MissionId::new();
+        let scope = Scope::new(project, Some(mission), None).expect("mission scope is valid");
+        let run = RunId::new();
+        let event = EventEnvelope {
+            id: EventId::new(),
+            cursor: EventCursor::new(1),
+            schema_version: 1,
+            scope: JournalScope::Project(scope),
+            aggregate: AggregateId::Run(run),
+            aggregate_version: 1,
+            correlation: CommandId::new(),
+            causation: None,
+            actor: Actor::User,
+            occurred_at: Timestamp::now(),
+            event: DomainEvent::AttemptTransitioned {
+                run,
+                attempt: AttemptId::new(),
+                state: AttemptState::Running,
+            },
+        };
+
+        assert!(project_event_changes_mission_usage(
+            project,
+            mission,
+            std::slice::from_ref(&event)
+        ));
+
+        let foreign_scope = Scope::new(ProjectId::new(), Some(mission), None)
+            .expect("foreign mission scope is valid");
+        let mut foreign_event = event.clone();
+        foreign_event.scope = JournalScope::Project(foreign_scope);
+        assert!(!project_event_changes_mission_usage(
+            project,
+            mission,
+            &[foreign_event]
+        ));
+
+        let mut completed_event = event;
+        completed_event.event = DomainEvent::AttemptTransitioned {
+            run,
+            attempt: AttemptId::new(),
+            state: AttemptState::Completed,
+        };
+        assert!(!project_event_changes_mission_usage(
+            project,
+            mission,
+            &[completed_event]
+        ));
     }
 
     #[gpui::test]
