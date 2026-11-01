@@ -321,7 +321,7 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     let selection_after_release = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
         selection_after_release.selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-a", source.clone()).unwrap())
+        SeatModelTarget::HostDefault
     );
     assert_eq!(
         selection_after_release.selection.pending,
@@ -331,6 +331,11 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
         selection_after_release.selection.outcome,
         Some(SeatModelSelectionOutcome::Superseded)
     );
+    assert!(matches!(
+        selection_after_release.current_route,
+        SeatModelRouteStatus::Configured { ref route_id, ref model, .. }
+            if route_id.as_str() == "route-a" && model == "model-a"
+    ));
 
     let attempt_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
