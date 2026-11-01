@@ -963,7 +963,17 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn invalidate_review_link_activation(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn seed_review_link_activation_for_test(&mut self, decision: DecisionId) -> u64 {
+        self.detail_visible = true;
+        self.state.selected = Some(decision);
+        self.review_link_activation_request_id =
+            self.review_link_activation_request_id.wrapping_add(1);
+        self.review_link_activation_pending = Some(decision);
+        self.review_link_activation_request_id
+    }
+
+    pub(crate) fn invalidate_review_link_activation(&mut self) {
         self.review_link_activation_request_id =
             self.review_link_activation_request_id.wrapping_add(1);
         self.review_link_preview = None;

@@ -570,6 +570,20 @@ impl DecisionsView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn complete_review_link_activation_for_test(
+        &mut self,
+        request_id: u64,
+        decision: DecisionId,
+        result: Result<
+            Option<hull_runtime::ReviewLinkActivation>,
+            crate::shell::runtime_data::ProjectLoadError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        self.complete_review_link_activation(request_id, decision, result, cx);
+    }
+
     fn render_review_link_preview(
         &self,
         preview: &ReviewLinkPreview,
