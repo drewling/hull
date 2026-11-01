@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, CommandId, ContentHash, ControlHolderId, DeliveryPolicy, EventCursor, ProjectId,
     SeatControlOutcome, SeatControlReason, SeatId, Timestamp,
