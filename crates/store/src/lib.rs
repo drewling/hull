@@ -95,12 +95,12 @@ pub use context_compaction::{
     InvalidateContextCheckpointInput,
 };
 pub use decision::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
-    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, ProposalTerminalTransition,
-    RecordDecisionModelProposalInput, StopRunWithDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
+    CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
+    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt,
+    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
+    DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink,
+    ProposalTerminalTransition, RecordDecisionModelProposalInput, StopRunWithDecisionInput,
     TransitionDecisionModelProposalInput,
 };
 pub(crate) use events::{
