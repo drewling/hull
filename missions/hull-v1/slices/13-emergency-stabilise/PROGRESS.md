@@ -1,6 +1,6 @@
 # Progress: Slice 13 Emergency stabilise
 
-Status: active. Per owner direction on 2026-11-01, only items 4 and 5 remain active in Slice 13. Items 1 and 3 are complete and closed from active tracking. Former item 2 is not done and remains ordinary Slice 04 to 11 work in the existing mission and per-slice progress files. That work includes every undelivered promise in each full SPEC and every unticked proof-contract box, even if absent from the Acceptance gaps list. A slice is done only when its full SPEC is delivered. No slice acceptance is implied by this scope change. Slice 13 is not accepted.
+Status: active. Per owner direction on 2026-11-01, only items 4 and 5 remain active in Slice 13. Items 1 and 3 are complete and closed from active tracking. Former item 2 is not done and remains ordinary Slice 04 to 11 work in the normal queue, as described in the [mission progress](../../PROGRESS.md). No slice acceptance is implied by this scope change. Slice 13 is not accepted.
 
 The owner closed items 1 and 3 from active Slice 13 tracking. Item 1's recorded evidence is retained below, including the explicit finding that no comparable median or throughput reduction was established. This status records the owner's direction and does not claim that missing measurement. No new item 3 evidence is asserted here.
 
