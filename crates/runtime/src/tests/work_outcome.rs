@@ -9,6 +9,15 @@ struct LandingRequestProbe {
     force_landing_compaction: bool,
 }
 
+struct LandingRequestProbeConfig {
+    arguments: serde_json::Value,
+    landing_tools_empty: Arc<AtomicBool>,
+    count_calls: Arc<AtomicUsize>,
+    propose_tool_on_landing: bool,
+    propose_second_tool_on_completion: bool,
+    force_landing_compaction: bool,
+}
+
 impl Provider for LandingRequestProbe {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability {
         self.inner.capabilities(route)
@@ -153,25 +162,20 @@ async fn assert_landing_wrote_final_turn(runtime: &Runtime, project: ProjectId, 
 fn landing_request_probe(
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
-    arguments: serde_json::Value,
-    landing_tools_empty: Arc<AtomicBool>,
-    count_calls: Arc<AtomicUsize>,
-    propose_tool_on_landing: bool,
-    propose_second_tool_on_completion: bool,
-    force_landing_compaction: bool,
+    config: LandingRequestProbeConfig,
 ) -> LandingRequestProbe {
     LandingRequestProbe {
         inner: ConfigurableToolProvider {
             calls,
             saw_tool_result,
-            fragment: serde_json::to_string(&arguments).unwrap(),
-            arguments,
+            fragment: serde_json::to_string(&config.arguments).unwrap(),
+            arguments: config.arguments,
         },
-        landing_tools_empty,
-        propose_tool_on_landing,
-        propose_second_tool_on_completion,
-        count_calls,
-        force_landing_compaction,
+        landing_tools_empty: config.landing_tools_empty,
+        propose_tool_on_landing: config.propose_tool_on_landing,
+        propose_second_tool_on_completion: config.propose_second_tool_on_completion,
+        count_calls: config.count_calls,
+        force_landing_compaction: config.force_landing_compaction,
     }
 }
 
@@ -209,12 +213,14 @@ async fn completion_fixture(
     let provider = Arc::new(landing_request_probe(
         calls.clone(),
         saw_result.clone(),
-        arguments,
-        landing_tools_empty.clone(),
-        count_calls.clone(),
-        propose_tool_on_landing,
-        propose_second_tool_on_completion,
-        true,
+        LandingRequestProbeConfig {
+            arguments,
+            landing_tools_empty: landing_tools_empty.clone(),
+            count_calls: count_calls.clone(),
+            propose_tool_on_landing,
+            propose_second_tool_on_completion,
+            force_landing_compaction: true,
+        },
     ));
     let tools = vec![ToolRegistration::project_complete_work(project)];
     let runtime = if track_post_tool_hook {
@@ -438,7 +444,7 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         .unwrap();
     let second_call = transcript
         .iter()
-        .flat_map(|message| message.content())
+        .flat_map(hull_core::Message::content)
         .find_map(|block| match block {
             ContentBlock::ToolCall(call) if call.name() == "after_completion.unknown" => {
                 Some(call.id())
