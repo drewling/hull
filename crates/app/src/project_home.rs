@@ -116,36 +116,24 @@ impl MissionUsageRefresh {
 }
 
 pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
-    if usage.status == UsageStatus::Unknown {
-        return MissionUsageSummary {
-            cost_line: "Cost —".to_owned(),
-            token_line: "Tokens —".to_owned(),
-        };
-    }
-
     let estimated = usage.status == UsageStatus::Estimated;
-    let cost_line = match usage.cost_coverage {
-        UsageCoverage::Unknown => "Cost —".to_owned(),
-        coverage => {
-            let amounts = if usage.costs.is_empty() {
-                "$0.00".to_owned()
-            } else {
-                usage
-                    .costs
-                    .iter()
-                    .map(mission_cost_amount_label)
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            };
-            let mut prefix = String::new();
-            if coverage == UsageCoverage::Partial {
-                prefix.push_str("At least ");
-            }
-            if estimated {
-                prefix.push_str("est. ");
-            }
-            format!("Cost {prefix}{amounts}")
-        }
+    let cost_line = if usage.costs.is_empty() {
+        "Cost —".to_owned()
+    } else {
+        let amounts = usage
+            .costs
+            .iter()
+            .map(mission_cost_amount_label)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let prefix = if usage.cost_coverage == UsageCoverage::Complete {
+            if estimated { "est. " } else { "" }
+        } else if estimated {
+            "At least est. "
+        } else {
+            "At least "
+        };
+        format!("Cost {prefix}{amounts}")
     };
 
     let token_line = match (usage.token_coverage, usage.tokens) {
@@ -173,7 +161,19 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
 
 fn mission_cost_amount_label(amount: &CostAmount) -> String {
     let major = amount.micros / 1_000_000;
-    let minor = (amount.micros % 1_000_000) / 10_000;
+    let remainder = amount.micros % 1_000_000;
+    let rounded_minor = (remainder / 10_000) + u64::from(remainder % 10_000 >= 5_000);
+    let major = major + rounded_minor / 100;
+    let minor = rounded_minor % 100;
+    if amount.micros > 0 && major == 0 && minor == 0 {
+        return match amount.currency.as_str() {
+            "USD" => "<$0.01 USD".to_owned(),
+            "EUR" => "<€0.01 EUR".to_owned(),
+            "GBP" => "<£0.01 GBP".to_owned(),
+            "JPY" => "<¥0.01 JPY".to_owned(),
+            currency => format!("{currency} <0.01"),
+        };
+    }
     match amount.currency.as_str() {
         "USD" => format!("${major}.{minor:02} USD"),
         "EUR" => format!("€{major}.{minor:02} EUR"),
@@ -1379,6 +1379,53 @@ mod tests {
                 token_line: "Tokens 0".to_owned(),
             }
         );
+
+        let tokens_only_partial = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Partial,
+            UsageCoverage::Complete,
+            Vec::new(),
+            Some(hull_core::TokenUsage::default()),
+        );
+        assert_eq!(
+            mission_usage_summary(&tokens_only_partial),
+            MissionUsageSummary {
+                cost_line: "Cost —".to_owned(),
+                token_line: "Tokens 0".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn mission_usage_summary_keeps_known_values_when_status_is_unknown() {
+        let usage = mission_usage(
+            UsageStatus::Unknown,
+            UsageCoverage::Partial,
+            UsageCoverage::Partial,
+            vec![cost(250_000, "USD")],
+            Some(hull_core::TokenUsage {
+                input: 4,
+                output: 6,
+                ..Default::default()
+            }),
+        );
+
+        assert_eq!(
+            mission_usage_summary(&usage),
+            MissionUsageSummary {
+                cost_line: "Cost At least $0.25 USD".to_owned(),
+                token_line: "Tokens At least 10".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn mission_cost_amount_label_never_rounds_a_positive_amount_to_zero() {
+        assert_eq!(mission_cost_amount_label(&cost(1, "USD")), "<$0.01 USD");
+        assert_eq!(mission_cost_amount_label(&cost(4_999, "USD")), "<$0.01 USD");
+        assert_eq!(mission_cost_amount_label(&cost(5_000, "USD")), "$0.01 USD");
+        assert_eq!(mission_cost_amount_label(&cost(9_999, "USD")), "$0.01 USD");
+        assert_eq!(mission_cost_amount_label(&cost(15_000, "USD")), "$0.02 USD");
     }
 
     #[test]
