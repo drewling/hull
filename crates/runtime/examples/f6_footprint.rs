@@ -4,6 +4,8 @@
 //! Acceptance mode splits active Runtime-facade scaling from the production CLI idle lifecycle.
 //! It does not measure the desktop UI or launcher and never calls an external provider.
 
+#[path = "f6_footprint/mcp_counts.rs"]
+mod mcp_counts;
 #[path = "f6_footprint/production.rs"]
 mod production;
 
@@ -187,7 +189,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--mcp-cycle") {
-        run_mcp_cycle().await?;
+        Box::pin(run_mcp_cycle()).await?;
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--production-probe") {
@@ -609,24 +611,23 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
 
     create_fixture_project(&runtime, project_a, &project_root_a).await?;
     create_fixture_project(&runtime, project_b, &project_root_b).await?;
-    run_project_a_cycle(
+    let session_ids = Box::pin(run_project_a_cycle(
         runtime.clone(),
         project_a,
         route_id.clone(),
         provider_gate,
         call_log_a.clone(),
         start_marker_a.clone(),
-    )
+    ))
     .await?;
 
     run_project_b_isolation(
         &runtime,
         project_b,
         route_id,
-        &call_log_a,
-        &call_log_b,
-        &start_marker_a,
-        &start_marker_b,
+        [&call_log_a, &call_log_b],
+        [&start_marker_a, &start_marker_b],
+        &session_ids,
     )
     .await?;
 
@@ -686,12 +687,15 @@ async fn run_project_b_isolation(
     runtime: &Runtime,
     project: ProjectId,
     route: RouteId,
-    call_log_a: &Path,
-    call_log_b: &Path,
-    start_marker_a: &Path,
-    start_marker_b: &Path,
+    call_logs: [&Path; 2],
+    start_markers: [&Path; 2],
+    session_ids: &[mcp_counts::SessionId],
 ) -> Result<(), Box<dyn Error>> {
-    run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route).await?;
+    let [call_log_a, call_log_b] = call_logs;
+    let [start_marker_a, start_marker_b] = start_markers;
+    let seat = create_fixture_seat(runtime, project, "F6 MCP isolation seat".into()).await?;
+    run_fixture_mcp_work(runtime.clone(), project, seat, route).await?;
+    mcp_counts::verify_stage(runtime, "project-isolation", Some(session_ids), 2).await?;
     if call_log_lines(call_log_a) != 22 || call_log_lines(call_log_b) != 1 {
         return Err("project-scoped MCP calls were not isolated".into());
     }
@@ -713,9 +717,10 @@ async fn run_project_a_cycle(
     provider_gate: Arc<McpProviderGate>,
     call_log: PathBuf,
     start_marker: PathBuf,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<Vec<mcp_counts::SessionId>, Box<dyn Error>> {
+    let first_seat = create_fixture_seat(&runtime, project, "F6 MCP initial seat".into()).await?;
     provider_gate.set_held(true);
-    let first_work = run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route.clone());
+    let first_work = run_fixture_mcp_work(runtime.clone(), project, first_seat, route.clone());
     tokio::pin!(first_work);
     tokio::select! {
         result = &mut first_work => {
@@ -724,6 +729,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    let session_ids = mcp_counts::verify_stage(&runtime, "grow-1", None, 2).await?;
     print_mcp_stage(
         "grow-1",
         &provider_gate,
@@ -732,7 +738,12 @@ async fn run_project_a_cycle(
     provider_gate.set_held(false);
     first_work.await?;
 
-    let seats: Vec<_> = (0..20).map(|_| SeatId::new()).collect();
+    let mut seats = Vec::with_capacity(20);
+    for index in 0..20 {
+        seats.push(
+            create_fixture_seat(&runtime, project, format!("F6 MCP growth seat {index}")).await?,
+        );
+    }
     provider_gate.set_held(true);
     let growth = seats
         .iter()
@@ -747,6 +758,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 20) => result?,
     }
+    mcp_counts::verify_stage(&runtime, "grow-20", Some(&session_ids), 2).await?;
     print_mcp_stage(
         "grow-20",
         &provider_gate,
@@ -758,7 +770,7 @@ async fn run_project_a_cycle(
     }
     verify_mcp_stage(&call_log, &start_marker, 21)?;
 
-    let shrink_work = run_fixture_mcp_work(runtime, project, seats[0], route);
+    let shrink_work = run_fixture_mcp_work(runtime.clone(), project, seats[0], route);
     provider_gate.set_held(true);
     tokio::pin!(shrink_work);
     tokio::select! {
@@ -768,6 +780,7 @@ async fn run_project_a_cycle(
         }
         result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
     }
+    mcp_counts::verify_stage(&runtime, "shrink-1", Some(&session_ids), 2).await?;
     print_mcp_stage(
         "shrink-1",
         &provider_gate,
@@ -776,7 +789,7 @@ async fn run_project_a_cycle(
     provider_gate.set_held(false);
     shrink_work.await?;
     verify_mcp_stage(&call_log, &start_marker, 22)?;
-    Ok(())
+    Ok(session_ids)
 }
 
 fn stdio_registration(
@@ -836,6 +849,24 @@ async fn create_fixture_project(
         })
         .await?;
     Ok(())
+}
+
+async fn create_fixture_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    name: String,
+) -> Result<SeatId, Box<dyn Error>> {
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name,
+            role: "Builder".into(),
+        })
+        .await?;
+    Ok(seat)
 }
 
 async fn run_fixture_mcp_work(

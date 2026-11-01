@@ -1,5 +1,6 @@
 mod about;
 mod assets;
+mod away_footer;
 mod components;
 mod composer_pill;
 mod decisions;

@@ -24,6 +24,7 @@ pub(crate) enum ActionId {
     RetryInbox,
     RetryStoppedRun,
     OpenInbox,
+    OpenAwayBriefing,
 }
 
 impl ActionId {
@@ -47,6 +48,7 @@ impl ActionId {
             Self::RetryInbox => "retry_inbox",
             Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
+            Self::OpenAwayBriefing => "open_away_briefing",
         }
     }
 }
@@ -174,6 +176,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Open Inbox",
         section: "Inbox",
         chord: "secondary-i",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::OpenAwayBriefing,
+        label: "Open Away briefing",
+        section: "Navigation",
+        chord: "f1",
         context: "Anywhere",
     },
     ActionBinding {
