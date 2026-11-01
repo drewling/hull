@@ -297,17 +297,39 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     .await;
     let authorized = DecisionReadContext::for_local_user(vec![project]).unwrap();
 
+    assert_review_url_activation(&runtime, &authorized, project, request.id, &link).await;
+    assert_review_file_activation(
+        &runtime,
+        &authorized,
+        project,
+        request.id,
+        &project_file,
+        &artifact,
+        &binary_file,
+        &oversized_file,
+        &artifact_path,
+        binary_content,
+    )
+    .await;
+}
+
+async fn assert_review_url_activation(
+    runtime: &Runtime,
+    authorized: &DecisionReadContext,
+    project: ProjectId,
+    decision: DecisionId,
+    link: &ReviewLink,
+) {
     assert_eq!(
         runtime
-            .authorized_review_link_url(&authorized, project, request.id, &link)
+            .authorized_review_link_url(authorized, project, decision, link)
             .await
             .unwrap(),
         Some(url::Url::parse("https://example.com/issues/42").unwrap())
     );
-
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &link)
+            .authorized_review_link_activation(authorized, project, decision, link)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::ExternalUrl(
@@ -321,24 +343,47 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     };
     assert_eq!(
         runtime
-            .authorized_review_link_url(&authorized, project, request.id, &stale)
+            .authorized_review_link_url(authorized, project, decision, &stale)
             .await
             .unwrap(),
         None
     );
-
     let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert_eq!(
         runtime
-            .authorized_review_link_url(&unauthorized, project, request.id, &link)
+            .authorized_review_link_url(&unauthorized, project, decision, link)
             .await
             .unwrap(),
         None
     );
-
+    let unsafe_url = ReviewLink::Url {
+        label: "Unsafe scheme".into(),
+        target: "javascript:alert(1)".into(),
+    };
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &project_file)
+            .authorized_review_link_url(authorized, project, decision, &unsafe_url)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+async fn assert_review_file_activation(
+    runtime: &Runtime,
+    authorized: &DecisionReadContext,
+    project: ProjectId,
+    decision: DecisionId,
+    project_file: &ReviewLink,
+    artifact: &ReviewLink,
+    binary_file: &ReviewLink,
+    oversized_file: &ReviewLink,
+    artifact_path: &std::path::Path,
+    binary_content: Vec<u8>,
+) {
+    assert_eq!(
+        runtime
+            .authorized_review_link_activation(authorized, project, decision, project_file)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
@@ -351,7 +396,7 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
 
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &artifact)
+            .authorized_review_link_activation(authorized, project, decision, artifact)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
@@ -363,7 +408,7 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     );
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &binary_file)
+            .authorized_review_link_activation(authorized, project, decision, binary_file)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
@@ -375,28 +420,16 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     );
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &oversized_file)
+            .authorized_review_link_activation(authorized, project, decision, oversized_file)
             .await
             .unwrap(),
         None
     );
 
-    std::fs::write(&artifact_path, "changed artifact").unwrap();
+    std::fs::write(artifact_path, "changed artifact").unwrap();
     assert_eq!(
         runtime
-            .authorized_review_link_activation(&authorized, project, request.id, &artifact)
-            .await
-            .unwrap(),
-        None
-    );
-
-    let unsafe_url = ReviewLink::Url {
-        label: "Unsafe scheme".into(),
-        target: "javascript:alert(1)".into(),
-    };
-    assert_eq!(
-        runtime
-            .authorized_review_link_url(&authorized, project, request.id, &unsafe_url)
+            .authorized_review_link_activation(authorized, project, decision, artifact)
             .await
             .unwrap(),
         None
