@@ -432,6 +432,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    #[allow(clippy::too_many_lines)] // Keep the authorization, replay, conflict, and handoff proof together.
     fn run_bound_working_directory_change_authorizes_before_replay() {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
