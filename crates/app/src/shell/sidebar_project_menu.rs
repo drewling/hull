@@ -34,6 +34,7 @@ pub(super) fn project_actions_button(
     Button::new(format!("project-menu-{project_id:?}"))
         .icon(IconName::Ellipsis)
         .flex_none()
+        .mr(px(crate::theme::spacing::XS))
         .accessibility_label("Project actions")
         .tooltip("Project actions")
         .small()
