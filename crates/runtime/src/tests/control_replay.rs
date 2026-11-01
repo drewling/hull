@@ -557,7 +557,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
         ToolCall::new(call_id, "echo", serde_json::json!({"text": "before retry"})).unwrap();
     let tool_result = ToolResult::new(
         call_id,
-        EffectId::new(),
+        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "committed before interruption".to_owned(),

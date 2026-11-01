@@ -17,10 +17,13 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Away briefing activity: each page rescans event history twice and looks up effects per event, so memory is bounded but work scales with project history; successful-work attribution remains an open product gap. Follow-up to `fda6e034`, core-store-split, not UI.
+
 - Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
 - Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
+- Store briefing pagination failed with `LimitExceeded` on the parent candidate `5727e6cb` for Away intervals above 4,096 distinct tool-activity runs. Store's bounded-page candidate `fda6e034` has owner-reported passing pagination regression, full Store tests, Clippy, and formatting; keep open until Store publishes and merges it. core-store-split, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
 - Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
@@ -46,6 +49,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox now adopts the shared states, while #643 is Routines-only. #635/#643, ui-impl, UI.
 - Restyle passive Hull/seat chips as metadata instead of bordered controls, unless a real action is supplied (comment 6416982452). #650, ui-impl-2, UI.
+- Add an Inbox title or reposition the Runtime startup error so it reads as page content. #977, design-designer, UI.
+- Add an actionable next step for users when startup Retry continues to fail. #977, design-designer, UI.
 
 Reconciled through #652 at merge `f5320758`: #580 closes the old #550 first-row focus nit; #615/#635 supply offscreen hover/held-press capture; #623 closes all #622 page-token follow-ups and the later named-64-token request; #621 closes its initial singular/banner/group-gap/raw-token notes; #629 closes #616 conflict wording, and merged Undo uses theme tokens; #650 closes #599 pending-control feedback and composer traversal. #652 delivers the selected-project event consumer, with reviewer-cleared retry and stale-selection regressions at `761b1bb9` and designer-attributed Home state update/busy evidence at `54bdbed6`. The follow-on A2 consumer change extends that same feed to selected Project Home metadata, Needs You, saved plans and selected SeatTodo plan projection. Its cursor-bearing seat snapshot is a lower-bound barrier, not an atomic composite: each section keeps independent failure and freshness state, and the page is acknowledged only after the required projections are available and applied. Broader A2 remains incomplete: global ProjectCreated/Archived/Reordered effects on project/sidebar lists and Inbox counts, Inbox/decision history, Routines, User Model and provider usage remain outside this selected-project batch. Startup, project switch/reselect, New Work project selection and explicit Retry loads remain as necessary baselines for independent reads. The separate 100 ms seat control-lease drain poll is not a project projection poll. No refresh path is proven safe to remove; main-lead owns the next scope decision.
 

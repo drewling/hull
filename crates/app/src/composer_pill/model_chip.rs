@@ -22,6 +22,8 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .rounded(px(CONTROL_RADIUS))
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
+        .min_w_0()
+        .flex_shrink_1()
         .px(px(spacing::ICON_GAP))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
@@ -51,6 +53,7 @@ impl ComposerPill {
         let popover = Popover::new(format!("{id}.popover"))
             .appearance(false)
             .trigger(trigger)
+            .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
             .anchor(Anchor::BottomLeft)
             .open(open)
             .on_open_change(move |open, window, cx| {
@@ -102,6 +105,8 @@ impl ComposerPill {
         let element = crate::theme::focus_ring(popover, focus, window, theme);
         div()
             .id(format!("{id}.keyboard"))
+            .min_w_0()
+            .flex_shrink_1()
             .on_key_down(move |event, window, cx| {
                 if !event.is_held
                     && !open

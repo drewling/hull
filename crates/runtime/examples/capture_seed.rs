@@ -72,6 +72,7 @@ enum CaptureFixture {
     Approve,
     ResolveBlock,
     Sidebar,
+    RootlessProject,
     RevokedLead,
     RecentlyDone,
     PortableProject,
@@ -275,6 +276,10 @@ fn parse_args(
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--rootless-project-fixture") => (
+            CaptureFixture::RootlessProject,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--revoked-lead-fixture") => (
             CaptureFixture::RevokedLead,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -302,7 +307,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
     );
 }
 
@@ -319,7 +324,7 @@ async fn seed(
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
     let sidebar_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
     );
     let recently_done_fixture = matches!(fixture, CaptureFixture::RecentlyDone);
     let todo_fixture =
@@ -349,7 +354,11 @@ async fn seed(
             command_id: CommandId::new(),
             project,
             name: "Hull".into(),
-            root: Some(root.to_path_buf()),
+            root: if fixture == CaptureFixture::RootlessProject {
+                None
+            } else {
+                Some(root.to_path_buf())
+            },
         })
         .await?;
 

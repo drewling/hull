@@ -98,6 +98,19 @@ HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app
 
 The seed revokes the actual dedicated lead after creating the regular project and team data, so the capture exercises the same persisted Runtime state as a reopened project.
 
+For a pathless Project Home, seed a real Runtime project with no saved root, then capture the static view in both themes using the existing offscreen renderer:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+ROOTLESS_DATA=$(mktemp -d "$SCRATCH_ROOT/rootless-project-home.XXXXXX")
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --rootless-project-fixture "$ROOTLESS_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-light" light 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-dark" dark 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
+```
+
+The persisted project record has `root: None`, matching the mounted pathless recovery case. The offscreen-only environment switch disables RuntimeHost's normal current-directory fallback for this capture, so the frame renders the missing-root notice instead of the legacy-folder notice. It is honored only by an offscreen-capture build with `HULL_OFFSCREEN_SCENARIO` set. Label these frames `SIMULATED` and `offscreen`. They prove the rendered state only, not retry, project switching, keyboard focus, or an end-to-end recovery flow.
+
 For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
 
 ```sh

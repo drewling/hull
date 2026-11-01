@@ -2,12 +2,12 @@
 //! loading, empty and failed with Retry. Screens pass their own words so the
 //! copy stays specific, while spacing, colour and the Retry control match.
 
-use gpui::{App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div, px};
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    h_flex,
+use gpui::{
+    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
+use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
+use gpui_kit::TestSupportExt;
 
 use crate::theme::{ICON_SIZE, META_SIZE, Theme, spacing};
 
@@ -55,16 +55,62 @@ pub(crate) fn error_state(
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> impl IntoElement {
+    error_state_inner(id, message, retry_disabled, on_retry, theme, None)
+}
+
+pub(crate) fn error_state_with_debug_selector(
+    id: impl Into<ElementId>,
+    message: &'static str,
+    retry_disabled: bool,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+    debug_selector: &'static str,
+) -> impl IntoElement {
+    error_state_inner(
+        id,
+        message,
+        retry_disabled,
+        on_retry,
+        theme,
+        Some(debug_selector),
+    )
+}
+
+fn error_state_inner(
+    id: impl Into<ElementId>,
+    message: &'static str,
+    retry_disabled: bool,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+    debug_selector: Option<&'static str>,
+) -> impl IntoElement {
+    let retry_id = id.into();
+    let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id.clone()), "message".into());
+    let retry_button = Button::new(retry_id)
+        .label("Retry")
+        .small()
+        .outline()
+        .disabled(retry_disabled);
+    let retry_button = if let Some(debug_selector) = debug_selector {
+        retry_button
+            .debug_selector(move || debug_selector.into())
+            .on_click(on_retry)
+            .into_any_element()
+    } else {
+        retry_button.on_click(on_retry).into_any_element()
+    };
+
     h_flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(div().text_color(theme.status_error).child(message))
         .child(
-            Button::new(id)
-                .label("Retry")
-                .small()
-                .ghost()
-                .disabled(retry_disabled)
-                .on_click(on_retry),
+            div()
+                .id(message_id)
+                .role(gpui::Role::Label)
+                .aria_label(message)
+                .text_color(theme.status_error)
+                .child(message)
+                .test_support(),
         )
+        .child(retry_button)
 }

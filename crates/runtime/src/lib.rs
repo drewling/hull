@@ -1912,12 +1912,25 @@ impl Runtime {
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-                        let (effective_call, tool_result) = if completion_landing_already_pending {
+                        let (effective_call, tool_result) = if let Some((
+                            completion_command_id,
+                            outcome_revision,
+                        )) = completed_work_landing
+                        {
+                            self.record_completed_work_tool_call_not_dispatched(
+                                &context,
+                                attempt,
+                                &call,
+                                completion_command_id,
+                                outcome_revision,
+                                operation_ref.clone(),
+                            )
+                            .await?;
                             (
                                 call.clone(),
                                 ToolResult::new(
                                     call.id(),
-                                    hull_core::EffectId::new(),
+                                    None,
                                     ToolOutcome::Error {
                                         code: "run_completed".to_owned(),
                                         message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
@@ -1927,6 +1940,14 @@ impl Runtime {
                         } else if blocked_before_dispatch {
                             tool_failure_loop.record_blocked_feedback(&call);
                             loop_stop_requested |= blocked_after_feedback;
+                            self.record_tool_call_not_dispatched(
+                                &context,
+                                attempt,
+                                &call,
+                                hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+                                operation_ref.clone(),
+                            )
+                            .await?;
                             let message = if blocked_after_feedback {
                                 "Loop protection stopped this run because the same blocked tool call was requested again after the model received the loop_detected result. No further tool calls in this provider turn were dispatched."
                             } else {
@@ -1936,7 +1957,7 @@ impl Runtime {
                                 call.clone(),
                                 ToolResult::new(
                                     call.id(),
-                                    hull_core::EffectId::new(),
+                                    None,
                                     ToolOutcome::Error {
                                         code: "loop_detected".to_owned(),
                                         message: message.to_owned(),
@@ -1944,11 +1965,19 @@ impl Runtime {
                                 ),
                             )
                         } else if loop_stop_requested {
+                            self.record_tool_call_not_dispatched(
+                                &context,
+                                attempt,
+                                &call,
+                                hull_core::ToolCallNoDispatchOutcome::NotDispatched,
+                                operation_ref.clone(),
+                            )
+                            .await?;
                             (
                                 call.clone(),
                                 ToolResult::new(
                                     call.id(),
-                                    hull_core::EffectId::new(),
+                                    None,
                                     ToolOutcome::Error {
                                         code: "run_stopped".to_owned(),
                                         message: "This tool call was not dispatched because loop protection stopped the run.".to_owned(),
@@ -2022,7 +2051,7 @@ impl Runtime {
                                 run,
                                 attempt,
                                 result.call_id(),
-                                Some(result.effect_id()),
+                                result.effect_id(),
                                 ToolCallActivityStage::Settled(tool_call_activity_outcome(
                                     result.outcome(),
                                 )),
