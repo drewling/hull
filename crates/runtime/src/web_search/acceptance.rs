@@ -1,4 +1,4 @@
-use super::{CONFIG_FILE, ProviderKind, SearchProvider, WebSearchTool};
+use super::{CONFIG_FILE, ProviderKind, SearchProvider, WebSearchTool, parse_duckduckgo_results};
 use crate::{
     NativeSearchContext, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
     ToolRegistration, cli,
@@ -453,6 +453,23 @@ async fn native_results_win_before_duckduckgo_and_keep_route_attribution() {
     assert!(output.attempts.is_empty());
 }
 
+#[test]
+fn duckduckgo_results_keep_snippets_with_their_own_result() {
+    let html = r#"
+        <div class="result"><div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Ffirst">First</a><a class="result__snippet">First snippet</a></div></div>
+        <div class="result"><div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fmissing">Missing snippet</a></div></div>
+        <div class="result"><div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fthird">Third</a><a class="result__snippet">Third snippet</a></div></div>
+    "#;
+
+    let results = parse_duckduckgo_results(html, 10);
+
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].url, "https://example.test/first");
+    assert_eq!(results[0].snippet, "First snippet");
+    assert_eq!(results[1].url, "https://example.test/third");
+    assert_eq!(results[1].snippet, "Third snippet");
+}
+
 #[tokio::test]
 async fn unsupported_native_search_falls_through_to_duckduckgo_before_exa() {
     let ddg_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -460,7 +477,7 @@ async fn unsupported_native_search_falls_through_to_duckduckgo_before_exa() {
     let ddg_server = tokio::spawn(async move {
         let (mut stream, _) = ddg_listener.accept().await.unwrap();
         let request = read_request(&mut stream).await;
-        let body = r#"<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fddg">DuckDuckGo source</a><a class="result__snippet">A &amp; B</a>"#;
+        let body = r#"<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fddg">DuckDuckGo source</a><a class="result__snippet">A &amp; B</a></div>"#;
         stream
             .write_all(
                 format!(

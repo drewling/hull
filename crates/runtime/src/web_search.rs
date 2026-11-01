@@ -736,17 +736,18 @@ fn normalized_attributed_result(
 }
 
 fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<SearchResult> {
-    let links = class_elements(html, "a", "result__a", "href");
-    let snippets = class_elements(html, "", "result__snippet", "");
-    links
+    class_element_fragments(html, "div", "result")
         .into_iter()
-        .zip(
-            snippets
+        .filter_map(|(_, block)| {
+            let (href, title) = class_elements(block, "a", "result__a", "href")
                 .into_iter()
-                .map(|(_, text)| text)
-                .chain(std::iter::repeat(String::new())),
-        )
-        .filter_map(|((href, title), snippet)| {
+                .next()?;
+            let (_, snippet) = class_elements(block, "", "result__snippet", "")
+                .into_iter()
+                .next()?;
+            if snippet.trim().is_empty() {
+                return None;
+            }
             let url = decode_duckduckgo_url(&href)?;
             normalized_attributed_result(&title, &url, &snippet, "duckduckgo")
         })
@@ -760,10 +761,29 @@ fn class_elements(
     class: &str,
     attribute: &str,
 ) -> Vec<(String, String)> {
-    let mut elements = Vec::new();
+    class_element_fragments(html, required_tag, class)
+        .into_iter()
+        .map(|(tag, content)| {
+            let value = if attribute.is_empty() {
+                String::new()
+            } else {
+                html_attribute(tag, attribute).unwrap_or_default()
+            };
+            (value, decode_html_text(&strip_html_tags(content)))
+        })
+        .collect()
+}
+
+fn class_element_fragments<'a>(
+    html: &'a str,
+    required_tag: &str,
+    class: &str,
+) -> Vec<(&'a str, &'a str)> {
+    let lowered = html.to_ascii_lowercase();
+    let mut fragments = Vec::new();
     let mut cursor = 0;
     while cursor < html.len() {
-        let Some(offset) = html[cursor..].find(class) else {
+        let Some(offset) = lowered[cursor..].find(class) else {
             break;
         };
         let class_position = cursor + offset;
@@ -771,7 +791,7 @@ fn class_elements(
             cursor = class_position + class.len();
             continue;
         };
-        let Some(end_offset) = html[class_position..].find('>') else {
+        let Some(end_offset) = lowered[class_position..].find('>') else {
             break;
         };
         let end = class_position + end_offset;
@@ -783,6 +803,7 @@ fn class_elements(
             cursor = end + 1;
             continue;
         };
+        let tag_name = tag_name.trim_start_matches('/');
         if (!required_tag.is_empty() && !tag_name.eq_ignore_ascii_case(required_tag))
             || !html_attribute(tag, "class")
                 .is_some_and(|classes| classes.split_ascii_whitespace().any(|value| value == class))
@@ -790,30 +811,51 @@ fn class_elements(
             cursor = class_position + class.len();
             continue;
         }
-        let closing_tag = format!("</{tag_name}");
+
+        let opening = format!("<{tag_name}");
+        let closing = format!("</{tag_name}");
         let content_start = end + 1;
-        let Some(close_offset) = html[content_start..]
-            .to_ascii_lowercase()
-            .find(&closing_tag)
-        else {
+        let mut depth = 1_usize;
+        let mut scan = content_start;
+        let mut content_end = None;
+        let mut element_end = None;
+        while let Some(offset) = lowered[scan..].find('<') {
+            let token_start = scan + offset;
+            let Some(token_length) = lowered[token_start..].find('>') else {
+                break;
+            };
+            let token_end = token_start + token_length;
+            let token = &lowered[token_start..=token_end];
+            let remainder = &lowered[token_start..];
+            let closing_matches = remainder.starts_with(&closing)
+                && remainder
+                    .as_bytes()
+                    .get(closing.len())
+                    .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>');
+            let opening_matches = remainder.starts_with(&opening)
+                && remainder
+                    .as_bytes()
+                    .get(opening.len())
+                    .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>');
+            if closing_matches {
+                depth -= 1;
+                if depth == 0 {
+                    content_end = Some(token_start);
+                    element_end = Some(token_end + 1);
+                    break;
+                }
+            } else if opening_matches && !token.trim_end().ends_with("/>") {
+                depth += 1;
+            }
+            scan = token_end + 1;
+        }
+        let (Some(content_end), Some(element_end)) = (content_end, element_end) else {
             break;
         };
-        let content_end = content_start + close_offset;
-        let value = if attribute.is_empty() {
-            String::new()
-        } else {
-            html_attribute(tag, attribute).unwrap_or_default()
-        };
-        elements.push((
-            value,
-            decode_html_text(&strip_html_tags(&html[content_start..content_end])),
-        ));
-        let Some(close_end) = html[content_end..].find('>') else {
-            break;
-        };
-        cursor = content_end + close_end + 1;
+        fragments.push((tag, &html[content_start..content_end]));
+        cursor = element_end;
     }
-    elements
+    fragments
 }
 
 fn html_attribute(tag: &str, name: &str) -> Option<String> {

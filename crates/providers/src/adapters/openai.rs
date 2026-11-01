@@ -259,7 +259,7 @@ impl Provider for OpenAiAdapter {
             };
             let body = json!({
                 "model": route.model,
-                "input": format!("Search the web once for sources matching this query. For each source, return a very short source-linked excerpt and no general answer: {query}"),
+                "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
                 "tools": [{"type": "web_search", "search_context_size": "low"}],
                 "tool_choice": "required",
                 "include": ["web_search_call.action.sources"],
@@ -494,7 +494,7 @@ impl Provider for OpenAiAdapter {
 }
 
 fn parse_openai_native_results(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
-    let cited_snippets = openai_cited_snippets(value);
+    let citations = openai_citations(value);
     value
         .pointer("/output")
         .and_then(Value::as_array)
@@ -508,30 +508,31 @@ fn parse_openai_native_results(value: &Value, max_results: usize) -> Vec<Provide
                 .flatten()
         })
         .filter_map(|result| {
-            let (title, url) = (
-                result.get("title").and_then(Value::as_str)?,
-                result.get("url").and_then(Value::as_str)?,
-            );
+            let url = result.get("url").and_then(Value::as_str)?;
+            let (title, cited_summary) = citations.get(url)?;
             let snippet = result
                 .get("snippet")
                 .or_else(|| result.get("description"))
                 .and_then(Value::as_str)
-                .or_else(|| cited_snippets.get(url).map(String::as_str))?;
+                .map_or_else(
+                    || format!("AI-generated summary: {cited_summary}"),
+                    str::to_owned,
+                );
             if snippet.trim().is_empty() {
                 return None;
             }
             Some(ProviderSearchResult {
-                title: title.to_owned(),
+                title: title.clone(),
                 url: url.to_owned(),
-                snippet: snippet.to_owned(),
+                snippet,
             })
         })
         .take(max_results)
         .collect()
 }
 
-fn openai_cited_snippets(value: &Value) -> BTreeMap<String, String> {
-    let mut snippets = BTreeMap::new();
+fn openai_citations(value: &Value) -> BTreeMap<String, (String, String)> {
+    let mut citations = BTreeMap::new();
     for content in value
         .pointer("/output")
         .and_then(Value::as_array)
@@ -558,8 +559,9 @@ fn openai_cited_snippets(value: &Value) -> BTreeMap<String, String> {
                 annotation.get("type").and_then(Value::as_str) == Some("url_citation")
             })
         {
-            let (Some(url), Some(start), Some(end)) = (
+            let (Some(url), Some(title), Some(start), Some(end)) = (
                 annotation.get("url").and_then(Value::as_str),
+                annotation.get("title").and_then(Value::as_str),
                 annotation.get("start_index").and_then(Value::as_u64),
                 annotation.get("end_index").and_then(Value::as_u64),
             ) else {
@@ -571,11 +573,13 @@ fn openai_cited_snippets(value: &Value) -> BTreeMap<String, String> {
             };
             let excerpt: String = text.chars().skip(start).take(length).collect();
             if !excerpt.trim().is_empty() {
-                snippets.entry(url.to_owned()).or_insert(excerpt);
+                citations
+                    .entry(url.to_owned())
+                    .or_insert_with(|| (title.to_owned(), excerpt));
             }
         }
     }
-    snippets
+    citations
 }
 
 #[cfg(test)]
@@ -589,14 +593,14 @@ mod native_search_tests {
             "output": [{
                 "type": "web_search_call",
                 "action": {"type": "search", "sources": [
-                    {"title": "First", "url": "https://example.com/1"},
-                    {"title": "Second", "url": "https://example.com/2"}
+                    {"type": "url", "url": "https://example.com/1"},
+                    {"type": "url", "url": "https://example.com/2"}
                 ]}
             }, {
                 "type": "message",
                 "content": [{
-                    "text": "One excerpt",
-                    "annotations": [{"type": "url_citation", "url": "https://example.com/1", "start_index": 0, "end_index": 11}]
+                    "text": "One summary",
+                    "annotations": [{"type": "url_citation", "url": "https://example.com/1", "title": "First", "start_index": 0, "end_index": 12}]
                 }]
             }]
         });
@@ -606,7 +610,7 @@ mod native_search_tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "First");
         assert_eq!(results[0].url, "https://example.com/1");
-        assert_eq!(results[0].snippet, "One excerpt");
+        assert_eq!(results[0].snippet, "AI-generated summary: One summary");
     }
 }
 
