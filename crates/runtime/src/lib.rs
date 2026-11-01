@@ -2064,7 +2064,7 @@ impl Runtime {
                         if loop_stop_requested {
                             continue;
                         }
-                        if completion_landing_already_pending {
+                        if completed_work_landing_turn {
                             continue;
                         }
                         if uncertain {
