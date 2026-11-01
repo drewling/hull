@@ -12,8 +12,6 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 ## Strip candidates
 
-- Optional review links on unmerged Store branch `bdbf6310` (`crates/core/src/workflows/decision.rs`, `crates/store/src/decision/commands.rs`): drop link-specific model, ordering, persistence and compatibility complexity rather than extending the required ask-user flow. Preserve run binding and takeover-race protection, decision and evidence semantics, atomic answer-to-wake continuation, project-root/open safety, and never open links on render. This is branch-only, not a claim about main.
-
 - Away briefing tool-activity projection (`crates/store/src/briefing.rs` and `crates/store/src/briefing/projection.rs`): per-page history rescans and effect lookups add work to derive facts already recorded in the journal and, where applicable, transcript. Simplify attribution while preserving the truthful return briefing, decisions, failures and uncertainty, project authorization, pinned high-water and cursor semantics, bounded paging, and redacted category/outcome output.
 
 ## Open nits
