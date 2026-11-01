@@ -882,8 +882,9 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
-        crate::voice_controls::run_keyboard_fixture_child(
+        crate::voice_controls::run_capture_fixture_child(
             "shell::runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
+            "ready",
         );
     }
 

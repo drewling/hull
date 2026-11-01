@@ -261,6 +261,7 @@ impl DecisionsView {
                 id_prefix: "inbox",
                 state,
                 simulated_preview: false,
+                simulated_status_external: false,
                 status,
                 disabled_reason: (!can_record)
                     .then(|| "Voice input is unavailable for this question".to_owned()),
@@ -698,6 +699,148 @@ mod tests {
             cx.notify();
             cancellation
         }
+    }
+
+    fn isolated_inbox_runtime_data(
+        root: &std::path::Path,
+        project: hull_core::ProjectId,
+    ) -> (
+        crate::shell::runtime_data::RuntimeProjectData,
+        tokio::runtime::Runtime,
+    ) {
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.join("inbox-voice-fixture.sqlite")).expect("test store"),
+            root.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime without providers");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateProject {
+                command_id: hull_core::CommandId::new(),
+                project,
+                name: "Inbox simulated voice fixture".into(),
+                root: Some(root.to_owned()),
+            }))
+            .expect("test project");
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Inbox simulated voice fixture",
+        );
+        (data, executor)
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn simulated_inbox_voice_capture_fixture_keeps_status_visible_and_controls_inert() {
+        for setting in ["ready", "recording", "transcribing"] {
+            crate::voice_controls::run_capture_fixture_child(
+                "decisions_view::voice::tests::simulated_inbox_voice_capture_fixture_child",
+                setting,
+            );
+        }
+    }
+
+    #[gpui::test]
+    #[ignore = "Runs in a fresh process for one SIMULATED fixture state at a time."]
+    fn simulated_inbox_voice_capture_fixture_child(test_cx: &mut gpui::TestAppContext) {
+        use gpui::Modifiers;
+        use hull_core::ProjectId;
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+        let state = crate::voice_controls::capture_fixture_state()
+            .expect("the child process receives one simulated fixture state");
+        let (button_selector, status_selector) = match state {
+            crate::voice_controls::VoiceControlState::Ready => ("inbox.voice-record", None),
+            crate::voice_controls::VoiceControlState::Recording => {
+                ("inbox.voice-stop", Some("inbox.voice-recording-clock"))
+            }
+            crate::voice_controls::VoiceControlState::Transcribing => {
+                ("inbox.voice-cancel", Some("inbox.voice-status"))
+            }
+            other => panic!("unexpected simulated fixture state: {other:?}"),
+        };
+
+        let root = tempfile::tempdir().expect("isolated Inbox fixture data directory");
+        let project = ProjectId::new();
+        let (data, _executor) = isolated_inbox_runtime_data(root.path(), project);
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            super::super::DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.load_task = None;
+                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                snapshot.request.scope =
+                    hull_core::Scope::new(project, None, None).expect("project scope");
+                let decision = snapshot.request.id;
+                view.state.rows = vec![snapshot];
+                view.state.authorized_projects = vec![project];
+                view.state.status = crate::decisions::InboxStatus::Ready;
+                view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+                assert!(view.state.select(Some(decision)));
+                view.detail_open = true;
+                view.editor_decision = Some(decision);
+                view.inbox_voice.state = VoiceState::Idle;
+                view.inbox_voice.context = None;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            window.debug_bounds("inbox.voice-simulated").is_some(),
+            "the mounted Inbox preview must keep its SIMULATED marker"
+        );
+        if let Some(selector) = status_selector {
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "the mounted Inbox preview must keep its simulated state text"
+            );
+        }
+        let control = window
+            .debug_bounds(button_selector)
+            .expect("the simulated voice action is rendered");
+        window.simulate_click(control.center(), Modifiers::default());
+
+        let unchanged = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.inbox_voice.state,
+                view.inbox_voice.context.is_none(),
+                view.state.draft.is_empty(),
+                view.answer_task.is_none(),
+            )
+        });
+        assert!(matches!(unchanged.0, VoiceState::Idle));
+        assert!(
+            unchanged.1,
+            "the fixture click does not create a voice context"
+        );
+        assert!(
+            unchanged.2,
+            "the fixture click does not mutate the answer draft"
+        );
+        assert!(
+            unchanged.3,
+            "the fixture click does not start answer submission"
+        );
     }
 
     #[gpui::test]
