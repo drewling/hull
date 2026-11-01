@@ -379,34 +379,4 @@ pub const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
 pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
-mod tests {
-    
-    
-    
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+mod tests {}

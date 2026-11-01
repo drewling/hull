@@ -228,12 +228,4 @@ fn usage_ring(fraction: f32, color: Hsla, theme: &Theme) -> impl IntoElement {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-
-
-
-
-}
+mod tests {}

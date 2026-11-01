@@ -284,8 +284,6 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         .unwrap();
 }
 
-
-
 #[gpui::test]
 async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window(
     test_cx: &mut gpui::TestAppContext,

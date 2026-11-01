@@ -1418,8 +1418,6 @@ mod tests {
         assert_eq!(first_state, (String::new(), true, false));
     }
 
-
-
     #[gpui::test]
     fn late_stream_completion_after_send_error_preserves_newer_draft_and_sets_unread(
         test_cx: &mut gpui::TestAppContext,
@@ -2036,6 +2034,4 @@ mod tests {
             )
         );
     }
-
-
 }

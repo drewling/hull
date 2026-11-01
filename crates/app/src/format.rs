@@ -54,8 +54,4 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-}
+mod tests {}

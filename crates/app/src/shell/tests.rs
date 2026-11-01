@@ -1,8 +1,6 @@
 use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
-use super::{
-    selected_seat_position, selected_seat_unavailability,
-};
+use super::{selected_seat_position, selected_seat_unavailability};
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
@@ -337,8 +335,6 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
     });
 }
 
-
-
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
@@ -364,11 +360,6 @@ impl Render for PaletteActivationHarness {
         gpui::div().size_full().child(self.shell.clone())
     }
 }
-
-
-
-
-
 
 #[gpui::test]
 fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
@@ -667,32 +658,6 @@ fn add_project_picker_cancellation_leaves_project_state_unchanged(
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[gpui::test]
 fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
@@ -761,8 +726,6 @@ fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAp
     });
     assert_eq!(after_alt, initial);
 }
-
-
 
 #[gpui::test]
 fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
@@ -1301,12 +1264,6 @@ fn rendered_shortcut_reset_and_row_undo_persist_across_reload(test_cx: &mut gpui
     );
 }
 
-
-
-
-
-
-
 #[test]
 fn started_run_selects_its_seat_after_the_roster_refresh() {
     let existing_seat = AppSeat {
@@ -1375,8 +1332,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
     );
 }
 
-
-
 #[test]
 fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     let seat = AppSeat {
@@ -1417,12 +1372,6 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     assert_eq!(per_seat[1].age, "2m");
 }
 
-
-
-
-
-
-
 #[test]
 fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
     assert_eq!(
@@ -1439,26 +1388,6 @@ fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
     );
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[test]
 fn disconnected_roster_marks_every_seat_stale() {
     let snapshot = fixture_snapshot(AppScreen::Disconnected);
@@ -1470,26 +1399,6 @@ fn disconnected_roster_marks_every_seat_stale() {
             .all(|seat| seat.status.label() == "Stale")
     );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[test]
 fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {

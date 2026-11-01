@@ -436,21 +436,197 @@ fn payload_text(payload: &DecisionResponsePayload) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    
+    use super::*;
 
+    fn request(holder: Actor, constraints: Vec<DecisionConstraint>) -> DecisionRequest {
+        let project = crate::ProjectId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        DecisionRequest {
+            id: DecisionId::new(),
+            revision: DecisionRevision::FIRST,
+            scope,
+            created_at: Timestamp::now(),
+            origin: DecisionOrigin {
+                task: None,
+                obligation: None,
+                requester: crate::SeatId::new(),
+                requester_generation: Generation::FIRST,
+            },
+            route: vec![DecisionRouteHop {
+                holder,
+                entered_at: Timestamp::now(),
+                state: DecisionHopState::Current,
+            }],
+            current_hop: Some(0),
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Normal,
+            blocked: BlockedWorkContext {
+                count: 0,
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: "Select a safe option".to_owned(),
+            response_options: vec![DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: "Continue".to_owned(),
+                constraints,
+                action: None,
+            }],
+            evidence: Vec::new(),
+            proposal: None,
+        }
+    }
 
+    fn answer(request: &DecisionRequest, actor: Actor, origin: AnswerOrigin) -> DecisionAnswer {
+        DecisionAnswer {
+            decision: request.id,
+            expected_revision: request.revision,
+            command: CommandId::new(),
+            actor,
+            origin,
+            selected_option: request.response_options[0].id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("continue".to_owned()),
+            },
+            proposal: None,
+            model_proposal: None,
+            note: Some("explanatory only".to_owned()),
+        }
+    }
 
+    #[test]
+    fn answer_requires_a_payload_matching_the_selected_option() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let request = request(holder, Vec::new());
+        let mut answer = answer(&request, holder, AnswerOrigin::Manual);
+        answer.payload = DecisionResponsePayload::Approve;
 
+        assert_eq!(
+            answer.validate_for(&request, holder, None),
+            Err(DecisionError::ResponseKindMismatch)
+        );
+    }
 
+    #[test]
+    fn answer_checks_typed_constraints_and_current_holder() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let request = request(
+            holder,
+            vec![DecisionConstraint::AllowedValues(vec![
+                DecisionValue::Text("stop".to_owned()),
+            ])],
+        );
+        let answer = answer(&request, holder, AnswerOrigin::Manual);
+        assert_eq!(
+            answer.validate_for(&request, holder, None),
+            Err(DecisionError::ResponseConstraintViolation)
+        );
 
+        let other = Actor::Seat(crate::SeatId::new());
+        assert_eq!(
+            answer.validate_for(&request, other, None),
+            Err(DecisionError::NotCurrentHolder)
+        );
+    }
 
+    #[test]
+    fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let mut request = request(holder, Vec::new());
+        let artifact = ArtifactRef {
+            path: crate::ProjectRelativePath::new("proposals/answer.md").unwrap(),
+            content_hash: crate::ContentHash::sha256(b"suggested answer"),
+            media_type: Some("text/markdown".to_owned()),
+        };
+        request.proposal = Some(PinnedProposal {
+            source_revision: SourceRevision::new(
+                artifact.path.clone(),
+                artifact.content_hash.clone(),
+            ),
+            artifact,
+        });
 
+        let mut answer = answer(&request, holder, AnswerOrigin::Manual);
+        assert!(answer.validate_for(&request, holder, None).is_ok());
 
+        answer.proposal = Some(PinnedProposal {
+            artifact: ArtifactRef {
+                path: crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
+                content_hash: crate::ContentHash::sha256(b"other proposal"),
+                media_type: Some("text/markdown".to_owned()),
+            },
+            source_revision: SourceRevision::new(
+                crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
+                crate::ContentHash::sha256(b"other proposal"),
+            ),
+        });
+        assert_eq!(
+            answer.validate_for(&request, holder, None),
+            Err(DecisionError::ProposalRevisionMismatch)
+        );
+    }
 
+    #[test]
+    fn request_response_options_match_question_kind_and_approvals_pin_actions() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let mut request = request(holder, Vec::new());
+        request.question_kind = DecisionQuestionKind::ApproveAction;
+        request.response_options[0].response = DecisionResponseKind::Approve;
+        assert_eq!(request.validate(), Err(DecisionError::MissingActionPin));
 
+        let artifact = ArtifactRef {
+            path: crate::ProjectRelativePath::new("actions/approved.json").unwrap(),
+            content_hash: crate::ContentHash::sha256(b"action"),
+            media_type: Some("application/json".to_owned()),
+        };
+        request.response_options[0].action = Some(PinnedAction {
+            source_revision: SourceRevision::new(
+                artifact.path.clone(),
+                artifact.content_hash.clone(),
+            ),
+            artifact,
+        });
+        assert!(request.validate().is_ok());
 
+        request.question_kind = DecisionQuestionKind::Choose;
+        assert_eq!(
+            request.validate(),
+            Err(DecisionError::QuestionResponseMismatch)
+        );
+    }
 
+    #[test]
+    fn automatic_answer_records_system_actor_and_requires_current_holder_delegation() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let request = request(holder, Vec::new());
+        let mut answer = answer(
+            &request,
+            Actor::System,
+            AnswerOrigin::Automatic {
+                delegating_authority: holder,
+            },
+        );
+        assert!(answer.validate_for(&request, holder, None).is_ok());
+        answer.origin = AnswerOrigin::Automatic {
+            delegating_authority: Actor::User,
+        };
+        assert_eq!(
+            answer.validate_for(&request, holder, None),
+            Err(DecisionError::ActorNotAuthorized)
+        );
+    }
 
+    #[test]
+    fn invalid_request_error_does_not_echo_question_text() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let mut request = request(holder, Vec::new());
+        request.question = "secret-value-should-not-appear".to_owned();
+        request.response_options.clear();
 
-
+        let error = request.validate().unwrap_err();
+        assert_eq!(error, DecisionError::NoResponseOptions);
+        assert!(!error.to_string().contains("secret-value-should-not-appear"));
+    }
 }

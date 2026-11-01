@@ -508,14 +508,6 @@ mod tests {
         (RoutineId::new(), RoutineRevision::FIRST)
     }
 
-
-
-
-
-
-
-
-
     #[test]
     fn pre_dispatch_failure_has_a_reason_without_fabricated_delivery_or_start() {
         let (routine, revision) = routine_revision();
@@ -551,8 +543,4 @@ mod tests {
             Err(OccurrenceError::InvalidTransition)
         );
     }
-
-
-
-
 }

@@ -109,12 +109,4 @@ fn bezier(t: f32, control_1: f32, control_2: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-
-
-
-
-}
+mod tests {}

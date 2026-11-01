@@ -448,6 +448,4 @@ fn result_json(row: &ResultRow) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
 }

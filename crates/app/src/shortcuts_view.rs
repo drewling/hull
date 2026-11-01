@@ -1297,8 +1297,4 @@ fn spoken_keystroke_label(stroke: &Keystroke) -> String {
 }
 
 #[cfg(test)]
-mod accessibility_tests {
-    
-
-
-}
+mod accessibility_tests {}

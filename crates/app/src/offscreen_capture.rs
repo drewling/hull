@@ -419,6 +419,4 @@ fn parse_token(token: &str) -> Result<Step, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
 }

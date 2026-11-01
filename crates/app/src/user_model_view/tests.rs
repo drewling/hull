@@ -1,21 +1,8 @@
 use super::interaction::{
-    BeliefEscapeTarget, CorrectionKeyAction, CorrectionKeyChord, UserModelActivity, belief_escape_target, correction_key_action, model_controls_enabled, model_controls_status,
+    BeliefEscapeTarget, CorrectionKeyAction, CorrectionKeyChord, UserModelActivity,
+    belief_escape_target, correction_key_action, model_controls_enabled, model_controls_status,
     model_update_state_reason,
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[test]
 fn learned_controls_do_not_report_unknown_settings_as_off() {
@@ -77,14 +64,6 @@ fn learned_controls_do_not_report_unknown_settings_as_off() {
     assert_eq!(model_update_state_reason(true, false, false), None);
 }
 
-
-
-
-
-
-
-
-
 #[test]
 fn escape_closes_the_most_local_user_model_editor_first() {
     assert_eq!(
@@ -128,19 +107,3 @@ fn correction_key_actions_preserve_escape_and_focus_behavior() {
         CorrectionKeyAction::Ignore
     );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

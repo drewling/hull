@@ -1089,10 +1089,6 @@ fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<Pr
     projects.iter().map(|project| project.id).collect()
 }
 
-
-
-
-
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }

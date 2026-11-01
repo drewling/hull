@@ -1037,22 +1037,8 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ProvisionalOutputEvent, append_provisional_output,
-    };
+    use super::{ProvisionalOutputEvent, append_provisional_output};
     use hull_core::AttemptId;
-
-
-
-
-
-
-
-
-
-
-
-
 
     #[test]
     fn provisional_output_accepts_restarted_sequence_within_same_attempt() {

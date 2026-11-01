@@ -1001,8 +1001,6 @@ mod tests {
         assert!(in_control.disabled_reason.is_none());
     }
 
-
-
     struct GatedSeatProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,

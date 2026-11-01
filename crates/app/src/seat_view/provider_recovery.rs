@@ -487,8 +487,6 @@ mod tests {
         }
     }
 
-
-
     #[test]
     fn missing_route_without_profiles_can_refresh_settings() {
         let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], None)
@@ -589,8 +587,6 @@ mod tests {
         );
     }
 
-
-
     #[test]
     fn unavailable_route_with_options_error_offers_refresh() {
         let feedback = from_status(
@@ -614,8 +610,6 @@ mod tests {
         ));
         assert!(feedback.blocks_send);
     }
-
-
 
     #[test]
     fn concurrent_route_change_reports_authoritative_selection_and_keeps_recovery_action() {
@@ -646,8 +640,6 @@ mod tests {
         ));
         assert!(feedback.blocks_send);
     }
-
-
 
     #[test]
     fn saved_selection_with_failed_refresh_offers_refresh_not_false_success() {

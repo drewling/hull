@@ -465,21 +465,4 @@ fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> boo
 }
 
 #[cfg(test)]
-mod tests {
-    
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+mod tests {}

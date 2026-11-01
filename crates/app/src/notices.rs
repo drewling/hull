@@ -59,8 +59,4 @@ impl Notices {
     }
 }
 #[cfg(test)]
-mod tests {
-    
-
-
-}
+mod tests {}

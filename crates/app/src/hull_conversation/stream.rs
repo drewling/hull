@@ -208,10 +208,6 @@ mod tests {
         assert!(matches!(action, StreamAction::Ignore));
     }
 
-
-
-
-
     #[test]
     fn lagged_replay_polls_pending_then_replaces_with_terminal_history() {
         let id = command("replay");
@@ -280,6 +276,4 @@ mod tests {
         );
         assert!(matches!(action, StreamAction::Settle(_)));
     }
-
-
 }

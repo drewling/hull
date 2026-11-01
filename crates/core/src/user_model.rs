@@ -187,18 +187,6 @@ mod tests {
         }
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn content_debug_is_redacted_and_controls_default_disabled() {
         let episode = EvidenceEpisode::new(episode_input()).unwrap();

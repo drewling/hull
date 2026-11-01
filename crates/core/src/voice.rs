@@ -646,8 +646,7 @@ pub trait TranscriptionSession: Send {
 mod tests {
     use super::VoiceTargetId;
     use super::{
-        DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation,
-        VoiceTarget,
+        DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation, VoiceTarget,
     };
     use crate::{ProjectId, SeatId};
 
@@ -673,12 +672,6 @@ mod tests {
         assert_eq!(DraftRevision::new(u64::MAX).next(), None);
         assert_eq!(DraftRevision::new(8).next(), Some(DraftRevision::new(9)));
     }
-
-
-
-
-
-
 
     #[test]
     fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
@@ -717,10 +710,6 @@ mod tests {
         assert_eq!(format!("{text:?}"), "TranscriptText([REDACTED])");
     }
 
-
-
-
-
     #[test]
     fn transcript_debug_redaction_propagates_through_updates() {
         let update = super::VoiceUpdate::Partial {
@@ -731,10 +720,6 @@ mod tests {
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("do not leak this"));
     }
-
-
-
-
 
     #[test]
     fn cancellation_is_idempotent_and_debug_does_not_expose_state() {

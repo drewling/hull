@@ -1322,12 +1322,9 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    use gpui::{
-        AppContext as _, prelude::*,
-    };
-    
+
+    use gpui::{AppContext as _, prelude::*};
+
     use hull_core::{Recurrence, Timestamp};
 
     fn wait_for_routine_view_idle(
@@ -1667,7 +1664,4 @@ mod tests {
         );
         assert!(window.update(|_, cx| view.read(cx).editor_open));
     }
-
-
-
 }

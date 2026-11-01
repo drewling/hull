@@ -17,9 +17,4 @@ pub(super) fn select_visible_action(
 }
 
 #[cfg(test)]
-mod tests {
-    
-    
-
-
-}
+mod tests {}

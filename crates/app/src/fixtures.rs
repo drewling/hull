@@ -342,23 +342,4 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
 }
 
 #[cfg(test)]
-mod tests {
-    
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+mod tests {}

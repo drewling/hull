@@ -317,8 +317,6 @@ impl PausedRange {
 mod tests {
     use super::*;
 
-
-
     #[test]
     fn unknown_zone_sentinel_is_rejected_before_database_lookup() {
         assert_eq!(
@@ -327,12 +325,4 @@ mod tests {
         );
         assert_eq!(ValidatedZone::parse(" "), Err(RoutineError::InvalidZone));
     }
-
-
-
-
-
-
-
-
 }

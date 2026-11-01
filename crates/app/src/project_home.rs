@@ -848,10 +848,6 @@ mod tests {
     use super::*;
     use hull_core::{SeatUsage, UsageStatus};
 
-
-
-
-
     #[test]
     fn unknown_root_check_keeps_warning_and_confirmed_health_clears_it() {
         let project = ProjectId::new();
@@ -932,8 +928,6 @@ mod tests {
         );
     }
 
-
-
     #[test]
     fn healthy_reload_does_not_hide_notice_while_recovery_is_running() {
         let project = ProjectId::new();
@@ -993,8 +987,6 @@ mod tests {
             ProjectRootRecoveryFeedback::CouldNotFinishRecovery
         );
     }
-
-
 
     #[test]
     fn snoozing_every_loaded_needs_you_row_keeps_the_partial_page_marker() {
@@ -1152,16 +1144,6 @@ mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn older_active_work_load_cannot_clear_a_current_recovery_issue() {
         let project = ProjectId::new();
@@ -1186,10 +1168,6 @@ mod tests {
         assert!(home.apply_event_sections(&stale, true));
         assert_eq!(home.recovery_issue, Some(ProjectRecoveryIssue::MissingRoot));
     }
-
-
-
-
 
     #[test]
     fn newer_seat_projection_preserves_roster_context_when_roster_cursor_is_stale() {
@@ -1240,8 +1218,6 @@ mod tests {
         assert_eq!(seats[0].role.as_deref(), Some("Builder"));
         assert_eq!(seats[0].pod, Some(pod));
     }
-
-
 
     fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
         hull_runtime::ProjectRoster {
@@ -1297,8 +1273,4 @@ mod tests {
             seat_snapshot: ViewAvailability::Unknown,
         }
     }
-
-
-
-
 }

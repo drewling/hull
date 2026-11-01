@@ -382,8 +382,4 @@ impl AppShell {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-}
+mod tests {}

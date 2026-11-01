@@ -612,12 +612,4 @@ fn render_recording_controls(
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-
-
-
-
-}
+mod tests {}

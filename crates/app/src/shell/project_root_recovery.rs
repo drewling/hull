@@ -394,8 +394,6 @@ mod tests {
         assert_eq!(project_root_folder_name(&path), "recognizable-project");
     }
 
-
-
     #[test]
     fn recovery_failures_name_the_retry_action() {
         assert_eq!(

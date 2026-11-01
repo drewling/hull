@@ -113,13 +113,4 @@ fn square_corners(
 }
 
 #[cfg(test)]
-mod tests {
-    
-    
-
-
-
-
-
-
-}
+mod tests {}

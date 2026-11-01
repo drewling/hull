@@ -530,16 +530,7 @@ fn initial_usage_revision() -> u32 {
 }
 
 #[cfg(test)]
-mod journal_scope_tests {
-    
-    
-
-
-
-
-
-
-}
+mod journal_scope_tests {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

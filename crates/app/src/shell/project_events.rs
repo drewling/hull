@@ -484,9 +484,7 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ProjectEventProgress, home_projection_covers_page,
-    };
+    use super::{ProjectEventProgress, home_projection_covers_page};
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{
@@ -864,8 +862,6 @@ mod tests {
         }
     }
 
-
-
     #[gpui::test]
     fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
         test_cx: &mut gpui::TestAppContext,
@@ -1149,8 +1145,6 @@ mod tests {
             .expect("Runtime drains after snooze rollup check");
     }
 
-
-
     #[test]
     fn stale_event_projection_is_skipped_without_blocking_page_ack() {
         let acknowledged = EventCursor::new(10);
@@ -1209,10 +1203,6 @@ mod tests {
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .expect("Runtime drains after the projection test");
     }
-
-
-
-
 
     #[gpui::test]
     #[allow(clippy::too_many_lines)] // Keeps the valid-before-switch and rejected-after-switch race in one scenario.

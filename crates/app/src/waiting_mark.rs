@@ -73,8 +73,4 @@ fn cell_size_for_footprint(size: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-
-}
+mod tests {}

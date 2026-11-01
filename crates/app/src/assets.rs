@@ -52,12 +52,4 @@ impl AssetSource for AppAssets {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-    
-
-
-
-
-}
+mod tests {}
