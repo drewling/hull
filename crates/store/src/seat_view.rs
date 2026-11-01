@@ -863,7 +863,7 @@ fn run_projection(
     ))
 }
 
-struct UsageAccumulator {
+pub(crate) struct UsageAccumulator {
     attempts_with_usage: BTreeSet<(RunId, AttemptId)>,
     token_total: TokenUsage,
     costs_by_currency: BTreeMap<String, u64>,
@@ -883,7 +883,7 @@ struct CacheUsageCompleteness {
 }
 
 impl UsageAccumulator {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             attempts_with_usage: BTreeSet::new(),
             token_total: TokenUsage::default(),
@@ -902,7 +902,7 @@ impl UsageAccumulator {
         }
     }
 
-    fn add_record(&mut self, record: &UsageRecord) -> Result<(), StoreError> {
+    pub(crate) fn add_record(&mut self, record: &UsageRecord) -> Result<(), StoreError> {
         self.attempts_with_usage
             .insert((record.run, record.attempt));
         self.status = less_certain_usage_status(self.status, record.status);
@@ -977,7 +977,11 @@ impl UsageAccumulator {
         Ok(())
     }
 
-    fn finish(mut self, attempt_count: usize, has_records: bool) -> Result<SeatUsage, StoreError> {
+    pub(crate) fn finish(
+        mut self,
+        attempt_count: usize,
+        has_records: bool,
+    ) -> Result<SeatUsage, StoreError> {
         if self.attempts_with_usage.len() != attempt_count {
             self.token_complete = false;
             self.cost_complete = false;

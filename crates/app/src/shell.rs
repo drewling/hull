@@ -91,6 +91,8 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
+#[cfg(feature = "footprint-proof")]
+use runtime_data::FootprintProofControl;
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
@@ -203,6 +205,8 @@ pub struct AppShell {
     capture_mode: bool,
     away: away::AwayUiState,
     runtime_data_dir: Option<std::path::PathBuf>,
+    #[cfg(feature = "footprint-proof")]
+    _footprint_proof_controller: Option<FootprintProofControl>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
@@ -400,6 +404,8 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
+            #[cfg(feature = "footprint-proof")]
+            _footprint_proof_controller: None,
             provider_usage,
             provider_usage_task: None,
             project_items: Vec::new(),
@@ -475,6 +481,7 @@ impl AppShell {
         shell
     }
 
+    #[allow(clippy::used_underscore_binding)]
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
         if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
         {
@@ -492,6 +499,19 @@ impl AppShell {
                     Ok(host) => {
                         shell.runtime_startup_error = None;
                         shell.runtime_data = host.selected_project_data();
+                        #[cfg(feature = "footprint-proof")]
+                        if let Some(socket) =
+                            crate::launch::footprint_proof_socket_from_environment()
+                        {
+                            match host.start_footprint_proof(socket) {
+                                Ok(controller) => {
+                                    shell._footprint_proof_controller = Some(controller);
+                                }
+                                Err(error) => {
+                                    eprintln!("Hull footprint proof setup failed: {error}");
+                                }
+                            }
+                        }
                         shell.runtime_host = Some(host);
                         shell.initialize_away(cx);
                         if shell.runtime_data.is_none() {

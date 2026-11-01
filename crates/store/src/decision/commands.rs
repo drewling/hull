@@ -2,8 +2,8 @@ use super::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionModelProposalReceipt, ProposalTerminalTransition, RecordDecisionModelProposalInput,
     TransitionDecisionModelProposalInput, UserModelProposal, authorize_cancel, latest_decision,
-    load_blocker_pin, next_proposal_revision, proposal_at_receipt, proposal_from_receipt,
-    replay_key_matches_proposal, save_snapshot, validate_linked_work, validate_pinned_blocker,
+    next_proposal_revision, proposal_at_receipt, proposal_from_receipt,
+    replay_key_matches_proposal, save_snapshot, validate_pinned_blocker,
 };
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
@@ -245,106 +245,31 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid request state, project/work scope, actor/fence, or persistence.
-    // The command input is intentionally owned at this public boundary and borrowed by its transaction.
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "The owned decision command is hashed and persisted as one immutable receipt input."
+        reason = "The owned command is hashed and persisted as one immutable receipt input."
     )]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<CommitReceipt, StoreError> {
-        let hash = crate::payload_hash(
-            "create_decision",
-            &(input.actor, input.fence, &input.request),
-        )?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
-            let request = &input.request;
-            let decision_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
-                [request.id.to_string()],
-                |row| row.get(0),
-            )?;
-            if decision_exists {
-                return Err(StoreError::DecisionAlreadyExists);
-            }
-            if request.validate().is_err()
-                || request.state != DecisionState::Open
-                || request.revision != DecisionRevision::FIRST
-                || request.current_hop != Some(0)
-                || request.route[0].state != DecisionHopState::Current
-                || request
-                    .route
-                    .iter()
-                    .skip(1)
-                    .any(|hop| hop.state != DecisionHopState::Waiting)
-                || input.actor != Actor::Seat(request.origin.requester)
-                || input.fence.seat != request.origin.requester
-                || input.fence.generation != request.origin.requester_generation
-            {
-                return Err(StoreError::InvalidDecisionState);
-            }
-            crate::validate_scope_parents(&transaction, &request.scope)?;
-            crate::validate_seat_membership(
-                &transaction,
-                request.scope.project(),
-                request.origin.requester,
-            )?;
-            for hop in &request.route {
-                if let Actor::Seat(seat) = hop.holder {
-                    crate::validate_seat_membership(&transaction, request.scope.project(), seat)?;
-                }
-            }
-            crate::validate_fence(&transaction, input.fence)?;
-            let pin = match (
-                request.question_kind,
-                request.origin.task,
-                request.origin.obligation,
-            ) {
-                (DecisionQuestionKind::ResolveBlock, Some(task), Some(item)) => {
-                    Some(load_blocker_pin(&transaction, request, task, item)?)
-                }
-                (DecisionQuestionKind::ResolveBlock, _, _) => {
-                    return Err(StoreError::InvalidDecision);
-                }
-                (_, Some(task), Some(item)) => {
-                    validate_linked_work(&transaction, request, task, item)?;
-                    None
-                }
-                (_, None, None) => None,
-                _ => return Err(StoreError::InvalidDecision),
-            };
-            let snapshot = DecisionSnapshot {
-                request: request.clone(),
-                blocker_pin: pin,
-                model_proposal: None,
-            };
-            let cursor = crate::append_event(
-                &transaction,
-                &request.scope,
-                AggregateId::Decision(request.id),
-                request.revision.get(),
-                input.command_id,
-                input.actor,
-                DomainEvent::DecisionCreated {
-                    snapshot: snapshot.clone(),
-                },
-            )?;
-            save_snapshot(&transaction, &snapshot, cursor)?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: request.origin.task,
-                queue_item: request.origin.obligation,
-            };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
-            transaction.commit()?;
-            Ok(receipt)
-        })
+        super::create::create_decision(self, &input)
     }
+
+    /// Persists a decision only while the exact asking attempt still holds its owner fence.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale run or owner authority, invalid decision state, or persistence.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The owned command is hashed and persisted as one immutable receipt input."
+    )]
+    pub fn create_decision_for_run(
+        &self,
+        input: super::CreateDecisionForRunInput,
+        operation: &crate::ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        super::create::create_decision_for_run(self, input, operation)
+    }
+
     /// Records one explicit manual-review suggestion and its replay key atomically.
     ///
     /// # Errors
