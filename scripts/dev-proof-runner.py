@@ -76,12 +76,79 @@ def sha256_file(path: Path) -> str:
 
 def fixture_fingerprint(fixture: Path) -> str:
     digest = hashlib.sha256()
-    for path in sorted(fixture.iterdir()):
-        if path.is_file() and path.name not in {"hull.sqlite-shm", "hull.sqlite.lock"}:
-            digest.update(path.name.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(bytes.fromhex(sha256_file(path)))
+    try:
+        for path in sorted(fixture.iterdir()):
+            if path.is_file() and path.name not in {"hull.sqlite-shm", "hull.sqlite.lock"}:
+                digest.update(path.name.encode("utf-8"))
+                digest.update(b"\0")
+                digest.update(bytes.fromhex(sha256_file(path)))
+    except OSError as error:
+        raise ProofError(f"could not fingerprint fixture {fixture}: {error}") from error
     return digest.hexdigest()
+
+
+def directory_file_hashes(directory: Path) -> dict[str, str]:
+    if directory.is_symlink() or not directory.is_dir():
+        raise ProofError(f"artifact directory is missing or unsafe: {directory}")
+    hashes: dict[str, str] = {}
+    try:
+        for path in sorted(directory.iterdir()):
+            if path.is_symlink() or not path.is_file():
+                raise ProofError(f"unexpected non-file artifact preserved at {path}")
+            hashes[path.name] = sha256_file(path)
+    except OSError as error:
+        raise ProofError(f"could not verify artifacts in {directory}: {error}") from error
+    return hashes
+
+
+def valid_capture_files(directory: Path, hashes: dict[str, str]) -> bool:
+    images = [name for name in hashes if name.endswith(".png")]
+    if not images:
+        return False
+    for name in images:
+        image = directory / name
+        try:
+            with image.open("rb") as stream:
+                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                    return False
+        except OSError:
+            return False
+    return True
+
+
+def completed_artifacts_valid(run_dir: Path, manifest: dict[str, Any]) -> bool:
+    fixture_fingerprints = manifest.get("fixture_fingerprints")
+    if not isinstance(fixture_fingerprints, dict):
+        return False
+    if not fixture_fingerprints:
+        return True
+    if manifest.get("integrity_version") != 1:
+        return False
+    snapshots = manifest.get("fixture_snapshots")
+    captures = manifest.get("capture_outputs")
+    if not isinstance(snapshots, dict) or not isinstance(captures, dict):
+        return False
+    for number in fixture_fingerprints:
+        for theme in ("light", "dark"):
+            key = f"{number}:{theme}"
+            expected_snapshot = snapshots.get(key)
+            expected_capture = captures.get(key)
+            if not isinstance(expected_snapshot, dict) or not isinstance(expected_capture, dict):
+                return False
+            data_dir = run_dir / "captures" / f"pr-{number}" / f"{theme}-data"
+            output_dir = run_dir / "captures" / f"pr-{number}" / theme
+            try:
+                actual_snapshot = directory_file_hashes(data_dir)
+                actual_capture = directory_file_hashes(output_dir)
+            except (OSError, ProofError):
+                return False
+            if actual_snapshot != expected_snapshot or actual_capture != expected_capture:
+                return False
+            if not {"hull.sqlite", "project-id"}.issubset(actual_snapshot):
+                return False
+            if not valid_capture_files(output_dir, actual_capture):
+                return False
+    return True
 
 
 def discover_fixture(root: Path, pr_number: int) -> tuple[Path | None, str | None]:
@@ -212,7 +279,8 @@ def next_attempt(fingerprint_root: Path) -> Path:
     fingerprint_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     for attempt in sorted(fingerprint_root.glob("attempt-*")):
         manifest = read_manifest(attempt / "provenance.json")
-        if manifest and manifest.get("status") == "complete":
+        if (manifest and manifest.get("status") == "complete"
+                and completed_artifacts_valid(attempt, manifest)):
             return attempt
     numbers = [int(path.name.partition("-")[2]) for path in fingerprint_root.glob("attempt-*")
                if path.name.partition("-")[2].isdigit()]
@@ -426,22 +494,40 @@ def verify_signed_app(app: Path) -> None:
 
 
 def capture_fixture(automation_root: Path, app: Path, fixture: Path, pr_number: int,
-                    run_dir: Path, env: dict[str, str]) -> list[Path]:
+                    run_dir: Path, env: dict[str, str], manifest: dict[str, Any],
+                    manifest_path: Path) -> list[Path]:
     scenario = next(fixture.glob("SIMULATED-*.scn"))
     if not scenario_is_read_only(scenario):
         raise ProofError(f"scenario is no longer read-only: {scenario.name}")
     capture_script = automation_root / "scripts" / "ui-capture" / "capture.sh"
+    expected_fixture = manifest.get("fixture_fingerprints", {}).get(str(pr_number))
+    if not expected_fixture or fixture_fingerprint(fixture) != expected_fixture:
+        raise ProofError(f"fixture changed since discovery; refusing to capture PR #{pr_number}")
+    snapshot_records = manifest.setdefault("fixture_snapshots", {})
+    capture_records = manifest.setdefault("capture_outputs", {})
     outputs: list[Path] = []
     for theme in ("light", "dark"):
+        key = f"{pr_number}:{theme}"
         data_dir = run_dir / "captures" / f"pr-{pr_number}" / f"{theme}-data"
-        if not data_dir.exists():
+        if data_dir.exists():
+            expected_snapshot = snapshot_records.get(key)
+            if not isinstance(expected_snapshot, dict):
+                raise ProofError(f"unverified fixture snapshot preserved at {data_dir}")
+            actual_snapshot = directory_file_hashes(data_dir)
+            if actual_snapshot != expected_snapshot:
+                raise ProofError(f"fixture snapshot failed its integrity check; preserved at {data_dir}")
+        else:
             snapshot_fixture(fixture, data_dir)
         output = run_dir / "captures" / f"pr-{pr_number}" / theme
-        if output.exists() and any(output.glob("*.png")):
-            images = sorted(output.glob("*.png"))
+        if output.exists():
+            expected_capture = capture_records.get(key)
+            if not isinstance(expected_capture, dict):
+                raise ProofError(f"unverified prior capture preserved at {output}")
+            actual_capture = directory_file_hashes(output)
+            if actual_capture != expected_capture or not valid_capture_files(output, actual_capture):
+                raise ProofError(f"prior capture failed its integrity check; preserved at {output}")
+            images = sorted(path for path in output.glob("*.png") if path.is_file())
         else:
-            if output.exists():
-                raise ProofError(f"incomplete prior capture directory preserved at {output}")
             capture_env = dict(env)
             capture_env.update(HULL_APP_BIN=str(app / "Contents" / "MacOS" / "hull-app"),
                                HULL_CAPTURE_OFFSCREEN="1", HULL_CAPTURE_TIMEOUT="120")
@@ -451,6 +537,16 @@ def capture_fixture(automation_root: Path, app: Path, fixture: Path, pr_number: 
             images = sorted(output.glob("*.png"))
         if not images:
             raise ProofError(f"capture produced no {theme} screenshots for PR #{pr_number}")
+        snapshot_hashes = directory_file_hashes(data_dir)
+        capture_hashes = directory_file_hashes(output)
+        if not {"hull.sqlite", "project-id"}.issubset(snapshot_hashes):
+            raise ProofError(f"fixture snapshot is incomplete; preserved at {data_dir}")
+        if not valid_capture_files(output, capture_hashes):
+            raise ProofError(f"capture output contains no valid PNG evidence: {output}")
+        snapshot_records[key] = snapshot_hashes
+        capture_records[key] = capture_hashes
+        manifest["integrity_version"] = 1
+        write_json(manifest_path, manifest)
         outputs.extend(images)
     return outputs
 
@@ -573,7 +669,8 @@ def process(args: argparse.Namespace) -> int:
             fixture = fixtures.get(pr["number"])
             if not fixture:
                 continue
-            images = capture_fixture(repo_root, app, fixture, pr["number"], run_dir, env)
+            images = capture_fixture(repo_root, app, fixture, pr["number"], run_dir, env,
+                                     manifest, manifest_path)
             marker = comment_marker(run_fingerprint, pr["number"])
             attach_proof(repo, pr, images, marker, manifest, run_fingerprint)
             manifest.setdefault("attached_prs", []).append(pr["number"])
