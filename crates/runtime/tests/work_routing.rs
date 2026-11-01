@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId,
@@ -11,7 +10,7 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
+    ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ShutdownMode, ToolRegistration,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, QueueItemState, Store};
 use std::{
@@ -622,4 +621,218 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     drop(h.root);
 }
 
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises the artifact rejection matrix through the public Runtime API."
+)]
+async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mutation() {
+    let h = harness().await;
+    let holder = "w6a-evidence-owner".to_owned();
+    let owner = h
+        .runtime
+        .acquire_owner(
+            h.project,
+            h.first_seat,
+            holder.clone(),
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )
+        .await
+        .unwrap();
+    let scope = h
+        .runtime
+        .work_snapshot(h.project, h.task, 16)
+        .await
+        .unwrap();
+    let stale_revision_bytes = b"valid bytes with a stale revision";
+    let stale_revision_artifact =
+        evidence(h.project, "work/stale-revision.txt", stale_revision_bytes);
+    write_artifact(&h.artifacts, &stale_revision_artifact, stale_revision_bytes);
+    let stale_revision = h
+        .runtime
+        .submit(RuntimeCommand::AttachWorkEvidence {
+            command_id: CommandId::new(),
+            project: h.project,
+            task: h.task,
+            item: h.first_obligation,
+            expected_work_revision: scope.revision.saturating_sub(1),
+            fence: owner.fence,
+            artifact: stale_revision_artifact,
+        })
+        .await;
+    assert!(stale_revision.is_err());
 
+    let foreign_project = ProjectId::new();
+    h.runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project: foreign_project,
+            name: "Foreign evidence hint".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    let invalid_task = TaskId::new();
+    let invalid_slice_work = h
+        .runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task: invalid_task,
+                scope: Scope::new(h.project, Some(h.mission), Some(SliceId::new())).unwrap(),
+                title: "Invalid slice target".into(),
+                outcome: "Must not create out-of-scope work".into(),
+                done_condition: "Rejected before persistence".into(),
+                first_obligation: QueueItemId::new(),
+                owner: h.first_seat,
+                source_revision: None,
+            },
+        })
+        .await;
+    assert!(invalid_slice_work.is_err());
+    assert!(
+        h.runtime
+            .work_snapshot(h.project, invalid_task, 16)
+            .await
+            .is_err()
+    );
+
+    let invalid_scope_generate = h
+        .runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task: h.task,
+            scope: Scope::new(foreign_project, None, None).unwrap(),
+            owner: h.first_seat,
+            route: RouteId::from("qa-work-routing-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/foreign-scope.toml").unwrap(),
+                ContentHash::sha256(b"foreign scope route pin"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "foreign scope must not generate".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await;
+    assert!(invalid_scope_generate.is_err());
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
+
+    let wrong_project = h
+        .runtime
+        .submit(RuntimeCommand::AttachWorkEvidence {
+            command_id: CommandId::new(),
+            project: foreign_project,
+            task: h.task,
+            item: h.first_obligation,
+            expected_work_revision: scope.revision,
+            fence: owner.fence,
+            artifact: evidence(h.project, "work/foreign-hint.txt", b"bytes"),
+        })
+        .await;
+    assert!(wrong_project.is_err());
+    assert!(ProjectRelativePath::new(format!("{}/../escape.txt", h.project)).is_err());
+
+    let invalid_namespace = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{}/escape.txt", ProjectId::new())).unwrap(),
+        content_hash: ContentHash::sha256(b"bytes"),
+        media_type: Some("text/plain".into()),
+    };
+    let error = h
+        .runtime
+        .submit(RuntimeCommand::AttachWorkEvidence {
+            command_id: CommandId::new(),
+            project: h.project,
+            task: h.task,
+            item: h.first_obligation,
+            expected_work_revision: scope.revision,
+            fence: owner.fence,
+            artifact: invalid_namespace,
+        })
+        .await;
+    assert!(matches!(error, Err(RuntimeError::ArtifactWrite)));
+
+    let missing = evidence(h.project, "work/missing.txt", b"not present");
+    let missing_error = h
+        .runtime
+        .submit(RuntimeCommand::AttachWorkEvidence {
+            command_id: CommandId::new(),
+            project: h.project,
+            task: h.task,
+            item: h.first_obligation,
+            expected_work_revision: scope.revision,
+            fence: owner.fence,
+            artifact: missing,
+        })
+        .await;
+    assert!(matches!(missing_error, Err(RuntimeError::ArtifactWrite)));
+
+    let bytes = b"actual bytes differ from the declared hash";
+    let hash_mismatch = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{}/work/bad-hash.txt", h.project)).unwrap(),
+        content_hash: ContentHash::sha256(b"different bytes"),
+        media_type: Some("text/plain".into()),
+    };
+    write_artifact(&h.artifacts, &hash_mismatch, bytes);
+    let error = h
+        .runtime
+        .submit(RuntimeCommand::AttachWorkEvidence {
+            command_id: CommandId::new(),
+            project: h.project,
+            task: h.task,
+            item: h.first_obligation,
+            expected_work_revision: scope.revision,
+            fence: owner.fence,
+            artifact: hash_mismatch,
+        })
+        .await;
+    assert!(matches!(error, Err(RuntimeError::ArtifactWrite)));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = h.root.path().join("outside.txt");
+        fs::write(&outside, b"outside project namespace").unwrap();
+        let symlink_artifact = ArtifactRef {
+            path: ProjectRelativePath::new(format!("{}/work/link.txt", h.project)).unwrap(),
+            content_hash: ContentHash::sha256(b"outside project namespace"),
+            media_type: Some("text/plain".into()),
+        };
+        let link = h.artifacts.join(symlink_artifact.path.as_str());
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&outside, &link).unwrap();
+        let error = h
+            .runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project: h.project,
+                task: h.task,
+                item: h.first_obligation,
+                expected_work_revision: scope.revision,
+                fence: owner.fence,
+                artifact: symlink_artifact,
+            })
+            .await;
+        assert!(matches!(error, Err(RuntimeError::ArtifactWrite)));
+    }
+
+    let after = h
+        .runtime
+        .work_snapshot(h.project, h.task, 16)
+        .await
+        .unwrap();
+    assert_eq!(after.revision, scope.revision);
+    assert_eq!(after.evidence, Vec::new());
+    h.runtime
+        .release_owner(h.project, owner.fence, holder)
+        .await
+        .unwrap();
+    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

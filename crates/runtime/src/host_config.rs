@@ -1089,26 +1089,219 @@ pub(crate) fn initialize_host_provider_routes_unlocked(
 #[cfg(test)]
 mod tests {
     use super::{
-        configured_oauth_profiles, host_provider_routes_path,
-        initialize_host_provider_routes, load_host_provider_routes,
+        HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, RouteEntry,
+        configured_oauth_profiles, configured_stream_idle_timeout, host_provider_routes_path,
+        initialize_host_provider_routes, load_host_provider_routes, valid_model_id,
     };
-    
+    use hull_core::{CommandId, ProjectId};
     use hull_providers::ProviderEffort;
-    use std::fs;
+    use std::{fs, time::Duration};
 
+    #[tokio::test]
+    async fn project_context_registration_and_startup_preserve_file_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(crate::RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Project context registration".into(),
+                root: Some(project_root.clone()),
+            })
+            .await
+            .unwrap();
 
+        fs::write(project_root.join(".mcp.json"), b"{").unwrap();
+        assert!(matches!(
+            runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::McpConfig(
+                HostMcpConfigError::InvalidJson(_)
+            ))
+        ));
+        assert!(
+            !runtime
+                .inner
+                .project_host_contexts
+                .read()
+                .unwrap()
+                .contains_key(&project)
+        );
 
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+        assert!(matches!(
+            super::open_host_runtime(&data_dir, project, &project_root).await,
+            Err(OpenHostRuntimeError::McpConfig(
+                HostMcpConfigError::InvalidJson(_)
+            ))
+        ));
 
+        fs::remove_dir_all(&project_root).unwrap();
+        fs::write(&project_root, "not a directory").unwrap();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::ProjectRoot(_))
+        ));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 
+    #[tokio::test]
+    async fn host_runtime_preserves_store_coordinator_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let _store = hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap();
 
+        assert!(matches!(
+            super::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
+            Err(OpenHostRuntimeError::Store(
+                hull_store::StoreError::CoordinatorAlreadyRunning
+            ))
+        ));
+    }
 
+    #[tokio::test]
+    async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        fs::write(host_provider_routes_path(&data_dir), b"{").unwrap();
 
+        assert!(matches!(
+            crate::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
+            Err(OpenHostRuntimeError::ProviderConfig(
+                HostProviderConfigError::InvalidJson(_)
+            ))
+        ));
 
+        let _store = hull_store::Store::open(data_dir.join("hull.sqlite"))
+            .expect("failed startup releases the Store coordinator lock");
+    }
 
+    #[tokio::test]
+    async fn host_runtime_uses_fallback_root_when_project_has_no_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(crate::RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Fallback root startup".into(),
+                root: None,
+            })
+            .await
+            .unwrap();
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 
+        let opened = super::open_host_runtime(&data_dir, project, &project_root)
+            .await
+            .unwrap();
+        let configured_root = opened
+            .runtime
+            .inner
+            .hook_config_paths
+            .as_ref()
+            .map(|paths| paths.project_root.as_path());
 
+        assert_eq!(configured_root, Some(project_root.as_path()));
+        opened
+            .runtime
+            .shutdown(crate::ShutdownMode::Drain)
+            .await
+            .unwrap();
+    }
 
+    #[test]
+    fn missing_host_config_is_a_valid_unconfigured_runtime() {
+        let directory = tempfile::tempdir().unwrap();
+        let routes = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(routes.routes.len(), 0);
+        assert_eq!(routes.providers.len(), 0);
+        assert!(routes.default_route.is_none());
+        assert!(routes.route_source.is_none());
+    }
 
+    #[test]
+    fn host_runtime_registers_project_tools_for_the_selected_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let tools =
+            super::host_tool_registrations(ProjectId::new(), directory.path(), directory.path());
+        assert_eq!(tools[0].schema().name, "shell");
+        assert_eq!(tools[1].schema().name, "project.read_file");
+        assert_eq!(tools[2].schema().name, "project.write_file");
+        assert_eq!(tools[3].schema().name, "web_search");
+        assert_eq!(tools[4].schema().name, "project.edit");
+        assert_eq!(tools[5].schema().name, "project.grep");
+        assert_eq!(tools[6].schema().name, "project.glob");
+        assert_eq!(tools[7].schema().name, "project.list_dir");
+        assert_eq!(tools[8].schema().name, "project.apply_patch");
+        assert_eq!(tools[9].schema().name, "skill");
+        assert!(tools.iter().any(|tool| tool.schema().name == "web_fetch"));
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.create_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.rename_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.set_seat_pod")
+        );
+    }
+
+    #[test]
+    fn host_runtime_registers_skill_tool_without_a_user_home() {
+        let directory = tempfile::tempdir().unwrap();
+        let tools = super::host_tool_registrations_with_user_root(
+            ProjectId::new(),
+            directory.path(),
+            directory.path(),
+            None,
+        );
+
+        assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
+    }
 
     #[test]
     fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
@@ -1186,23 +1379,188 @@ mod tests {
         assert!(routes.route_summaries[0].has_credential_metadata);
     }
 
+    #[test]
+    fn openrouter_model_ids_require_a_valid_namespace_model_and_variant() {
+        let provider = super::ProviderKind::Openrouter;
+        assert!(valid_model_id(
+            provider,
+            "nvidia/nemotron-3-ultra-550b-a55b:free"
+        ));
+        for invalid in [
+            "model-without-namespace",
+            "/model",
+            "namespace/",
+            "namespace/model:free:extra",
+            "namespace/model/path",
+            "namespace/model?query",
+        ] {
+            assert!(!valid_model_id(provider, invalid), "accepted {invalid}");
+        }
+    }
 
+    #[test]
+    fn openrouter_route_rejects_untrusted_endpoint_and_oauth_auth() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(directory.path());
+        for (endpoint, auth) in [
+            ("https://attacker.example/api/v1", "api_key"),
+            ("https://openrouter.ai/api/v1?next=attacker", "api_key"),
+            ("https://openrouter.ai/api/v1", "openai_siwc"),
+        ] {
+            let config = serde_json::json!({
+                "default_route": "main",
+                "routes": [{
+                    "id": "main",
+                    "provider_id": "openrouter-main",
+                    "provider": "openrouter",
+                    "endpoint": endpoint,
+                    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                    "auth": auth
+                }]
+            });
+            fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+            assert!(matches!(
+                load_host_provider_routes(directory.path()),
+                Err(HostProviderConfigError::Invalid)
+            ));
+        }
+    }
 
+    #[test]
+    fn stream_idle_timeout_distinguishes_omitted_null_and_explicit_value() {
+        const ROUTE: &str = r#"{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}"#;
+        let omitted: RouteEntry = serde_json::from_str(ROUTE).unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(omitted.stream_idle_timeout_seconds).unwrap(),
+            Some(Duration::from_secs(600))
+        );
 
+        let null: RouteEntry =
+            serde_json::from_str(&ROUTE.replace('}', ",\"stream_idle_timeout_seconds\":null}"))
+                .unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(null.stream_idle_timeout_seconds).unwrap(),
+            None
+        );
 
+        let explicit: RouteEntry =
+            serde_json::from_str(&ROUTE.replace('}', ",\"stream_idle_timeout_seconds\":900}"))
+                .unwrap();
+        assert_eq!(
+            configured_stream_idle_timeout(explicit.stream_idle_timeout_seconds).unwrap(),
+            Some(Duration::from_mins(15))
+        );
+    }
 
+    #[test]
+    fn rejects_zero_and_unrepresentable_stream_idle_timeouts() {
+        assert!(matches!(
+            configured_stream_idle_timeout(Some(0)),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_stream_idle_timeout(Some(u64::MAX)),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 
+    #[test]
+    fn rejects_zero_stream_idle_timeout_in_route_and_oauth_readers() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","stream_idle_timeout_seconds":0}]}"#,
+        )
+        .unwrap();
 
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 
+    #[test]
+    fn loads_more_than_thirty_two_valid_routes_in_both_route_readers() {
+        let directory = tempfile::tempdir().unwrap();
+        let routes = (0..40)
+            .map(|index| {
+                serde_json::json!({
+                    "id": format!("route-{index}"),
+                    "provider_id": format!("provider-{index}"),
+                    "provider": "openai",
+                    "endpoint": "https://api.openai.com/v1",
+                    "model": "gpt-6"
+                })
+            })
+            .collect::<Vec<_>>();
+        let config = serde_json::json!({
+            "default_route": "route-0",
+            "routes": routes
+        });
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
 
+        let loaded = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(loaded.routes.len(), 40);
+        assert_eq!(
+            configured_oauth_profiles(directory.path()).unwrap().len(),
+            0
+        );
+    }
 
+    #[test]
+    fn rejects_oversized_route_config_without_echoing_its_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut contents = vec![b'x'; super::MAX_CONFIG_BYTES + 1];
+        contents.extend_from_slice(b"private-config-marker");
+        fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
 
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("oversized route config should be rejected");
+        };
+        assert_eq!(
+            error.to_string(),
+            "could not read provider route configuration"
+        );
+        assert!(!error.to_string().contains("private-config-marker"));
+    }
 
+    #[test]
+    fn rejects_zero_route_output_token_cap() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","max_output_tokens":0}]}"#,
+        )
+        .unwrap();
 
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 
-
-
-
+    #[test]
+    fn rejects_missing_default_and_unsafe_endpoint_without_echoing_config() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"unknown","routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"http://example.com/v1","model":"m"}]}"#,
+        )
+        .unwrap();
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("invalid host route config should be rejected");
+        };
+        assert!(matches!(error, HostProviderConfigError::Invalid));
+        assert_eq!(error.to_string(), "provider route configuration is invalid");
+    }
 
     #[test]
     fn rejects_credentials_embedded_in_provider_endpoint() {
@@ -1219,7 +1577,23 @@ mod tests {
         assert_eq!(error.to_string(), "provider route configuration is invalid");
     }
 
+    #[test]
+    fn malformed_route_json_retains_parse_cause_without_echoing_config() {
+        use std::error::Error as _;
 
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(host_provider_routes_path(directory.path()), b"not json").unwrap();
+
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("malformed route config should be rejected");
+        };
+        assert_eq!(error.to_string(), "provider route configuration is invalid");
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
+        );
+    }
 
     #[test]
     fn missing_oauth_profile_fails_closed_without_initializing_keychain() {
@@ -1242,13 +1616,82 @@ mod tests {
         assert!(!routes.route_summaries[0].has_credential_metadata);
     }
 
+    #[test]
+    fn explicit_oauth_route_rejects_malformed_auth_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("provider-auth.json"),
+            r#"{"version":1,"profiles":{"main":{"provider":"anthropic","credential_ref":"opaque-ref"}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::AuthMetadata(_))
+        ));
+    }
 
+    #[test]
+    fn oauth_route_retains_auth_metadata_cause_without_changing_message() {
+        use std::error::Error as _;
 
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+        fs::write(directory.path().join("provider-auth.json"), b"not json").unwrap();
 
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("malformed auth metadata should be rejected");
+        };
+        assert_eq!(error.to_string(), "provider route configuration is invalid");
+        let auth_error = error.source().expect("auth metadata error is retained");
+        assert!(
+            auth_error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
+        );
+    }
 
+    #[test]
+    fn explicit_oauth_route_loads_present_auth_profile_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("provider-auth.json"),
+            r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
+        )
+        .unwrap();
 
+        let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].route_id, "main");
+    }
 
+    #[test]
+    fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
 
+        assert!(matches!(
+            super::configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 }
 
 #[cfg(test)]

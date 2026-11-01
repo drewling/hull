@@ -210,15 +210,120 @@ fn normalized_addresses(addresses: &[SocketAddr]) -> Vec<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+    use super::{AddressClass, TargetError, TargetScope, classify_address};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use url::Url;
 
+    #[test]
+    fn classifies_special_and_mapped_addresses_without_mixing_scopes() {
+        assert_eq!(
+            classify_address("93.184.216.34".parse().unwrap()),
+            AddressClass::Global
+        );
+        assert_eq!(
+            classify_address("127.0.0.1".parse().unwrap()),
+            AddressClass::Local
+        );
+        assert_eq!(
+            classify_address("169.254.1.1".parse().unwrap()),
+            AddressClass::Local
+        );
+        assert_eq!(
+            classify_address("::ffff:127.0.0.1".parse().unwrap()),
+            AddressClass::Local
+        );
+        assert_eq!(
+            classify_address("2001:db8::1".parse().unwrap()),
+            AddressClass::Invalid
+        );
+        assert_eq!(
+            classify_address("fc00::1".parse().unwrap()),
+            AddressClass::Local
+        );
+        assert_eq!(
+            classify_address("fe80::1".parse().unwrap()),
+            AddressClass::Local
+        );
+        assert_eq!(
+            classify_address("2001:4860::1".parse().unwrap()),
+            AddressClass::Global
+        );
+        assert_eq!(
+            classify_address("2001:20::1".parse().unwrap()),
+            AddressClass::Invalid
+        );
+        assert_eq!(
+            classify_address("64:ff9b::7f00:1".parse().unwrap()),
+            AddressClass::Invalid
+        );
+        assert_eq!(
+            classify_address("64:ff9b:1::1".parse().unwrap()),
+            AddressClass::Invalid
+        );
+        assert_eq!(
+            classify_address("::".parse().unwrap()),
+            AddressClass::Invalid
+        );
+        assert_eq!(
+            classify_address("ff02::1".parse().unwrap()),
+            AddressClass::Invalid
+        );
+    }
 
+    #[test]
+    fn public_scope_rejects_loopback_redirect_before_connecting() {
+        let initial_url = Url::parse("https://article.example/start").unwrap();
+        let next_url = Url::parse("http://127.0.0.1/admin").unwrap();
+        let initial = [SocketAddr::new("93.184.216.34".parse().unwrap(), 443)];
+        let loopback = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80)];
+        let scope = TargetScope::initial(&initial_url, &initial).unwrap();
+        assert_eq!(
+            scope.validate_hop(&next_url, &loopback),
+            Err(TargetError::ScopeChanged)
+        );
+        let link_local = [SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1)),
+            80,
+        )];
+        assert_eq!(
+            scope.validate_hop(&next_url, &link_local),
+            Err(TargetError::ScopeChanged)
+        );
+    }
 
+    #[test]
+    fn mixed_addresses_are_ambiguous_and_local_scope_cannot_expand() {
+        let local_url = Url::parse("http://service.local:8080/start").unwrap();
+        let local = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080)];
+        let scope = TargetScope::initial(&local_url, &local).unwrap();
+        let same_origin = Url::parse("http://service.local:8080/next").unwrap();
+        assert_eq!(scope.validate_hop(&same_origin, &local), Ok(()));
+        let changed_origin = Url::parse("http://other.local:8080/next").unwrap();
+        assert_eq!(
+            scope.validate_hop(&changed_origin, &local),
+            Err(TargetError::ScopeChanged)
+        );
+        let mixed = [
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 8080),
+        ];
+        assert_eq!(
+            TargetScope::initial(&local_url, &mixed),
+            Err(TargetError::MixedAddresses)
+        );
+    }
 
-
-
-
-
+    #[test]
+    fn ipv6_loopback_is_local_and_mapped_addresses_normalize_to_ipv4() {
+        assert_eq!(
+            classify_address(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            AddressClass::Local
+        );
+        let mapped = [SocketAddr::new("::ffff:127.0.0.1".parse().unwrap(), 8080)];
+        let plain = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080)];
+        assert_eq!(
+            super::normalized_addresses(&mapped),
+            super::normalized_addresses(&plain)
+        );
+    }
 }

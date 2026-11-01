@@ -527,9 +527,21 @@ mod tests {
     use hull_core::CommandId;
     use hull_runtime::{RuntimeCommand, Store};
 
+    #[test]
+    fn context_unavailable_message_does_not_claim_automatic_retry() {
+        assert_eq!(
+            ProjectRecoveryIssue::ContextUnavailable.safe_message(),
+            "The project runtime context is unavailable."
+        );
+    }
 
-
-
+    #[test]
+    fn missing_root_wake_status_does_not_claim_hull_retries_opening() {
+        assert_eq!(
+            ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
+            "New scheduled wakes are paused while this project is unavailable."
+        );
+    }
 
     #[tokio::test]
     async fn legacy_rootless_project_recovers_when_fallback_folder_returns() {
@@ -580,7 +592,133 @@ mod tests {
         contexts.shutdown().await;
     }
 
+    #[tokio::test]
+    async fn secondary_project_without_a_root_fails_closed() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let root = temp.path().join("startup-project");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let startup_project = ProjectId::new();
+        let secondary_project = ProjectId::new();
+        let runtime = Runtime::new_with_tools(
+            Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        for (project, name, project_root) in [
+            (startup_project, "Startup", Some(root.clone())),
+            (secondary_project, "Rootless", None),
+        ] {
+            runtime
+                .submit(RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: name.to_owned(),
+                    root: project_root,
+                })
+                .await
+                .unwrap();
+        }
+        let contexts = ProjectRuntimeContexts::new(
+            data_dir,
+            Some(startup_project),
+            Some((startup_project, root.clone())),
+            runtime,
+            HostProviderRouteSettings::default(),
+        );
 
+        let Err(error) = contexts.ensure(secondary_project).await else {
+            panic!("rootless project unexpectedly opened for agent tools");
+        };
 
+        assert!(error.contains("original project folder is missing"));
+        assert_eq!(
+            contexts.recovery_issue(secondary_project).await,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+        assert_eq!(contexts.opened().await.len(), 1);
+        contexts.shutdown().await;
+    }
 
+    #[tokio::test]
+    async fn reconciliation_pause_survives_an_omitting_discovery_page() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let root = temp.path().join("project-root");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let startup_project = ProjectId::new();
+        let runtime = Runtime::new_with_tools(
+            Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        for index in 0..=ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE {
+            let project = if index == 0 {
+                startup_project
+            } else {
+                ProjectId::new()
+            };
+            runtime
+                .submit(RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: format!("Project {index}"),
+                    root: Some(root.clone()),
+                })
+                .await
+                .unwrap();
+        }
+        let contexts = ProjectRuntimeContexts::for_test(
+            startup_project,
+            runtime.clone(),
+            HostProviderRouteSettings::default(),
+        );
+
+        // Model a reconciliation failure for a project that is already open. The registry must
+        // retain the gate when the next bounded project-list page does not include that project.
+        let second_page = runtime
+            .list_projects(ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE, 1)
+            .await
+            .unwrap();
+        let paused_project = second_page.projects[0].id;
+        contexts.contexts.write().await.insert(
+            paused_project,
+            ProjectRuntimeContext {
+                project: paused_project,
+                runtime: runtime.clone(),
+                route_settings: HostProviderRouteSettings::default(),
+            },
+        );
+        contexts
+            .record_reconciliation(
+                paused_project,
+                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
+            )
+            .await;
+        let first_page = runtime
+            .list_projects(0, ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE)
+            .await
+            .unwrap();
+        assert!(
+            !first_page
+                .projects
+                .iter()
+                .any(|project| project.id == paused_project)
+        );
+
+        let paused = contexts.discover_due_projects().await;
+
+        assert!(paused.contains(&paused_project));
+        contexts.record_reconciliation(paused_project, None).await;
+        assert_eq!(contexts.recovery_issue(paused_project).await, None);
+        contexts.shutdown().await;
+    }
 }
