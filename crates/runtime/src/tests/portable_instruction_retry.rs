@@ -1,6 +1,78 @@
 use super::*;
 use hull_store::{PortableDefinitionEntity, PrepareLeadSeatInstructionWrite};
 
+#[tokio::test]
+async fn runtime_added_seat_in_imported_project_can_generate_without_portable_source() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("portable-project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::create_dir_all(project_root.join("roles")).unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    std::fs::write(project_root.join("roles/lead.md"), "lead instructions").unwrap();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(
+            r#"{{"version":1,"project":{{"id":"{project}","name":"Portable recovery"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"roles/lead.md"}}]}}"#
+        ),
+    )
+    .unwrap();
+
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    );
+    runtime
+        .import_project_folder(project_root)
+        .await
+        .unwrap()
+        .unwrap();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Added worker".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Run added worker".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let result = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "hi",
+            Some(16),
+        ))
+        .await;
+
+    assert!(result.is_ok(), "added seat generation failed: {result:?}");
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[derive(Clone, Copy, Debug)]
 enum RecoveryBoundary {
     BlockedResume,
