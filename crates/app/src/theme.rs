@@ -140,8 +140,7 @@ impl Theme {
 
     /// Push Hull's tokens into the global gpui-component theme so kit widgets
     /// (list items, tooltips) draw in Hull colours and on the macOS type scale.
-    /// Learned from gpui-component `src/theme/mod.rs` (`Theme::update` keeps
-    /// colors, tokens and the Base projection in step).
+    /// `Theme::update` keeps colors, tokens and the Base projection in step.
     pub fn apply_to_kit(self, cx: &mut gpui::App) {
         use gpui_component::{Theme as KitTheme, ThemeMode};
         // `Theme::update` refreshes every window, so only push on a change or
@@ -217,9 +216,7 @@ impl Theme {
     }
 }
 
-// Mapping onto gpui-component / gpui-kit tokens. Learned from
-// gpui-component `crates/base/src/theme_tokens.rs` and Zed `crates/ui/src/styles`
-// (read only, nothing copied):
+// Mapping onto gpui-component / gpui-kit tokens.
 //
 //   kit background          <- bg              kit foreground        <- text
 //   kit surface / sidebar   <- surface         kit muted_foreground  <- text_muted
