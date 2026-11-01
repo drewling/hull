@@ -218,6 +218,7 @@ impl Store {
             let current = load_selection_from_connection(&transaction, project, seat)?;
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(target)
+                || current.outcome == Some(SeatModelSelectionOutcome::Failed)
                 || seat_has_active_generation(&transaction, project, seat)?
             {
                 transaction.commit()?;
@@ -491,51 +492,6 @@ pub(super) fn apply_pending_for_admission(
         Actor::System,
     )?;
     Ok(())
-}
-
-pub(super) fn apply_pending_at_turn_boundary(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    if seat_has_active_generation(transaction, project, seat)? {
-        return Ok(());
-    }
-    let latest_run_state: Option<String> = transaction
-        .query_row(
-            "SELECT state FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid DESC LIMIT 1",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if !latest_run_state
-        .as_deref()
-        .is_some_and(|state| matches!(state, "completed" | "failed" | "cancelled"))
-    {
-        return Ok(());
-    }
-    let selection = load_selection_from_connection(transaction, project, seat)?;
-    let Some(pending) = selection.pending else {
-        return Ok(());
-    };
-    if selection.outcome == Some(SeatModelSelectionOutcome::Failed) {
-        return Ok(());
-    }
-    let revision = selection
-        .revision
-        .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(
-        transaction,
-        project,
-        seat,
-        revision,
-        pending,
-        None,
-        SeatModelSelectionOutcome::Applied,
-        CommandId::new(),
-        Actor::System,
-    )
 }
 
 fn seat_has_active_generation(
@@ -824,6 +780,140 @@ mod tests {
         assert_eq!(applied.outcome, Some(SeatModelSelectionOutcome::Applied));
     }
 
+    fn create_running_test_run(
+        store: &Store,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> (hull_core::RunId, crate::OwnerLease, &'static str) {
+        let task = hull_core::TaskId::new();
+        let queue_item = hull_core::QueueItemId::new();
+        let run = hull_core::RunId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Boundary route fixture",
+                queue_item,
+                seat,
+            )
+            .unwrap();
+        let holder = "pending-route-boundary-test";
+        let operation = store.begin_project_operation(project).unwrap();
+        let owner = store
+            .acquire_owner(
+                seat,
+                holder,
+                hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation.as_ref(),
+            )
+            .unwrap();
+        operation.complete_without_generation(store).unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision)
+                     VALUES(?1,?2,?3,'{}','running',?4,?5,?6,0)",
+                    params![
+                        run.to_string(),
+                        project.to_string(),
+                        task.to_string(),
+                        seat.to_string(),
+                        i64::try_from(owner.fence.generation.get())
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                        queue_item.to_string(),
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        (run, owner, holder)
+    }
+
+    #[test]
+    fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("release-pending.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Release pending route")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+        let current_target = SeatModelTarget::Explicit(route("valid"));
+        let pending_target = SeatModelTarget::Explicit(route("unavailable"));
+        let setup = store.begin_project_operation(project).unwrap();
+        store
+            .request_seat_model_change(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                current_target.clone(),
+                &setup.as_ref(),
+            )
+            .unwrap();
+        setup.complete_without_generation(&store).unwrap();
+        let (run, owner, holder) = create_running_test_run(&store, project, seat);
+
+        let pending_operation = store.begin_project_operation(project).unwrap();
+        let pending = store
+            .request_seat_model_change(
+                CommandId::new(),
+                project,
+                seat,
+                1,
+                pending_target.clone(),
+                &pending_operation.as_ref(),
+            )
+            .unwrap()
+            .selection;
+        pending_operation
+            .complete_without_generation(&store)
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE runs SET state='completed' WHERE id=?1",
+                    [run.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let release_operation = store.begin_project_operation(project).unwrap();
+        store
+            .release_owner(owner.fence, holder, &release_operation.as_ref())
+            .unwrap();
+        release_operation
+            .complete_without_generation(&store)
+            .unwrap();
+
+        assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
+        let failure_operation = store.begin_project_operation(project).unwrap();
+        let failed = store
+            .fail_pending_seat_model_change(
+                CommandId::new(),
+                project,
+                seat,
+                pending.revision,
+                &pending_target,
+                &failure_operation.as_ref(),
+            )
+            .unwrap()
+            .unwrap();
+        failure_operation
+            .complete_without_generation(&store)
+            .unwrap();
+        assert_eq!(failed.selection.current, current_target);
+        assert_eq!(failed.selection.pending, Some(pending_target));
+        assert_eq!(
+            failed.selection.outcome,
+            Some(SeatModelSelectionOutcome::Failed)
+        );
+    }
+
     fn pending_failure_fixture(
         directory: &TempDir,
     ) -> (Store, ProjectId, SeatId, SeatModelTarget, SeatModelTarget) {
@@ -865,6 +955,7 @@ mod tests {
         store: &Store,
         project: ProjectId,
         seat: SeatId,
+        expected_revision: u64,
         pending_target: &SeatModelTarget,
         command_id: CommandId,
     ) -> Option<SeatModelSelectionReceipt> {
@@ -874,7 +965,7 @@ mod tests {
                 command_id,
                 project,
                 seat,
-                4,
+                expected_revision,
                 pending_target,
                 &operation.as_ref(),
             )
@@ -889,7 +980,8 @@ mod tests {
         let (store, project, seat, current_target, pending_target) =
             pending_failure_fixture(&directory);
         let failure_command = CommandId::new();
-        let failed = fail_pending(&store, project, seat, &pending_target, failure_command).unwrap();
+        let failed =
+            fail_pending(&store, project, seat, 4, &pending_target, failure_command).unwrap();
         assert_eq!(failed.selection.revision, 5);
         assert_eq!(failed.selection.current, current_target);
         assert_eq!(failed.selection.pending, Some(pending_target.clone()));
@@ -910,7 +1002,14 @@ mod tests {
             failed.selection
         );
         assert_eq!(
-            fail_pending(&reopened, project, seat, &pending_target, failure_command),
+            fail_pending(
+                &reopened,
+                project,
+                seat,
+                4,
+                &pending_target,
+                failure_command
+            ),
             Some(failed)
         );
     }
@@ -920,7 +1019,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
         let failed =
-            fail_pending(&store, project, seat, &pending_target, CommandId::new()).unwrap();
+            fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
         let pending_admission = SeatModelAdmission {
             expected_revision: failed.selection.revision,
             route: route("removed"),
@@ -953,7 +1052,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
         let failed =
-            fail_pending(&store, project, seat, &pending_target, CommandId::new()).unwrap();
+            fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
         let newer_target = SeatModelTarget::Explicit(route("newer"));
         store
             .with_connection(|connection| {
@@ -975,8 +1074,34 @@ mod tests {
             })
             .unwrap();
         let newer = store.seat_model_selection(project, seat).unwrap();
-        let stale = fail_pending(&store, project, seat, &pending_target, CommandId::new());
+        let stale = fail_pending(&store, project, seat, 4, &pending_target, CommandId::new());
         assert_eq!(stale, None);
         assert_eq!(store.seat_model_selection(project, seat).unwrap(), newer);
+    }
+
+    #[test]
+    fn failed_pending_route_does_not_emit_a_second_failure_at_its_new_revision() {
+        let directory = TempDir::new().unwrap();
+        let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
+        let failed =
+            fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
+        let cursor = store.snapshot(project).unwrap().cursor;
+
+        assert_eq!(
+            fail_pending(
+                &store,
+                project,
+                seat,
+                failed.selection.revision,
+                &pending_target,
+                CommandId::new(),
+            ),
+            None
+        );
+        assert_eq!(store.snapshot(project).unwrap().cursor, cursor);
+        assert_eq!(
+            store.seat_model_selection(project, seat).unwrap(),
+            failed.selection
+        );
     }
 }
