@@ -2,11 +2,11 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent,
     Generation, OwnerFence, ProjectId, ProjectOperationRef, RunContext, RunId, RunState, Scope,
     SeatId, SeatMessageAdmissionInput, SourceRevision, Store, StoreError, TaskId, Timestamp,
-    TransactionBehavior, WakeId, append_event, current_control_revision, execution, is_unexpired,
-    load_run_context, params, parse_id, payload_hash, pending_queue_item_id, replay_receipt,
-    routine, save_receipt, seat_message_hold_reason, seat_view, timestamp_text,
-    validate_expected_generation, validate_fence, validate_project_seat,
-    validate_unblocked_pending_obligation,
+    TransactionBehavior, WakeId, append_event, current_control_revision,
+    current_human_control_revision, execution, is_unexpired, load_run_context, params, parse_id,
+    payload_hash, pending_queue_item_id, replay_receipt, routine, save_receipt,
+    seat_message_hold_reason, seat_view, timestamp_text, validate_expected_generation,
+    validate_fence, validate_project_seat, validate_unblocked_pending_obligation,
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -826,6 +826,8 @@ impl Store {
         )?;
         validate_unblocked_pending_obligation(&transaction, task, owner)?;
         let source_queue_item = pending_queue_item_id(&transaction, task, owner)?;
+        let human_control_revision =
+            current_human_control_revision(&transaction, scope.project(), owner)?;
         if let Some(wake) = wake {
             let wake_row: Option<(String, String, i64, String)> = transaction
                 .query_row(
@@ -968,7 +970,7 @@ impl Store {
 
         let context = RunContext::new(run, task, *scope, fence, sources);
         transaction.execute(
-            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
+            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
             params![
                 run.to_string(),
                 scope.project().to_string(),
@@ -977,6 +979,7 @@ impl Store {
                 owner.to_string(),
                 i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 source_queue_item.to_string(),
+                i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             ],
         )?;
         routine::occurrence_started(&transaction, scope.project(), task, run, Timestamp::now())?;
