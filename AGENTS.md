@@ -24,7 +24,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
-4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. UI changes include proof from the shared `dev` build. Merge compatible and dependent PRs in batches.
+4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK. Use the shared `dev` build for UI proof when available. Merge compatible and dependent PRs in batches.
 5. Run tests and strict Clippy once per staging head. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
 6. Every pushed branch ends as a merged PR or is deleted. If you push a branch without a PR, delete it when done. Never push review checkouts. Delete finished local branches too.
 
@@ -61,7 +61,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - Keep each PR cohesive. Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
-- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build (light and dark where relevant), not a per-PR app build.
+- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, use the shared `dev` build, not a per-PR app build; if capture takes over 10 minutes, ship with `screenshots pending` and move on.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. The reviewer pushes back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
@@ -79,9 +79,9 @@ Start from the user's job in ia.md, then the proven pattern it names (Linear, Ze
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
-Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
+Use `HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=<dev build> scripts/ui-capture/capture.sh ... -- --capture-fixture populated --data-dir <scratch>` for UI proof. Inspect the frames, attach them with `gh pr comment --attach`, and name the build in one line. Do not wait for fixture folders, scenario files, provenance, hashes, custody checks, per-PR builds or another seat's capture details. If capture is not possible in 10 minutes, ship with `screenshots pending`. Report any blocker lasting over 10 minutes to the lead in one line and pick other work.
 
-- Evidence proves only what it shows: isolated offscreen frames cover the captured state, and behavior tests cover the actions they exercise. Use a native run only for interactions those proofs leave unproven. Do not repeat custody or hash checks.
+- Evidence proves only what it shows: offscreen frames cover the captured state, and behavior tests cover the actions they exercise. Do not repeat custody or hash checks.
 
 UI quality, kept light (no extra gates, tests or lints):
 
@@ -89,17 +89,17 @@ UI quality, kept light (no extra gates, tests or lints):
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
-- For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- For a new screen, agree on the reference and awkward states up front. Review the shared build and screenshots when available; do not hold shipping for screenshots beyond the 10-minute limit. Docs-only changes need no visual re-review.
 - Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.
 
-Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would and fix what you find. The designer grades the same bar.
+Polish bar for every UI PR. Inspect available screenshots critically and fix what you find; follow the 10-minute capture limit above.
 
 - **At home next to the best reference app?** Put the screenshot beside the closest reference. Any gap you can name (spacing, weight, alignment, colour, density) is a defect to fix.
 - **Try to break it.** Real, awkward data: very long and very short text, many items and none, loading, failure, small and large windows, light and dark.
 - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable.
 - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
-- **Show the evidence.** Current screenshots that cover the awkward cases, not just the happy path.
-- **Shared pieces touch many screens.** If a PR changes a shared component or `theme.rs` (HullRow, list_row, focus ring, tokens), screenshot every screen that uses it, not just the one the PR is about, and say which screens you looked at. A look at each, not a new test.
+- **Show the evidence.** Attach available screenshots; report unshown cases honestly and use `screenshots pending` when capture exceeds 10 minutes.
+- **Shared pieces touch many screens.** Check affected screens when practical and report what was actually seen; do not hold shipping beyond the capture limit.
 
 ## Research before building
 
