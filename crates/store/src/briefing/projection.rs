@@ -1,13 +1,17 @@
 use std::collections::BTreeMap;
 
+use hull_core::tool_activity::{classify_tool_name, classify_tool_outcome};
 use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope,
-    QueueItemCloseReason, RunState, TaskId,
+    BriefingKind, DecisionId, DecisionState, DomainEvent, EffectId, EventCursor, EventEnvelope,
+    QueueItemCloseReason, RunId, RunState, TaskId, ToolActivityCategory, ToolActivityOutcome,
+    ToolActivitySummary,
 };
 use rusqlite::{OptionalExtension, params};
 
 use super::{Candidate, candidate, decision_evidence, load_work_evidence, parse_task};
 use crate::StoreError;
+
+const MAX_ACTIVITY_RUNS: usize = 4096;
 
 #[allow(
     clippy::too_many_lines,
@@ -21,6 +25,8 @@ pub(super) struct BriefingProjection {
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
+    effects: BTreeMap<EffectId, (RunId, ToolActivityCategory)>,
+    activity: BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>>,
 }
 
 impl BriefingProjection {
@@ -38,6 +44,8 @@ impl BriefingProjection {
             blocked: BTreeMap::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
+            effects: BTreeMap::new(),
+            activity: BTreeMap::new(),
         }
     }
 
@@ -57,6 +65,52 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
+            DomainEvent::EffectIntent {
+                run,
+                effect,
+                tool_name,
+                ..
+            } => {
+                let category = classify_tool_name(tool_name);
+                if self.effects.insert(*effect, (*run, category)).is_some() {
+                    return Err(StoreError::MalformedRecord);
+                }
+                if event_cursor > self.start {
+                    self.push_activity(*run, category, ToolActivityOutcome::Admitted)?;
+                }
+            }
+            DomainEvent::EffectDispatchAdmitted { run, effect, .. } => {
+                let (intent_run, category) = self
+                    .effects
+                    .get(effect)
+                    .copied()
+                    .ok_or(StoreError::MalformedRecord)?;
+                if intent_run != *run {
+                    return Err(StoreError::MalformedRecord);
+                }
+                if event_cursor > self.start {
+                    self.push_activity(*run, category, ToolActivityOutcome::Dispatched)?;
+                }
+            }
+            DomainEvent::EffectSettled { effect, outcome } => {
+                let (run, category) = self
+                    .effects
+                    .remove(effect)
+                    .ok_or(StoreError::MalformedRecord)?;
+                if event_cursor > self.start {
+                    self.push_activity(run, category, classify_tool_outcome(outcome))?;
+                }
+            }
+            DomainEvent::ToolCallNotDispatched {
+                run,
+                category,
+                outcome,
+                ..
+            } => {
+                if event_cursor > self.start {
+                    self.push_activity(*run, *category, (*outcome).into())?;
+                }
+            }
             DomainEvent::QueueItemClosed {
                 task,
                 item,
@@ -185,6 +239,7 @@ impl BriefingProjection {
         let start = self.start;
         let high_water = self.high_water;
         let after = self.after;
+        let activity = self.activity;
         let mut candidates = self.terminal;
         for candidate in self
             .blocked
@@ -196,12 +251,46 @@ impl BriefingProjection {
                 insert_earliest(&mut candidates, candidate, self.candidate_limit);
             }
         }
-        candidates
+        let mut candidates: Vec<_> = candidates
             .into_values()
             .filter(|candidate| {
                 candidate.kind == BriefingKind::Waiting || candidate.envelope.cursor > start
             })
-            .collect()
+            .collect();
+        for candidate in &mut candidates {
+            if let Some(run) = candidate.run {
+                candidate.tool_activity = activity
+                    .get(&run)
+                    .into_iter()
+                    .flat_map(|counts| counts.iter())
+                    .map(|((category, outcome), count)| ToolActivitySummary {
+                        category: *category,
+                        outcome: *outcome,
+                        count: *count,
+                    })
+                    .collect();
+            }
+        }
+        candidates
+    }
+
+    fn push_activity(
+        &mut self,
+        run: RunId,
+        category: ToolActivityCategory,
+        outcome: ToolActivityOutcome,
+    ) -> Result<(), StoreError> {
+        if !self.activity.contains_key(&run) && self.activity.len() >= MAX_ACTIVITY_RUNS {
+            return Err(StoreError::LimitExceeded);
+        }
+        let count = self
+            .activity
+            .entry(run)
+            .or_default()
+            .entry((category, outcome))
+            .or_default();
+        *count = count.saturating_add(1);
+        Ok(())
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {

@@ -139,6 +139,14 @@ impl Store {
                     StoreError::AttemptNotFound
                 });
             }
+            let duplicate_no_dispatch: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tool_call_no_dispatch WHERE project_id=?1 AND run_id=?2 AND attempt_id=?3 AND call_id=?4)",
+                params![context.scope.project().to_string(), run.to_string(), attempt.to_string(), call.to_string()],
+                |row| row.get(0),
+            )?;
+            if duplicate_no_dispatch {
+                return Err(StoreError::InvalidTransition);
+            }
             transaction.execute(
                 "INSERT INTO effects(effect_id,run_id,attempt_id,call_id,tool_name,arguments_hash,state) VALUES(?1,?2,?3,?4,?5,?6,'intent')",
                 params![effect.to_string(), run.to_string(), attempt.to_string(), call.to_string(), tool_name, arguments_hash.as_str()],
@@ -230,7 +238,21 @@ impl Store {
                 "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
                 params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
             )?;
-            let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
+            let context = load_run_context(&transaction, run)?;
+            let cursor = append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Effect(effect),
+                next_aggregate_version(&transaction, "effect", &effect.to_string())?,
+                command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::EffectDispatchAdmitted {
+                    run,
+                    attempt: parse_id(&attempt)?,
+                    effect,
+                },
+            )?;
+            let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)

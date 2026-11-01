@@ -37,6 +37,7 @@ struct Candidate {
     decision: Option<DecisionId>,
     run: Option<RunId>,
     evidence: Vec<ArtifactRef>,
+    tool_activity: Vec<hull_core::ToolActivitySummary>,
 }
 
 impl Store {
@@ -179,6 +180,7 @@ impl Store {
                     decision: candidate.decision,
                     run: candidate.run,
                     evidence: candidate.evidence,
+                    tool_activity: candidate.tool_activity,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
@@ -280,6 +282,7 @@ fn candidate(
         decision,
         run,
         evidence,
+        tool_activity: Vec::new(),
     }
 }
 
@@ -319,7 +322,8 @@ mod tests {
         DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
         DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
         OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-        QueueItemId, Scope, SeatId, TaskId, Timestamp,
+        QueueItemId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory,
+        ToolActivityOutcome, ToolActivitySummary,
     };
 
     fn acquire_test_owner(
@@ -430,6 +434,187 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    fn start_activity_run(
+        store: &Store,
+        project: ProjectId,
+        task: TaskId,
+        fence: OwnerFence,
+    ) -> (
+        hull_core::RunId,
+        hull_core::AttemptId,
+        crate::ProjectOperationPermit,
+    ) {
+        let run = hull_core::RunId::new();
+        let attempt = hull_core::AttemptId::new();
+        let operation = store.begin_project_operation(project).unwrap();
+        let source_revision = hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        );
+        let context = hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            fence,
+            vec![source_revision.clone()],
+        );
+        store
+            .begin_run(CommandId::new(), context, &operation.as_ref())
+            .unwrap();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptRouteSnapshot {
+                    provider: "test-provider".to_owned(),
+                    route: "test-route".to_owned(),
+                    model: "test-model".to_owned(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        (run, attempt, operation)
+    }
+
+    fn record_activity_for_failed_run(
+        store: &Store,
+        run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
+        fence: OwnerFence,
+        operation: &crate::ProjectOperationPermit,
+    ) {
+        store
+            .record_tool_call_not_dispatched(
+                crate::RecordToolCallNotDispatchedInput {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    call: hull_core::ToolCallId::new(),
+                    category: ToolActivityCategory::Team,
+                    outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+                    fence,
+                },
+                &operation.as_ref(),
+            )
+            .unwrap();
+        let effect = hull_core::EffectId::new();
+        store
+            .record_effect_intent(
+                CommandId::new(),
+                run,
+                attempt,
+                effect,
+                hull_core::ToolCallId::new(),
+                "project.read_file",
+                ContentHash::sha256(b"private arguments"),
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+            .unwrap();
+        store
+            .settle_effect(
+                CommandId::new(),
+                effect,
+                hull_core::ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+                fence,
+            )
+            .unwrap();
+        store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn away_briefing_projects_bounded_tool_activity_for_the_terminal_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-tool-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-tool-activity-test");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert_eq!(
+            item.tool_activity,
+            vec![
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Admitted,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Dispatched,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Succeeded,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::Team,
+                    outcome: ToolActivityOutcome::Denied,
+                    count: 1,
+                },
+            ]
+        );
     }
 
     #[test]
