@@ -19,6 +19,12 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 Question, context and source, then the answer choice rows ("Choose an answer"), then Hull's suggestion block (Accept suggestion Enter, Reject X), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
+## Review links
+
+Planned, not yet shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
+
+Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect. Links remain with the question across restart and do not change its answer, draft or continuation flow.
+
 ## States
 
 - **Loading.** Skeleton rows, header and tabs real. "Loading questions…" only as the accessible label.
