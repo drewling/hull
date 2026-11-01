@@ -118,11 +118,6 @@ impl MissionUsageRefresh {
 pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
     let estimated = usage.status == UsageStatus::Estimated;
     let status_unknown = usage.status == UsageStatus::Unknown;
-    let status_suffix = if status_unknown {
-        " (status unknown)"
-    } else {
-        ""
-    };
     let cost_line = if usage.costs.is_empty() {
         "Cost —".to_owned()
     } else {
@@ -138,7 +133,8 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
             (_, true) => "Recorded est. ",
             (_, false) => "Recorded ",
         };
-        format!("Cost {prefix}{amounts}{status_suffix}")
+        let suffix = mission_usage_coverage_suffix(usage.cost_coverage, status_unknown);
+        format!("Cost {prefix}{amounts}{suffix}")
     };
 
     let token_line = match (usage.token_coverage, usage.tokens) {
@@ -151,7 +147,8 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
                     (_, true) => "Recorded est. ",
                     (_, false) => "Recorded ",
                 };
-                format!("Tokens {prefix}{total}{status_suffix}")
+                let suffix = mission_usage_coverage_suffix(coverage, status_unknown);
+                format!("Tokens {prefix}{total}{suffix}")
             }
             None => "Tokens —".to_owned(),
         },
@@ -160,6 +157,20 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
     MissionUsageSummary {
         cost_line,
         token_line,
+    }
+}
+
+fn mission_usage_coverage_suffix(coverage: UsageCoverage, status_unknown: bool) -> String {
+    let coverage_label = match coverage {
+        UsageCoverage::Complete => None,
+        UsageCoverage::Partial => Some("partial"),
+        UsageCoverage::Unknown => Some("coverage unknown"),
+    };
+    match (coverage_label, status_unknown) {
+        (Some(label), true) => format!(" ({label}, status unknown)"),
+        (Some(label), false) => format!(" ({label})"),
+        (None, true) => " (status unknown)".to_owned(),
+        (None, false) => String::new(),
     }
 }
 
@@ -1411,8 +1422,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost Recorded $0.25 USD (status unknown)".to_owned(),
-                token_line: "Tokens Recorded 10 (status unknown)".to_owned(),
+                cost_line: "Cost Recorded $0.25 USD (partial, status unknown)".to_owned(),
+                token_line: "Tokens Recorded 10 (partial, status unknown)".to_owned(),
             }
         );
 
@@ -1465,8 +1476,8 @@ mod tests {
     #[test]
     fn partial_mission_cost_preserves_exact_recorded_amount() {
         for (micros, expected) in [
-            (5_000, "Cost Recorded $0.005 USD (status unknown)"),
-            (15_000, "Cost Recorded $0.015 USD (status unknown)"),
+            (5_000, "Cost Recorded $0.005 USD (partial, status unknown)"),
+            (15_000, "Cost Recorded $0.015 USD (partial, status unknown)"),
         ] {
             let usage = mission_usage(
                 UsageStatus::Unknown,
@@ -1497,8 +1508,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost Recorded $0.025 USD".to_owned(),
-                token_line: "Tokens Recorded 10".to_owned(),
+                cost_line: "Cost Recorded $0.025 USD (partial)".to_owned(),
+                token_line: "Tokens Recorded 10 (partial)".to_owned(),
             }
         );
     }
@@ -1520,8 +1531,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost Recorded est. $1.23 USD · €0.50 EUR".to_owned(),
-                token_line: "Tokens Recorded est. 5".to_owned(),
+                cost_line: "Cost Recorded est. $1.23 USD · €0.50 EUR (partial)".to_owned(),
+                token_line: "Tokens Recorded est. 5 (partial)".to_owned(),
             }
         );
     }
