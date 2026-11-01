@@ -607,7 +607,7 @@ mod tests {
                     ),
                     fixture.completion_command_id,
                     fixture.outcome_revision,
-                    operation,
+                    &operation,
                 )
         };
 
@@ -628,7 +628,7 @@ mod tests {
                 ),
                 fixture.completion_command_id,
                 fixture.outcome_revision,
-                operation,
+                &operation,
             );
         assert!(changed_call.is_err());
 
@@ -643,7 +643,7 @@ mod tests {
                 ),
                 fixture.completion_command_id,
                 fixture.outcome_revision,
-                operation,
+                &operation,
             );
         assert!(conflicting_outcome.is_err());
 
@@ -709,7 +709,7 @@ mod tests {
                     stale,
                     fixture.completion_command_id,
                     fixture.outcome_revision - 1,
-                    operation,
+                    &operation,
                 )
                 .is_err()
         );
@@ -722,7 +722,7 @@ mod tests {
                     unrelated,
                     CommandId::new(),
                     fixture.outcome_revision,
-                    operation,
+                    &operation,
                 )
                 .is_err()
         );
@@ -739,7 +739,7 @@ mod tests {
                     wrong_owner,
                     fixture.completion_command_id,
                     fixture.outcome_revision,
-                    operation,
+                    &operation,
                 )
                 .is_err()
         );
