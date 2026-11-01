@@ -698,5 +698,31 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 46 {
+        let runs_table_exists: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs')",
+            [],
+            |row| row.get(0),
+        )?;
+        let human_control_revision_exists = if runs_table_exists {
+            connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runs') WHERE name='human_control_revision')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?
+        } else {
+            false
+        };
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        if runs_table_exists && !human_control_revision_exists {
+            transaction.execute_batch(
+                "ALTER TABLE runs ADD COLUMN human_control_revision INTEGER NOT NULL DEFAULT 0
+                     CHECK(human_control_revision >= 0);",
+            )?;
+        }
+        transaction.pragma_update(None, "user_version", 47)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
