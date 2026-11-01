@@ -180,6 +180,7 @@ fn run_decision_request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
 
@@ -415,6 +416,7 @@ fn loop_stop_input(
             }],
             evidence: Vec::new(),
             proposal: None,
+            review_links: Vec::new(),
         },
     }
 }

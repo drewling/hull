@@ -856,6 +856,7 @@ mod tests {
                         }],
                         evidence: Vec::new(),
                         proposal: None,
+                        review_links: Vec::new(),
                     },
                     blocker_pin: None,
                     model_proposal: None,

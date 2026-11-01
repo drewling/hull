@@ -5,6 +5,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod review_link;
+pub use review_link::ReviewLink;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRequest {
     pub id: DecisionId,
@@ -22,6 +25,9 @@ pub struct DecisionRequest {
     pub response_options: Vec<DecisionOption>,
     pub evidence: Vec<ArtifactRef>,
     pub proposal: Option<PinnedProposal>,
+    /// Optional ordered links for explicit review. Empty links are omitted for legacy replay compatibility.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_links: Vec<ReviewLink>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -208,6 +214,8 @@ pub enum DecisionError {
     AlreadyAnswered,
     #[error("decision scope does not match blocked work")]
     ScopeMismatch,
+    #[error("decision review links are invalid")]
+    InvalidReviewLinks,
 }
 
 impl DecisionRequest {
@@ -291,7 +299,12 @@ impl DecisionRequest {
                 return Err(DecisionError::MissingActionPin);
             }
         }
+        self.validate_review_links()?;
         Ok(())
+    }
+
+    fn validate_review_links(&self) -> Result<(), DecisionError> {
+        review_link::validate(&self.review_links, &self.evidence)
     }
 
     #[must_use]
@@ -476,6 +489,7 @@ mod tests {
             }],
             evidence: Vec::new(),
             proposal: None,
+            review_links: Vec::new(),
         }
     }
 
@@ -628,5 +642,127 @@ mod tests {
         let error = request.validate().unwrap_err();
         assert_eq!(error, DecisionError::NoResponseOptions);
         assert!(!error.to_string().contains("secret-value-should-not-appear"));
+    }
+
+    #[test]
+    fn review_links_require_safe_targets_and_exact_artifact_evidence() {
+        let holder = Actor::Seat(crate::SeatId::new());
+        let mut request = request(holder, Vec::new());
+        let artifact = ArtifactRef {
+            path: crate::ProjectRelativePath::new("build/report.txt").unwrap(),
+            content_hash: crate::ContentHash::sha256(b"verified report"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        request.evidence.push(artifact.clone());
+        request.review_links = vec![
+            ReviewLink::Url {
+                label: "Issue".to_owned(),
+                target: "https://example.com/issues/42".to_owned(),
+            },
+            ReviewLink::ProjectFile {
+                label: "Plan".to_owned(),
+                target: crate::ProjectRelativePath::new("docs/plan.md").unwrap(),
+            },
+            ReviewLink::Artifact {
+                label: "Build report".to_owned(),
+                target: artifact.clone(),
+            },
+        ];
+        assert!(request.validate().is_ok());
+
+        let serialized = serde_json::to_value(&request.review_links).unwrap();
+        assert_eq!(serialized[0]["kind"], "url");
+        assert_eq!(serialized[1]["kind"], "project_file");
+        assert_eq!(serialized[2]["kind"], "artifact");
+
+        request.review_links[0] = ReviewLink::Url {
+            label: "Unsafe URL".to_owned(),
+            target: "javascript:alert(1)".to_owned(),
+        };
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links[0] = ReviewLink::Url {
+            label: "Issue".to_owned(),
+            target: "https://example.com/issues/42".to_owned(),
+        };
+        let mut changed_artifact = artifact.clone();
+        changed_artifact.content_hash = crate::ContentHash::sha256(b"changed report");
+        request.review_links[2] = ReviewLink::Artifact {
+            label: "Build report".to_owned(),
+            target: changed_artifact,
+        };
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        let mut changed_artifact = artifact.clone();
+        changed_artifact.path = crate::ProjectRelativePath::new("build/other-report.txt").unwrap();
+        request.review_links[2] = ReviewLink::Artifact {
+            label: "Build report".to_owned(),
+            target: changed_artifact,
+        };
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        let mut changed_artifact = artifact.clone();
+        changed_artifact.media_type = Some("application/pdf".to_owned());
+        request.review_links[2] = ReviewLink::Artifact {
+            label: "Build report".to_owned(),
+            target: changed_artifact,
+        };
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links[2] = ReviewLink::Artifact {
+            label: "Build report".to_owned(),
+            target: artifact.clone(),
+        };
+        request.evidence.push(artifact);
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+    }
+
+    #[test]
+    fn review_links_reject_duplicates_credentials_and_unbounded_values() {
+        let mut request = request(Actor::User, Vec::new());
+        let issue = ReviewLink::Url {
+            label: "Issue".to_owned(),
+            target: "https://example.com/issues/42".to_owned(),
+        };
+
+        request.review_links = vec![issue.clone(), issue];
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links = (0..9)
+            .map(|index| ReviewLink::Url {
+                label: format!("Issue {index}"),
+                target: format!("https://example.com/issues/{index}"),
+            })
+            .collect();
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links = vec![ReviewLink::Url {
+            label: "x".repeat(129),
+            target: "https://example.com/review".to_owned(),
+        }];
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links = vec![ReviewLink::Url {
+            label: "Credentials".to_owned(),
+            target: "https://user@example.com/review".to_owned(),
+        }];
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+
+        request.review_links = vec![ReviewLink::Url {
+            label: "Long target".to_owned(),
+            target: format!("https://example.com/{}", "x".repeat(2_048)),
+        }];
+        assert_eq!(request.validate(), Err(DecisionError::InvalidReviewLinks));
+    }
+
+    #[test]
+    fn empty_review_links_preserve_legacy_request_serialization() {
+        let request = request(Actor::User, Vec::new());
+        let legacy_json = serde_json::to_value(&request).unwrap();
+        assert!(legacy_json.get("review_links").is_none());
+
+        let decoded: DecisionRequest = serde_json::from_value(legacy_json.clone()).unwrap();
+        assert_eq!(decoded.review_links, Vec::new());
+        assert_eq!(serde_json::to_value(decoded).unwrap(), legacy_json);
     }
 }
