@@ -1,6 +1,7 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, SeatId, SourceRevision,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, SeatId,
+    SourceRevision,
 };
 use hull_store::{PortableDefinitionEntity, ProjectRecord};
 use serde::{Deserialize, Serialize};
@@ -94,11 +95,19 @@ impl Runtime {
                 error => error,
             })?;
         let root = optional_project_root(&roster.project).await?;
+        let working_directory = self
+            .seat_working_directory(project, seat, root.as_deref())
+            .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
-        let instructions =
-            load_prompt_instructions(root.as_deref(), data_dir, seat_source.as_ref()).await?;
+        let instructions = load_prompt_instructions(
+            root.as_deref(),
+            working_directory.as_deref(),
+            data_dir,
+            seat_source.as_ref(),
+        )
+        .await?;
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -114,7 +123,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(root.as_deref())),
+            Some(environment_layer(working_directory.as_deref())),
         );
         let combined_prompt = layers
             .iter()
@@ -128,9 +137,6 @@ impl Runtime {
         );
         diagnostics.push(
             "System prompt overrides supplied to this inspection affect the preview only; generation continues to use the Runtime base prompt.".into(),
-        );
-        diagnostics.push(
-            "The registered project root is the only configured working directory; nested cwd-specific instruction files are not loaded.".into(),
         );
         Ok(PromptContextSnapshot {
             layers,
@@ -148,12 +154,19 @@ impl Runtime {
     ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
         let project_root = optional_project_root(&roster.project).await?;
+        let working_directory = self
+            .seat_working_directory(project, seat, project_root.as_deref())
+            .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
-        let instructions =
-            load_prompt_instructions(project_root.as_deref(), data_dir, seat_source.as_ref())
-                .await?;
+        let instructions = load_prompt_instructions(
+            project_root.as_deref(),
+            working_directory.as_deref(),
+            data_dir,
+            seat_source.as_ref(),
+        )
+        .await?;
         let warnings = instructions
             .layers
             .iter()
@@ -171,7 +184,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(project_root.as_deref())),
+            Some(environment_layer(working_directory.as_deref())),
         );
         Ok((
             system_messages(
@@ -198,6 +211,18 @@ impl Runtime {
                     .then_some(reference.source)
             })
         }))
+    }
+
+    async fn seat_working_directory(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        project_root: Option<&Path>,
+    ) -> Result<Option<PathBuf>, RuntimeError> {
+        let preference = self
+            .store_call(move |store| store.seat_working_directory(project, seat))
+            .await?;
+        resolve_working_directory(project_root, preference.path.as_ref()).await
     }
 }
 
@@ -231,6 +256,7 @@ fn ordered_layers(
 
 pub(crate) async fn load_prompt_instructions(
     project_root: Option<&Path>,
+    working_directory: Option<&Path>,
     user_data_dir: Option<&Path>,
     seat_source: Option<&SourceRevision>,
 ) -> Result<LoadedPromptInstructions, RuntimeError> {
@@ -294,9 +320,15 @@ pub(crate) async fn load_prompt_instructions(
         );
     }
 
-    if let Some(root) = root.as_deref() {
-        append_project_instruction_layer(root, &mut byte_budget, &mut layers, &mut diagnostics)
-            .await?;
+    if let (Some(root), Some(working_directory)) = (root.as_deref(), working_directory) {
+        append_project_instruction_layers(
+            root,
+            working_directory,
+            &mut byte_budget,
+            &mut layers,
+            &mut diagnostics,
+        )
+        .await?;
     }
     Ok(LoadedPromptInstructions {
         layers,
@@ -304,42 +336,54 @@ pub(crate) async fn load_prompt_instructions(
     })
 }
 
-async fn append_project_instruction_layer(
+async fn append_project_instruction_layers(
     root: &Path,
+    working_directory: &Path,
     byte_budget: &mut usize,
     layers: &mut Vec<PromptContextLayer>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), RuntimeError> {
-    let agents = root.join("AGENTS.md");
-    let claude = root.join("CLAUDE.md");
-    let agents_exists = path_exists(&agents).await?;
-    let claude_exists = path_exists(&claude).await?;
-    let selected = if agents_exists {
-        if claude_exists {
-            diagnostics.push(format!(
-                "{} is ignored because {} is present and takes precedence.",
-                claude.display(),
-                agents.display()
+    let mut directories = working_directory
+        .ancestors()
+        .take_while(|directory| directory.starts_with(root))
+        .map(Path::to_path_buf)
+        .collect::<Vec<_>>();
+    directories.reverse();
+    if directories.first().map(PathBuf::as_path) != Some(root) {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
+    for directory in directories {
+        let agents = directory.join("AGENTS.md");
+        let claude = directory.join("CLAUDE.md");
+        let agents_exists = path_exists(&agents).await?;
+        let claude_exists = path_exists(&claude).await?;
+        let selected = if agents_exists {
+            if claude_exists {
+                diagnostics.push(format!(
+                    "{} is ignored because {} is present and takes precedence.",
+                    claude.display(),
+                    agents.display()
+                ));
+            }
+            Some(agents)
+        } else if claude_exists {
+            Some(claude)
+        } else {
+            None
+        };
+        if let Some(path) = selected
+            && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
+        {
+            if loaded.truncated {
+                diagnostics.push(truncation_diagnostic(&loaded.path));
+            }
+            layers.push(layer(
+                PromptLayerKind::ProjectInstructions,
+                Some(loaded.path),
+                loaded.text,
+                loaded.truncated,
             ));
         }
-        Some(agents)
-    } else if claude_exists {
-        Some(claude)
-    } else {
-        None
-    };
-    if let Some(path) = selected
-        && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
-    {
-        if loaded.truncated {
-            diagnostics.push(truncation_diagnostic(&loaded.path));
-        }
-        layers.push(layer(
-            PromptLayerKind::ProjectInstructions,
-            Some(loaded.path),
-            loaded.text,
-            loaded.truncated,
-        ));
     }
     Ok(())
 }
@@ -438,10 +482,10 @@ async fn load_project_instruction_source(
     read_instruction_file(canonical, Some(expected_hash), budget).await
 }
 
-fn environment_layer(project_root: Option<&Path>) -> String {
-    let cwd = project_root.map_or_else(
+fn environment_layer(working_directory: Option<&Path>) -> String {
+    let cwd = working_directory.map_or_else(
         || "unavailable (project has no registered root)".to_owned(),
-        |root| root.display().to_string(),
+        |working_directory| working_directory.display().to_string(),
     );
     format!(
         "Date: {}\nOS: {}\nCWD: {}\nBranch: unavailable (branch discovery is not configured)",
@@ -449,6 +493,27 @@ fn environment_layer(project_root: Option<&Path>) -> String {
         std::env::consts::OS,
         cwd
     )
+}
+
+async fn resolve_working_directory(
+    project_root: Option<&Path>,
+    relative: Option<&ProjectRelativePath>,
+) -> Result<Option<PathBuf>, RuntimeError> {
+    let Some(root) = project_root else {
+        return if relative.is_some() {
+            Err(RuntimeError::ContextSourceUnavailable)
+        } else {
+            Ok(None)
+        };
+    };
+    let candidate = relative.map_or_else(|| root.to_path_buf(), |path| root.join(path.as_str()));
+    let working_directory = tokio::fs::canonicalize(candidate)
+        .await
+        .map_err(context_source_error)?;
+    if !working_directory.starts_with(root) || !working_directory.is_dir() {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
+    Ok(Some(working_directory))
 }
 
 fn truncation_diagnostic(path: &Path) -> String {
@@ -574,9 +639,15 @@ mod tests {
         tokio::fs::write(data.path().join("AGENTS.md"), "global hull instructions")
             .await
             .unwrap();
-        let loaded = load_prompt_instructions(Some(root.path()), Some(data.path()), None)
-            .await
-            .unwrap();
+        let canonical_root = tokio::fs::canonicalize(root.path()).await.unwrap();
+        let loaded = load_prompt_instructions(
+            Some(&canonical_root),
+            Some(&canonical_root),
+            Some(data.path()),
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             loaded
                 .layers
@@ -615,6 +686,21 @@ mod tests {
         let mut budget = 0;
         assert!(matches!(
             load_project_instruction_source(root.path(), &relative, &expected, &mut budget).await,
+            Err(RuntimeError::ContextSourceUnavailable)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn working_directory_resolution_rejects_symlinks_outside_project_root() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let linked = root.path().join("linked");
+        tokio::fs::symlink(outside.path(), &linked).await.unwrap();
+        let relative = ProjectRelativePath::new("linked").unwrap();
+
+        assert!(matches!(
+            resolve_working_directory(Some(root.path()), Some(&relative)).await,
             Err(RuntimeError::ContextSourceUnavailable)
         ));
     }

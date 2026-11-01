@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::CommandId;
+use hull_core::{CommandId, ProjectRelativePath};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -71,6 +71,30 @@ async fn create_prompt_project(
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     (project, seat)
+}
+
+async fn set_prompt_working_directory(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    path: ProjectRelativePath,
+) {
+    runtime
+        .store_call(move |store| {
+            let operation = store.begin_project_operation(project)?;
+            let operation_ref = operation.as_ref();
+            store.set_seat_working_directory(
+                CommandId::new(),
+                project,
+                seat,
+                0,
+                Some(path),
+                &operation_ref,
+            )?;
+            operation.complete_without_generation(&store)
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -210,12 +234,23 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
     let runtime_root = tempfile::tempdir().unwrap();
     let project_root = runtime_root.path().join("project");
     let data_dir = runtime_root.path().join("hull-data");
+    let working_directory = project_root.join("nested").join("work");
+    let sibling_directory = project_root.join("nested").join("sibling");
     tokio::fs::create_dir_all(&project_root).await.unwrap();
     tokio::fs::create_dir_all(&data_dir).await.unwrap();
+    tokio::fs::create_dir_all(&working_directory).await.unwrap();
+    tokio::fs::create_dir_all(&sibling_directory).await.unwrap();
+    let canonical_working_directory = tokio::fs::canonicalize(&working_directory).await.unwrap();
     tokio::fs::write(data_dir.join("AGENTS.md"), "global prompt layer")
         .await
         .unwrap();
     tokio::fs::write(project_root.join("AGENTS.md"), "project prompt layer")
+        .await
+        .unwrap();
+    tokio::fs::write(working_directory.join("AGENTS.md"), "nested prompt layer")
+        .await
+        .unwrap();
+    tokio::fs::write(sibling_directory.join("AGENTS.md"), "sibling prompt layer")
         .await
         .unwrap();
 
@@ -230,6 +265,35 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
     )
     .await;
     let (project, seat) = create_prompt_project(&runtime, Some(project_root)).await;
+    set_prompt_working_directory(
+        &runtime,
+        project,
+        seat,
+        ProjectRelativePath::new("nested/work").unwrap(),
+    )
+    .await;
+
+    let preview = runtime
+        .prompt_context(project, seat, PromptContextOptions::default())
+        .await
+        .unwrap();
+    let project_layers = preview
+        .layers
+        .iter()
+        .filter(|layer| layer.kind == PromptLayerKind::ProjectInstructions)
+        .map(|layer| layer.content.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        project_layers,
+        ["project prompt layer", "nested prompt layer"]
+    );
+    assert!(
+        preview
+            .combined_prompt
+            .contains(&canonical_working_directory.display().to_string())
+    );
+    assert!(!preview.combined_prompt.contains("sibling prompt layer"));
+
     let task = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateTask {
@@ -278,12 +342,25 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
             .iter()
             .position(|text| *text == "project prompt layer")
             .unwrap();
+        let nested_position = system_text
+            .iter()
+            .position(|text| *text == "nested prompt layer")
+            .unwrap();
         let environment_position = system_text
             .iter()
             .position(|text| text.starts_with("Date: "))
             .unwrap();
         assert!(global_position < project_position);
-        assert!(project_position < environment_position);
+        assert!(project_position < nested_position);
+        assert!(nested_position < environment_position);
+        assert!(
+            system_text
+                .iter()
+                .all(|text| !text.contains("sibling prompt layer"))
+        );
+        assert!(system_text.iter().any(|text| {
+            text.contains(&format!("CWD: {}", canonical_working_directory.display()))
+        }));
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
