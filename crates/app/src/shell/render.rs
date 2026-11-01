@@ -34,9 +34,7 @@ fn render_titlebar(
                 .w(px(SIDEBAR_RAIL_WIDTH))
                 .h_full()
                 .flex_shrink_0()
-                .bg(theme.surface)
-                .border_r_1()
-                .border_color(theme.border),
+                .bg(theme.surface),
         );
     } else if layout.sidebar_visible {
         titlebar = titlebar.child(
