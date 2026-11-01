@@ -163,6 +163,10 @@ pub struct BriefingItem {
     pub task: Option<TaskId>,
     pub decision: Option<DecisionId>,
     pub run: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     pub evidence: Vec<ArtifactRef>,
     #[serde(default)]
     pub tool_activity: Vec<crate::ToolActivitySummary>,

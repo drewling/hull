@@ -1755,3 +1755,167 @@ fn choose_option_labels_do_not_leave_a_trailing_colon_or_separator() {
     assert_eq!(option_button_label("Approve", &empty), "Approve");
     assert_eq!(option_button_label("Action", &value), "Action Merge");
 }
+
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Covers scoped direct navigation, answer submission, and refreshed read-only state."
+)]
+async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, DecisionState, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+    use std::time::{Duration, Instant};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("direct-decision-answer.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Direct decision answer test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Direct decision answer test",
+    );
+    let waiting_answer = test_support::create_routed_question(&data);
+    let waiting_id = waiting_answer.answer.decision;
+    let answered_input = test_support::create_routed_question(&data);
+    let answered_id = answered_input.answer.decision;
+    executor
+        .block_on(data.answer_decision(answered_input))
+        .expect("prepare an answered direct decision");
+
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            DecisionInboxFilter::InProgressElsewhere,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    macro_rules! wait_until {
+        ($description:expr, $predicate:expr) => {{
+            let predicate = $predicate;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if window.update(|_, cx| predicate(view.read(cx))) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{}", $description);
+                window.executor().timer(Duration::from_millis(10)).await;
+                window.run_until_parked();
+            }
+        }};
+    }
+
+    wait_until!(
+        "the initial filtered Inbox did not settle",
+        |view: &DecisionsView| { view.state.status == crate::decisions::InboxStatus::Ready }
+    );
+    assert!(window.update(|_, cx| view.read(cx).state.rows.is_empty()));
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_decision(Some(project), answered_id, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    wait_until!(
+        "the answered direct detail did not load",
+        |view: &DecisionsView| {
+            view.state.direct_detail_id() == Some(answered_id)
+                && view.direct_decision_loading.is_none()
+                && view
+                    .state
+                    .selected()
+                    .is_some_and(|snapshot| snapshot.request.id == answered_id)
+        }
+    );
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let selected = view.state.selected().expect("answered direct snapshot");
+        assert_eq!(selected.request.scope.project(), project);
+        assert_eq!(selected.request.state, DecisionState::Answered);
+        assert!(!view.state.can_answer());
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_decision(Some(project), waiting_id, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    wait_until!(
+        "the waiting direct detail did not load",
+        |view: &DecisionsView| {
+            view.state.direct_detail_id() == Some(waiting_id)
+                && view.direct_decision_loading.is_none()
+                && view
+                    .state
+                    .selected()
+                    .is_some_and(|snapshot| snapshot.request.id == waiting_id)
+        }
+    );
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let selected = view.state.selected().expect("waiting direct snapshot");
+        assert_eq!(selected.request.scope.project(), project);
+        assert_eq!(selected.request.state, DecisionState::Open);
+        assert_eq!(
+            view.direct_decision_target,
+            Some((Some(project), waiting_id))
+        );
+        assert!(view.state.can_answer());
+        assert_eq!(view.state.rows.len(), 0);
+        assert!(view.state.next.is_none());
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, super::DecisionsView::answer_selected_choice);
+    });
+    wait_until!(
+        "the answer and direct-detail refresh did not settle",
+        |view: &DecisionsView| {
+            view.state.status == crate::decisions::InboxStatus::Ready
+                && view.state.pending_answer.is_none()
+                && !view.state.answer_in_flight
+                && view.direct_decision_loading.is_none()
+                && view.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.id == waiting_id
+                        && snapshot.request.state == DecisionState::Answered
+                })
+        }
+    );
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.state.can_answer());
+        assert!(view.state.answer_confirmation.is_some());
+        assert_eq!(view.state.rows.len(), 0);
+        assert!(view.state.next.is_none());
+    });
+}

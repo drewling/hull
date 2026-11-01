@@ -266,6 +266,10 @@ impl DecisionsView {
             .gap(px(spacing::SM));
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, theme, cx);
+        } else if self.state.direct_detail_id() == self.state.selected
+            && self.direct_decision_loading == self.state.selected
+        {
+            content = content.child(loading_state("Loading decision…", theme));
         }
         content = self.render_detail_status(content, theme, cx);
         content = content.child(self.render_loop_stop_retry(theme, cx));

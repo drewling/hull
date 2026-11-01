@@ -16,6 +16,7 @@ pub(in crate::shell) enum AppDestination {
     ProjectHome,
     ProjectScope(Scope),
     Routines,
+    AwayBriefing,
     UserModel,
     Settings,
 }
@@ -55,6 +56,7 @@ impl AppShell {
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
         }
+        self.prepare_away_navigation_change(self.destination, destination);
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation
@@ -216,7 +218,7 @@ impl AppShell {
             ));
             self.inbox = Some(inbox);
             if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
-                inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
+                inbox.update(cx, |inbox, cx| inbox.open_decision(None, decision, cx));
             }
             self.refresh_inbox_count(cx);
         }
@@ -233,6 +235,7 @@ impl AppShell {
 
     pub(super) fn open_inbox_decision(
         &mut self,
+        project: hull_core::ProjectId,
         id: hull_core::DecisionId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -240,7 +243,7 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(id, cx);
+                inbox.open_decision(Some(project), id, cx);
                 inbox.focus(window, cx);
             });
         }
