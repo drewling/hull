@@ -21,7 +21,7 @@ State: in progress.
 - Prove the native App truncation warning and real-model flow. Source bounds and warning persistence do not prove recovery of an already admitted run.
 - Prove native Retry interaction and real-provider continuation for a loop-interrupted run. Inbox acknowledgement alone does not resume work; the explicit Retry action must preserve the answer draft and exact command binding.
 - Complete prompt preview acceptance for slash typing, Copy/Retry, small windows and light/dark states. Exact local per-layer token counts and separate tool/MCP schema counts are unavailable; overrides currently affect preview, not generation.
-- Runtime projection, root-containment, and generation/preview parity tests are committed but remain unrun locally; serialized validation is pending QA.
+- Saved-CWD dispatch and invalid-path focused tests pass on the separate dev target; the broader Runtime projection, root-containment, and generation/preview parity suite remains pending serialized QA.
 - Complete system-prompt/context and prompt-cache requirements. Cache visibility must reflect reported per-turn/per-seat reads and writes only; absent provider or legacy values are not zero.
 
 ## Next
