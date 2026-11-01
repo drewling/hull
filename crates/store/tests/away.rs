@@ -709,6 +709,7 @@ fn seed_decision(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     store
         .create_decision(CreateDecisionInput {

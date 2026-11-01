@@ -673,6 +673,7 @@ fn resolve_block_request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     })
 }
 
@@ -1544,6 +1545,7 @@ fn seed_question(
             .collect(),
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     let decision = request.id;
     store.create_decision(CreateDecisionInput {

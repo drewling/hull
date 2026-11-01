@@ -1,9 +1,10 @@
 use hull_core::{
-    Actor, BlockedWorkContext, BlockedWorkItem, CommandId, DecisionAnswer, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor, Generation,
-    OwnerFence, ProjectId, QueueItemId, Scope, SeatId, TaskId, Timestamp, WakeId,
+    Actor, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentHash,
+    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
+    Generation, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId,
+    TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -152,6 +153,7 @@ fn request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
 
@@ -190,11 +192,37 @@ fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
     assert_ne!(page.high_water, EventCursor::ZERO);
 }
 
+fn review_link_fixture() -> (ArtifactRef, Vec<ReviewLink>) {
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new("build/report.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"verified report"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    let review_links = vec![
+        ReviewLink::Url {
+            label: "Issue".to_owned(),
+            target: "https://example.com/issues/42".to_owned(),
+        },
+        ReviewLink::ProjectFile {
+            label: "Plan".to_owned(),
+            target: ProjectRelativePath::new("docs/plan.md").unwrap(),
+        },
+        ReviewLink::Artifact {
+            label: "Build report".to_owned(),
+            target: artifact.clone(),
+        },
+    ];
+    (artifact, review_links)
+}
+
 #[test]
 fn decision_create_route_answer_and_history_survive_reopen() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");
-    let request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item, fence.generation);
+    let (artifact, review_links) = review_link_fixture();
+    request.evidence.push(artifact);
+    request.review_links.clone_from(&review_links);
     let decision = request.id;
     let option = request.response_options[0].id;
     let create = CreateDecisionInput {
@@ -206,7 +234,10 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let created = store.create_decision(create.clone()).unwrap();
     assert_eq!(store.create_decision(create.clone()).unwrap(), created);
     let mut changed_create = create.clone();
-    changed_create.request.question.push('!');
+    changed_create.request.review_links[0] = ReviewLink::Url {
+        label: "Issue".to_owned(),
+        target: "https://example.com/issues/43".to_owned(),
+    };
     assert!(matches!(
         store.create_decision(changed_create),
         Err(StoreError::CommandPayloadConflict)
@@ -239,6 +270,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .unwrap();
     assert_eq!(waiting.decisions.len(), 1);
     assert_eq!(waiting.decisions[0].request.id, decision);
+    assert_eq!(waiting.decisions[0].request.review_links, review_links);
     assert_eq!(
         waiting.decisions[0].request.current_holder(),
         Some(Actor::User)
@@ -276,6 +308,15 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     assert_eq!(reopened.create_decision(create).unwrap(), created);
     assert_eq!(reopened.advance_decision_route(route).unwrap(), routed);
     assert_eq!(reopened.answer_decision(answer).unwrap(), answered);
+    assert_eq!(
+        reopened
+            .get_decision(Actor::User, &[project], project, decision)
+            .unwrap()
+            .snapshot
+            .request
+            .review_links,
+        review_links
+    );
     assert_answered_history_and_outbox(&reopened, project, decision);
 }
 
@@ -300,6 +341,35 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let after = store
         .events_after(project, hull_core::EventCursor::ZERO, 100)
         .unwrap();
+    assert_eq!(after.events.len(), before.events.len());
+}
+
+#[test]
+fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    let mut request = request(project, requester, task, item, fence.generation);
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("build/report.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"verified report"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    let mut mismatched_target = evidence.clone();
+    mismatched_target.content_hash = ContentHash::sha256(b"different report");
+    request.evidence.push(evidence);
+    request.review_links.push(ReviewLink::Artifact {
+        label: "Build report".to_owned(),
+        target: mismatched_target,
+    });
+
+    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let result = store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(requester),
+        fence,
+        request,
+    });
+    assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
+    let after = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     assert_eq!(after.events.len(), before.events.len());
 }
 

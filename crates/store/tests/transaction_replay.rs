@@ -8,8 +8,9 @@ use hull_core::{
     TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_store::{
-    CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput, DecisionInboxFilter,
-    GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store, StoreError,
+    CURRENT_SCHEMA_VERSION, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
+    DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store,
+    StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
@@ -179,6 +180,7 @@ fn run_decision_request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
 
@@ -414,6 +416,7 @@ fn loop_stop_input(
             }],
             evidence: Vec::new(),
             proposal: None,
+            review_links: Vec::new(),
         },
     }
 }
@@ -1119,7 +1122,7 @@ fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(control_revision, 0);
-    assert_eq!(version, 47);
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {

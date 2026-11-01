@@ -110,7 +110,7 @@ fn encode_generation_payload(input: &GenerateInnerInput) -> Result<Vec<u8>, Runt
     }
 }
 
-const MAX_STALE_SELECTION_RETRIES: usize = 2;
+pub(super) const MAX_STALE_SELECTION_RETRIES: usize = 2;
 
 #[allow(clippy::too_many_lines)]
 pub(super) async fn prepare(
@@ -468,30 +468,55 @@ async fn prepare_seat_model_selection(
 ) -> Result<(), RuntimeError> {
     let project = input.scope.project();
     let owner = input.owner;
-    let selection = runtime
-        .store_call(move |store| store.seat_model_selection(project, owner))
-        .await?;
     let registry = match route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
     };
-    let target = selection
-        .pending
-        .as_ref()
-        .unwrap_or(&selection.current)
-        .clone();
-    let route = crate::seat_model::resolve_target_route(&registry, &target)?;
-    let route_id = hull_providers::RouteId::from(route.route_id.as_str());
-    input.route_id = route_id;
-    input.route_source = route.source_revision.clone();
-    input.seat_model_admission = Some(hull_store::SeatModelAdmission {
-        expected_revision: selection.revision,
-        route,
-        target,
-        apply_pending: true,
-    });
-    *route_registry = Some(registry);
-    Ok(())
+    for retry in 0..=MAX_STALE_SELECTION_RETRIES {
+        let selection = runtime
+            .store_call(move |store| store.seat_model_selection(project, owner))
+            .await?;
+        let (target, apply_pending) = crate::seat_model::admission_target(&selection);
+        let target = target.clone();
+        let route = match crate::seat_model::resolve_target_route(&registry, &target) {
+            Ok(route) => route,
+            Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
+                let failed = runtime
+                    .fail_unavailable_pending_selection(
+                        project,
+                        owner,
+                        selection.revision,
+                        &target,
+                        input.operation.as_ref(),
+                    )
+                    .await?;
+                if failed || retry == MAX_STALE_SELECTION_RETRIES {
+                    return Err(error);
+                }
+                let latest = runtime
+                    .store_call(move |store| store.seat_model_selection(project, owner))
+                    .await?;
+                if latest.revision == selection.revision {
+                    // Store declined the transition while this seat still has active work.
+                    return Err(error);
+                }
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let route_id = hull_providers::RouteId::from(route.route_id.as_str());
+        input.route_id = route_id;
+        input.route_source = route.source_revision.clone();
+        input.seat_model_admission = Some(hull_store::SeatModelAdmission {
+            expected_revision: selection.revision,
+            route,
+            target,
+            apply_pending,
+        });
+        *route_registry = Some(registry);
+        return Ok(());
+    }
+    Err(RuntimeError::SeatModelRouteUnavailable)
 }
 
 fn apply_selected_route_request_defaults(

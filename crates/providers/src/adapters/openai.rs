@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
-    RateLimitWindowKind,
+    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
+    ProviderStream, RateLimitWindowKind, Route,
 };
 use futures_util::StreamExt;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
@@ -185,6 +185,103 @@ impl Provider for OpenAiAdapter {
         [Capability::Streaming, Capability::ToolCalls]
             .into_iter()
             .collect()
+    }
+
+    fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
+        (route.provider == self.provider_id
+            && route.endpoint().trim_end_matches('/') == self.base_url
+            && self.base_url == "https://api.openai.com/v1"
+            && matches!(
+                route.model.as_str(),
+                "gpt-6-luna" | "gpt-6-astra" | "gpt-6.1-sol"
+            )
+            && route.credential.is_some())
+        .then_some("openai")
+    }
+
+    fn native_web_search(
+        &self,
+        route: &Route,
+        query: &str,
+        max_results: usize,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        let client = self.client.clone();
+        let url = self.responses_url();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+        let store = self.store;
+        let route = route.clone();
+        let query = query.to_owned();
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            if route.provider != provider_id
+                || route.endpoint().trim_end_matches('/') != base_url
+                || base_url != "https://api.openai.com/v1"
+                || !matches!(
+                    route.model.as_str(),
+                    "gpt-6-luna" | "gpt-6-astra" | "gpt-6.1-sol"
+                )
+                || !(1..=20).contains(&max_results)
+                || query.trim().is_empty()
+                || query.len() > 512
+            {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            let credential_ref = route
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let (secret, siwc) = match credentials {
+                OpenAiCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
+                    false,
+                ),
+                OpenAiCredentials::Siwc(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|source| {
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::KeychainAccessDenied
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
+                        })?,
+                    true,
+                ),
+            };
+            let body = json!({
+                "model": route.model,
+                "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
+                "tools": [{"type": "web_search", "search_context_size": "low"}],
+                "tool_choice": "required",
+                "include": ["web_search_call.action.sources"],
+                "max_output_tokens": 256,
+                "max_tool_calls": 1,
+                "store": !siwc && store,
+            });
+            let response = super::shared::send_cancellable(
+                client
+                    .post(url)
+                    .bearer_auth(secret.expose())
+                    .header("content-type", "application/json")
+                    .json(&body),
+                &cancellation,
+            )
+            .await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |_, error, _| error)
+                    .await?;
+            let value = super::shared::response_json_bounded(response, &cancellation).await?;
+            Ok(parse_openai_native_results(&value, max_results))
+        })
     }
 
     fn oauth_rate_limit_window_kinds(
@@ -393,6 +490,127 @@ impl Provider for OpenAiAdapter {
                 );
             Ok(Box::pin(stream) as ProviderStream)
         })
+    }
+}
+
+fn parse_openai_native_results(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
+    let citations = openai_citations(value);
+    value
+        .pointer("/output")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("web_search_call"))
+        .flat_map(|item| {
+            item.pointer("/action/sources")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|result| {
+            let url = result.get("url").and_then(Value::as_str)?;
+            let (title, cited_summary) = citations.get(url)?;
+            let snippet = result
+                .get("snippet")
+                .or_else(|| result.get("description"))
+                .and_then(Value::as_str)
+                .map_or_else(
+                    || format!("AI-generated summary: {cited_summary}"),
+                    str::to_owned,
+                );
+            if snippet.trim().is_empty() {
+                return None;
+            }
+            Some(ProviderSearchResult {
+                title: title.clone(),
+                url: url.to_owned(),
+                snippet,
+            })
+        })
+        .take(max_results)
+        .collect()
+}
+
+fn openai_citations(value: &Value) -> BTreeMap<String, (String, String)> {
+    let mut citations = BTreeMap::new();
+    for content in value
+        .pointer("/output")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
+        .flat_map(|message| {
+            message
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+    {
+        let Some(text) = content.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        for annotation in content
+            .get("annotations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|annotation| {
+                annotation.get("type").and_then(Value::as_str) == Some("url_citation")
+            })
+        {
+            let (Some(url), Some(title), Some(start), Some(end)) = (
+                annotation.get("url").and_then(Value::as_str),
+                annotation.get("title").and_then(Value::as_str),
+                annotation.get("start_index").and_then(Value::as_u64),
+                annotation.get("end_index").and_then(Value::as_u64),
+            ) else {
+                continue;
+            };
+            let length = end.saturating_sub(start);
+            let (Ok(start), Ok(length)) = (usize::try_from(start), usize::try_from(length)) else {
+                continue;
+            };
+            let excerpt: String = text.chars().skip(start).take(length).collect();
+            if !excerpt.trim().is_empty() {
+                citations
+                    .entry(url.to_owned())
+                    .or_insert_with(|| (title.to_owned(), excerpt));
+            }
+        }
+    }
+    citations
+}
+
+#[cfg(test)]
+mod native_search_tests {
+    use super::parse_openai_native_results;
+    use serde_json::json;
+
+    #[test]
+    fn native_sources_are_attributed_and_bounded() {
+        let response = json!({
+            "output": [{
+                "type": "web_search_call",
+                "action": {"type": "search", "sources": [
+                    {"type": "url", "url": "https://example.com/1"},
+                    {"type": "url", "url": "https://example.com/2"}
+                ]}
+            }, {
+                "type": "message",
+                "content": [{
+                    "text": "One summary",
+                    "annotations": [{"type": "url_citation", "url": "https://example.com/1", "title": "First", "start_index": 0, "end_index": 12}]
+                }]
+            }]
+        });
+
+        let results = parse_openai_native_results(&response, 2);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "First");
+        assert_eq!(results[0].url, "https://example.com/1");
+        assert_eq!(results[0].snippet, "AI-generated summary: One summary");
     }
 }
 
