@@ -121,6 +121,10 @@ async fn malformed_tool_argument_fragments_never_create_an_effect() {
         envelope.event,
         hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
     )));
+    assert!(!events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::ToolCallNotDispatched { run: event_run, .. } if event_run == run
+    )));
 }
 
 #[tokio::test]
@@ -156,12 +160,13 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
+    let attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
+            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -181,6 +186,122 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     assert!(!events.iter().any(|envelope| matches!(
         envelope.event,
         hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+    )));
+    assert!(events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            run: event_run,
+            attempt: event_attempt,
+            category: hull_core::ToolActivityCategory::Other,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Error,
+            ..
+        } if event_run == run && event_attempt == attempt
+    )));
+}
+
+struct UnknownToolProvider;
+
+impl Provider for UnknownToolProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        Box::pin(async {
+            let provider_call_id = ProviderCallId::new("unknown-tool-call").unwrap();
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::ToolCallStarted {
+                    index: 0,
+                    provider_call_id: provider_call_id.clone(),
+                    name: "unregistered_tool".to_owned(),
+                }),
+                Ok(ProviderEvent::ToolCallArgumentsDelta {
+                    index: 0,
+                    fragment: "{}".to_owned(),
+                }),
+                Ok(ProviderEvent::ToolCallComplete {
+                    index: 0,
+                    provider_call_id,
+                    name: "unregistered_tool".to_owned(),
+                    arguments: serde_json::json!({}),
+                }),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+#[tokio::test]
+async fn unknown_tool_call_is_recorded_without_an_effect_intent() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(UnknownToolProvider),
+        vec![ToolRegistration::new(Arc::new(EchoTool {
+            schema: ToolSchema {
+                name: "echo".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                schema: schema_value,
+            },
+            calls: Arc::new(AtomicUsize::new(0)),
+        }))],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let result = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "call an unavailable tool",
+            Some(32),
+        ))
+        .await;
+    assert!(matches!(result, Err(RuntimeError::UnknownTool)));
+
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let unknown_call = events
+        .iter()
+        .find_map(|event| match event.event {
+            hull_core::DomainEvent::ToolCallNotDispatched {
+                run: event_run,
+                attempt: event_attempt,
+                call,
+                category: hull_core::ToolActivityCategory::Other,
+                outcome: hull_core::ToolCallNoDispatchOutcome::Error,
+            } if event_run == run && event_attempt == attempt => Some(call),
+            _ => None,
+        })
+        .expect("unknown tool no-dispatch event is present");
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call, .. } if call == unknown_call
     )));
 }
 

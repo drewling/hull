@@ -772,6 +772,7 @@ pub(super) fn narrow_sidebar(
         )
         .child(
             HullRow::new("rail-settings", &theme)
+                .selected(destination == AppDestination::Settings)
                 .focusable()
                 .size(px(crate::sidebar::RAIL_BUTTON))
                 .flex()

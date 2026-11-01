@@ -112,3 +112,41 @@ fn switch_project_works_from_command_palette(test_cx: &mut gpui::TestAppContext)
         assert!(shell.ui.switcher_open);
     });
 }
+
+#[gpui::test]
+fn open_hull_palette_command_navigates_without_runtime(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.palette.set_query("Open Hull");
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(!shell.palette.is_open());
+        assert!(shell.destination == super::super::AppDestination::HullConversation);
+        assert!(shell.hull_conversation.is_none());
+    });
+}

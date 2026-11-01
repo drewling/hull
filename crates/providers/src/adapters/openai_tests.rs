@@ -475,7 +475,7 @@ async fn missing_native_id_or_orphan_tool_result_is_rejected_before_network() {
     let endpoint = format!("http://{}", listener.local_addr().expect("address"));
     let result = ToolResult::new(
         ToolCallId::new(),
-        EffectId::new(),
+        Some(EffectId::new()),
         ToolOutcome::Success { content: vec![] },
     );
     let provider_request = request(
@@ -510,7 +510,7 @@ fn tool_result_reuses_the_native_provider_call_id() {
         .with_provider_call_id(native_id);
     let result = ToolResult::new(
         internal_id,
-        EffectId::new(),
+        Some(EffectId::new()),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "found".to_owned(),

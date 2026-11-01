@@ -9,10 +9,16 @@ impl RuntimeProjectData {
         &self,
         seat: SeatId,
     ) -> Result<PromptContextSnapshot, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        let guard = loop {
+            match self.tracker.begin() {
+                ReadAdmission::Acquired(guard) => break guard,
+                ReadAdmission::Busy => {
+                    if !self.tracker.wait_for_capacity().await {
+                        return Err(ProjectLoadError::ExecutorStopped);
+                    }
+                }
+                ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+            }
         };
         let runtime = self.runtime.clone();
         let project = self.project;

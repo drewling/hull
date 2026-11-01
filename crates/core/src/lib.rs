@@ -10,6 +10,7 @@ pub mod scope;
 pub mod seat_model;
 pub mod seat_view;
 pub mod todo;
+pub mod tool_activity;
 pub mod usage;
 pub mod user_model;
 pub mod voice;
@@ -57,6 +58,9 @@ pub use seat_view::{
     ViewAvailability,
 };
 pub use todo::{TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus};
+pub use tool_activity::{
+    ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary, ToolCallNoDispatchOutcome,
+};
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, TerminalReason, TokenUsage,
     UsageRecord, UsageRoute, UsageStatus,

@@ -19,6 +19,8 @@ pub enum UserModelEvent {
         source: ModelSourceId,
         cursor: EvidenceCursor,
     },
+    /// A source was registered or explicitly reactivated.
+    ModelSourceRegistered { source: ModelSourceId },
     /// A complete model revision replaced the prior revision.
     ModelReplaced {
         model: UserModelId,

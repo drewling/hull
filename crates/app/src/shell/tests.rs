@@ -42,6 +42,401 @@ struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
 
+#[gpui::test]
+#[allow(clippy::too_many_lines)] // Keeps mounted activation and delayed completion in one focus-race regression.
+fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::ProjectSelection;
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
+    let project_root = temp.path().join("project-root");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
+    std::fs::create_dir_all(&project_root).expect("project root exists");
+    let runtime = Runtime::new(
+        Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
+        temp.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test Runtime starts");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Project Home focus test".to_owned(),
+            root: Some(project_root),
+        }))
+        .expect("test project is created");
+    let runtime_data = RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Project Home focus test",
+        data_dir,
+    );
+    let retry_runtime_data = runtime_data.clone();
+    let (recovery_started_tx, recovery_started_rx) = tokio::sync::oneshot::channel();
+    let (release_recovery_tx, release_recovery_rx) = tokio::sync::oneshot::channel();
+    runtime_data.hold_root_recovery_for_test(recovery_started_tx, release_recovery_rx);
+    let selection = ProjectSelection::new(project, CommandId::new());
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(retry_runtime_data);
+            let mut home =
+                crate::project_home::ProjectHomeModel::new(selection, "Project Home focus test");
+            home.root_recovery_issue =
+                Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            home.root_recovery_path = Some(std::path::PathBuf::from("/missing/project"));
+            shell.project_home = Some(home);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    let generation = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.read(cx).destination_generation
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry_bounds = window
+        .debug_bounds("retry-project-root-recovery")
+        .expect("rendered recovery retry button");
+    window.simulate_click(retry_bounds.center(), gpui::Modifiers::default());
+    let retry_focus = window.update(|window, cx| {
+        window
+            .focused(cx)
+            .expect("retry button receives click focus")
+    });
+
+    executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), recovery_started_rx)
+            .await
+            .expect("mounted Retry starts root recovery")
+            .expect("recovery-start signal remains connected");
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            assert!(
+                super::project_root_recovery::project_home_recovery_focus_context_matches(
+                    shell, project, selection, generation,
+                )
+            );
+            assert!(retry_focus.is_focused(window));
+            assert!(
+                super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell,
+                    project,
+                    selection,
+                    generation,
+                    retry_focus.is_focused(window),
+                )
+            );
+        });
+    });
+
+    let conversation_bounds = window
+        .debug_bounds("sidebar-hull-conversation")
+        .expect("rendered persistent Hull conversation navigation row");
+    window.simulate_click(conversation_bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let conversation_focus = window.update(|window, cx| {
+        window
+            .focused(cx)
+            .expect("Hull conversation navigation row receives focus")
+    });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|window, _| {
+        assert!(
+            conversation_focus.is_focused(window),
+            "the mounted Hull navigation control keeps focus when Project Home returns"
+        );
+    });
+    let _ = release_recovery_tx.send(());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        let recovery_finished = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .project_root_recovery_task
+                .is_none()
+        });
+        if recovery_finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mounted Retry did not finish after its recovery gate was released"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            assert!(
+                !super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell, project, selection, generation, true,
+                ),
+                "navigation away and back invalidates the Retry route generation"
+            );
+            assert!(matches!(
+                shell.destination,
+                super::AppDestination::ProjectHome
+            ));
+            assert_eq!(shell.destination_generation, generation + 2);
+            assert!(
+                conversation_focus.is_focused(window),
+                "late recovery must not steal focus from the user's current focus target"
+            );
+            assert_eq!(
+                shell
+                    .project_home
+                    .as_ref()
+                    .expect("Project Home model remains mounted")
+                    .root_recovery_issue,
+                None
+            );
+        });
+    });
+}
+
+#[gpui::test]
+#[allow(clippy::too_many_lines)] // Exercises the real recovery task through the mounted Retry button.
+fn successful_root_recovery_restores_focus_to_project_home_title(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
+    let project_root = temp.path().join("project-root");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
+    std::fs::create_dir_all(&project_root).expect("project root exists");
+    let runtime = Runtime::new(
+        Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
+        temp.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test Runtime starts");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Project Home recovery test".to_owned(),
+            root: Some(project_root.clone()),
+        }))
+        .expect("test project is created");
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Project Home recovery test",
+        data_dir,
+    );
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            let selection = ProjectSelection::new(project, CommandId::new());
+            let mut home =
+                crate::project_home::ProjectHomeModel::new(selection, "Project Home recovery test");
+            home.root_recovery_issue =
+                Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            home.root_recovery_path = Some(project_root);
+            shell.project_home = Some(home);
+            shell.runtime_data = Some(data);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry_bounds = window
+        .debug_bounds("retry-project-root-recovery")
+        .expect("rendered recovery retry button");
+    window.simulate_click(retry_bounds.center(), gpui::Modifiers::default());
+    let retry_focus = window.update(|window, cx| {
+        window
+            .focused(cx)
+            .expect("retry button receives click focus")
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+        window.run_until_parked();
+        let recovery_finished = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .project_root_recovery_task
+                .is_none()
+        });
+        if recovery_finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mounted Retry did not finish project root recovery"
+        );
+    }
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let home = shell.project_home.as_ref().expect("Project Home model");
+        assert_eq!(home.root_recovery_issue, None);
+        assert!(
+            shell.project_home_title_focus.is_focused(window),
+            "successful recovery returns focus from the actual Retry button to the title"
+        );
+        assert!(!retry_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::project_home::ProjectHomeModel;
+    use crate::shell::runtime_data::{ProjectRecoveryIssue, ProjectSelection, RuntimeProjectData};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
+    let runtime = Runtime::new(
+        Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
+        temp.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test Runtime starts");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Rootless project".to_owned(),
+            root: None,
+        }))
+        .expect("rootless project is created");
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Rootless project",
+        data_dir,
+    );
+    let selection = ProjectSelection::new(project, CommandId::new());
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            let mut home = ProjectHomeModel::new(selection, "Rootless project");
+            home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+            assert!(home.root_recovery_path.is_none());
+            shell.project_home = Some(home);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("project-root-missing-path-notice")
+            .is_some(),
+        "Project Home shows the missing-folder notice without a saved path"
+    );
+    assert!(
+        window.debug_bounds("retry-project-root-recovery").is_none(),
+        "a retry action is not shown when there is no folder path to check"
+    );
+    drop(harness);
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
@@ -1247,13 +1642,19 @@ fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
 }
 
 fn tab_until_focused(window: &mut gpui::VisualTestContext, focus: &FocusHandle, label: &str) {
-    for _ in 0..32 {
+    let mut path = vec![window.update(|window, cx| format!("{:?}", window.focused(cx)))];
+    for _ in 0..128 {
         window.simulate_keystrokes("tab");
-        if window.update(|window, _| focus.is_focused(window)) {
+        let current = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+        let focused = window.update(|window, _| focus.is_focused(window));
+        if focused {
             return;
         }
+        if path.last() != Some(&current) {
+            path.push(current);
+        }
     }
-    panic!("Tab did not reach {label}");
+    panic!("Tab did not reach {label}; focused-handle path: {path:?}");
 }
 
 #[gpui::test]
@@ -1303,6 +1704,10 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     });
     tab_until_focused(window, &swap_focus, "Swap");
     tab_until_focused(window, &cancel_focus, "Cancel after Swap");
+    window.simulate_keystrokes("shift-tab");
+    assert!(window.update(|window, _| swap_focus.is_focused(window)));
+    window.simulate_keystrokes("tab");
+    assert!(window.update(|window, _| cancel_focus.is_focused(window)));
     window.simulate_keystrokes("enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
@@ -1362,6 +1767,92 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
 }
 
 #[gpui::test]
+fn rendered_shortcut_activation_targets_the_tab_focused_chip(test_cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::with_path(path.clone()));
+    });
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+    window.update(|window, _| window.resize(gpui::size(gpui::px(1200.), gpui::px(800.))));
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.update(|_, cx| {
+        harness.read(cx).shell.read(cx).destination == super::AppDestination::Settings
+    }));
+    let focus_filter = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            if let Some(view) = shell.shortcuts_view.as_ref() {
+                view.update(cx, |view, cx| view.focus_filter(window, cx));
+            }
+        });
+    };
+    window.update(|window, cx| focus_filter(window, cx));
+    assert!(window.update(|window, cx| {
+        let shortcuts = harness.read(cx).shell.read(cx).shortcuts_view.clone();
+        shortcuts.is_some_and(|view| view.update(cx, |view, cx| view.filter_has_focus(window, cx)))
+    }));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let first_action = crate::keymap::ACTION_BINDINGS[0].id;
+    for (action, activation, recording_key, expected_chord) in [
+        (
+            crate::keymap::ACTION_BINDINGS[1].id,
+            "enter",
+            "cmd-alt-shift-z",
+            "secondary-alt-shift-z",
+        ),
+        (
+            crate::keymap::ACTION_BINDINGS[2].id,
+            "space",
+            "cmd-alt-shift-x",
+            "secondary-alt-shift-x",
+        ),
+    ] {
+        assert_ne!(action, first_action, "the focused chip must not be first");
+        let first_chord_before = window.update(|_, cx| {
+            cx.global::<crate::keymap::KeymapState>()
+                .chord(first_action)
+                .map(str::to_owned)
+        });
+        let chip_focus = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .shortcuts_view
+                .as_ref()
+                .expect("Settings owns the Shortcuts view")
+                .read(cx)
+                .chip_focus_handle(action)
+                .expect("the action has a focusable shortcut chip")
+        });
+        window.update(|window, cx| focus_filter(window, cx));
+        tab_until_focused(window, &chip_focus, "the selected shortcut chip");
+        assert!(window.update(|window, _| chip_focus.is_focused(window)));
+
+        window.simulate_keystrokes(activation);
+        window.simulate_keystrokes(recording_key);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (recorded_chord, first_chord_after) = window.update(|_, cx| {
+            let keymap = cx.global::<crate::keymap::KeymapState>();
+            (
+                keymap.chord(action).map(str::to_owned),
+                keymap.chord(first_action).map(str::to_owned),
+            )
+        });
+        assert_eq!(recorded_chord.as_deref(), Some(expected_chord));
+        assert_eq!(first_chord_after, first_chord_before);
+    }
+}
+
+#[gpui::test]
 fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1416,6 +1907,115 @@ fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
             .chord(crate::keymap::ActionId::ToggleSidebar),
         None,
         "a key typed after clicking away must not become the binding"
+    );
+}
+
+#[gpui::test]
+fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::with_path(path)));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("ctrl-tab");
+
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("ctrl-tab".to_owned())
+    );
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    let focused_before_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    window.simulate_keystrokes("tab");
+    let normal_tab_focus = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    assert_ne!(normal_tab_focus, focused_before_tab);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("tab");
+    let (recording, focused_after_tab) = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings owns the Shortcuts view");
+        (
+            shortcuts.read(cx).is_recording(),
+            format!("{:?}", window.focused(cx)),
+        )
+    });
+    assert!(!recording, "Tab cancels recording");
+    assert_eq!(
+        focused_after_tab, normal_tab_focus,
+        "Tab during recording follows normal forward traversal"
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("ctrl-tab".to_owned()),
+        "Tab does not replace the saved binding"
+    );
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    let focused_before_shift_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    window.simulate_keystrokes("shift-tab");
+    let normal_shift_tab_focus = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    assert_ne!(normal_shift_tab_focus, focused_before_shift_tab);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("shift-tab");
+    let (recording, focused_after_shift_tab) = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings owns the Shortcuts view");
+        (
+            shortcuts.read(cx).is_recording(),
+            format!("{:?}", window.focused(cx)),
+        )
+    });
+    assert!(!recording, "Shift-Tab cancels recording");
+    assert_eq!(
+        focused_after_shift_tab, normal_shift_tab_focus,
+        "Shift-Tab during recording follows normal backward traversal"
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("ctrl-tab".to_owned()),
+        "Shift-Tab does not replace the saved binding"
     );
 }
 

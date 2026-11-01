@@ -170,7 +170,13 @@ impl NewWorkComposer {
         let window = self.window_handle;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.begin_voice_capture(target, cancellation).await;
+            let result = data
+                .begin_voice_capture(
+                    target,
+                    cancellation,
+                    crate::voice_controls::capture_fixture_active(),
+                )
+                .await;
             match result {
                 Ok(session) => {
                     let accepted = this
@@ -212,8 +218,12 @@ impl NewWorkComposer {
                             this.finish_cancelled_start(attempt, cx);
                         } else if matches!(this.voice_state, VoiceState::Starting) {
                             this.voice_context = None;
-                            this.voice_state = VoiceState::Failed;
-                            this.status.error = Some(voice_error_message(&error));
+                            if error.is_simulated_preview() {
+                                this.voice_state = VoiceState::Idle;
+                            } else {
+                                this.voice_state = VoiceState::Failed;
+                                this.status.error = Some(voice_error_message(&error));
+                            }
                         } else {
                             return;
                         }

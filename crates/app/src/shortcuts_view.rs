@@ -17,7 +17,7 @@ use crate::{
         PAGE_TITLE_SIZE, SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
     },
 };
-use std::process::Command;
+use std::{collections::HashMap, process::Command};
 
 mod navigation;
 
@@ -25,6 +25,7 @@ pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    chip_focus: HashMap<ActionId, FocusHandle>,
     swap_focus: FocusHandle,
     cancel_focus: FocusHandle,
     _focus_out: Subscription,
@@ -67,6 +68,10 @@ impl ShortcutsView {
         })
         .detach();
         let focus = cx.focus_handle();
+        let chip_focus = keymap::ACTION_BINDINGS
+            .iter()
+            .map(|binding| (binding.id, cx.focus_handle()))
+            .collect();
         let focus_out = cx.on_focus_out(&focus, window, |this, _, window, cx| {
             let focus_remains_in_conflict =
                 matches!(this.edit, Some(ShortcutEdit::Conflict { .. }))
@@ -79,6 +84,7 @@ impl ShortcutsView {
             filter,
             focus,
             list_focus: cx.focus_handle().tab_stop(true),
+            chip_focus,
             swap_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             _focus_out: focus_out,
@@ -102,6 +108,11 @@ impl ShortcutsView {
     #[cfg(test)]
     pub(crate) fn conflict_focus_handles(&self) -> (FocusHandle, FocusHandle) {
         (self.swap_focus.clone(), self.cancel_focus.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chip_focus_handle(&self, id: ActionId) -> Option<FocusHandle> {
+        self.chip_focus.get(&id).cloned()
     }
 
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,6 +145,12 @@ impl ShortcutsView {
         self.filter.read(cx).focus_handle(cx).is_focused(window)
     }
 
+    fn focused_chip(&self, window: &Window) -> Option<ActionId> {
+        self.chip_focus
+            .iter()
+            .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
+    }
+
     fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -142,7 +159,7 @@ impl ShortcutsView {
     ) {
         match self.edit.clone() {
             Some(ShortcutEdit::Recording(_)) => {
-                self.record_shortcut_key(event, cx);
+                self.record_shortcut_key(event, window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -182,14 +199,46 @@ impl ShortcutsView {
             }
             None => {}
         }
+        if event.keystroke.key.eq_ignore_ascii_case("tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         self.navigate_shortcuts_key(event, window, cx);
     }
 
-    fn record_shortcut_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+    fn record_shortcut_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ShortcutEdit::Recording(recording)) = self.edit.clone() else {
             return;
         };
         let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        if key.eq_ignore_ascii_case("tab")
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            self.edit = None;
+            self.notice = None;
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         if key.eq_ignore_ascii_case("escape") {
             self.edit = None;
             self.notice = None;
@@ -206,7 +255,6 @@ impl ShortcutsView {
         ) {
             return;
         }
-        let modifiers = &event.keystroke.modifiers;
         let mut parts = Vec::new();
         if modifiers.platform {
             parts.push("secondary".to_owned());
@@ -350,7 +398,10 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "enter" | "space")
-            && let Some(id) = self.selected.or_else(|| visible.first().copied())
+            && let Some(id) = self
+                .focused_chip(window)
+                .or(self.selected)
+                .or_else(|| visible.first().copied())
         {
             self.start_recording(id, window, cx);
             window.prevent_default();
@@ -358,7 +409,7 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "backspace" | "delete")
-            && let Some(id) = self.selected
+            && let Some(id) = self.focused_chip(window).or(self.selected)
         {
             self.clear_shortcut(id, cx);
             window.prevent_default();
@@ -596,83 +647,92 @@ fn render_shortcut_groups(
 ) -> Vec<gpui::Div> {
     let query = normalize_query(&view.filter.read(cx).value());
     let mut groups = Vec::new();
-    let mut current_section = "";
-    let mut rows: Vec<gpui::AnyElement> = Vec::new();
-    for binding in keymap::ACTION_BINDINGS {
-        if binding.section != current_section {
-            if !rows.is_empty() {
-                groups.push(render_group(
-                    current_section,
-                    std::mem::take(&mut rows),
-                    theme,
-                ));
+    for (section, bindings) in ordered_shortcut_sections() {
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for binding in bindings {
+            let edit = view.edit.clone().filter(|edit| edit.action() == binding.id);
+            let current_display = keymap::display_state_chord(binding.id, keymap)
+                .unwrap_or_else(|| "Add shortcut".to_owned());
+            let display = match &edit {
+                Some(ShortcutEdit::Conflict { display, .. }) => display.clone(),
+                _ => current_display.clone(),
+            };
+            let chord = match &edit {
+                Some(ShortcutEdit::Conflict { chord, .. }) => Some(chord.as_str()),
+                _ => keymap.chord(binding.id),
+            };
+            let keystroke = chord.and_then(|chord| Keystroke::parse(chord).ok());
+            let matching_conflict = conflicts
+                .iter()
+                .find(|(first, second)| *first == binding.id || *second == binding.id)
+                .copied();
+            let raw = keymap
+                .chord(binding.id)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let search = normalize_query(&format!(
+                "{} {} {} {}",
+                binding.label.to_lowercase(),
+                display.to_lowercase(),
+                current_display.to_lowercase(),
+                raw.replace("secondary", "cmd")
+            ));
+            if (!query.is_empty() && !search.contains(&query))
+                || (view.conflicts_only && matching_conflict.is_none())
+            {
+                continue;
             }
-            current_section = binding.section;
+            let separator_before = !rows.is_empty();
+            rows.push(
+                render_row(
+                    ShortcutRow {
+                        binding,
+                        display,
+                        keystroke,
+                        conflict: matching_conflict,
+                        edit,
+                        selected: view.selected == Some(binding.id),
+                        undo: view.undo_action == Some(binding.id),
+                        notice: view
+                            .notice
+                            .as_ref()
+                            .filter(|(notice_id, _)| *notice_id == binding.id)
+                            .map(|(_, notice)| notice.as_str()),
+                        separator_before,
+                    },
+                    keymap,
+                    theme,
+                    weak,
+                    &ConflictFocus {
+                        window,
+                        swap: &view.swap_focus,
+                        cancel: &view.cancel_focus,
+                        chip: view.chip_focus.get(&binding.id),
+                    },
+                )
+                .into_any_element(),
+            );
         }
-        let edit = view.edit.clone().filter(|edit| edit.action() == binding.id);
-        let current_display = keymap::display_state_chord(binding.id, keymap)
-            .unwrap_or_else(|| "Add shortcut".to_owned());
-        let display = match &edit {
-            Some(ShortcutEdit::Conflict { display, .. }) => display.clone(),
-            _ => current_display.clone(),
-        };
-        let chord = match &edit {
-            Some(ShortcutEdit::Conflict { chord, .. }) => Some(chord.as_str()),
-            _ => keymap.chord(binding.id),
-        };
-        let keystroke = chord.and_then(|chord| Keystroke::parse(chord).ok());
-        let matching_conflict = conflicts
-            .iter()
-            .find(|(first, second)| *first == binding.id || *second == binding.id)
-            .copied();
-        let raw = keymap
-            .chord(binding.id)
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let search = normalize_query(&format!(
-            "{} {} {} {}",
-            binding.label.to_lowercase(),
-            display.to_lowercase(),
-            current_display.to_lowercase(),
-            raw.replace("secondary", "cmd")
-        ));
-        if (!query.is_empty() && !search.contains(&query))
-            || (view.conflicts_only && matching_conflict.is_none())
-        {
-            continue;
+        if !rows.is_empty() {
+            groups.push(render_group(section, rows, theme));
         }
-        let separator_before = !rows.is_empty();
-        rows.push(
-            render_row(
-                ShortcutRow {
-                    binding,
-                    display,
-                    keystroke,
-                    conflict: matching_conflict,
-                    edit,
-                    selected: view.selected == Some(binding.id),
-                    undo: view.undo_action == Some(binding.id),
-                    notice: view
-                        .notice
-                        .as_ref()
-                        .filter(|(notice_id, _)| *notice_id == binding.id)
-                        .map(|(_, notice)| notice.as_str()),
-                    separator_before,
-                },
-                keymap,
-                theme,
-                weak,
-                window,
-                &view.swap_focus,
-                &view.cancel_focus,
-            )
-            .into_any_element(),
-        );
-    }
-    if !rows.is_empty() {
-        groups.push(render_group(current_section, rows, theme));
     }
     groups
+}
+
+fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>)> {
+    let mut sections: Vec<(&'static str, Vec<&'static ActionBinding>)> = Vec::new();
+    for binding in keymap::ACTION_BINDINGS {
+        if let Some((_, bindings)) = sections
+            .iter_mut()
+            .find(|(section, _)| *section == binding.section)
+        {
+            bindings.push(binding);
+        } else {
+            sections.push((binding.section, vec![binding]));
+        }
+    }
+    sections
 }
 
 /// `show_open_file` is false while the keymap file is malformed, because the
@@ -878,9 +938,7 @@ fn render_row(
     state: &KeymapState,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
-    window: &Window,
-    swap_focus: &FocusHandle,
-    cancel_focus: &FocusHandle,
+    focus: &ConflictFocus<'_>,
 ) -> impl IntoElement {
     let ShortcutRow {
         binding,
@@ -940,18 +998,7 @@ fn render_row(
         notice,
         separator_before,
     };
-    render_row_actions(
-        result,
-        &action_row,
-        customized,
-        theme,
-        weak,
-        &ConflictFocus {
-            window,
-            swap: swap_focus,
-            cancel: cancel_focus,
-        },
-    )
+    render_row_actions(result, &action_row, customized, theme, weak, focus)
 }
 
 fn render_row_description(
@@ -1010,6 +1057,7 @@ struct ConflictFocus<'a> {
     window: &'a Window,
     swap: &'a FocusHandle,
     cancel: &'a FocusHandle,
+    chip: Option<&'a FocusHandle>,
 }
 
 fn render_row_actions(
@@ -1049,6 +1097,7 @@ fn render_row_actions(
         recording,
         theme,
         weak,
+        focus,
     ));
     if pending_conflict.is_some() {
         let weak_swap = (*weak).clone();
@@ -1134,6 +1183,7 @@ fn render_shortcut_chip(
     recording: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
+    focus: &ConflictFocus<'_>,
 ) -> impl IntoElement {
     let id = binding.id;
     let label = recording.then_some("Type shortcut");
@@ -1144,6 +1194,7 @@ fn render_shortcut_chip(
         }
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
+        .tab_stop(focus.chip.is_none())
         .min_w(px(CONTROL_HEIGHT_SM))
         .when_some(label, Button::label)
         .when_some(keystroke.filter(|_| !recording), |button, stroke| {
@@ -1168,6 +1219,11 @@ fn render_shortcut_chip(
         button.primary().on_click(click)
     } else {
         button.ghost().on_click(click)
+    };
+    let button = if let Some(chip_focus) = focus.chip {
+        crate::theme::focus_ring(button, chip_focus, focus.window, theme).into_any_element()
+    } else {
+        button.into_any_element()
     };
     div()
         .debug_selector(|| format!("shortcut-chip-{}", binding.id.key()))
@@ -1243,6 +1299,32 @@ fn spoken_keystroke_label(stroke: &Keystroke) -> String {
 #[cfg(test)]
 mod accessibility_tests {
     use super::*;
+
+    #[test]
+    fn interleaved_shortcut_bindings_share_one_ordered_section() {
+        let sections = ordered_shortcut_sections();
+        let section_names = sections
+            .iter()
+            .map(|(section, _)| *section)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            section_names,
+            vec!["General", "Work", "Composer", "Seat", "Inbox", "Navigation"]
+        );
+
+        let work = sections
+            .iter()
+            .find(|(section, _)| *section == "Work")
+            .expect("Work section exists");
+        assert_eq!(
+            work.1.iter().map(|binding| binding.id).collect::<Vec<_>>(),
+            vec![
+                ActionId::NewWork,
+                ActionId::StartWork,
+                ActionId::ScheduleWork
+            ]
+        );
+    }
 
     #[test]
     fn shortcut_accessibility_label_spells_modifier_glyphs_as_words() {
