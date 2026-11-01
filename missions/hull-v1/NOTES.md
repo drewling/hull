@@ -17,6 +17,8 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Away briefing activity: each page rescans event history twice and looks up effects per event, so memory is bounded but work scales with project history; successful-work attribution remains an open product gap. Follow-up to `fda6e034`, core-store-split, not UI.
+
 - Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
 - Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.

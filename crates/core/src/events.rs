@@ -3,8 +3,8 @@ use crate::{
     DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliveryRetirementReason, ModelProposalReplayKey,
     ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision,
-    RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, ToolCallId, UserModelChange, UserModelId,
-    UserModelProposal,
+    RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, ToolActivityCategory, ToolCallId,
+    ToolCallNoDispatchOutcome, UserModelChange, UserModelId, UserModelProposal,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -386,6 +386,18 @@ pub enum DomainEvent {
         call: ToolCallId,
         tool_name: String,
         arguments_hash: crate::ContentHash,
+    },
+    ToolCallNotDispatched {
+        run: RunId,
+        attempt: AttemptId,
+        call: ToolCallId,
+        category: ToolActivityCategory,
+        outcome: ToolCallNoDispatchOutcome,
+    },
+    EffectDispatchAdmitted {
+        run: RunId,
+        attempt: AttemptId,
+        effect: EffectId,
     },
     EffectSettled {
         effect: EffectId,
