@@ -211,15 +211,11 @@ impl Render for AppShell {
                 && let Some(shortcuts) = this.shortcuts_view.as_ref()
                 && shortcuts.read(cx).is_recording()
             {
-                if event.keystroke.key.eq_ignore_ascii_case("tab") {
-                    shortcuts.update(cx, ShortcutsView::cancel_recording_for_pointer_down);
-                } else {
-                    shortcuts.update(cx, |view, cx| {
-                        view.intercept_recording_key(event, window, cx);
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
+                shortcuts.update(cx, |view, cx| {
+                    view.intercept_recording_key(event, window, cx);
+                });
+                cx.stop_propagation();
+                return;
             }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
