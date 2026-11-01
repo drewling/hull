@@ -141,10 +141,9 @@ impl UserModelView {
                         .id(belief_element_id("belief-row", row_id.dimension, index))
                         .debug_selector(|| format!("learned-belief-row-{index}"))
                         .on_prepaint(move |bounds, window, _cx| {
-                            if !reveal {
+                            if !reveal || !pending_reveal.replace(false) {
                                 return;
                             }
-                            pending_reveal.set(false);
                             super::reveal_scroll_bounds(bounds, &scroll_handle, window);
                         })
                         .w_full()

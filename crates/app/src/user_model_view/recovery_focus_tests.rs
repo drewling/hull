@@ -395,6 +395,111 @@ fn tab_into_show_all_reveals_once_and_keeps_manual_scroll_while_focused(
 }
 
 #[gpui::test]
+fn clicking_show_all_does_not_trigger_a_keyboard_scroll_reveal(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_show_all_belief(view);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered");
+    let show_all = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control is rendered");
+    let inset = gpui::px(crate::theme::spacing::XS);
+    let visible_bottom = viewport.origin.y + viewport.size.height - inset;
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| {
+            let offset = view.scroll_handle.offset();
+            let max_offset = view.scroll_handle.max_offset();
+            let delta = if show_all.origin.y < viewport.origin.y + inset {
+                viewport.origin.y + inset - show_all.origin.y
+            } else if show_all.origin.y + show_all.size.height > visible_bottom {
+                visible_bottom - show_all.origin.y - show_all.size.height
+            } else {
+                gpui::px(0.)
+            };
+            view.scroll_handle.set_offset(gpui::point(
+                offset.x,
+                (offset.y + delta).clamp(-max_offset.y, gpui::px(0.)),
+            ));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport remains rendered");
+    let show_all = window
+        .debug_bounds("learned-show-all-12")
+        .expect("Show all control is visible for the mouse click");
+    assert!(show_all.origin.y >= viewport.origin.y + inset);
+    assert!(
+        show_all.origin.y + show_all.size.height
+            <= viewport.origin.y + viewport.size.height - inset
+    );
+    let click = gpui::point(
+        show_all.origin.x + gpui::px(48.),
+        show_all.origin.y + show_all.size.height / 2.,
+    );
+    let before_click = window.update(|_, cx| host.read(cx).view.read(cx).scroll_handle.offset());
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: click,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: click,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+
+    let view = window.update(|_, cx| host.read(cx).view.clone());
+    let (show_all, pending_reveal, after_click) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.show_all_evidence.is_some(),
+            view.pending_show_all_reveal.get(),
+            view.scroll_handle.offset(),
+        )
+    });
+    assert!(show_all, "mouse click expands all evidence");
+    assert!(
+        !pending_reveal,
+        "mouse click does not request a focus reveal"
+    );
+    assert_eq!(
+        after_click, before_click,
+        "mouse click does not move the viewport"
+    );
+}
+
+#[gpui::test]
 fn keyboard_navigation_keeps_the_selected_belief_inside_the_scroll_viewport(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -448,10 +553,100 @@ fn keyboard_navigation_keeps_the_selected_belief_inside_the_scroll_viewport(
             .expect("last belief row")
     });
     assert_eq!(selected_row, last_row);
+    let inset = gpui::px(crate::theme::spacing::XS);
     assert!(
-        selected.origin.y >= viewport.origin.y
-            && selected.origin.y + selected.size.height <= viewport.origin.y + viewport.size.height,
-        "keyboard-selected belief row must be fully visible; viewport={viewport:?}, selected={selected:?}, scroll_offset={scroll_offset:?}, scroll_max={scroll_max:?}"
+        selected.origin.y >= viewport.origin.y + inset
+            && selected.origin.y + selected.size.height
+                <= viewport.origin.y + viewport.size.height - inset,
+        "keyboard-selected belief row must be visible with focus-ring clearance; viewport={viewport:?}, selected={selected:?}, scroll_offset={scroll_offset:?}, scroll_max={scroll_max:?}"
+    );
+}
+
+#[gpui::test]
+fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(700.)));
+    wait_until(&host, window, |view| !view.loading);
+
+    let row_id = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let row_id = view.update(cx, |view, cx| {
+            let row_id = install_show_all_belief(view);
+            view.show_all_evidence = Some(row_id.clone());
+            view.selected_belief = Some(
+                view.belief_rows()
+                    .get(SHOW_ALL_BELIEF_INDEX - 1)
+                    .cloned()
+                    .expect("preceding belief row"),
+            );
+            view.list_focus.focus(window, cx);
+            cx.notify();
+            row_id
+        });
+        window.draw(cx).clear(cx);
+        row_id
+    });
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport is rendered at 700pt");
+    let row = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("expanded belief row is rendered");
+    assert!(
+        row.size.height > viewport.size.height,
+        "fixture row exceeds viewport"
+    );
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, _| {
+            let offset = view.scroll_handle.offset();
+            let max_offset = view.scroll_handle.max_offset();
+            let target_top = viewport.origin.y + gpui::px(20.);
+            let delta = target_top - row.origin.y;
+            view.scroll_handle.set_offset(gpui::point(
+                offset.x,
+                (offset.y + delta).clamp(-max_offset.y, gpui::px(0.)),
+            ));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+
+    let row_before_reveal = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("expanded belief remains rendered");
+    let inset = gpui::px(crate::theme::spacing::XS);
+    assert!(row_before_reveal.origin.y >= viewport.origin.y + inset);
+    assert!(row_before_reveal.origin.y < viewport.origin.y + gpui::px(30.));
+
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let selected_belief =
+        window.update(|_, cx| host.read(cx).view.read(cx).selected_belief.clone());
+    assert_eq!(
+        selected_belief,
+        Some(row_id),
+        "Down selects the expanded row"
+    );
+
+    let viewport = window
+        .debug_bounds("learned-scroll-viewport")
+        .expect("Learned scroll viewport remains rendered");
+    let row_after_reveal = window
+        .debug_bounds("learned-belief-row-12")
+        .expect("keyboard-revealed belief remains rendered");
+    assert!(row_after_reveal.size.height > viewport.size.height);
+    assert!(
+        row_after_reveal.origin.y >= viewport.origin.y + inset
+            && row_after_reveal.origin.y <= viewport.origin.y + inset + gpui::px(1.),
+        "oversized row header stays at the inset instead of scrolling out of view; viewport={viewport:?}, row={row_after_reveal:?}"
     );
 }
 
