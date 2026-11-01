@@ -1,4 +1,4 @@
-# Progress: Seat harness tools
+# Progress: Harness tools
 
 State: in progress.
 

@@ -2,8 +2,18 @@ use hull_core::{
     AttemptId, ContentHash, EffectId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
+use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
 use hull_store::ProjectOperationRef;
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod delegation;
@@ -38,6 +48,63 @@ pub struct ToolExecutionContext {
     pub effect: EffectId,
 }
 
+/// Route-scoped, one-shot search capability. It exposes no provider credentials or general API.
+#[derive(Clone)]
+pub struct NativeSearchContext {
+    provider: Arc<dyn Provider>,
+    route: Route,
+    provider_label: &'static str,
+    used: Arc<AtomicBool>,
+}
+
+impl NativeSearchContext {
+    pub(crate) fn new(provider: Arc<dyn Provider>, route: Route) -> Option<Self> {
+        let provider_label = provider.native_web_search_provider(&route)?;
+        Some(Self {
+            provider,
+            route,
+            provider_label,
+            used: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Stable attribution for the active provider's native search service.
+    #[must_use]
+    pub const fn provider_label(&self) -> &'static str {
+        self.provider_label
+    }
+
+    /// Runs at most one search, with the same query and result bounds as `web_search`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's bounded search error, including cancellation, unsupported capability,
+    /// invalid input, rate limiting, or an unavailable provider service.
+    pub async fn search(
+        &self,
+        query: &str,
+        max_results: usize,
+        cancellation: CancellationToken,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        if query.trim().is_empty()
+            || query.len() > 512
+            || !(1..=20).contains(&max_results)
+            || self.used.swap(true, Ordering::AcqRel)
+        {
+            return Err(ProviderError::InvalidRequest);
+        }
+        if cancellation.is_cancelled() {
+            return Err(ProviderError::Cancelled);
+        }
+        let mut results = self
+            .provider
+            .native_web_search(&self.route, query, max_results, cancellation)
+            .await?;
+        results.truncate(max_results);
+        Ok(results)
+    }
+}
+
 /// An implementation that may be called only after Runtime has committed dispatch admission.
 pub trait RuntimeTool: Send + Sync {
     fn schema(&self) -> &ToolSchema;
@@ -61,6 +128,18 @@ pub trait RuntimeTool: Send + Sync {
         _operation: ProjectOperationRef,
     ) -> ToolFuture<'_> {
         self.invoke(context, call, cancellation)
+    }
+
+    /// Invokes a host tool with the selected route's narrow native-search capability, if any.
+    fn invoke_with_native_search(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+        operation: ProjectOperationRef,
+        _native_search: Option<NativeSearchContext>,
+    ) -> ToolFuture<'_> {
+        self.invoke_with_project_operation(context, call, cancellation, operation)
     }
 }
 
