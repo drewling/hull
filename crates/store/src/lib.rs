@@ -202,7 +202,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
-pub use seat_working_directory::SeatWorkingDirectoryReceipt;
+pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
