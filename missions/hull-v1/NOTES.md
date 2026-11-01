@@ -21,7 +21,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
-- Store briefing pagination can return `LimitExceeded` for every page once an Away interval exceeds 4,096 distinct tool-activity runs because each page rescans the full interval. Follow-up to candidate `5727e6cb`, core-store-split, not UI.
+- Store briefing pagination failed with `LimitExceeded` on the parent candidate `5727e6cb` for Away intervals above 4,096 distinct tool-activity runs. Store's bounded-page candidate `fda6e034` has owner-reported passing pagination regression, full Store tests, Clippy, and formatting; keep open until Store publishes and merges it. core-store-split, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
 - Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
