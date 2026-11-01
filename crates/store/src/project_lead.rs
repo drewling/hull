@@ -439,5 +439,106 @@ mod tests {
         );
     }
 
+    #[test]
+    fn project_lead_restore_creates_a_fresh_seat_after_sticky_revocation() {
+        let directory = tempfile::tempdir().expect("temporary Store directory");
+        let store = Store::open(directory.path().join("store.sqlite")).expect("open Store");
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Project")
+            .expect("create project");
+        let worker = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+            .expect("create worker");
 
+        assert_eq!(
+            store
+                .project_lead_designation(project)
+                .expect("initial state"),
+            ProjectLeadDesignation {
+                state: ProjectLeadState::Uninitialized,
+                seat: None,
+            }
+        );
+
+        let lead = SeatId::new();
+        let provision_command = CommandId::new();
+        let first = store
+            .ensure_project_lead(provision_command, project, lead)
+            .expect("provision lead");
+        assert_eq!(first.designation.seat, Some(lead));
+        assert!(first.receipt.is_some());
+        assert_lead_starts_awake(&store, project, lead);
+        let retry = store
+            .ensure_project_lead(provision_command, project, lead)
+            .expect("replay provision");
+        assert_eq!(retry.receipt, first.receipt);
+        assert_eq!(retry.designation.seat, Some(lead));
+
+        store
+            .transfer_project_lead(CommandId::new(), project, lead, worker)
+            .expect("transfer lead designation");
+        assert_eq!(
+            store
+                .project_lead_designation(project)
+                .expect("transferred state")
+                .seat,
+            Some(worker)
+        );
+        assert!(matches!(
+            store.transfer_project_lead(CommandId::new(), project, lead, worker),
+            Err(StoreError::ProjectLeadChanged)
+        ));
+
+        store
+            .revoke_project_lead(CommandId::new(), project, worker)
+            .expect("revoke lead");
+        assert!(matches!(
+            store.ensure_project_lead(CommandId::new(), project, SeatId::new()),
+            Err(StoreError::ProjectLeadUnavailable)
+        ));
+        assert_eq!(
+            store
+                .project_lead_designation(project)
+                .expect("revoked state"),
+            ProjectLeadDesignation {
+                state: ProjectLeadState::Revoked,
+                seat: None,
+            }
+        );
+
+        let restored = SeatId::new();
+        store
+            .restore_project_lead(CommandId::new(), project, restored)
+            .expect("restore with fresh seat");
+        assert_ne!(restored, lead);
+        assert_eq!(
+            store
+                .project_lead_designation(project)
+                .expect("restored state")
+                .seat,
+            Some(restored)
+        );
+        let roster = store.project_roster(project, 10).expect("project roster");
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|seat| seat.id == worker && seat.role == "worker")
+        );
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|seat| seat.id == lead && seat.role == LEAD_ROLE)
+        );
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|seat| seat.id == restored && seat.role == LEAD_ROLE)
+        );
+        assert_lead_starts_awake(&store, project, restored);
+    }
 }

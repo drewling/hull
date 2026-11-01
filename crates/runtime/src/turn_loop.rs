@@ -55,13 +55,53 @@ impl TurnLoop {
 
 #[cfg(test)]
 mod tests {
-    
+    use super::{CallKind, TurnLoop};
 
+    #[test]
+    fn explicit_twenty_round_limit_gets_one_tools_off_landing_call() {
+        let mut loop_state = TurnLoop::new(Some(20));
+        for _ in 0..20 {
+            assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
+            loop_state.record_tool_round();
+        }
+        assert_eq!(loop_state.next_call(), CallKind::Landing);
+        assert_eq!(loop_state.next_call(), CallKind::Stop);
+    }
 
+    #[test]
+    fn unlimited_work_runs_past_twenty_rounds_without_a_landing_call() {
+        let mut loop_state = TurnLoop::new(None);
+        for _ in 0..21 {
+            assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
+            loop_state.record_tool_round();
+        }
+        assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
+    }
 
+    #[test]
+    fn stop_continuation_reserves_only_a_tool_enabled_round_before_landing() {
+        let one_round = TurnLoop::new(Some(1));
+        assert!(!one_round.can_reserve_continuation_round());
 
+        let mut two_rounds = TurnLoop::new(Some(2));
+        assert!(two_rounds.can_reserve_continuation_round());
+        two_rounds.record_tool_round();
+        assert!(!two_rounds.can_reserve_continuation_round());
 
+        assert!(TurnLoop::new(None).can_reserve_continuation_round());
+    }
 
-
-
+    #[test]
+    fn explicit_seat_limit_controls_rounds_without_counting_the_landing_call() {
+        let limit = Some(2);
+        let mut loop_state = TurnLoop::new(limit);
+        assert_eq!(loop_state.current_tool_round(), 1);
+        for _ in 0..2 {
+            assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
+            loop_state.record_tool_round();
+        }
+        assert_eq!(loop_state.current_tool_round(), 3);
+        assert_eq!(loop_state.next_call(), CallKind::Landing);
+        assert_eq!(loop_state.next_call(), CallKind::Stop);
+    }
 }

@@ -538,21 +538,138 @@ fn voice_error_message(error: &VoiceTaskError) -> String {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
-    
+    use super::*;
+    use crate::{keymap::KeymapState, shell::AppShell};
+    use gpui::{ParentElement, Render, div};
+    use hull_core::ProjectId;
 
+    struct VoiceMonitorHarness {
+        composer: gpui::Entity<NewWorkComposer>,
+    }
 
+    impl Render for VoiceMonitorHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            div().child(self.composer.clone())
+        }
+    }
 
+    fn voice_monitor_test_data() -> (
+        tempfile::TempDir,
+        tokio::runtime::Runtime,
+        crate::shell::runtime_data::RuntimeProjectData,
+        ProjectId,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime executor");
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let project = ProjectId::new();
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Voice monitor focus test",
+        );
+        (root, executor, data, project)
+    }
 
+    #[gpui::test]
+    fn recording_continues_after_the_app_loses_focus(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data, project) = voice_monitor_test_data();
+        let session = VoiceSessionId::new();
+        let attempt = 1;
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                        provider_usage_fixture: None,
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                    },
+                )
+            });
+            let shell_ref = shell.downgrade();
+            let composer = cx.new(|cx| {
+                let mut composer =
+                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                composer.voice_attempt = attempt;
+                composer.voice_context = Some(VoiceContext {
+                    attempt,
+                    target: VoiceTarget::new_work(
+                        project,
+                        None,
+                        composer.voice_target_id,
+                        composer.draft_revision,
+                    ),
+                    cancellation: VoiceCancellation::new(),
+                    selection: 0..0,
+                    previous_text: String::new(),
+                });
+                composer.voice_state = VoiceState::Recording {
+                    session,
+                    started: Instant::now(),
+                };
+                NewWorkComposer::start_voice_monitor(attempt, session, composer.window_handle, cx);
+                composer
+            });
+            VoiceMonitorHarness { composer }
+        });
 
+        window.deactivate_window();
+        window
+            .executor()
+            .advance_clock(MONITOR_INTERVAL + Duration::from_millis(1));
+        window.update(|_, cx| {
+            let harness = harness.read(cx);
+            assert!(matches!(
+                harness.composer.read(cx).voice_state,
+                VoiceState::Recording { session: active, .. } if active == session
+            ));
+        });
+    }
 
+    #[gpui::test]
+    async fn voice_monitor_timer_runs_on_the_gpui_executor(test_cx: &mut gpui::TestAppContext) {
+        wait_for_monitor_interval(&test_cx.background_executor).await;
+    }
 
+    #[test]
+    fn discarding_an_edited_transcript_keeps_all_composer_text() {
+        let previous = "Keep this opening";
+        let inserted = "Keep this opening, dictated words";
+        let current = "Keep this opening, dictated words and later typed text";
 
+        assert_eq!(
+            voice_draft_restore_text(previous, inserted, current, true),
+            None
+        );
+    }
 
+    #[test]
+    fn discarding_an_unchanged_transcript_restores_previous_text() {
+        let previous = "Keep this opening";
+        let inserted = "Keep this opening, dictated words";
 
-
-
-
+        assert_eq!(
+            voice_draft_restore_text(previous, inserted, inserted, false),
+            Some(previous.to_owned())
+        );
+    }
 }

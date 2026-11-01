@@ -278,9 +278,177 @@ mod tests {
         );
     }
 
+    #[test]
+    fn manual_checkpoint_rechecks_source_snapshot_after_preflight() {
+        let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
+        let request = manual_request(&source, &operation.as_ref());
+        assert_eq!(
+            source
+                .store
+                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
+                .unwrap(),
+            None
+        );
 
+        let transcript_operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
+        source
+            .store
+            .commit_transcript(
+                CommandId::new(),
+                source.run,
+                ArtifactRef {
+                    path: ProjectRelativePath::new("transcript/two.json").unwrap(),
+                    content_hash: ContentHash::sha256(b"transcript two"),
+                    media_type: Some("application/json".to_owned()),
+                },
+                1,
+                source.owner,
+                &transcript_operation.as_ref(),
+            )
+            .unwrap();
+        transcript_operation
+            .bind_generation(source.run, source.attempt)
+            .unwrap();
+        transcript_operation
+            .complete_generation(&source.store)
+            .unwrap();
 
+        assert!(matches!(
+            source.store.admit_manual_context_checkpoint(
+                AdmitManualContextCheckpointInput {
+                    request,
+                    checkpoint_hash: ContentHash::sha256(b"stale summary"),
+                },
+                &operation.as_ref(),
+            ),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert_eq!(
+            source
+                .store
+                .manual_context_checkpoint_admissions(source.project, source.seat)
+                .unwrap(),
+            Vec::<ManualContextCheckpointAdmission>::new()
+        );
+    }
 
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn completed_intervening_run_invalidates_manual_checkpoint_preflight() {
+        let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
+        let mut request = manual_request(&source, &operation.as_ref());
+        assert_eq!(
+            source
+                .store
+                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
+                .unwrap(),
+            None
+        );
+
+        let intervening = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
+        let revision = SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"instructions"),
+        );
+        let run = RunId::new();
+        source
+            .store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    run,
+                    source.task,
+                    Scope::new(source.project, None, None).unwrap(),
+                    source.owner,
+                    vec![revision.clone()],
+                ),
+                &intervening.as_ref(),
+            )
+            .unwrap();
+        let attempt = AttemptId::new();
+        source
+            .store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision: revision,
+                    credential_ref: None,
+                },
+                source.owner,
+                &intervening.as_ref(),
+            )
+            .unwrap();
+        source
+            .store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                source.owner,
+                &intervening.as_ref(),
+            )
+            .unwrap();
+        source
+            .store
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                source.owner,
+                &intervening.as_ref(),
+            )
+            .unwrap();
+        intervening.bind_generation(run, attempt).unwrap();
+        intervening.complete_generation(&source.store).unwrap();
+
+        assert!(matches!(
+            source.store.admit_manual_context_checkpoint(
+                AdmitManualContextCheckpointInput {
+                    request: request.clone(),
+                    checkpoint_hash: ContentHash::sha256(b"stale summary"),
+                },
+                &operation.as_ref(),
+            ),
+            Err(StoreError::RevisionConflict)
+        ));
+
+        // Reproduce the old caller behavior: take the new cursor after the source snapshot.
+        request.source_event_cursor = source
+            .store
+            .seat_view_snapshot(source.project, 1)
+            .unwrap()
+            .cursor;
+        assert!(matches!(
+            source.store.admit_manual_context_checkpoint(
+                AdmitManualContextCheckpointInput {
+                    request,
+                    checkpoint_hash: ContentHash::sha256(b"stale summary"),
+                },
+                &operation.as_ref(),
+            ),
+            Err(StoreError::InvalidTransition)
+        ));
+    }
 
     #[test]
     fn manual_checkpoint_scope_is_validated_before_receipt_replay() {

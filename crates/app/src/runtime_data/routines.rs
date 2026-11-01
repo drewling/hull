@@ -447,9 +447,69 @@ mod tests {
     use hull_core::ProjectId;
     use hull_runtime::RoutineListItem;
 
+    #[test]
+    fn project_switch_discards_a_late_routine_page() {
+        let mut state = RoutinesViewState::default();
+        let current = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let old_selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let request = CommandId::new();
+        state.begin(current, request);
+        let outcome = RoutinePageLoadOutcome {
+            selection: old_selection,
+            request,
+            offset: 0,
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
+        };
 
+        assert!(!state.apply(outcome));
+        assert!(state.loading);
+        assert!(!state.error);
+    }
 
+    #[test]
+    fn loading_a_later_page_preserves_rows_and_uses_the_store_offset() {
+        let mut state = RoutinesViewState::default();
+        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let first = routine_item(RoutineId::new(), "First");
+        state.begin(selection, CommandId::new());
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request: state.request.unwrap(),
+            offset: 0,
+            result: Ok(RoutineListPage {
+                routines: vec![first],
+                next_offset: Some(1),
+            }),
+        }));
 
+        let mut second = routine_item(RoutineId::new(), "Second");
+        let last_run = hull_runtime::RoutineLastRun {
+            state: hull_runtime::RoutineLastRunState::Ok,
+            at: hull_core::Timestamp::now(),
+        };
+        second.last_run = Some(last_run);
+        let second_id = second.definition.id;
+        let request = CommandId::new();
+        state.begin_page(selection, request, 1);
+        assert_eq!(state.rows.len(), 1);
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request,
+            offset: 1,
+            result: Ok(RoutineListPage {
+                routines: vec![second],
+                next_offset: None,
+            }),
+        }));
+
+        assert_eq!(state.rows.len(), 2);
+        assert_eq!(state.rows[0].work.outcome, "First");
+        assert_eq!(state.rows[1].work.outcome, "Second");
+        assert_eq!(state.last_runs.get(&second_id), Some(&Some(last_run)));
+        assert_eq!(state.next_offset, None);
+    }
 
     #[test]
     fn failed_later_page_preserves_selection_and_retry_recovers_without_duplicates() {

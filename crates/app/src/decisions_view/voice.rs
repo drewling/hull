@@ -657,7 +657,8 @@ fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> St
 #[cfg(test)]
 mod tests {
     use super::{
-        VoiceState, transcription_attempt_is_current,
+        VoiceState, replace_at_selection, transcription_attempt_is_current,
+        voice_start_attempt_is_current,
     };
     use hull_core::VoiceSessionId;
 
@@ -1058,7 +1059,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn delayed_start_after_selection_change_cannot_adopt_the_new_attempt() {
+        let old_attempt = hull_core::VoiceTargetId::new();
+        let new_attempt = hull_core::VoiceTargetId::new();
+        let state = VoiceState::Starting;
 
+        assert!(!voice_start_attempt_is_current(
+            old_attempt,
+            Some(new_attempt),
+            state,
+        ));
+        assert!(voice_start_attempt_is_current(
+            new_attempt,
+            Some(new_attempt),
+            state,
+        ));
+    }
 
     #[test]
     fn delayed_transcription_after_cancel_and_restart_cannot_claim_new_session() {
@@ -1084,7 +1101,16 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn transcript_replaces_only_the_pinned_answer_selection() {
+        assert_eq!(
+            replace_at_selection("Plan old for Friday", 5..8, "new"),
+            Some(("Plan new for Friday".to_owned(), 8))
+        );
+    }
 
-
-
+    #[test]
+    fn transcript_rejects_a_selection_inside_a_utf8_character() {
+        assert_eq!(replace_at_selection("café", 3..4, "x"), None);
+    }
 }

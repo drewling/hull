@@ -706,7 +706,37 @@ mod tests {
     use super::{ChildGuard, wait_child_exit};
     use std::{process::Command, time::Duration};
 
+    #[tokio::test]
+    async fn timed_out_cli_wait_force_kills_and_reaps_child() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command.spawn().expect("sleep command should start");
 
+        let result = wait_child_exit(&mut child, Duration::from_millis(10)).await;
 
+        assert!(result.is_err());
+        assert!(child.try_wait().expect("child should be reaped").is_some());
+    }
 
+    #[test]
+    fn dropping_cli_guard_kills_and_reaps_child() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let child = command.spawn().expect("sleep command should start");
+        let pid = child.id();
+        drop(ChildGuard::new(child));
+
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        assert_eq!(result, -1, "guard should leave no running child process");
+    }
 }

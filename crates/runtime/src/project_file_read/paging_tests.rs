@@ -20,9 +20,81 @@ fn page(root: &Path, arguments: &Value) -> Result<Value, PageError> {
     Ok(serde_json::from_str(text).unwrap())
 }
 
+#[test]
+fn large_utf8_pages_reconstruct_content_without_gaps_and_pin_version() {
+    let root = tempfile::tempdir().unwrap();
+    let original = "a\"\n🦀é".repeat(130_000);
+    assert!(original.len() > crate::MAX_PROJECT_FILE_BYTES);
+    fs::write(root.path().join("text.txt"), &original).unwrap();
+    let mut arguments = json!({"offset": 0, "max_bytes": 65535});
+    let mut reconstructed = String::new();
+    loop {
+        let result = page(root.path(), &arguments).unwrap();
+        assert_eq!(
+            result["version"],
+            ContentHash::sha256(original.as_bytes()).as_str()
+        );
+        assert_eq!(result["offset"], reconstructed.len() as u64);
+        assert_eq!(result["total_bytes"], original.len() as u64);
+        assert_eq!(result["edit_receipt"], false);
+        reconstructed.push_str(result["text"].as_str().unwrap());
+        assert_eq!(result["end_offset"], reconstructed.len() as u64);
+        if !result["has_more"].as_bool().unwrap() {
+            assert!(result["next_offset"].is_null());
+            assert_eq!(
+                result["complete"], false,
+                "last page is not full-file coverage"
+            );
+            break;
+        }
+        arguments =
+            json!({"offset":result["next_offset"], "version":result["version"], "max_bytes":65535});
+    }
+    assert_eq!(reconstructed, original);
+    fs::write(root.path().join("text.txt"), original.replace('a', "b")).unwrap();
+    assert!(matches!(
+        page(root.path(), &arguments),
+        Err(PageError::Changed)
+    ));
+}
 
-
-
+#[test]
+fn pages_reject_invalid_boundaries_and_malformed_utf8_even_outside_page() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("text.txt");
+    fs::write(&file, "a🦀bc").unwrap();
+    let first = page(root.path(), &json!({"offset":0,"max_bytes":4})).unwrap();
+    assert_eq!(first["text"], "a");
+    assert_eq!(first["next_offset"], 1);
+    assert!(matches!(
+        page(root.path(), &json!({"offset":2,"version":first["version"]})),
+        Err(PageError::InvalidPage)
+    ));
+    assert!(matches!(
+        page(root.path(), &json!({"offset":1})),
+        Err(PageError::InvalidPage)
+    ));
+    let mut malformed = vec![b'a'; 8191];
+    malformed.extend_from_slice("🦀".as_bytes());
+    malformed.push(0xff);
+    fs::write(&file, &malformed).unwrap();
+    assert!(matches!(
+        page(root.path(), &json!({"offset":0,"max_bytes":4})),
+        Err(PageError::InvalidUtf8)
+    ));
+    malformed.pop();
+    malformed.pop();
+    fs::write(&file, &malformed).unwrap();
+    assert!(matches!(
+        page(root.path(), &json!({"offset":0})),
+        Err(PageError::InvalidUtf8)
+    ));
+    fs::write(&file, "").unwrap();
+    let empty = page(root.path(), &json!({"offset":0})).unwrap();
+    assert_eq!(empty["complete"], true);
+    assert_eq!(empty["edit_receipt"], false);
+    assert_eq!(empty["has_more"], false);
+}
 
 #[test]
 fn page_cancellation_never_returns_partial_success() {

@@ -548,14 +548,48 @@ pub(super) async fn message_for_send(
 #[cfg(test)]
 mod tests {
     use super::{
-        TaskId, generation_cli_error,
+        ProviderEffort, ProviderRequestDefaults, TaskId, generation_cli_error,
+        send_request_defaults,
     };
 
+    #[test]
+    fn compact_uses_host_route_defaults_without_explicit_route_flags() {
+        let defaults = ProviderRequestDefaults {
+            effort: Some(ProviderEffort::High),
+            max_output_tokens: Some(222),
+        };
+        assert_eq!(
+            send_request_defaults(defaults, false, true, None, None),
+            (Some(ProviderEffort::High), Some(222))
+        );
+    }
 
+    #[test]
+    fn authored_request_options_override_host_route_defaults() {
+        let defaults = ProviderRequestDefaults {
+            effort: Some(ProviderEffort::High),
+            max_output_tokens: Some(222),
+        };
+        assert_eq!(
+            send_request_defaults(defaults, false, true, Some(ProviderEffort::Low), Some(128),),
+            (Some(ProviderEffort::Low), Some(128))
+        );
+    }
 
+    #[test]
+    fn route_change_error_identifies_saved_task_input_and_same_task_retry() {
+        let task = TaskId::new();
+        let seat = super::super::SeatId::new();
+        let message =
+            generation_cli_error(crate::RuntimeError::SeatModelRouteUnavailable, task, seat)
+                .to_string();
 
-
-
+        assert!(message.contains(&task.to_string()));
+        assert!(message.contains("full request saved"));
+        assert!(message.contains("no provider request was sent"));
+        assert!(message.contains(&format!("task input {task}")));
+        assert!(message.contains(&format!("seat {seat} retry {task}")));
+    }
 
     #[test]
     fn generic_store_conflict_does_not_claim_provider_was_not_called() {

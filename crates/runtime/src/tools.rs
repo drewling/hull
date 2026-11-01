@@ -854,7 +854,7 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
 
 #[cfg(test)]
 mod tests {
-    use super::ToolRegistration;
+    use super::{ToolBackend, ToolRegistration};
     use hull_core::ProjectId;
     use std::path::PathBuf;
 
@@ -896,11 +896,91 @@ mod tests {
         }
     }
 
+    #[test]
+    fn project_apply_patch_registration_requires_patch_and_keeps_project_scope() {
+        let project = ProjectId::new();
+        let root = PathBuf::from("/fixture/project");
+        let registration = ToolRegistration::project_apply_patch(project, root.clone());
 
+        assert_eq!(registration.schema().name, "project.apply_patch");
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["patch"])
+        );
+        assert_eq!(registration.project_scope(), Some(project));
+        assert!(matches!(
+            &registration.backend,
+            ToolBackend::ProjectApplyPatch {
+                project: registered_project,
+                root: registered_root
+            } if *registered_project == project && registered_root == &root
+        ));
+    }
 
+    #[test]
+    fn project_create_routine_is_project_scoped_and_requires_schedule_details() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_create_routine(project);
 
+        assert_eq!(registration.schema().name, "project.create_routine");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["title", "instruction", "target", "schedule_kind"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["schedule_kind"]["enum"],
+            serde_json::json!(["one_off", "daily", "weekly"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["weekdays"]["description"],
+            "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["time"]["description"],
+            "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["at"]["description"],
+            "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+    }
 
+    #[test]
+    fn project_list_seats_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_list_seats(project);
 
+        assert_eq!(registration.schema().name, "project.list_seats");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"],
+            serde_json::json!({})
+        );
+    }
 
+    #[test]
+    fn project_read_seat_plan_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_read_seat_plan(project);
 
+        assert_eq!(registration.schema().name, "project.read_seat_plan");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["seat_id"])
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 }

@@ -61,9 +61,54 @@ pub(super) fn is_saved_plan_nudge(message: &Message) -> bool {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+    use super::unfinished_plan_nudge;
+    use hull_core::{ContentBlock, Role};
+    use hull_core::{ProjectId, SeatId, TodoItem, TodoItemId, TodoPlan, TodoStatus};
 
+    #[test]
+    fn plan_projection_keeps_revision_and_distinguishes_duplicate_titles() {
+        let active_id = TodoItemId::new();
+        let pending_id = TodoItemId::new();
+        let plan = TodoPlan {
+            project: ProjectId::new(),
+            seat: SeatId::new(),
+            revision: 7,
+            items: vec![
+                TodoItem {
+                    id: active_id,
+                    title: "Same title".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: pending_id,
+                    title: "Same title".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: TodoItemId::new(),
+                    title: "Finished title".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+            ],
+        };
 
+        let message = unfinished_plan_nudge(&plan).expect("unfinished items produce a nudge");
+        assert_eq!(message.role(), Role::System);
+        let text = message
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .expect("the nudge is text");
+        assert!(text.contains("Store revision 7"));
+        assert!(text.contains(&format!("[id={active_id}]")));
+        assert!(text.contains(&format!("[id={pending_id}]")));
+        assert_eq!(text.matches("Same title").count(), 2);
+        assert!(!text.contains("Finished title"));
+    }
 }

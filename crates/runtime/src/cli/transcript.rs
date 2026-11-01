@@ -230,7 +230,56 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn transcript_scan_crosses_more_than_one_hundred_bounded_pages() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let snapshot_cursor = EventCursor::new(900);
+        let high_water = 101;
+        let mut requests = 0_u64;
 
+        let scan = collect_transcript_pages(
+            |cursor| {
+                let index = requests;
+                requests += 1;
+                async move {
+                    assert_eq!(
+                        cursor.and_then(TranscriptCursor::after_sequence),
+                        (index > 0).then_some(index)
+                    );
+                    let sequence = index + 1;
+                    Ok(crate::TranscriptContentPage {
+                        project,
+                        run,
+                        snapshot_cursor,
+                        high_water_sequence: Some(high_water),
+                        blocks: vec![transcript_block(sequence)],
+                        next_cursor: (sequence < high_water).then(|| {
+                            TranscriptCursor::new(
+                                project,
+                                run,
+                                Some(sequence),
+                                high_water,
+                                snapshot_cursor,
+                            )
+                        }),
+                    })
+                }
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(requests, 101);
+        assert_eq!(scan.blocks.len(), 101);
+        assert_eq!(scan.blocks.first().unwrap().sequence, 1);
+        assert_eq!(scan.blocks.last().unwrap().sequence, high_water);
+        assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(scan.high_water_sequence, Some(high_water));
+        assert!(scan.next_cursor.is_none());
+        assert!(!scan.cancelled);
+    }
 
     #[tokio::test]
     async fn cancelled_transcript_scan_returns_the_exact_next_page_cursor() {

@@ -1,4 +1,3 @@
-#![cfg_attr(test, allow(dead_code, unused_imports))]
 //! Headless Runtime facade for durable provider generation and brokered tools.
 //!
 //! The Store is synchronous. Every call is run on Tokio's blocking pool behind a bounded

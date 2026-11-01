@@ -1,4 +1,3 @@
-#![cfg_attr(test, allow(dead_code, unused_imports))]
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;

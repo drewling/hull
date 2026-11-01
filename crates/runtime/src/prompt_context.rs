@@ -466,11 +466,100 @@ fn context_source_error(error: std::io::Error) -> RuntimeError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn prompt_layers_keep_stable_order_and_mark_local_counts_unavailable() {
+        let seat = layer(PromptLayerKind::Seat, None, "seat".into(), false);
+        let global = layer(
+            PromptLayerKind::GlobalInstructions,
+            None,
+            "global".into(),
+            false,
+        );
+        let project = layer(
+            PromptLayerKind::ProjectInstructions,
+            None,
+            "project".into(),
+            false,
+        );
+        let layers = ordered_layers(
+            layer(PromptLayerKind::Base, None, "base".into(), false),
+            vec![global, project, seat],
+            Some("skills".into()),
+            Some("environment".into()),
+        );
+        assert_eq!(
+            layers.iter().map(|item| item.kind).collect::<Vec<_>>(),
+            [
+                PromptLayerKind::Base,
+                PromptLayerKind::Seat,
+                PromptLayerKind::Skills,
+                PromptLayerKind::GlobalInstructions,
+                PromptLayerKind::ProjectInstructions,
+                PromptLayerKind::Environment,
+            ]
+        );
+        assert!(matches!(
+            layers[0].token_measurement,
+            TokenMeasurement::Unavailable { .. }
+        ));
+    }
 
+    #[tokio::test]
+    async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("seat.md");
+        let content = format!("{}end", "x".repeat(MAX_INSTRUCTION_BYTES));
+        tokio::fs::write(&path, content.as_bytes()).await.unwrap();
+        let mut budget = 0;
+        let loaded = read_instruction_file(path.clone(), None, &mut budget)
+            .await
+            .unwrap();
+        assert!(loaded.truncated);
+        assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
+        assert_eq!(budget, MAX_INSTRUCTION_BYTES);
 
+        let seat_path = hull_core::ProjectRelativePath::new("seat.md").unwrap();
+        let expected = ContentHash::sha256(content.as_bytes());
+        let mut pinned_budget = 0;
+        let loaded =
+            load_project_instruction_source(root.path(), &seat_path, &expected, &mut pinned_budget)
+                .await
+                .unwrap();
+        assert!(loaded.truncated);
+        assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
 
+        let changed_tail = format!("{}new", "x".repeat(MAX_INSTRUCTION_BYTES));
+        tokio::fs::write(&path, changed_tail.as_bytes())
+            .await
+            .unwrap();
+        let mut stale_budget = 0;
+        assert!(matches!(
+            load_project_instruction_source(root.path(), &seat_path, &expected, &mut stale_budget)
+                .await,
+            Err(RuntimeError::ContextSourceUnavailable)
+        ));
+    }
 
+    #[tokio::test]
+    async fn instruction_truncation_preserves_utf8_without_hiding_malformed_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("AGENTS.md");
+        let content = format!("{}é", "x".repeat(MAX_INSTRUCTION_BYTES - 1));
+        tokio::fs::write(&path, content.as_bytes()).await.unwrap();
+        let loaded = read_instruction_file(path.clone(), None, &mut 0)
+            .await
+            .unwrap();
+        assert!(loaded.truncated);
+        assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES - 1);
 
+        let mut invalid = vec![b'x'; MAX_INSTRUCTION_BYTES + 1];
+        invalid[1] = 0xff;
+        tokio::fs::write(&path, invalid).await.unwrap();
+        assert!(matches!(
+            read_instruction_file(path, None, &mut 0).await,
+            Err(RuntimeError::ContextSourceUnavailable)
+        ));
+    }
 
     #[tokio::test]
     async fn global_hull_instructions_precede_project_fallback_with_conflict_notice() {

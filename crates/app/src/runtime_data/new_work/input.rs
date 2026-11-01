@@ -184,11 +184,29 @@ impl NewWorkComposer {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    
+    use std::time::Instant;
 
-    
+    use hull_core::VoiceSessionId;
 
-    
+    use super::*;
 
-
+    #[test]
+    fn active_voice_capture_blocks_start_work_submission() {
+        for state in [
+            VoiceState::Starting,
+            VoiceState::CancellingStart,
+            VoiceState::Recording {
+                session: VoiceSessionId::new(),
+                started: Instant::now(),
+            },
+            VoiceState::Transcribing {
+                session: VoiceSessionId::new(),
+            },
+        ] {
+            assert!(voice_capture_active(state), "{state:?}");
+        }
+        for state in [VoiceState::Idle, VoiceState::Draft, VoiceState::Failed] {
+            assert!(!voice_capture_active(state), "{state:?}");
+        }
+    }
 }

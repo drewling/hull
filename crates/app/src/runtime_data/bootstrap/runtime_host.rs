@@ -334,9 +334,96 @@ fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+    use super::super::{CommandId, ProjectSelection};
+    use super::*;
+    use hull_runtime::{RuntimeCommand, ShutdownMode};
 
+    #[test]
+    fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let working_directory = temp.path().join("working-directory");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&working_directory).unwrap();
+        let project = ProjectId::new();
+        let setup_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let opened = setup_runtime
+            .block_on(open_project_free_host_runtime(&data_dir))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Legacy project".to_owned(),
+                root: None,
+            }))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(opened);
+        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
 
+        let mut host =
+            RuntimeHost::start_at_with_legacy_fallback(data_dir, Some(working_directory.clone()))
+                .expect("saved rootless project remains readable");
+        let verified_working_directory = working_directory
+            .canonicalize()
+            .expect("legacy fallback path canonicalizes");
+        let selected = host
+            .selected_project_data()
+            .expect("saved project selection is restored");
+        setup_runtime.block_on(async {
+            selected
+                .ensure_project_context()
+                .await
+                .expect("legacy working-directory fallback opens the project context");
+            let selection = ProjectSelection::new(project, CommandId::new());
+            let outcome = selected.load_project_home(selection).await;
+            assert!(outcome.roster.is_ok());
+            assert_eq!(outcome.recovery_issue, None);
+            assert_eq!(outcome.folder_issue, None);
+            assert!(outcome.legacy_rootless_fallback_verified);
+            assert_eq!(
+                outcome.legacy_rootless_fallback_path.as_deref(),
+                Some(verified_working_directory.as_path())
+            );
+
+            let mut home = crate::project_home::ProjectHomeModel::new(selection, "Legacy project");
+            assert!(home.apply_sections(outcome, false));
+            assert_eq!(home.root_recovery_issue, None);
+            assert_eq!(
+                home.legacy_rootless_fallback_path.as_deref(),
+                Some(verified_working_directory.as_path())
+            );
+
+            let roster = selected.runtime.project_roster(project, 1).await.unwrap();
+            assert_eq!(roster.project.root, None);
+
+            fs::remove_dir_all(&working_directory)
+                .expect("legacy fallback directory can be removed for the unavailable case");
+            let unavailable = selected.load_project_home(selection).await;
+            assert_eq!(
+                unavailable.folder_issue,
+                Some(ProjectRecoveryIssue::MissingRoot)
+            );
+            assert!(!unavailable.legacy_rootless_fallback_verified);
+            let fallback_path = unavailable
+                .legacy_rootless_fallback_path
+                .as_deref()
+                .expect("unavailable fallback path remains available for recovery");
+            assert_eq!(fallback_path, working_directory.as_path());
+            assert!(home.apply_sections(unavailable, false));
+            assert_eq!(home.legacy_rootless_fallback_path, None);
+            assert_eq!(
+                home.root_recovery_path.as_deref(),
+                Some(working_directory.as_path())
+            );
+        });
+        drop(selected);
+        host.shutdown_and_join();
+    }
 }

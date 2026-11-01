@@ -324,9 +324,14 @@ mod tests {
     use super::*;
     use crate::CURRENT_SCHEMA_VERSION;
     use hull_core::{
-        AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash,
-        OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-        QueueItemId, Scope, SeatId, TaskId, Timestamp,
+        AggregateId, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, CommandId,
+        ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption,
+        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+        DecisionState, DecisionUrgency, DecisionValue, OwnerFence, PresenceMode, ProjectId,
+        ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, RunState, Scope, SeatId,
+        TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary,
+        ToolCallId, ToolCallNoDispatchOutcome,
     };
 
     fn acquire_test_owner(
@@ -439,19 +444,835 @@ mod tests {
         assert!(second.next.is_none());
     }
 
+    fn start_activity_run(
+        store: &Store,
+        project: ProjectId,
+        task: TaskId,
+        fence: OwnerFence,
+    ) -> (
+        hull_core::RunId,
+        hull_core::AttemptId,
+        crate::ProjectOperationPermit,
+    ) {
+        let run = hull_core::RunId::new();
+        let attempt = hull_core::AttemptId::new();
+        let operation = store.begin_project_operation(project).unwrap();
+        let source_revision = hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        );
+        let context = hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            fence,
+            vec![source_revision.clone()],
+        );
+        store
+            .begin_run(CommandId::new(), context, &operation.as_ref())
+            .unwrap();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptRouteSnapshot {
+                    provider: "test-provider".to_owned(),
+                    route: "test-route".to_owned(),
+                    model: "test-model".to_owned(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        (run, attempt, operation)
+    }
 
+    fn record_activity_for_failed_run(
+        store: &Store,
+        run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
+        fence: OwnerFence,
+        operation: &crate::ProjectOperationPermit,
+    ) {
+        store
+            .record_tool_call_not_dispatched(
+                crate::RecordToolCallNotDispatchedInput {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    call: hull_core::ToolCallId::new(),
+                    category: ToolActivityCategory::Team,
+                    outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+                    fence,
+                },
+                &operation.as_ref(),
+            )
+            .unwrap();
+        let effect = hull_core::EffectId::new();
+        store
+            .record_effect_intent(
+                CommandId::new(),
+                run,
+                attempt,
+                effect,
+                hull_core::ToolCallId::new(),
+                "project.read_file",
+                ContentHash::sha256(b"private arguments"),
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+            .unwrap();
+        store
+            .settle_effect(
+                CommandId::new(),
+                effect,
+                hull_core::ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+                fence,
+            )
+            .unwrap();
+        store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                hull_core::AttemptState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Failed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
 
+    #[test]
+    fn away_briefing_projects_bounded_tool_activity_for_the_terminal_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-tool-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-tool-activity-test");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
 
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert_eq!(
+            item.tool_activity,
+            vec![
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Admitted,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Dispatched,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::ProjectFile,
+                    outcome: ToolActivityOutcome::Succeeded,
+                    count: 1,
+                },
+                ToolActivitySummary {
+                    category: ToolActivityCategory::Team,
+                    outcome: ToolActivityOutcome::Denied,
+                    count: 1,
+                },
+            ]
+        );
+    }
 
+    #[test]
+    fn away_briefing_later_page_keeps_activity_at_pinned_high_water() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-paged-activity.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "paged tool activity")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-paged-activity-test");
+        let (first_task, _) = create_work(&store, project, owner);
+        let (second_task, _) = create_work(&store, project, owner);
+        let (later_task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
 
+        let (first_run, first_attempt, first_operation) =
+            start_activity_run(&store, project, first_task, fence);
+        record_activity_for_failed_run(&store, first_run, first_attempt, fence, &first_operation);
+        let (second_run, second_attempt, second_operation) =
+            start_activity_run(&store, project, second_task, fence);
+        record_activity_for_failed_run(
+            &store,
+            second_run,
+            second_attempt,
+            fence,
+            &second_operation,
+        );
 
+        let first_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(first_page.items.len(), 1);
+        assert_eq!(first_page.items[0].run, Some(first_run));
+        let pinned_high_water = first_page.high_water;
+        let continuation = first_page.next.expect("second run is on the next page");
 
+        let (later_run, later_attempt, later_operation) =
+            start_activity_run(&store, project, later_task, fence);
+        record_activity_for_failed_run(&store, later_run, later_attempt, fence, &later_operation);
 
+        let second_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: Some(continuation),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(second_page.high_water, pinned_high_water);
+        assert_eq!(second_page.items.len(), 1);
+        let item = &second_page.items[0];
+        assert_eq!(item.run, Some(second_run));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::ProjectFile
+                && summary.outcome == ToolActivityOutcome::Succeeded
+                && summary.count == 1
+        }));
+        assert!(item.tool_activity.iter().any(|summary| {
+            summary.category == ToolActivityCategory::Team
+                && summary.outcome == ToolActivityOutcome::Denied
+                && summary.count == 1
+        }));
+        assert!(second_page.next.is_none());
+    }
 
+    #[test]
+    fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            Store::open(directory.path().join("briefing-many-activity-runs.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "many activity runs")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-many-activity-runs");
+        let (task, _) = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
 
+        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let scope = Scope::new(project, None, None).unwrap();
+        store
+            .with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                for _ in 0..4096 {
+                    let synthetic_run = RunId::new();
+                    crate::append_event(
+                        &transaction,
+                        &scope,
+                        AggregateId::Run(synthetic_run),
+                        1,
+                        CommandId::new(),
+                        Actor::User,
+                        hull_core::DomainEvent::ToolCallNotDispatched {
+                            run: synthetic_run,
+                            attempt: AttemptId::new(),
+                            call: ToolCallId::new(),
+                            category: ToolActivityCategory::Team,
+                            outcome: ToolCallNoDispatchOutcome::Denied,
+                        },
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
 
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::Failure)
+            .unwrap();
+        assert_eq!(item.run, Some(run));
+        assert!(item.tool_activity.contains(&ToolActivitySummary {
+            category: ToolActivityCategory::Team,
+            outcome: ToolActivityOutcome::Denied,
+            count: 1,
+        }));
+    }
 
+    #[test]
+    fn public_store_briefing_pages_one_hundred_items_and_rejects_limit_101() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("briefing-limit.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "briefing limit")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-limit-test");
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
 
+        for _ in 0..101 {
+            let (task, item) = create_work(&store, project, owner);
+            complete_work(&store, task, item, owner, fence);
+        }
+
+        let first = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 100,
+            })
+            .unwrap();
+        assert_eq!(first.items.len(), 100);
+        assert!(first.next.is_some());
+        assert!(
+            first
+                .items
+                .iter()
+                .all(|item| item.kind == BriefingKind::WorkCompleted)
+        );
+
+        let last = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: first.next,
+                limit: 100,
+            })
+            .unwrap();
+        assert_eq!(last.items.len(), 1);
+        assert!(last.next.is_none());
+
+        assert!(matches!(
+            store.briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 101,
+            }),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One integration test verifies answer-event pins against the latest persisted decision metadata."
+    )]
+    fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("decision-briefing.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let requester = SeatId::new();
+        let task = TaskId::new();
+        let obligation = QueueItemId::new();
+        store
+            .create_project(CommandId::new(), project, "decision")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, requester, "requester", "worker")
+            .unwrap();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "decision task".to_owned(),
+                outcome: "choose".to_owned(),
+                done_condition: "answered".to_owned(),
+                first_obligation: obligation,
+                owner: requester,
+                source_revision: None,
+            })
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, requester, "decision-briefing-test");
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+
+        let pinned = ArtifactRef {
+            path: ProjectRelativePath::new("decision/pinned.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"pinned"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        let later = ArtifactRef {
+            path: ProjectRelativePath::new("decision/later.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"later"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        let decision = DecisionId::new();
+        let option = DecisionOptionId::new();
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let request = DecisionRequest {
+            id: decision,
+            revision: DecisionRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            created_at: now,
+            origin: DecisionOrigin {
+                task: Some(task),
+                obligation: Some(obligation),
+                requester,
+                requester_generation: fence.generation,
+            },
+            route: vec![
+                DecisionRouteHop {
+                    holder: Actor::Seat(requester),
+                    entered_at: now,
+                    state: DecisionHopState::Current,
+                },
+                DecisionRouteHop {
+                    holder: Actor::User,
+                    entered_at: now,
+                    state: DecisionHopState::Waiting,
+                },
+            ],
+            current_hop: Some(0),
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Normal,
+            blocked: hull_core::BlockedWorkContext {
+                count: 0,
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: "Which option?".to_owned(),
+            response_options: vec![DecisionOption {
+                id: option,
+                response: DecisionResponseKind::Choose,
+                label: "Use pinned evidence".to_owned(),
+                constraints: Vec::new(),
+                action: None,
+            }],
+            evidence: vec![pinned.clone()],
+            proposal: None,
+        };
+        store
+            .create_decision(crate::CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                fence,
+                request,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(crate::AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(requester),
+                fence: Some(fence),
+                user_override_reason: None,
+            })
+            .unwrap();
+        let answer = DecisionAnswer {
+            decision,
+            expected_revision: DecisionRevision::new(2).unwrap(),
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("pinned".to_owned()),
+            },
+            proposal: None,
+            model_proposal: None,
+            note: None,
+        };
+        store
+            .answer_decision(crate::AnswerDecisionInput {
+                answer,
+                fence: None,
+                continuation_wake: None,
+            })
+            .unwrap();
+        drop(store);
+
+        // Simulate metadata containing a later-added reference absent from the answered event.
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let mut snapshot: serde_json::Value = connection
+            .query_row(
+                "SELECT snapshot_json FROM decision_snapshots WHERE decision_id=?1 ORDER BY cursor DESC LIMIT 1",
+                [decision.to_string()],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|json| serde_json::from_str(&json).unwrap())
+            .unwrap();
+        snapshot["request"]["evidence"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::to_value(&later).unwrap());
+        connection
+            .execute(
+                "UPDATE decision_snapshots SET snapshot_json=?1 WHERE decision_id=?2 AND cursor=(SELECT MAX(cursor) FROM decision_snapshots WHERE decision_id=?2)",
+                params![serde_json::to_string(&snapshot).unwrap(), decision.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let answered = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::DecisionAnswered)
+            .unwrap();
+        assert_eq!(answered.evidence, vec![pinned]);
+        assert!(!answered.evidence.contains(&later));
+    }
+
+    #[test]
+    fn public_store_briefing_scans_beyond_the_old_total_event_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("briefing-scan-limit.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let authorized = ProjectId::new();
+        let unauthorized = ProjectId::new();
+        store
+            .create_project(CommandId::new(), authorized, "authorized")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), unauthorized, "unauthorized")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        append_duplicate_project_events(&database, unauthorized, 10_001);
+        let store = Store::open(&database).unwrap();
+        let input = BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![authorized],
+            cursor: None,
+            limit: 10,
+        };
+        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
+        drop(store);
+
+        // The unauthorized project's larger history must not affect this authorized read.
+        // The authorized project already has one committed project-created event.
+        append_duplicate_project_events(&database, authorized, 10_000);
+        let store = Store::open(&database).unwrap();
+        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
+    }
+
+    #[test]
+    fn public_store_briefing_scans_beyond_the_old_total_byte_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("briefing-byte-scan.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "briefing byte scan")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        append_padded_project_events(&database, project, 40, 850_000);
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let total_bytes: i64 = connection
+            .query_row(
+                "SELECT SUM(length(CAST(payload AS BLOB))) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(total_bytes > 32 * 1024 * 1024);
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(page.items, Vec::new());
+        assert!(page.next.is_none());
+    }
+
+    #[test]
+    fn public_store_rejects_multibyte_event_payload_over_byte_ceiling() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("briefing-payload-limit.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "payload limit")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let oversized = "é".repeat(600_000);
+        connection
+            .execute(
+                "UPDATE events SET payload=json_set(payload,'$.oversize',?1) WHERE project_id=?2",
+                params![oversized, project.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        let result = store.briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+            cursor: None,
+            limit: 10,
+        });
+        assert!(matches!(result, Err(StoreError::LimitExceeded)));
+    }
+
+    #[test]
+    fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let owner = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "evidence")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, owner, "owner", "worker")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-evidence-test");
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "evidence task".to_owned(),
+                outcome: "completed".to_owned(),
+                done_condition: "verified".to_owned(),
+                first_obligation: item,
+                owner,
+                source_revision: None,
+            })
+            .unwrap();
+        let evidence = ArtifactRef {
+            path: ProjectRelativePath::new("proof/result.txt").unwrap(),
+            content_hash: ContentHash::sha256(b"verified result"),
+            media_type: Some("text/plain".to_owned()),
+        };
+        store
+            .attach_work_evidence(CommandId::new(), task, item, 1, fence, evidence.clone())
+            .unwrap();
+
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        store
+            .close_queue_item(
+                CommandId::new(),
+                task,
+                item,
+                owner,
+                QueueItemCloseReason::Completed,
+                fence,
+            )
+            .unwrap();
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let completed = page
+            .items
+            .iter()
+            .find(|entry| entry.kind == BriefingKind::WorkCompleted)
+            .unwrap();
+        assert_eq!(completed.task, Some(task));
+        assert_eq!(completed.evidence, vec![evidence]);
+    }
+
+    #[test]
+    fn public_store_evidence_limit_returns_32_and_rejects_33() {
+        let (_directory, store, project, interval, _task, mut expected) =
+            evidence_briefing_fixture(32);
+        expected.sort_by_key(|artifact| artifact.path.to_string());
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        let completed = page
+            .items
+            .iter()
+            .find(|item| item.kind == BriefingKind::WorkCompleted)
+            .unwrap();
+        assert_eq!(completed.evidence, expected);
+
+        let (_directory, store, project, interval, _task, _) = evidence_briefing_fixture(33);
+        assert!(matches!(
+            store.briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            }),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
 
     #[test]
     fn migration_backfills_evidence_cursor_without_changing_event_rows_or_receipts() {
@@ -605,7 +1426,89 @@ mod tests {
         assert_eq!(after_counts, before_counts);
     }
 
-
+    #[test]
+    fn briefing_includes_pre_interval_waiting_from_its_source_event() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "waiting")
+            .unwrap();
+        let owner = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, owner, "owner", "worker")
+            .unwrap();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-waiting-test");
+        let task = TaskId::new();
+        let item = QueueItemId::new();
+        store
+            .create_work(crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "blocked task".to_owned(),
+                outcome: "complete the task".to_owned(),
+                done_condition: "obligation is unblocked".to_owned(),
+                first_obligation: item,
+                owner,
+                source_revision: None,
+            })
+            .unwrap();
+        let blocked = store
+            .set_obligation_blocked(
+                CommandId::new(),
+                task,
+                item,
+                1,
+                fence,
+                Some("waiting".into()),
+            )
+            .unwrap();
+        let first_blocked_cursor = blocked.last_cursor.unwrap();
+        let unblocked = store
+            .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+            .unwrap();
+        let unblocked_cursor = unblocked.last_cursor.unwrap();
+        let blocked_again = store
+            .set_obligation_blocked(
+                CommandId::new(),
+                task,
+                item,
+                3,
+                fence,
+                Some("waiting again".into()),
+            )
+            .unwrap();
+        let blocked_cursor = blocked_again.last_cursor.unwrap();
+        assert!(first_blocked_cursor < unblocked_cursor);
+        assert!(unblocked_cursor < blocked_cursor);
+        let interval = AwayIntervalId::new();
+        let started = store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        let start_cursor = started.last_cursor.unwrap();
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].kind, BriefingKind::Waiting);
+        assert_eq!(page.items[0].task, Some(task));
+        assert_eq!(page.items[0].cursor, blocked_cursor);
+        assert!(unblocked_cursor < page.items[0].cursor);
+        assert!(page.items[0].cursor < start_cursor);
+    }
 
     fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
         let task = TaskId::new();

@@ -307,7 +307,8 @@ mod tests {
     use super::*;
     use hull_core::{
         AggregateId, AwayIntervalId, AwayPolicyRevision, CommandId, DomainEvent, EventCursor,
-        EventEnvelope, EventId, JournalScope, ModelScope, ModelSourceId, ModelStateRevision, Timestamp, UserModelChange, UserModelEvent, UserModelId,
+        EventEnvelope, EventId, JournalScope, ModelScope, ModelSourceId, ModelStateRevision,
+        ProjectId, Timestamp, UserModelChange, UserModelEvent, UserModelId,
     };
     use rusqlite::params;
 
@@ -429,9 +430,65 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn presence_policy_scans_beyond_the_old_total_event_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("presence-scan.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "presence scan")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(2).unwrap(),
+                mode: PresenceMode::Present,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
 
+        append_owner_global_user_model_events(&database, 10_001);
 
+        let store = Store::open(&database).unwrap();
+        assert_eq!(store.away_policy().unwrap().revision.get(), 3);
+        assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
+        assert_eq!(store.away_interval(interval).unwrap().unwrap().id, interval);
+    }
 
+    #[test]
+    fn presence_policy_keeps_accepting_events_larger_than_one_megabyte() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("large-presence-event.sqlite3");
+        let store = Store::open(&database).unwrap();
+        drop(store);
+
+        append_owner_global_user_model_events(&database, 1);
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let padding = " ".repeat(1024 * 1024 + 1);
+        connection
+            .execute(
+                "UPDATE events SET payload=payload || ?1 WHERE cursor=(SELECT MAX(cursor) FROM events)",
+                [padding],
+            )
+            .unwrap();
+        drop(connection);
+
+        let reopened = Store::open(&database).unwrap();
+        assert_eq!(reopened.away_policy().unwrap(), AwayPolicy::default());
+    }
 
     #[test]
     fn duplicate_historical_interval_ids_fail_closed() {

@@ -51,9 +51,56 @@ impl WebSearchTool {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+    use super::super::{
+        CancellationToken, RuntimeTool, ToolCall, ToolExecutionContext, ToolOutcome, json,
+    };
+    use super::*;
+    use hull_core::{
+        AttemptId, EffectId, Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId,
+        TaskId, ToolCallId,
+    };
 
-
+    #[tokio::test]
+    async fn failed_http_initialization_keeps_search_registered_and_returns_safe_error() {
+        // A real reqwest builder error, without changing process TLS/network settings.
+        let client = Client::builder().use_preconfigured_tls(123_u8).build();
+        assert!(client.is_err());
+        let tool = WebSearchTool::with_client(Vec::new(), false, client);
+        assert_eq!(tool.schema().name, "web_search");
+        let context = ToolExecutionContext {
+            run: RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(ProjectId::new(), None, None).unwrap(),
+                OwnerFence::new(SeatId::new(), Generation::FIRST),
+                Vec::new(),
+            ),
+            attempt: AttemptId::new(),
+            effect: EffectId::new(),
+        };
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "web_search",
+            json!({"query": "private query must not appear in diagnostics"}),
+        )
+        .unwrap();
+        let outcome = tool
+            .invoke(context.clone(), call.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            ToolOutcome::Error { code, message }
+                if code == "client_initialization_failed"
+                    && message.contains("restart Hull")
+                    && !message.contains("private query")
+                    && !message.contains("123")
+        ));
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+        assert!(matches!(
+            tool.invoke(context, call, cancellation).await.unwrap(),
+            ToolOutcome::Cancelled
+        ));
+    }
 }

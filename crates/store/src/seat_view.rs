@@ -1126,7 +1126,22 @@ fn add_cache_write_details(
 
 #[cfg(test)]
 mod native_assistant_name_tests {
-    
+    use super::next_native_assistant_name;
 
-
+    #[test]
+    fn native_assistant_names_are_distinct_within_a_project() {
+        assert_eq!(next_native_assistant_name(&[]), "Builder");
+        assert_eq!(
+            next_native_assistant_name(&["Builder".to_owned()]),
+            "Builder 2"
+        );
+        assert_eq!(
+            next_native_assistant_name(&[
+                "Builder".to_owned(),
+                "builder 2".to_owned(),
+                "Seat".to_owned(),
+            ]),
+            "Builder 3"
+        );
+    }
 }

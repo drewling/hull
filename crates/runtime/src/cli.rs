@@ -895,15 +895,81 @@ fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Va
 mod tests {
     use super::*;
     use crate::{RuntimeCommand, ShutdownMode};
-    
+    use hull_core::{DomainEvent, EventCursor};
 
+    #[tokio::test]
+    async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifact_root = directory.path().join("artifacts");
 
+        let error = send(
+            &runtime,
+            project,
+            &artifact_root,
+            "not-a-seat-id",
+            "/compact Preserve the unresolved migration decision",
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect_err("compact must not fall through to task creation");
 
+        assert!(error.to_string().to_lowercase().contains("seat"));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            !events
+                .events
+                .iter()
+                .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
+    #[tokio::test]
+    async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let launch_directory = env::current_dir().unwrap();
+        let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
+        let roster = runtime.project_roster(project, 1).await.unwrap();
+        assert_eq!(
+            roster.project.root.as_deref(),
+            Some(launch_directory.as_path())
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
+    #[tokio::test]
+    async fn cli_startup_rejects_invalid_saved_workspace_identity_before_opening_store() {
+        let data_dir = tempfile::tempdir().unwrap();
+        fs::write(data_dir.path().join("project-id"), "not-a-uuid").unwrap();
 
+        assert!(matches!(
+            open_runtime(data_dir.path()).await,
+            Err(error) if error.to_string() == "saved workspace identity is invalid"
+        ));
+        assert!(!data_dir.path().join("hull.sqlite").exists());
+    }
 
+    #[tokio::test]
+    async fn overlapping_cli_startup_setup_keeps_one_workspace_identity() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let first_dir = data_dir.path().to_path_buf();
+        let second_dir = first_dir.clone();
 
+        let (first, second) = tokio::join!(
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&first_dir)),
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&second_dir)),
+        );
+
+        assert_eq!(first.unwrap().unwrap(), second.unwrap().unwrap());
+    }
 
     #[tokio::test]
     async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
@@ -1070,11 +1136,80 @@ mod tests {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
 
+        let seat = runtime
+            .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+                request_id: CommandId::new(),
+                project,
+                candidate_seat: SeatId::new(),
+                explicitly_selected_seat: None,
+            })
+            .await
+            .unwrap()
+            .seat;
+        let snapshot = runtime
+            .seat_view_snapshot(project, ROSTER_LIMIT)
+            .await
+            .unwrap();
+        let view = snapshot
+            .seats
+            .iter()
+            .find(|item| item.seat == seat)
+            .unwrap();
+        assert_eq!(
+            view.delivery.desired_policy,
+            ViewAvailability::Available(DeliveryPolicy::Automatic)
+        );
 
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
+    #[test]
+    fn pipe_input_combines_piped_context_and_prompt_without_accepting_empty_input() {
+        assert_eq!(
+            resolve_pipe_input(Some("review this"), " diff ").unwrap(),
+            "Context from stdin:\ndiff\n\nreview this"
+        );
+        assert_eq!(resolve_pipe_input(None, " hi ").unwrap(), "hi");
+        assert!(resolve_pipe_input(Some("  "), "\n").is_err());
+    }
 
-
+    #[test]
+    fn pipe_usage_delta_reads_tagged_available_seat_usage() {
+        let before = json!({
+            "availability": "available",
+            "value": {
+                "status": "known",
+                "token_coverage": "complete",
+                "tokens": {"input": 2, "output": 3, "cache_read": 0, "cache_write": 0},
+                "cost_coverage": "complete",
+                "costs": [{"currency": "USD", "micros": 10}]
+            }
+        });
+        let after = json!({
+            "availability": "available",
+            "value": {
+                "status": "known",
+                "token_coverage": "complete",
+                "tokens": {"input": 5, "output": 8, "cache_read": 1, "cache_write": 0},
+                "cost_coverage": "complete",
+                "costs": [{"currency": "USD", "micros": 25}]
+            }
+        });
+        let delta = usage_delta(&before, &after);
+        assert_eq!(delta["tokens"]["input"], 3);
+        assert_eq!(delta["tokens"]["output"], 5);
+        assert_eq!(delta["costs"][0]["micros"], 15);
+    }
 
     #[test]
     fn pipe_usage_delta_omits_counters_when_the_previous_value_is_unknown() {
@@ -1098,7 +1233,131 @@ mod tests {
         assert!(delta["tokens"].get("cache_read").is_none());
     }
 
+    #[tokio::test]
+    async fn routine_commands_create_list_run_now_and_pause() {
+        use hull_core::{MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineRevision};
 
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            crate::host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Routine target".into(),
+                role: "assistant".into(),
+            })
+            .await
+            .unwrap();
 
+        let artifact_root = directory.path().join("artifacts");
+        let payload_path =
+            ProjectRelativePath::new(format!("{project}/routine-work.json")).unwrap();
+        let payload = br#"{"version":1,"messages":[{"role":"user","content":"hi"}]}"#;
+        let payload_file = artifact_root.join(payload_path.as_str());
+        fs::create_dir_all(payload_file.parent().unwrap()).unwrap();
+        fs::write(&payload_file, payload).unwrap();
+        let definition_path = directory.path().join("routine-definition.json");
+        let definition = RoutineDefinition {
+            id: RoutineId::new(),
+            revision: RoutineRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: "Check the project".into(),
+                done_condition: "Project is checked".into(),
+                payload: ArtifactRef {
+                    path: payload_path.clone(),
+                    content_hash: ContentHash::sha256(payload),
+                    media_type: Some("application/json".into()),
+                },
+                source_revision: SourceRevision::new(
+                    payload_path.clone(),
+                    ContentHash::sha256(payload),
+                ),
+            },
+            recurrence: Recurrence::OneOff {
+                at: Timestamp::now(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        };
+        fs::write(&definition_path, serde_json::to_vec(&definition).unwrap()).unwrap();
 
+        let created = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineCreate {
+                definition: definition_path,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(created["routine"], definition.id.to_string());
+        let routine_id = definition.id.to_string();
+        let listed = execute(&runtime, project, &artifact_root, &CliCommand::RoutineList)
+            .await
+            .unwrap();
+        assert_eq!(listed["routines"][0]["definition"]["id"], routine_id);
+
+        let ran = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineRunNow {
+                routine: routine_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ran["newly_created"], true);
+        assert_eq!(ran["occurrence"]["routine"], routine_id);
+
+        let paused = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutinePause {
+                routine: definition.id.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(paused["paused"], true);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn routine_create_preserves_definition_read_error_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifact_root = directory.path().join("artifacts");
+        let missing_definition = directory.path().join("missing-routine.json");
+
+        let error = execute(
+            &runtime,
+            project,
+            &artifact_root,
+            &CliCommand::RoutineCreate {
+                definition: missing_definition.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.0.starts_with(&format!(
+            "read routine definition {}:",
+            missing_definition.display()
+        )));
+
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

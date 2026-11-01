@@ -329,12 +329,117 @@ pub(crate) fn route_plan_hash(routes: &[(AttemptId, RouteId)]) -> Vec<(String, S
 
 #[cfg(test)]
 mod tests {
-    
-    
+    use super::*;
+    use hull_core::{ContentBlock, ContentHash, MessageId, ProjectRelativePath, Role};
 
+    #[test]
+    fn payload_encoding_error_retains_source_and_public_message() {
+        let cause = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let error = RuntimeError::CommandPayloadEncodingCause(cause);
 
+        assert_eq!(
+            error.to_string(),
+            "Generate command payload could not be encoded"
+        );
+        assert!(std::error::Error::source(&error).is_some());
+    }
 
+    #[test]
+    fn route_plan_hash_preserves_attempt_order_and_route_values() {
+        let first_attempt = AttemptId::new();
+        let second_attempt = AttemptId::new();
+        let first_route = RouteId::from("first-route");
+        let second_route = RouteId::from("second-route");
+        let routes = vec![
+            (first_attempt, first_route.clone()),
+            (second_attempt, second_route.clone()),
+        ];
 
+        assert_eq!(
+            route_plan_hash(&routes),
+            vec![
+                (first_attempt.to_string(), first_route.as_str().to_owned()),
+                (second_attempt.to_string(), second_route.as_str().to_owned()),
+            ]
+        );
+    }
 
+    #[test]
+    fn legacy_payload_shape_is_stable_and_blocked_resume_hash_uses_user_inputs() {
+        let project = hull_core::ProjectId::new();
+        let mut input = GenerateInnerInput {
+            command_id: hull_core::CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task: TaskId::new(),
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: SeatId::new(),
+            route_id: RouteId::from("route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes.toml").unwrap(),
+                ContentHash::sha256(b"route config"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "hi".to_owned(),
+                }],
+            )],
+            portable_instruction_source: None,
+            max_output_tokens: Some(128),
+            effort: None,
+            decision_retry: None,
+            retry_interrupted: false,
+            safe_blocked_resume: false,
+            route_plan: None,
+            held_submission: None,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            seat_message: None,
+            operation: None,
+            route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
+        };
+        let expected = serde_json::to_vec(&(
+            &input.run,
+            &input.attempt,
+            &input.task,
+            &input.scope,
+            input.owner,
+            input.route_id.as_str(),
+            &input.route_source,
+            &input.messages,
+            input.max_output_tokens,
+        ))
+        .unwrap();
 
+        assert_eq!(encode(&input).unwrap(), expected);
+
+        input.retry_interrupted = true;
+        input.safe_blocked_resume = true;
+        let safe_resume = encode(&input).unwrap();
+        assert_ne!(safe_resume, expected);
+        let expected_safe_resume = serde_json::to_vec(&(
+            "resume_blocked_generate_v1",
+            &input.messages,
+            input.max_output_tokens,
+            input.effort.map(ProviderEffort::as_str),
+        ))
+        .unwrap();
+        assert_eq!(safe_resume, expected_safe_resume);
+        let safe_hash =
+            blocked_resume_payload_hash(&input.messages, input.max_output_tokens, input.effort)
+                .unwrap();
+        input.route_id = RouteId::from("changed-route");
+        input.run = RunId::new();
+        input.attempt = AttemptId::new();
+        assert_eq!(
+            blocked_resume_payload_hash(&input.messages, input.max_output_tokens, input.effort,)
+                .unwrap(),
+            safe_hash
+        );
+    }
 }

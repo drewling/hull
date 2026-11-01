@@ -47,12 +47,34 @@ fn unavailable() -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use std::future;
+    use std::{fs, future};
 
     use super::*;
     use crate::ShutdownMode;
 
+    #[test]
+    fn missing_home_keeps_project_skills_available_and_explains_missing_user_skills() {
+        let root = tempfile::tempdir().expect("temporary skill root");
+        let skill_dir = root.path().join(".agents/skills/project-review");
+        fs::create_dir_all(&skill_dir).expect("create project skill");
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: project-review\ndescription: Review this project.\n---\nProject skill body.",
+        )
+        .expect("write project skill");
 
+        assert!(matches!(
+            load(Some(root.path()), None, "project-review"),
+            ToolOutcome::Success { .. }
+        ));
+        assert_eq!(
+            load(Some(root.path()), None, "personal-review"),
+            ToolOutcome::Error {
+                code: "skill_unavailable".into(),
+                message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
+            }
+        );
+    }
 
     #[tokio::test]
     async fn cancelled_skill_dispatch_does_not_wait_for_blocking_work() {

@@ -152,7 +152,7 @@ fn route_settings(routes: &HostProviderRoutes) -> HostProviderRouteSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ShutdownMode;
+    use crate::{CommandId, RuntimeCommand, ShutdownMode};
 
     #[tokio::test]
     async fn project_free_host_reopens_draft_without_creating_a_project() {
@@ -209,5 +209,60 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        fs::write(project_root.join(".mcp.json"), "{").unwrap();
+        let project = ProjectId::new();
+        let opened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        opened
+            .runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Broken project".into(),
+                root: Some(project_root.clone()),
+            })
+            .await
+            .unwrap();
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(opened);
 
+        let reopened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        assert!(matches!(
+            reopened
+                .runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::McpConfig(_))
+        ));
+        reopened
+            .runtime
+            .save_host_conversation_draft(1, "Host remains available".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .runtime
+                .host_conversation_draft()
+                .await
+                .unwrap()
+                .text,
+            "Host remains available"
+        );
+        reopened
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .unwrap();
+        drop(reopened);
+        assert!(matches!(
+            open_host_runtime(&data_dir, project, &project_root).await,
+            Err(OpenHostRuntimeError::McpConfig(_))
+        ));
+    }
 }

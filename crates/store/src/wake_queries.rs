@@ -256,8 +256,56 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    
-    
+    use super::*;
+    use hull_core::{CommandId, TaskId};
 
+    #[test]
+    fn due_wake_pages_reach_later_rows_without_repeating_ids() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Pagination")
+            .unwrap();
+        let task = TaskId::new();
+        let target = hull_core::SeatId::new();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, 'task')",
+                    rusqlite::params![task.to_string(), project.to_string()],
+                )?;
+                for _ in 0..=MAX_DUE_WAKE_PAGE_SIZE {
+                    connection.execute(
+                        "INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')",
+                        rusqlite::params![
+                            WakeId::new().to_string(),
+                            project.to_string(),
+                            task.to_string(),
+                            target.to_string()
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
 
+        let now = Timestamp::now();
+        let mut cursor = None;
+        let mut collected = Vec::new();
+        loop {
+            let page = store
+                .pending_wakes_due_page(project, now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+                .unwrap();
+            assert!(page.wakes.len() <= MAX_DUE_WAKE_PAGE_SIZE);
+            collected.extend(page.wakes.into_iter().map(|wake| wake.id));
+            let Some(next) = page.next_cursor else {
+                break;
+            };
+            cursor = Some(next);
+        }
+        collected.sort_unstable();
+        collected.dedup();
+        assert_eq!(collected.len(), MAX_DUE_WAKE_PAGE_SIZE + 1);
+    }
 }

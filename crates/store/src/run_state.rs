@@ -708,8 +708,22 @@ pub(super) fn parse_effect_state(value: &str) -> Result<EffectState, StoreError>
 
 #[cfg(test)]
 mod blocked_projection_tests {
-    
-    
+    use super::project_blocked_run_state;
+    use hull_core::RunState;
 
-
+    #[test]
+    fn only_marker_backed_interrupted_runs_project_as_blocked() {
+        assert_eq!(
+            project_blocked_run_state(RunState::Interrupted, false),
+            RunState::Interrupted
+        );
+        assert_eq!(
+            project_blocked_run_state(RunState::Interrupted, true),
+            RunState::Blocked
+        );
+        assert_eq!(
+            project_blocked_run_state(RunState::Completed, true),
+            RunState::Completed
+        );
+    }
 }

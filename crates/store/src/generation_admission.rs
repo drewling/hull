@@ -1114,7 +1114,51 @@ impl Store {
 
 #[cfg(test)]
 mod routine_binding_tests {
-    
+    use super::*;
 
+    #[test]
+    fn routine_generate_binding_is_stable_across_lease_renewal() {
+        let project = ProjectId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        let command_id = CommandId::new();
+        let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"frozen Generate"));
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        let sources = [];
+        let first_expiry =
+            Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(1));
+        let renewed_expiry =
+            Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
 
+        let first = Store::routine_generate_stage_binding(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            &sources,
+            owner,
+            "first-holder",
+            first_expiry,
+        )
+        .unwrap();
+        let renewed = Store::routine_generate_stage_binding(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            &sources,
+            owner,
+            "renewed-holder",
+            renewed_expiry,
+        )
+        .unwrap();
+
+        assert_eq!(first, renewed);
+    }
 }

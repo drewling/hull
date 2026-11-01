@@ -250,7 +250,109 @@ mod tests {
         TaskId, Timestamp,
     };
 
+    #[test]
+    fn lead_delegation_pins_authored_input_and_rechecks_revocation_at_mutation() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("lead-work.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let lead = SeatId::new();
+        let worker = SeatId::new();
+        let lead_task = TaskId::new();
+        store
+            .create_project(CommandId::new(), project, "Lead work")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+            .unwrap();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                lead_task,
+                "Lead task",
+                hull_core::QueueItemId::new(),
+                lead,
+            )
+            .unwrap();
 
+        let (run, fence, operation, operation_ref) =
+            start_lead_run(&store, project, lead, lead_task);
+
+        let task = TaskId::new();
+        let first_obligation = hull_core::QueueItemId::new();
+        let command_id = CommandId::new();
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new(format!(
+                "{project}/work-execution-inputs/{task}/input.json"
+            ))
+            .unwrap(),
+            content_hash: ContentHash::sha256(b"authored instruction"),
+            media_type: Some("application/json".into()),
+        };
+        let input = CreateProjectLeadWorkInput {
+            work: CreateWorkInput {
+                command_id,
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Review the change".into(),
+                outcome: "A reviewed result".into(),
+                done_condition: "Findings are recorded".into(),
+                first_obligation,
+                owner: worker,
+                source_revision: None,
+            },
+            execution_input: artifact,
+            run,
+            fence,
+            wake: hull_core::WakeId::new(),
+        };
+        let receipt = store.create_project_lead_work(&input).unwrap();
+        assert_eq!(receipt.task, Some(task));
+        assert_eq!(receipt.queue_item, Some(first_obligation));
+        let wakes = store.pending_wakes(project).unwrap();
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].id, input.wake);
+        assert_eq!(wakes[0].task, task);
+        assert_eq!(wakes[0].target, worker);
+        let snapshot = store.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(snapshot.obligations[0].owner, worker);
+        assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
+        let mut conflicting_replay = input.clone();
+        conflicting_replay.work.title = "Different assignment".into();
+        assert!(matches!(
+            store.create_project_lead_work(&conflicting_replay),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+
+        store
+            .revoke_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        assert_eq!(store.create_project_lead_work(&input).unwrap(), receipt);
+        let mut stale_input = input.clone();
+        stale_input.work.task = TaskId::new();
+        stale_input.work.first_obligation = hull_core::QueueItemId::new();
+        stale_input.work.command_id = CommandId::new();
+        assert!(matches!(
+            store.create_project_lead_work(&stale_input),
+            Err(StoreError::ProjectLeadUnavailable)
+        ));
+
+        drop(operation_ref);
+        drop(operation);
+        drop(store);
+        let reopened = Store::open(&database).unwrap();
+        let reopened_snapshot = reopened.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(reopened_snapshot.title, snapshot.title);
+        assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
+        assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
+        assert!(reopened_snapshot.cursor > snapshot.cursor);
+        assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
+        assert_eq!(reopened.create_project_lead_work(&input).unwrap(), receipt);
+    }
 
     fn start_lead_run(
         store: &Store,

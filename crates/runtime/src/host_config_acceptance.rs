@@ -1,20 +1,330 @@
+use super::{host_tool_registrations, load_project_mcp_servers};
+use crate::{
+    Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
+};
+use hull_core::{
+    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    ToolSchema,
+};
+use hull_core::{ToolCall, ToolOutcome};
+use hull_providers::CredentialRef;
+use hull_providers::adapters::{AuthError, CredentialSource, Secret};
+use hull_store::Store;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio_util::sync::CancellationToken;
 
+const OPENROUTER_FIXTURE_KEY: &str = "openrouter-local-fixture-key";
 
+struct FixtureOpenrouterCredentials;
 
+impl CredentialSource for FixtureOpenrouterCredentials {
+    fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
+        Ok(Secret::new(OPENROUTER_FIXTURE_KEY))
+    }
+}
 
+struct AddFixtureTool {
+    schema: ToolSchema,
+    calls: Arc<AtomicUsize>,
+}
 
+impl crate::RuntimeTool for AddFixtureTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
 
+    fn invoke(
+        &self,
+        _context: ToolExecutionContext,
+        call: ToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let result = call.arguments()["a"].as_i64().unwrap_or_default()
+            + call.arguments()["b"].as_i64().unwrap_or_default();
+        Box::pin(async move {
+            Ok(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: result.to_string(),
+                }],
+            })
+        })
+    }
+}
 
+fn read_fixture_request(stream: &mut TcpStream) -> (String, bool, serde_json::Value) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).unwrap();
+    let mut content_length = 0;
+    let mut authorization_matches_fixture = false;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse::<usize>().unwrap();
+            } else if name.eq_ignore_ascii_case("authorization") {
+                authorization_matches_fixture =
+                    value.trim() == format!("Bearer {OPENROUTER_FIXTURE_KEY}");
+            }
+        }
+    }
+    let mut body = vec![0; content_length];
+    reader.read_exact(&mut body).unwrap();
+    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    (
+        request_line.trim().to_owned(),
+        authorization_matches_fixture,
+        request,
+    )
+}
 
+fn write_sse_fixture(stream: &mut TcpStream, events: &[serde_json::Value]) {
+    let mut body = String::new();
+    for event in events {
+        body.push_str("data: ");
+        body.push_str(&event.to_string());
+        body.push_str("\n\n");
+    }
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .unwrap();
+}
 
+fn openrouter_tool_call_events() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"type": "function_call", "call_id": "call_fixture", "name": "add"}
+        }),
+        serde_json::json!({
+            "type": "response.function_call_arguments.done",
+            "output_index": 0,
+            "arguments": "{\"a\":2,\"b\":3}"
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "type": "function_call",
+                "call_id": "call_fixture",
+                "name": "add",
+                "arguments": "{\"a\":2,\"b\":3}"
+            }
+        }),
+        serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": 1, "output_tokens": 1}}}),
+    ]
+}
 
+fn openrouter_final_events() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({"type": "response.output_text.delta", "delta": "5"}),
+        serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": 1, "output_tokens": 1}}}),
+    ]
+}
 
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This acceptance test keeps route loading, adapter dispatch, durable tool execution, and the follow-up request in one end-to-end proof."
+)]
+async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let config = serde_json::json!({
+        "default_route": "fixture-route",
+        "routes": [{
+            "id": "fixture-route",
+            "provider_id": "openrouter-fixture",
+            "provider": "openrouter",
+            "endpoint": endpoint,
+            "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "auth": "api_key",
+            "max_output_tokens": 64
+        }]
+    });
+    fs::write(
+        crate::host_config::host_provider_routes_path(&data_dir),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
 
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for events in [openrouter_tool_call_events(), openrouter_final_events()] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (request_line, authorization_matches_fixture, request) =
+                read_fixture_request(&mut stream);
+            write_sse_fixture(&mut stream, &events);
+            requests.push((request_line, authorization_matches_fixture, request));
+        }
+        requests
+    });
 
+    let credentials: Arc<dyn CredentialSource> = Arc::new(FixtureOpenrouterCredentials);
+    let routes = crate::host_config::load_host_provider_routes_with_sources(
+        &data_dir,
+        |_| unreachable!("OpenRouter API-key configuration must not initialize SIWC"),
+        &credentials,
+    )
+    .unwrap();
+    let route_id = routes.default_route.clone().unwrap();
+    let provider_id = routes.providers[0].id.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool_schema = serde_json::json!({
+        "type": "object",
+        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+        "additionalProperties": false
+    });
+    let runtime = Runtime::new_with_tools(
+        Store::open(temp.path().join("store.sqlite")).unwrap(),
+        temp.path().join("artifacts"),
+        routes.routes,
+        routes.providers,
+        vec![ToolRegistration::new(Arc::new(AddFixtureTool {
+            schema: ToolSchema {
+                name: "add".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&tool_schema).unwrap()),
+                schema: tool_schema,
+            },
+            calls: calls.clone(),
+        }))],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "OpenRouter fixture".into(),
+            root: Some(temp.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Fixture runner".into(),
+            role: "builder".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Use the inert add tool".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: route_id,
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("provider-routes.json").unwrap(),
+                ContentHash::sha256(b"local OpenRouter Responses fixture"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Add 2 and 3 using the add tool".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
+    let requests = server.join().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(requests.len(), 2);
+    for (path, authorization_matches_fixture, _) in &requests {
+        assert_eq!(path, "POST /v1/responses HTTP/1.1");
+        assert!(*authorization_matches_fixture);
+    }
+    let first_request = &requests[0].2;
+    assert_eq!(
+        first_request["model"],
+        "nvidia/nemotron-3-ultra-550b-a55b:free"
+    );
+    assert_eq!(first_request["tools"][0]["name"], "add");
+    let second_input = requests[1].2["input"].as_array().unwrap();
+    assert!(
+        second_input
+            .iter()
+            .any(|item| { item["type"] == "function_call_output" && item["output"] == "5" })
+    );
+    assert_eq!(provider_id.as_str(), "openrouter-fixture");
+}
 
-
-
-
-
-
+#[tokio::test]
+async fn invalid_project_mcp_startup_is_an_explicit_runtime_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let project_root = temp.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    let config = serde_json::json!({
+        "mcpServers": {
+            "unavailable": {
+                "type": "stdio",
+                "command": temp.path().join("missing-mcp-server"),
+                "args": []
+            }
+        }
+    });
+    fs::write(
+        project_root.join(".mcp.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let registrations = load_project_mcp_servers(project, &project_root).unwrap();
+    let result = Runtime::new_with_mcp_servers(
+        Store::open(temp.path().join("store.sqlite")).unwrap(),
+        temp.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        host_tool_registrations(project, &project_root, temp.path()),
+        registrations,
+    )
+    .await;
+    assert!(matches!(result, Err(crate::RuntimeError::McpSetup)));
+}

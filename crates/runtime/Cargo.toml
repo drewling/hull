@@ -51,6 +51,10 @@ security-framework-sys.workspace = true
 rusqlite.workspace = true
 
 [[test]]
+name = "runtime_acceptance"
+path = "tests/runtime_acceptance.rs"
+
+[[test]]
 name = "cli_acceptance"
 path = "tests/cli_acceptance.rs"
 
@@ -77,6 +81,10 @@ path = "tests/mcp_stdio_acceptance.rs"
 [[test]]
 name = "live_provider_cli"
 path = "tests/live_provider_cli.rs"
+
+[[test]]
+name = "live_seat_work_flow"
+path = "tests/live_seat_work_flow.rs"
 
 [lints]
 workspace = true

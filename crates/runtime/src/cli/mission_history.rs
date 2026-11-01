@@ -80,12 +80,90 @@ fn cancelled_result(project: ProjectId) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
-    
+    use hull_core::{EventCursor, MissionId};
+    use hull_store::{ProjectMission, ProjectSlice};
 
+    #[test]
+    fn mission_snapshot_renders_all_rows_past_the_former_event_limit() {
+        const FORMER_EVENT_LIMIT: usize = 100_000;
+        let project = ProjectId::new();
+        let missions = (0..=FORMER_EVENT_LIMIT)
+            .map(|index| ProjectMission {
+                id: MissionId::new(),
+                name: format!("Mission {index}"),
+                needs_you_count: 0,
+                slices: vec![ProjectSlice {
+                    id: hull_core::SliceId::new(),
+                    name: "Slice".into(),
+                    needs_you_count: 0,
+                }],
+            })
+            .collect();
+        let snapshot = ProjectMissionSnapshot {
+            project,
+            cursor: EventCursor::new((FORMER_EVENT_LIMIT + 1) as u64),
+            missions,
+        };
 
+        let result = mission_list_from_snapshot(snapshot);
 
+        assert_eq!(
+            result["missions"].as_array().map(Vec::len),
+            Some(FORMER_EVENT_LIMIT + 1)
+        );
+        assert_eq!(
+            result["scanned_scope"]["slices"],
+            (FORMER_EVENT_LIMIT + 1) as u64
+        );
+        assert_eq!(result["snapshot_cursor"], (FORMER_EVENT_LIMIT + 1) as u64);
+        assert_eq!(result["has_more"], false);
+        assert_eq!(result["complete"], true);
+        assert_eq!(result["omitted_scope"], Value::Null);
+    }
 
+    #[test]
+    fn mission_list_sorts_missions_by_id_and_preserves_slice_order() {
+        let project = ProjectId::new();
+        let later_id = MissionId::from_uuid(uuid::Uuid::from_u128(2));
+        let earlier_id = MissionId::from_uuid(uuid::Uuid::from_u128(1));
+        let snapshot = ProjectMissionSnapshot {
+            project,
+            cursor: EventCursor::new(5),
+            missions: vec![
+                ProjectMission {
+                    id: later_id,
+                    name: "Inserted first".into(),
+                    needs_you_count: 0,
+                    slices: vec![
+                        ProjectSlice {
+                            id: hull_core::SliceId::from_uuid(uuid::Uuid::from_u128(4)),
+                            name: "First inserted slice".into(),
+                            needs_you_count: 0,
+                        },
+                        ProjectSlice {
+                            id: hull_core::SliceId::from_uuid(uuid::Uuid::from_u128(3)),
+                            name: "Second inserted slice".into(),
+                            needs_you_count: 0,
+                        },
+                    ],
+                },
+                ProjectMission {
+                    id: earlier_id,
+                    name: "Inserted second".into(),
+                    needs_you_count: 0,
+                    slices: Vec::new(),
+                },
+            ],
+        };
+
+        let result = mission_list_from_snapshot(snapshot);
+        let missions = result["missions"].as_array().unwrap();
+
+        assert_eq!(missions[0]["id"], earlier_id.to_string());
+        assert_eq!(missions[1]["id"], later_id.to_string());
+        assert_eq!(missions[1]["slices"][0]["name"], "First inserted slice");
+        assert_eq!(missions[1]["slices"][1]["name"], "Second inserted slice");
+    }
 
     #[tokio::test]
     async fn cancelled_mission_snapshot_requires_a_fresh_complete_read() {
@@ -110,5 +188,56 @@ mod tests {
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn mission_list_uses_a_coherent_complete_project_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            crate::host_provider_routes_path(root.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+        )
+        .unwrap();
+        let (runtime, project) = super::super::open_runtime(root.path()).await.unwrap();
+        let artifacts = root.path().join("artifacts");
+        let created = super::super::execute(
+            &runtime,
+            project,
+            &artifacts,
+            &super::super::CliCommand::MissionCreate {
+                name: "Slice 06".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let mission = created["mission"].as_str().unwrap().to_owned();
+        let created_slice = super::super::execute(
+            &runtime,
+            project,
+            &artifacts,
+            &super::super::CliCommand::MissionSlice {
+                mission: mission.clone(),
+                name: "Mission history".into(),
+            },
+        )
+        .await
+        .unwrap();
 
+        let listed = mission_list(&runtime, project, CancellationToken::new())
+            .await
+            .unwrap();
+
+        assert_eq!(listed["missions"][0]["id"], mission);
+        assert_eq!(
+            listed["missions"][0]["slices"][0]["id"],
+            created_slice["slice"]
+        );
+        assert_eq!(
+            listed["missions"][0]["slices"][0]["name"],
+            "Mission history"
+        );
+        assert_eq!(listed["complete"], true);
+        assert_eq!(listed["has_more"], false);
+        assert_eq!(listed["omitted_scope"], Value::Null);
+        assert!(listed["snapshot_cursor"].as_u64().unwrap() > 0);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 }

@@ -142,7 +142,26 @@ fn invalid_arguments() -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    
+    use super::{CreateRoutineArguments, recurrence};
 
+    #[test]
+    fn weekly_recurrence_requires_distinct_weekdays() {
+        let mut arguments = CreateRoutineArguments {
+            title: "Review reports".into(),
+            instruction: "Review the latest reports".into(),
+            target: hull_core::SeatId::new(),
+            schedule_kind: "weekly".into(),
+            at: None,
+            time: Some("09:30".into()),
+            timezone: Some("America/Chicago".into()),
+            weekdays: Some(Vec::new()),
+        };
+        assert!(recurrence(&arguments).is_none());
 
+        arguments.weekdays = Some(vec![1, 1]);
+        assert!(recurrence(&arguments).is_none());
+
+        arguments.weekdays = Some(vec![1, 5]);
+        assert!(recurrence(&arguments).is_some());
+    }
 }

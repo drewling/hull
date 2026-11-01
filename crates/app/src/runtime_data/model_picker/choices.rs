@@ -80,9 +80,76 @@ fn route_detail(route: &ConfiguredRouteSummary) -> String {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+    use super::*;
+    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SeatId, SourceRevision};
+    use hull_runtime::RouteId;
 
+    #[test]
+    fn picker_marks_pending_selection_and_preserves_explicit_route_revision() {
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("routes/test.toml").expect("valid path"),
+            ContentHash::sha256(b"config-v1"),
+        );
+        let route_id = RouteId::from("openai:standard");
+        let settings = HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            route_source: Some(source.clone()),
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route_id.clone(),
+                provider_id: "openai".to_owned(),
+                model: "gpt-test".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: false,
+            }],
+            ..HostProviderRouteSettings::default()
+        };
+        let pending = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: route_id.as_str().to_owned(),
+            source_revision: source.clone(),
+        });
+        let selection = SeatModelSelectionView {
+            selection: hull_core::SeatModelSelection {
+                project: ProjectId::new(),
+                seat: SeatId::new(),
+                revision: 4,
+                current: SeatModelTarget::HostDefault,
+                pending: Some(pending.clone()),
+                outcome: Some(hull_core::SeatModelSelectionOutcome::Pending),
+            },
+            current_route: hull_runtime::SeatModelRouteStatus::Configured {
+                route_id: route_id.clone(),
+                provider_id: "openai".to_owned(),
+                provider_name: "OpenAI".to_owned(),
+                model: "gpt-test".to_owned(),
+            },
+            pending_route: Some(hull_runtime::SeatModelRouteStatus::Configured {
+                route_id,
+                provider_id: "openai".to_owned(),
+                provider_name: "OpenAI".to_owned(),
+                model: "gpt-test".to_owned(),
+            }),
+        };
 
+        let choices = choices(&settings, Some(&selection));
+
+        assert!(!choices[0].selected);
+        assert!(choices[1].selected);
+        assert_eq!(choices[1].target, Some(pending));
+        assert_eq!(choices[1].detail, "OpenAI · openai:standard");
+
+        // A route with the same name but a changed source must not silently
+        // replace the saved, pinned selection.
+        let mut changed_settings = settings;
+        changed_settings.route_source = Some(SourceRevision::new(
+            ProjectRelativePath::new("routes/test.toml").expect("valid path"),
+            ContentHash::sha256(b"config-v2"),
+        ));
+        let changed_choices = super::choices(&changed_settings, Some(&selection));
+        assert!(!changed_choices[1].selected);
+        let saved = changed_choices.last().expect("unavailable saved route");
+        assert!(saved.selected);
+        assert!(saved.target.is_none());
+        assert!(saved.disabled_reason.is_some());
+    }
 }

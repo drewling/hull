@@ -141,7 +141,25 @@ impl Error for WorkStartError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn runtime_cause_is_retained_without_exposing_it_in_display_or_debug() {
+        let secret = "sensitive filesystem path";
+        let source =
+            RuntimeError::Store(hull_runtime::StoreError::Io(std::io::Error::other(secret)));
+        let error = WorkStartError::runtime("save_work", "The work could not be saved.", source);
 
+        assert_eq!(error.to_string(), "The work could not be saved.");
+        assert!(!format!("{error:?}").contains(secret));
+        let runtime_cause = Error::source(&error)
+            .and_then(|source| source.downcast_ref::<RuntimeError>())
+            .expect("the Runtime error remains available as the typed source");
+        assert!(matches!(runtime_cause, RuntimeError::Store(_)));
+        assert!(
+            runtime_cause
+                .source()
+                .is_some_and(|source| source.to_string().contains(secret))
+        );
+    }
 
     #[tokio::test]
     async fn executor_panic_payload_is_retained_but_redacted_from_debug() {
@@ -161,5 +179,28 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn closed_completion_channel_is_retained_as_a_typed_source() {
+        let (sender, receiver) = oneshot::channel::<()>();
+        drop(sender);
+        let cause = receiver
+            .await
+            .expect_err("dropping the sender closes the completion channel");
+        let error = WorkStartError::completion_channel(
+            "confirm_run",
+            "The Runtime stopped before the run could be confirmed.",
+            cause,
+        );
 
+        assert_eq!(
+            error.to_string(),
+            "The Runtime stopped before the run could be confirmed."
+        );
+        assert!(
+            Error::source(&error)
+                .and_then(|source| source.downcast_ref::<oneshot::error::RecvError>())
+                .is_some()
+        );
+        assert_eq!(error.cause_class(), "completion_channel_closed");
+    }
 }

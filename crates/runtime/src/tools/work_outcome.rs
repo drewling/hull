@@ -221,7 +221,17 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    
+    use super::{CompleteWorkArguments, valid_arguments};
 
-
+    #[test]
+    fn completion_result_limit_counts_utf8_bytes() {
+        assert!(valid_arguments(&CompleteWorkArguments {
+            result: "é".repeat(4 * 1024),
+            evidence: Vec::new(),
+        }));
+        assert!(!valid_arguments(&CompleteWorkArguments {
+            result: "é".repeat(4 * 1024 + 1),
+            evidence: Vec::new(),
+        }));
+    }
 }
