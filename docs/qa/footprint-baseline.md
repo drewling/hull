@@ -1,6 +1,6 @@
 # GOAL 13 footprint evidence
 
-**Status: no accepted GOAL 13 baseline or absolute memory budget.** Current evidence is a scoped split-path matrix, not acceptance. See [Slice 13 progress](../../missions/hull-v1/slices/13-emergency-stabilise/PROGRESS.md) and the [Slice 04 native workload](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md).
+**Status: no accepted GOAL 13 baseline or absolute memory budget.** Current evidence comprises two distinct scoped split-path matrices, not acceptance. See [Slice 13 progress](../../missions/hull-v1/slices/13-emergency-stabilise/PROGRESS.md) and the [Slice 04 native workload](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md).
 
 ## Required acceptance
 
@@ -28,3 +28,24 @@ Raw artifacts: `~/.jcode/scratch/hull-footprint-3dfaca48c506-20261031T031122Z/`.
 Process count stayed at two. Six RSS drops were retained, not filtered, in the CSV: one 1-seat idle, two 5-seat active, one 20-seat idle and two 20-seat active observations. Within-path end-RSS medians rose 48 KiB (0.085%) from 1 to 20 idle CLI seats and 816 KiB (1.424%) from 1 to 20 active Runtime seats. FD totals stayed 115 idle and 117 active. These are measurements, not budget passes. The 20% figure is only a provisional review trigger.
 
 Remaining gaps: one host path for idle and active, desktop/app measurements, per-key MCP session counts, root/auth isolation, and a same-run growth/shrink/cleanup cycle. The 0-seat Runtime active reference is not an idle CLI control. Next useful step is a one-seat desktop-host smoke covering idle and active states plus MCP pooling-key counts, then expand on that same path. Do not combine this run with earlier matrices.
+
+## Distinct 43cb split-path run, 2026-10-31
+
+This separate run recorded 40 observations across eight groups, with five samples per group. Active cells used the Runtime facade with a deterministic provider and local stdio MCP; idle cells used the production CLI. QA verified the raw artifacts and provenance, including active barriers and idle dormancy/reacquisition markers. These are separate host paths, not one coordinator curve, and do not exercise the desktop/launcher host or establish GOAL 13 acceptance.
+
+Pinned source: `43cb356b76cc8fe9bdae4ea521b4b0a73053fd2a`, clean worktree. The build and matrix exited 0 on macOS 27.2 arm64 with Rust/Cargo 1.99.1, debug profile, and a 10-second idle timeout. Run-pinned SHA-256 values: `hull` `3a70dcc98978f25191efd96f57866cb3b9d628c1833276d97cf635f468bbe1c1`; runner `fa89dfd4f7a8d79adcca236511def2e70f58a734a9f8c5aa9b52326e07b37206`. A later shared-target check found newer binaries, so the matrix was not rerun and those later binaries are not identified as the measured artifacts.
+
+Raw artifacts: `/Users/light/.jcode/scratch/hull-footprint-43cb356b76cc-20261031T065507Z/`. `observations.csv` SHA-256 `5a33d355afba0a9cebe2f5bd8c7c02f40c5b2a06b62edadbe73416192ca72509`; `provenance.txt` SHA-256 `c513496bd42bacfafc3432679087df1e67e5861c0c56761eb7ef9748b825fd35`.
+
+| Seats / state | Host path | Startup ms median (range) | Tree RSS start KiB median (range) | Tree RSS end KiB median (range) | FD total start/end |
+|---|---|---:|---:|---:|---:|
+| 0 / active reference | Runtime | 143.337 (137.744-152.609) | 52,784 (49,840-52,832) | 52,720 (50,016-52,768) | 117 / 117 |
+| 1 / idle reference | CLI | 139.724 (138.668-833.609) | 54,144 (54,112-54,592) | 54,144 (54,128-54,592) | 115 / 115 |
+| 1 / idle | CLI | 138.244 (137.580-140.395) | 54,144 (54,128-54,576) | 54,176 (54,032-54,576) | 115 / 115 |
+| 1 / active | Runtime | 477.913 (466.747-498.688) | 55,072 (54,768-55,200) | 54,976 (54,672-55,104) | 117 / 117 |
+| 5 / idle | CLI | 140.063 (135.305-167.595) | 54,272 (54,096-55,200) | 54,272 (54,096-55,232) | 115 / 115 |
+| 5 / active | Runtime | 531.880 (522.965-541.553) | 55,936 (55,648-56,336) | 55,456 (55,152-55,712) | 117 / 117 |
+| 20 / idle | CLI | 138.878 (134.702-139.218) | 54,368 (54,272-54,496) | 54,368 (54,272-54,512) | 115 / 115 |
+| 20 / active | Runtime | 845.383 (813.746-890.418) | 58,368 (57,232-58,480) | 56,560 (56,288-56,640) | 117 / 117 |
+
+Process count stayed at two. RSS can double-count shared pages. The 833.609 ms idle-reference startup remains in the sample range. End-RSS changes are observed deltas, not budget passes. This run records MCP lifecycle activity, not open sessions by pooling key, pool reuse, or project/root/auth isolation. No absolute memory budget is approved; the proposed 20% value remains an investigation trigger only.
