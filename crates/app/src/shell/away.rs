@@ -1101,40 +1101,41 @@ fn briefing_item(
         .child(
             div()
                 .min_w_0()
+                .flex_1()
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .when(item.kind == BriefingKind::Failure, |line| {
-                    line.child(div().size(px(6.)).rounded_full().bg(theme.status_error))
+                    line.child(
+                        div()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(theme.status_error)
+                            .flex_shrink_0(),
+                    )
                 })
                 .when(
                     matches!(item.kind, BriefingKind::Uncertain | BriefingKind::Blocked),
-                    |line| line.child(div().size(px(6.)).rounded_full().bg(theme.status_waiting)),
+                    |line| {
+                        line.child(
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(theme.status_waiting)
+                                .flex_shrink_0(),
+                        )
+                    },
                 )
-                .child(div().min_w_0().truncate().child(kind)),
+                .child(div().min_w_0().flex_1().truncate().child(kind)),
         );
-    let mut actions = div().flex().items_center().gap(px(spacing::XS));
+    let mut actions = div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::XS))
+        .flex_shrink_0();
     let mut has_action = false;
-    if let Some(project) = project {
-        let weak = shell.clone();
-        let project_id = project.id;
-        let project_name = project.name.clone();
-        let cursor = item.cursor.get();
-        actions = actions.child(
-            Button::new(format!("away-open-project-{cursor}"))
-                .label("Open project")
-                .small()
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.switch_project(project_id, project_name.clone(), cx);
-                    });
-                }),
-        );
-        has_action = true;
-    }
     if let Some(decision) = item.decision {
         let weak = shell.clone();
         let project = item.project;
@@ -1143,10 +1144,31 @@ fn briefing_item(
             Button::new(format!("away-open-decision-{cursor}"))
                 .label("Open decision")
                 .small()
-                .ghost()
+                .secondary()
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |shell, cx| {
                         shell.open_inbox_decision(project, decision, window, cx);
+                    });
+                }),
+        );
+        has_action = true;
+    }
+    if let Some(project) = project {
+        let weak = shell.clone();
+        let project_id = project.id;
+        let project_name = project.name.clone();
+        let project_context = format!("Open project {project_name}");
+        let cursor = item.cursor.get();
+        actions = actions.child(
+            Button::new(format!("away-open-project-{cursor}"))
+                .label("Open project")
+                .small()
+                .ghost()
+                .accessibility_label(project_context.clone())
+                .tooltip(project_context)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.switch_project(project_id, project_name.clone(), cx);
                     });
                 }),
         );
