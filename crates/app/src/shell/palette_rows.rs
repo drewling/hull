@@ -44,11 +44,12 @@ pub(super) fn palette_results_rows(
     scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
     let no_matches = !palette.query().is_empty()
-        && palette.results().len() == 1
-        && matches!(
-            &palette.results()[0].id,
-            PaletteResultId::Command(PaletteCommandId::ClearSearch)
-        );
+        && palette.results().iter().any(|result| {
+            matches!(
+                &result.id,
+                PaletteResultId::Command(PaletteCommandId::ClearSearch)
+            )
+        });
     let mut rows = div()
         .flex()
         .flex_col()
