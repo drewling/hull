@@ -101,9 +101,14 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 | Nearly full (95 percent and over) | ring and percent in `status_error` | first line "Context nearly full", then as above. "At limit" is used only when measured at or above 100 percent |
 | Compacted | unchanged ring, which follows the next report | transcript row, see below |
 | Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
+| Near limit (80 to under 95 percent) | ring and percent in `status_waiting` | same, with "Context nearing limit" |
+| Nearly full (95 percent and over) | ring and percent in `status_error` | same, with "Context nearly full" |
+| Compacted | unchanged ring, which follows the next report | transcript row, see below |
+| Not reported | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
 
 - **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
-- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
+- **Latest completed report only.** Never imply the report is live. Show used, limit, remaining and percent only when reported or validly derived from reported values, and label estimates. No cache-token or hit-rate line, per the cache-token plan.
+- **Thresholds are display cues.** They do not trigger compaction or assert the model is at its limit. Use "At limit" only for a measurement at or above 100 percent.
 - **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
 - **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
 - **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
@@ -128,6 +133,14 @@ Copy is final from product-partner (04:29Z): "Context compacted", "Latest comple
 ## Voice interaction copy
 
 For the voice work in progress, use "To record, run hull voice install in Terminal." when the model is missing, "Transcribing…" and "Canceling…" for in-progress states, and "Esc to cancel" only where Escape actually cancels. After an observed install failure, the proposed copy is "Could not install the voice model. Try running hull voice install in Terminal again." These words are not evidence that the controls or installation are available in a released build.
+## Voice interaction copy
+
+- Missing model: "Voice model not installed. Run hull voice install in Terminal." Disabled Record tooltip: "Install the voice model to record." For other disabled states, give the actual reason instead of a shortcut.
+- Only after an observed install failure: "Could not install the voice model. Try running hull voice install in Terminal again."
+- In-progress states: "Transcribing…" and "Cancelling…". Show "Esc to cancel" only where Escape is actually bound and verified to cancel.
+
+These are product copy decisions for the existing voice work, not evidence of a running implementation.
+
 
 ## Later, when routing exists
 
