@@ -118,12 +118,12 @@ def valid_capture_files(directory: Path, hashes: dict[str, str]) -> bool:
 
 def completed_artifacts_valid(run_dir: Path, manifest: dict[str, Any]) -> bool:
     fixture_fingerprints = manifest.get("fixture_fingerprints")
-    if not isinstance(fixture_fingerprints, dict):
+    if manifest.get("integrity_version") != 2 or not isinstance(fixture_fingerprints, dict):
+        return False
+    if not completed_bundle_valid(run_dir, manifest):
         return False
     if not fixture_fingerprints:
         return True
-    if manifest.get("integrity_version") != 1:
-        return False
     snapshots = manifest.get("fixture_snapshots")
     captures = manifest.get("capture_outputs")
     if not isinstance(snapshots, dict) or not isinstance(captures, dict):
@@ -148,6 +148,37 @@ def completed_artifacts_valid(run_dir: Path, manifest: dict[str, Any]) -> bool:
                 return False
             if not valid_capture_files(output_dir, actual_capture):
                 return False
+    return True
+
+
+def completed_bundle_valid(run_dir: Path, manifest: dict[str, Any]) -> bool:
+    app_value = manifest.get("app_bundle")
+    app_hash = manifest.get("app_sha256")
+    executable_hash = manifest.get("app_executable_sha256")
+    binary_value = manifest.get("binary_path")
+    binary_hash = manifest.get("binary_sha256")
+    if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+               for value in (app_hash, executable_hash, binary_hash)):
+        return False
+    if not isinstance(app_value, str) or not isinstance(binary_value, str):
+        return False
+    app = Path(app_value).expanduser()
+    published_binary = Path(binary_value).expanduser()
+    executable = app / "Contents" / "MacOS" / "hull-app"
+    try:
+        if (app.is_symlink() or not app.is_dir()
+                or not app.resolve(strict=True).is_relative_to(run_dir.resolve(strict=True))
+                or bundle_digest(app) != app_hash
+                or executable.is_symlink() or not executable.is_file()
+                or sha256_file(executable) != executable_hash
+                or published_binary.is_symlink() or not published_binary.is_file()
+                or sha256_file(published_binary) != binary_hash):
+            return False
+        verify_signed_app(app)
+        verify_signed_binary(executable)
+        verify_signed_binary(published_binary)
+    except (OSError, ProofError, RuntimeError, ValueError):
+        return False
     return True
 
 
@@ -442,12 +473,10 @@ def prepare_bundle(source: Path, automation_root: Path, run_dir: Path, target_ro
     build_binary = cargo_target_root(source) / "release" / "hull-app"
     published_binary = target_root / "release" / "hull-app"
     if (manifest.get("status") in {"built", "captured", "complete"}
-            and published_binary.is_file()):
-        if sha256_file(published_binary) == manifest.get("binary_sha256"):
-            verify_signed_binary(published_binary)
-            app = Path(manifest["app_bundle"])
-            if app.is_dir() and bundle_digest(app) == manifest.get("app_sha256"):
-                return app, manifest["binary_sha256"], manifest["app_sha256"]
+            and manifest.get("binary_path") == str(published_binary)
+            and completed_bundle_valid(run_dir, manifest)):
+        return (Path(manifest["app_bundle"]), manifest["binary_sha256"],
+                manifest["app_sha256"])
     users = active_binary_users(build_binary)
     if users:
         raise ProofError(f"Cargo's shared executable is in use by PIDs {', '.join(users)}; preserving it")
@@ -467,7 +496,12 @@ def prepare_bundle(source: Path, automation_root: Path, run_dir: Path, target_ro
     verify_signed_app(app)
     binary_hash, previous_hash, previous_path = publish_binary(build_binary, target_root, run_dir)
     app_hash = bundle_digest(app)
-    manifest.update(status="built", app_bundle=str(app), binary_sha256=binary_hash,
+    app_executable = app / "Contents" / "MacOS" / "hull-app"
+    app_executable_hash = sha256_file(app_executable)
+    verify_signed_binary(app_executable)
+    manifest.update(status="built", integrity_version=2, app_bundle=str(app),
+                    app_executable_sha256=app_executable_hash,
+                    binary_path=str(published_binary), binary_sha256=binary_hash,
                     app_sha256=app_hash, bundle_identifier=BUNDLE_ID,
                     previous_binary_sha256=previous_hash, previous_binary_path=previous_path,
                     previous_cargo_binary_sha256=previous_build_hash,
@@ -551,7 +585,7 @@ def capture_fixture(canonical_root: Path, automation_root: Path, app: Path, fixt
             raise ProofError(f"capture output contains no valid PNG evidence: {output}")
         snapshot_records[key] = snapshot_hashes
         capture_records[key] = capture_hashes
-        manifest["integrity_version"] = 1
+        manifest["integrity_version"] = 2
         write_json(manifest_path, manifest)
         outputs.extend(images)
     return outputs
@@ -622,8 +656,8 @@ def process(args: argparse.Namespace) -> int:
     os.umask(0o077)
     repo_root = Path(args.automation_root).expanduser().resolve()
     canonical_root = Path(args.canonical_root).expanduser().resolve()
-    proof_root = Path(args.proof_root).expanduser()
-    target_root = Path(args.target_root).expanduser()
+    proof_root = Path(args.proof_root).expanduser().resolve()
+    target_root = Path(args.target_root).expanduser().resolve()
     proof_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock_path = proof_root / "runner.lock"
     with lock_path.open("a+") as lock:
@@ -661,6 +695,8 @@ def process(args: argparse.Namespace) -> int:
                 print(json.dumps({**summary, "source_commit": manifest.get("source_commit"),
                                   "source_tree": manifest.get("source_tree"),
                                   "binary_sha256": manifest.get("binary_sha256"),
+                                  "binary_path": manifest.get("binary_path"),
+                                  "app_executable_sha256": manifest.get("app_executable_sha256"),
                                   "app_sha256": manifest.get("app_sha256"),
                                   "app_bundle": manifest.get("app_bundle"),
                                   "run_dir": str(run_dir), "reused": True},
@@ -675,7 +711,8 @@ def process(args: argparse.Namespace) -> int:
             "prs": prs, "fixture_fingerprints": {str(k): v for k, v in fixture_hashes.items()},
             "fingerprint": run_fingerprint, "automation_commit": run(
                 ["git", "-C", str(repo_root), "rev-parse", "HEAD"]).stdout.strip(),
-            "status": "started", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "status": "started", "integrity_version": 2,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         write_json(manifest_path, manifest)
@@ -702,6 +739,8 @@ def process(args: argparse.Namespace) -> int:
         write_json(manifest_path, manifest)
         print(json.dumps({**summary, "source_commit": source_commit, "source_tree": source_tree,
                           "binary_sha256": binary_hash, "app_sha256": app_hash,
+                          "binary_path": manifest.get("binary_path"),
+                          "app_executable_sha256": manifest.get("app_executable_sha256"),
                           "app_bundle": str(app), "run_dir": str(run_dir)}, indent=2, sort_keys=True))
         return 0
 

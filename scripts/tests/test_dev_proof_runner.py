@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import json
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -24,11 +26,29 @@ SPEC.loader.exec_module(RUNNER)
 PNG = b"\x89PNG\r\n\x1a\nproof-fixture"
 
 
+def add_bundle_artifacts(run_dir: Path, manifest: dict[str, Any]) -> None:
+    app = run_dir / "Hull.app"
+    executable = app / "Contents" / "MacOS" / "hull-app"
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b"packaged executable")
+    (app / "Contents" / "Info.plist").write_text("bundle metadata\n", encoding="utf-8")
+    binary = run_dir / "target" / "release" / "hull-app"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"published executable")
+    manifest.update(
+        integrity_version=2,
+        app_bundle=str(app),
+        app_executable_sha256=RUNNER.sha256_file(executable),
+        app_sha256=RUNNER.bundle_digest(app),
+        binary_path=str(binary),
+        binary_sha256=RUNNER.sha256_file(binary),
+    )
+
+
 def create_completed_attempt(root: Path) -> tuple[Path, dict[str, Any]]:
     run_dir = root / "attempt-1"
     manifest: dict[str, Any] = {
         "status": "complete",
-        "integrity_version": 1,
         "fixture_fingerprints": {"123": "source-fixture-fingerprint"},
         "fixture_snapshots": {},
         "capture_outputs": {},
@@ -46,17 +66,29 @@ def create_completed_attempt(root: Path) -> tuple[Path, dict[str, Any]]:
         (output_dir / "app.log").write_text("capture completed\n", encoding="utf-8")
         (output_dir / "home.png").write_bytes(PNG)
         manifest["capture_outputs"][key] = RUNNER.directory_file_hashes(output_dir)
+    add_bundle_artifacts(run_dir, manifest)
     RUNNER.write_json(run_dir / "provenance.json", manifest)
     return run_dir, manifest
 
 
 class ProofRunnerResumeIntegrityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        app_patch = patch.object(RUNNER, "verify_signed_app")
+        binary_patch = patch.object(RUNNER, "verify_signed_binary")
+        self.verify_app = app_patch.start()
+        self.verify_binary = binary_patch.start()
+        self.addCleanup(app_patch.stop)
+        self.addCleanup(binary_patch.stop)
+
     def test_completed_attempt_is_reused_only_while_all_artifacts_match(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             run_dir, manifest = create_completed_attempt(root)
             self.assertTrue(RUNNER.completed_artifacts_valid(run_dir, manifest))
             self.assertEqual(RUNNER.next_attempt(root), run_dir)
+            self.verify_app.assert_called()
+            self.verify_binary.assert_any_call(Path(manifest["app_bundle"]) / "Contents" / "MacOS" / "hull-app")
+            self.verify_binary.assert_any_call(Path(manifest["binary_path"]))
 
             image = run_dir / "captures" / "pr-123" / "light" / "home.png"
             image.write_bytes(PNG + b"changed")
@@ -78,6 +110,53 @@ class ProofRunnerResumeIntegrityTests(unittest.TestCase):
             self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
             self.assertEqual(database.read_bytes(), b"changed database")
 
+    def test_missing_retained_bundle_is_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir, manifest = create_completed_attempt(root)
+            shutil.rmtree(Path(manifest["app_bundle"]))
+
+            self.assertFalse(RUNNER.completed_artifacts_valid(run_dir, manifest))
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
+            self.assertTrue((run_dir / "captures" / "pr-123" / "light" / "home.png").is_file())
+
+    def test_tampered_bundle_executable_is_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir, manifest = create_completed_attempt(root)
+            executable = Path(manifest["app_bundle"]) / "Contents" / "MacOS" / "hull-app"
+            executable.write_bytes(b"replaced executable")
+
+            self.assertFalse(RUNNER.completed_artifacts_valid(run_dir, manifest))
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
+            self.assertEqual(executable.read_bytes(), b"replaced executable")
+
+    def test_replaced_published_binary_is_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir, manifest = create_completed_attempt(root)
+            binary = Path(manifest["binary_path"])
+            binary.write_bytes(b"replaced published executable")
+
+            self.assertFalse(RUNNER.completed_artifacts_valid(run_dir, manifest))
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
+
+    def test_invalid_retained_app_signature_is_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            create_completed_attempt(root)
+            self.verify_app.side_effect = RUNNER.ProofError("signature rejected")
+
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
+
+    def test_invalid_retained_executable_signature_is_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            create_completed_attempt(root)
+            self.verify_binary.side_effect = RUNNER.ProofError("signature rejected")
+
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
+
     def test_legacy_completed_attempt_without_integrity_records_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -93,17 +172,27 @@ class ProofRunnerResumeIntegrityTests(unittest.TestCase):
             self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
             self.assertEqual((output / "home.png").read_bytes(), PNG)
 
-    def test_completed_attempt_without_visual_fixtures_can_be_reused(self) -> None:
+    def test_completed_attempt_without_visual_fixtures_still_validates_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             run_dir = root / "attempt-1"
             run_dir.mkdir()
+            manifest: dict[str, Any] = {
+                "status": "complete",
+                "fixture_fingerprints": {},
+            }
+            add_bundle_artifacts(run_dir, manifest)
             RUNNER.write_json(
                 run_dir / "provenance.json",
-                {"status": "complete", "fixture_fingerprints": {}},
+                manifest,
             )
 
             self.assertEqual(RUNNER.next_attempt(root), run_dir)
+            self.verify_app.assert_called()
+            self.verify_binary.assert_any_call(Path(manifest["app_bundle"]) / "Contents" / "MacOS" / "hull-app")
+
+            shutil.rmtree(Path(manifest["app_bundle"]))
+            self.assertEqual(RUNNER.next_attempt(root), root / "attempt-2")
 
     def test_process_reuses_a_completed_attempt_without_rebuilding_or_resetting_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -114,9 +203,7 @@ class ProofRunnerResumeIntegrityTests(unittest.TestCase):
             proof_root = root / "proof"
             fingerprint_root = proof_root / "runs" / run_fingerprint
             run_dir, manifest = create_completed_attempt(fingerprint_root)
-            manifest.update(source_commit="c" * 40, source_tree="t" * 40,
-                            binary_sha256="b" * 64, app_sha256="p" * 64,
-                            app_bundle=str(run_dir / "Hull.app"))
+            manifest.update(source_commit="c" * 40, source_tree="t" * 40)
             RUNNER.write_json(run_dir / "provenance.json", manifest)
             before = RUNNER.directory_file_hashes(run_dir / "captures" / "pr-123" / "light")
             args = argparse.Namespace(
@@ -127,6 +214,7 @@ class ProofRunnerResumeIntegrityTests(unittest.TestCase):
                 target_root=str(root / "target"),
                 fixture_root=str(root / "fixtures"),
             )
+            output = io.StringIO()
 
             with patch.object(RUNNER, "discover_inputs", return_value=(
                     "owner/hull", "d" * 40, "m" * 40, "s" * 40, prs, {}, fixture_hashes)), \
@@ -135,13 +223,19 @@ class ProofRunnerResumeIntegrityTests(unittest.TestCase):
                     patch.object(RUNNER, "prepare_bundle") as prepare_bundle, \
                     patch.object(RUNNER, "capture_fixture") as capture_fixture, \
                     patch.object(RUNNER, "attach_proof") as attach_proof, \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(output):
                 self.assertEqual(RUNNER.process(args), 0)
 
             integrate.assert_not_called()
             prepare_bundle.assert_not_called()
             capture_fixture.assert_not_called()
             attach_proof.assert_not_called()
+            reported = json.loads(output.getvalue())
+            self.assertTrue(reported["reused"])
+            self.assertEqual(reported["binary_path"], manifest["binary_path"])
+            self.assertEqual(reported["binary_sha256"], manifest["binary_sha256"])
+            self.assertEqual(reported["app_executable_sha256"], manifest["app_executable_sha256"])
+            self.assertEqual(reported["app_sha256"], manifest["app_sha256"])
             self.assertEqual(RUNNER.read_manifest(run_dir / "provenance.json")["status"], "complete")
             self.assertEqual(RUNNER.directory_file_hashes(run_dir / "captures" / "pr-123" / "light"), before)
 
