@@ -79,7 +79,7 @@ Start from the user's job in ia.md, then the proven pattern it names (Linear, Ze
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
-Use `HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=<dev build> scripts/ui-capture/capture.sh ... -- --capture-fixture populated --data-dir <scratch>` for UI proof. Launch seat captures with `launchctl submit` because direct child launches receive SIGTERM. Inspect the frames, attach them with `gh pr comment --attach`, and name the build in one line. Do not create fixture folders or scenario files, perform provenance, hash or custody checks, build per PR, or wait on another seat's capture details. Report real blockers to the lead.
+Use `HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=<dev build> scripts/ui-capture/capture.sh ... -- --capture-fixture populated --data-dir <scratch>` for UI proof. Launch seat captures with `launchctl submit` because direct child launches receive SIGTERM. Inspect the frames, attach them with `gh pr comment --attach`, and name the build in one line. Do not create fixture folders or scenario files, perform provenance, hash or custody checks, build per PR, or wait on another seat's capture details. Report real blockers to `main-lead` in one line and keep independent work moving.
 
 - Evidence proves only what it shows: offscreen frames cover the captured state, and behavior tests cover the actions they exercise. Do not repeat custody or hash checks.
 
@@ -89,7 +89,7 @@ UI quality, kept light (no extra gates, tests or lints):
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
-- For a new screen, agree on the reference and awkward states up front. Review the shared build and screenshots. Docs-only changes need no visual re-review.
+- For a new screen, agree on the reference and awkward states up front. Review the shared build and launchd screenshots before shipping. Docs-only changes need no visual re-review.
 - Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.
 
 Polish bar for every UI PR. Inspect screenshots critically and fix what you find.
