@@ -89,6 +89,21 @@ enum ConfirmationFocusState {
     Active,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReviewLinkPreview {
+    Text {
+        label: String,
+        file_name: String,
+        media_type: Option<String>,
+        content: String,
+    },
+    Binary {
+        label: String,
+        file_name: String,
+        media_type: Option<String>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConfirmationButtonFocus {
     None,
@@ -120,6 +135,9 @@ pub(crate) struct DecisionsView {
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
+    review_link_preview: Option<(DecisionId, ReviewLinkPreview)>,
+    review_link_activation_pending: Option<DecisionId>,
+    review_link_activation_request_id: u64,
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     snoozed_toast: Option<DecisionId>,
@@ -260,6 +278,9 @@ impl DecisionsView {
             history_for: None,
             history_task: None,
             notices: Notices::default(),
+            review_link_preview: None,
+            review_link_activation_pending: None,
+            review_link_activation_request_id: 0,
             confirmation: None,
             detail_open: false,
             snoozed_toast: None,
@@ -321,7 +342,9 @@ impl DecisionsView {
         }
         if self.state.selected().is_none() {
             if let Some(id) = first_visible_decision_id(&self.state) {
-                self.state.select(Some(id));
+                if self.state.select(Some(id)) {
+                    self.invalidate_review_link_activation();
+                }
             } else {
                 self.focus_handle.focus(window, cx);
             }
@@ -496,6 +519,7 @@ impl DecisionsView {
                 && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
             let applied = this.update(cx, |this, cx| {
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
+                let selected_before_load = this.state.selected;
                 let accepted = this.state.finish_load(
                     result.request,
                     result.result.map_err(|e| read_error(&e).to_owned()),
@@ -503,6 +527,9 @@ impl DecisionsView {
                 );
                 if !accepted {
                     return false;
+                }
+                if this.state.selected != selected_before_load {
+                    this.invalidate_review_link_activation();
                 }
                 this.state.apply_load_metadata(
                     result.request,
@@ -849,6 +876,7 @@ impl DecisionsView {
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.invalidate_review_link_activation();
             self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
             self.direct_decision_target = None;
             self.direct_decision_projects.clear();
@@ -901,6 +929,9 @@ impl DecisionsView {
         id: DecisionId,
         cx: &mut Context<Self>,
     ) {
+        if self.state.selected != Some(id) {
+            self.invalidate_review_link_activation();
+        }
         if self.state.rows.iter().any(|row| row.request.id == id) {
             self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
             self.direct_decision_target = None;
@@ -928,6 +959,13 @@ impl DecisionsView {
             self.load_direct_decision(project, id, cx);
         }
         cx.notify();
+    }
+
+    fn invalidate_review_link_activation(&mut self) {
+        self.review_link_activation_request_id =
+            self.review_link_activation_request_id.wrapping_add(1);
+        self.review_link_preview = None;
+        self.review_link_activation_pending = None;
     }
 
     fn load_direct_decision(
