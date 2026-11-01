@@ -132,12 +132,11 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
             .map(mission_cost_amount_label)
             .collect::<Vec<_>>()
             .join(" · ");
-        let prefix = if usage.cost_coverage == UsageCoverage::Complete {
-            if estimated { "est. " } else { "" }
-        } else if estimated {
-            "At least est. "
-        } else {
-            "At least "
+        let prefix = match (usage.cost_coverage, estimated) {
+            (UsageCoverage::Complete, true) => "est. ",
+            (UsageCoverage::Complete, false) => "",
+            (_, true) => "Recorded est. ",
+            (_, false) => "Recorded ",
         };
         format!("Cost {prefix}{amounts}{status_suffix}")
     };
@@ -146,13 +145,12 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
         (UsageCoverage::Unknown, _) | (_, None) => "Tokens —".to_owned(),
         (coverage, Some(tokens)) => match tokens.input.checked_add(tokens.output) {
             Some(total) => {
-                let mut prefix = String::new();
-                if coverage == UsageCoverage::Partial {
-                    prefix.push_str("At least ");
-                }
-                if estimated {
-                    prefix.push_str("est. ");
-                }
+                let prefix = match (coverage, estimated) {
+                    (UsageCoverage::Complete, true) => "est. ",
+                    (UsageCoverage::Complete, false) => "",
+                    (_, true) => "Recorded est. ",
+                    (_, false) => "Recorded ",
+                };
                 format!("Tokens {prefix}{total}{status_suffix}")
             }
             None => "Tokens —".to_owned(),
@@ -1413,8 +1411,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost At least $0.25 USD (status unknown)".to_owned(),
-                token_line: "Tokens At least 10 (status unknown)".to_owned(),
+                cost_line: "Cost Recorded $0.25 USD (status unknown)".to_owned(),
+                token_line: "Tokens Recorded 10 (status unknown)".to_owned(),
             }
         );
 
@@ -1465,10 +1463,10 @@ mod tests {
     }
 
     #[test]
-    fn partial_mission_cost_does_not_round_above_recorded_lower_bound() {
+    fn partial_mission_cost_preserves_exact_recorded_amount() {
         for (micros, expected) in [
-            (5_000, "Cost At least $0.005 USD (status unknown)"),
-            (15_000, "Cost At least $0.015 USD (status unknown)"),
+            (5_000, "Cost Recorded $0.005 USD (status unknown)"),
+            (15_000, "Cost Recorded $0.015 USD (status unknown)"),
         ] {
             let usage = mission_usage(
                 UsageStatus::Unknown,
@@ -1480,6 +1478,29 @@ mod tests {
 
             assert_eq!(mission_usage_summary(&usage).cost_line, expected);
         }
+    }
+
+    #[test]
+    fn mission_partial_provider_reported_usage_uses_neutral_recorded_wording() {
+        let usage = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Partial,
+            UsageCoverage::Partial,
+            vec![cost(25_000, "USD")],
+            Some(hull_core::TokenUsage {
+                input: 4,
+                output: 6,
+                ..Default::default()
+            }),
+        );
+
+        assert_eq!(
+            mission_usage_summary(&usage),
+            MissionUsageSummary {
+                cost_line: "Cost Recorded $0.025 USD".to_owned(),
+                token_line: "Tokens Recorded 10".to_owned(),
+            }
+        );
     }
 
     #[test]
@@ -1499,8 +1520,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost At least est. $1.23 USD · €0.50 EUR".to_owned(),
-                token_line: "Tokens At least est. 5".to_owned(),
+                cost_line: "Cost Recorded est. $1.23 USD · €0.50 EUR".to_owned(),
+                token_line: "Tokens Recorded est. 5".to_owned(),
             }
         );
     }
