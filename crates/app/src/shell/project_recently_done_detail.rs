@@ -20,6 +20,7 @@ pub(super) fn recently_done_detail(
     let weak_retry = shell.clone();
     let focus_key = return_focus.clone();
     let detail_focus = detail_focus.clone();
+    let dismissal_focus = detail_focus.clone();
     let accepted_at = local_timestamp(item.accepted_at);
 
     let mut detail = div()
@@ -28,12 +29,11 @@ pub(super) fn recently_done_detail(
             if event.is_held {
                 return;
             }
-            if event.keystroke.key.eq_ignore_ascii_case("escape")
-                || matches!(
-                    event.keystroke.key.to_ascii_lowercase().as_str(),
-                    "enter" | "space"
-                )
-            {
+            let key = event.keystroke.key.to_ascii_lowercase();
+            let dismisses_detail = key == "escape"
+                || (matches!(key.as_str(), "enter" | "space")
+                    && dismissal_focus.is_focused(window));
+            if dismisses_detail {
                 close_recently_done_detail(&weak_key, &focus_key, window, cx);
                 window.prevent_default();
             }

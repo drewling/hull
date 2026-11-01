@@ -734,4 +734,122 @@ mod tests {
             assert!(main_content_focus.is_focused(window));
         });
     }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps mounted focus, keyboard activation, and retry-state assertions together."
+    )]
+    #[gpui::test]
+    fn retry_keyboard_activation_keeps_recently_done_detail_open(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext as _;
+        use hull_core::{CommandId, EventCursor, ProjectId, TaskId, Timestamp};
+        use hull_runtime::{
+            ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDoneSnapshot,
+        };
+
+        test_cx.update(gpui_kit::init);
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let item = ProjectRecentlyDoneItem {
+            task,
+            title: "Accepted work".to_owned(),
+            outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
+            accepted_outcome: "Outcome confirmed".to_owned(),
+            accepted_revision: 1,
+            accepted_at: Timestamp::now(),
+            completion: None,
+        };
+        let item_for_window = item.clone();
+        let (harness, window) = test_cx.add_window_view(move |window, cx| {
+            let shell = cx.new(|cx| {
+                crate::shell::AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                        provider_usage_fixture: None,
+                    },
+                )
+            });
+            shell.update(cx, |shell, _| {
+                let selection =
+                    crate::shell::runtime_data::ProjectSelection::new(project, CommandId::new());
+                let mut home = crate::project_home::ProjectHomeModel::new(selection, "Hull");
+                home.recently_done = ProjectHomeSection::Ready(ProjectRecentlyDoneSnapshot {
+                    project,
+                    items: vec![item_for_window.clone()],
+                    has_more: false,
+                    work_cursor: EventCursor::ZERO,
+                });
+                home.opened_recently_done = Some(item_for_window);
+                home.recently_done_detail = Some(ProjectHomeSection::Failed(
+                    crate::shell::runtime_data::ProjectLoadError::ExecutorStopped,
+                ));
+                shell.project_home = Some(home);
+                shell.destination = super::super::AppDestination::ProjectHome;
+            });
+            RecentlyDoneFocusHarness {
+                shell,
+                task,
+                row_focus: None,
+                detail_focus: None,
+                header_focus: None,
+                main_content_focus: None,
+            }
+        });
+
+        let (shell, detail_focus) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let harness = harness.read(cx);
+            (
+                harness.shell.clone(),
+                harness
+                    .detail_focus
+                    .clone()
+                    .expect("Recently done detail focus handle"),
+            )
+        });
+        let retry_bounds = window
+            .debug_bounds("recently-done-retry")
+            .expect("failed detail renders its Retry button");
+        window.simulate_click(retry_bounds.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(detail_focus.contains_focused(window, cx));
+            assert!(!detail_focus.is_focused(window));
+        });
+
+        for key in ["enter", "space"] {
+            let previous_epoch =
+                window.update(|_, cx| shell.read(cx).recently_done_detail_request_epoch);
+            window.simulate_keystrokes(key);
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let shell_state = shell.read(cx);
+                let home = shell_state
+                    .project_home
+                    .as_ref()
+                    .expect("Project Home remains mounted");
+                assert_eq!(
+                    home.opened_recently_done.as_ref().map(|opened| opened.task),
+                    Some(task),
+                    "{key} activates Retry without dismissing the detail"
+                );
+                assert_eq!(
+                    shell_state.recently_done_detail_request_epoch,
+                    previous_epoch.wrapping_add(1),
+                    "{key} attempts to load the saved work record"
+                );
+            });
+        }
+    }
 }
