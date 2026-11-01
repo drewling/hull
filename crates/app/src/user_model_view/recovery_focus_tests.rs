@@ -620,6 +620,17 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
     let row_before_reveal = window
         .debug_bounds("learned-belief-row-12")
         .expect("expanded belief remains rendered");
+    let (scroll_bounds_before_reveal, scroll_offset_before_reveal, scroll_max_before_reveal) =
+        window.update(|_, cx| {
+            let view = host.read(cx).view.clone();
+            view.update(cx, |view, _| {
+                (
+                    view.scroll_handle.bounds(),
+                    view.scroll_handle.offset(),
+                    view.scroll_handle.max_offset(),
+                )
+            })
+        });
     let inset = gpui::px(crate::theme::spacing::XS);
     assert!(row_before_reveal.origin.y >= viewport.origin.y + inset);
     assert!(row_before_reveal.origin.y < viewport.origin.y + gpui::px(30.));
@@ -635,6 +646,17 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
         Some(row_id),
         "Down selects the expanded row"
     );
+    let (scroll_bounds_after_reveal, scroll_offset_after_reveal, scroll_max_after_reveal) = window
+        .update(|_, cx| {
+            let view = host.read(cx).view.clone();
+            view.update(cx, |view, _| {
+                (
+                    view.scroll_handle.bounds(),
+                    view.scroll_handle.offset(),
+                    view.scroll_handle.max_offset(),
+                )
+            })
+        });
 
     let viewport = window
         .debug_bounds("learned-scroll-viewport")
@@ -646,7 +668,7 @@ fn keyboard_reveal_keeps_the_header_of_an_oversized_expanded_belief_visible(
     assert!(
         row_after_reveal.origin.y >= viewport.origin.y + inset
             && row_after_reveal.origin.y <= viewport.origin.y + inset + gpui::px(1.),
-        "oversized row header stays at the inset instead of scrolling out of view; viewport={viewport:?}, row={row_after_reveal:?}"
+        "oversized row header stays at the inset instead of scrolling out of view; viewport={viewport:?}, row={row_after_reveal:?}, handle_before={scroll_bounds_before_reveal:?}, offset_before={scroll_offset_before_reveal:?}, max_before={scroll_max_before_reveal:?}, handle_after={scroll_bounds_after_reveal:?}, offset_after={scroll_offset_after_reveal:?}, max_after={scroll_max_after_reveal:?}"
     );
 }
 
