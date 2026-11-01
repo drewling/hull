@@ -1089,6 +1089,21 @@ fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<Pr
     projects.iter().map(|project| project.id).collect()
 }
 
+#[cfg(test)]
+fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
+    platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
+}
+
+#[cfg(test)]
+fn is_seat_control_shortcut(
+    platform_modifier: bool,
+    shift: bool,
+    key: &str,
+    is_held: bool,
+) -> bool {
+    platform_modifier && shift && key.eq_ignore_ascii_case("t") && !is_held
+}
+
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {
     (!snapshot.seats.iter().any(|seat| seat.id == seat_id)).then_some("Seat was removed")
 }
