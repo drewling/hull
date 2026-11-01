@@ -1069,9 +1069,10 @@ fn briefing_item(
         BriefingKind::Waiting => "Waiting for a response",
         BriefingKind::Uncertain => "Outcome uncertain",
     };
-    let project_reference = project
-        .map(|project| format!("Project: {}", project.name))
-        .unwrap_or_else(|| "Project activity".to_owned());
+    let project_reference = project.map_or_else(
+        || "Project activity".to_owned(),
+        |project| format!("Project: {}", project.name),
+    );
     let marker_color = match item.kind {
         BriefingKind::Failure => theme.status_error,
         BriefingKind::Blocked | BriefingKind::Uncertain => theme.status_waiting,
@@ -1123,6 +1124,45 @@ fn briefing_item(
                 )
                 .child(div().min_w_0().flex_1().truncate().child(kind)),
         );
+    if let Some(actions) = briefing_item_actions(item, shell, project) {
+        heading = heading.child(actions);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .w_full()
+        .min_h(px(INBOX_DECISION_ROW_HEIGHT))
+        .border_b_1()
+        .border_color(theme.border)
+        .py(px(spacing::MD))
+        .child(heading)
+        .child(briefing_facts(item, theme))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(div().min_w_0().flex_1().truncate().child(references))
+                .when_some(evidence_count, |line, count| {
+                    line.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.text_faint)
+                            .child(count),
+                    )
+                }),
+        )
+}
+
+fn briefing_item_actions(
+    item: &BriefingItem,
+    shell: &gpui::WeakEntity<AppShell>,
+    project: Option<&hull_runtime::ProjectListItem>,
+) -> Option<gpui::AnyElement> {
     let mut actions = div()
         .flex()
         .items_center()
@@ -1167,44 +1207,13 @@ fn briefing_item(
         );
         has_action = true;
     }
-    if has_action {
-        heading = heading.child(actions);
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .w_full()
-        .min_h(px(INBOX_DECISION_ROW_HEIGHT))
-        .border_b_1()
-        .border_color(theme.border)
-        .py(px(spacing::MD))
-        .child(heading)
-        .child(briefing_facts(item, theme))
-        .child(
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(div().min_w_0().flex_1().truncate().child(references))
-                .when_some(evidence_count, |line, count| {
-                    line.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme.text_faint)
-                            .child(count),
-                    )
-                }),
-        )
+    has_action.then(|| actions.into_any_element())
 }
 
-fn briefing_project_destination<'a>(
+fn briefing_project_destination(
     project: hull_core::ProjectId,
-    projects: &'a [hull_runtime::ProjectListItem],
-) -> Option<&'a hull_runtime::ProjectListItem> {
+    projects: &[hull_runtime::ProjectListItem],
+) -> Option<&hull_runtime::ProjectListItem> {
     projects.iter().find(|candidate| candidate.id == project)
 }
 
