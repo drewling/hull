@@ -10,6 +10,10 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 - Decisions made for Tayo are in `DECISIONS.md`.
 - Brand mark: the Hull icon is in `assets/icon/` (`Hull.icon`, `icon.svg`, same file as `Hull-Icon/Assets/icon.svg`). The sidebar already renders the H mark from `icon.svg`. Remaining placements are empty states, the splash and the sign-in callback page (slice 09 item 8). Add those in the PR that next touches those surfaces (ui-impl), small and in Zed/Zeron taste, not as a separate task. Keep it sharp at any size and theme-tinted for light and dark. Do not recolor or redraw it, and show a screenshot in the PR.
 
+## Strip candidates
+
+- Away briefing tool-activity projection (`crates/store/src/briefing.rs` and `crates/store/src/briefing/projection.rs`): per-page history rescans and effect lookups add work for detail already present in the journal and transcript; simplify the attribution path while preserving GOAL's truthful return briefing, decisions, failures and uncertain outcomes.
+
 ## Open nits
 
 - Prompt context (`a1ad853c`, core-app-split, UI): reduce empty error-panel space without position jumps; improve Copy alignment/code weight, scroll-edge clipping and middle-truncated path tooltips. Designer approved corrected scrolling/error hierarchy in scoped native frames. Native slash typing, Copy/Retry activation and small-window proof remain open.
