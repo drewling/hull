@@ -1,9 +1,0 @@
-# While held, inspect OUT/startup-error.png and measure the Retry rectangle in image pixels.
-# Write one click-image:cx,cy:rx,ry,rw,rh line to OUT/retry-click.scn, then replace only
-# the scratch --data-dir fault file with a directory and send SIGUSR1 to the printed controller PID.
-shot startup-error
-hold
-click-image-from-output
-shot retry-immediate
-sleep:1500
-shot retry-settled
