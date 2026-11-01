@@ -817,5 +817,16 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 48)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 48 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE seats ADD COLUMN working_directory_revision INTEGER NOT NULL DEFAULT 0
+                 CHECK(working_directory_revision >= 0);
+             ALTER TABLE seats ADD COLUMN working_directory_path TEXT;",
+        )?;
+        transaction.pragma_update(None, "user_version", 49)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
