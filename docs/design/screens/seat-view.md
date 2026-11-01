@@ -1,19 +1,6 @@
 # Seat view
 
-User job: "Watch a seat, take over, hand back." The seat view is one chat with the seat, like the OpenCode desktop chat or Claude Code. The chat is the agent: there are no Transcript or Terminal tabs and no separate terminal view (Tayo, 2026-10-26). Reference: Zed's agent panel thread, cropped from the review poster on zed.dev/agentic and annotated ([seat-view-zed.webp](../ia/seat-view-zed.webp)). Graded against main 8397d4a. [seat-view-before.webp](../ia/seat-view-before.webp) puts that screen beside Zed, and its numbered marks match the list below.
-
-## What is wrong today
-
-The numbers match the marks on the comparison crop.
-
-1. The header is a title and one grey line. Status is a word inside that line, and nothing shows the control state.
-2. The work plan is a wall of text. Each step has a "Done", "Next" or "Blocked" label above it and no state icon. It is open by default and pushes the chat below the fold.
-3. "Refresh" is a full-size bordered button beside the plan, the loudest control on the screen, for the least important action.
-4. Transcript and Terminal tabs split one conversation into two views, with a double rule and an empty band under them.
-5. The transcript is pinned left at 720 px, leaving a dead gutter on the right at 1280 wide.
-6. You and Assistant look the same: a grey label above plain text, with a rule under every message.
-7. Take control sits in a 40 px footer, as far as possible from the header that names what it controls, and there is nowhere to type to the seat.
-8. Seat rows in the sidebar are uneven: the selected one is two lines, the rest one.
+User job: "Watch a seat, take over, hand back." The seat view is one chat with the seat. There are no Transcript or Terminal tabs and no separate terminal view.
 
 ## Layout, top to bottom
 
