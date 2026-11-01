@@ -293,6 +293,13 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
             .contains(&canonical_working_directory.display().to_string())
     );
     assert!(!preview.combined_prompt.contains("sibling prompt layer"));
+    let cwd_revision = runtime
+        .store_call(move |store| store.seat_working_directory(project, seat))
+        .await
+        .unwrap()
+        .revision;
+    let revision_line = format!("CWD revision: {cwd_revision}");
+    assert!(preview.combined_prompt.contains(&revision_line));
 
     let task = TaskId::new();
     runtime
@@ -361,6 +368,7 @@ async fn generation_sends_project_instruction_layers_after_the_base_prompt() {
         assert!(system_text.iter().any(|text| {
             text.contains(&format!("CWD: {}", canonical_working_directory.display()))
         }));
+        assert!(system_text.iter().any(|text| text.contains(&revision_line)));
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
