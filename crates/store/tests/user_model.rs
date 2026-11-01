@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     store
         .create_decision(CreateDecisionInput {
