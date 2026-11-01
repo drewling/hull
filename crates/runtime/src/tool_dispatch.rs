@@ -333,6 +333,7 @@ impl Runtime {
             ) {
             let roster = self.project_roster(project, 1).await?;
             let root = roster.project.root;
+            let has_registered_root = root.is_some();
             let root = self
                 .blocking_call(move || {
                     let root = match root {
@@ -349,7 +350,11 @@ impl Runtime {
                     Ok(root)
                 })
                 .await?;
-            Some(root)
+            let registered_root = has_registered_root.then_some(root.as_path());
+            let working_directory = self
+                .resolved_seat_working_directory(project, context.owner.seat, registered_root)
+                .await?;
+            Some(working_directory.unwrap_or(root))
         } else {
             None
         };
@@ -577,12 +582,9 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
-        } else if let ToolBackend::ProjectSetWorkingDirectory { project, root } =
-            &registration.backend
-        {
+        } else if let ToolBackend::ProjectSetWorkingDirectory { root, .. } = &registration.backend {
             crate::seat_working_directory_tool::set_working_directory(
                 self,
-                *project,
                 root.clone(),
                 context,
                 attempt,
