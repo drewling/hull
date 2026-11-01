@@ -765,7 +765,7 @@ async fn run_project_a_cycle(
     }
     verify_mcp_stage(&call_log, &start_marker, 21)?;
 
-    let shrink_work = run_fixture_mcp_work(runtime, project, seats[0], route);
+    let shrink_work = run_fixture_mcp_work(runtime.clone(), project, seats[0], route);
     provider_gate.set_held(true);
     tokio::pin!(shrink_work);
     tokio::select! {
