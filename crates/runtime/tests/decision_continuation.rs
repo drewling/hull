@@ -298,19 +298,24 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     let authorized = DecisionReadContext::for_local_user(vec![project]).unwrap();
 
     assert_review_url_activation(&runtime, &authorized, project, request.id, &link).await;
-    assert_review_file_activation(
-        &runtime,
-        &authorized,
-        project,
-        request.id,
-        &project_file,
-        &artifact,
-        &binary_file,
-        &oversized_file,
-        &artifact_path,
+    let file_cases = ReviewLinkFileCases {
+        project_file: &project_file,
+        artifact: &artifact,
+        binary_file: &binary_file,
+        oversized_file: &oversized_file,
+        artifact_path: &artifact_path,
         binary_content,
-    )
-    .await;
+    };
+    assert_review_file_activation(&runtime, &authorized, project, request.id, file_cases).await;
+}
+
+struct ReviewLinkFileCases<'a> {
+    project_file: &'a ReviewLink,
+    artifact: &'a ReviewLink,
+    binary_file: &'a ReviewLink,
+    oversized_file: &'a ReviewLink,
+    artifact_path: &'a std::path::Path,
+    binary_content: Vec<u8>,
 }
 
 async fn assert_review_url_activation(
@@ -374,16 +379,11 @@ async fn assert_review_file_activation(
     authorized: &DecisionReadContext,
     project: ProjectId,
     decision: DecisionId,
-    project_file: &ReviewLink,
-    artifact: &ReviewLink,
-    binary_file: &ReviewLink,
-    oversized_file: &ReviewLink,
-    artifact_path: &std::path::Path,
-    binary_content: Vec<u8>,
+    cases: ReviewLinkFileCases<'_>,
 ) {
     assert_eq!(
         runtime
-            .authorized_review_link_activation(authorized, project, decision, project_file)
+            .authorized_review_link_activation(authorized, project, decision, cases.project_file)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
@@ -396,7 +396,7 @@ async fn assert_review_file_activation(
 
     assert_eq!(
         runtime
-            .authorized_review_link_activation(authorized, project, decision, artifact)
+            .authorized_review_link_activation(authorized, project, decision, cases.artifact)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
@@ -408,28 +408,28 @@ async fn assert_review_file_activation(
     );
     assert_eq!(
         runtime
-            .authorized_review_link_activation(authorized, project, decision, binary_file)
+            .authorized_review_link_activation(authorized, project, decision, cases.binary_file)
             .await
             .unwrap(),
         Some(ReviewLinkActivation::FilePreview {
             label: "Binary data".into(),
             file_name: "binary.dat".into(),
             media_type: None,
-            content: binary_content,
+            content: cases.binary_content,
         })
     );
     assert_eq!(
         runtime
-            .authorized_review_link_activation(authorized, project, decision, oversized_file)
+            .authorized_review_link_activation(authorized, project, decision, cases.oversized_file)
             .await
             .unwrap(),
         None
     );
 
-    std::fs::write(artifact_path, "changed artifact").unwrap();
+    std::fs::write(cases.artifact_path, "changed artifact").unwrap();
     assert_eq!(
         runtime
-            .authorized_review_link_activation(authorized, project, decision, artifact)
+            .authorized_review_link_activation(authorized, project, decision, cases.artifact)
             .await
             .unwrap(),
         None
