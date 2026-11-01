@@ -17,6 +17,7 @@ hull-mcp = { path = "../mcp" }
 hull-voice = { path = "../voice" }
 bzip2.workspace = true
 chrono.workspace = true
+dotenvy.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 globset.workspace = true

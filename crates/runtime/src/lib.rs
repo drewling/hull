@@ -73,6 +73,7 @@ mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
+pub mod startup_env;
 mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
