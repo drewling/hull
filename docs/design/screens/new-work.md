@@ -2,11 +2,9 @@
 
 Proposed, not implemented. User job: "Give work to a project without ceremony", now including "start a mission and say whether its plan is known." Contract: `docs/architecture/routine-scheduler.md`, "Proposed mission modes" (design-architect `mission-routines-contract-20261030`). Production mission creation is CLI and Runtime only today, so the App toggle is new work, not a shipped screen.
 
-Evidence: annotated crop `~/.jcode/scratch/mm/new-work-mission-annotated.png`. It is a real Hull New Work frame (QA capture at an older head, so re-check against a fresh frame) with dashed boxes marking proposed placement. No control is drawn, so nothing here is a mock. Reference: Zeron's compact picker (`zeron/docs/screenshots/compact-picker`) for a single labelled chip that opens a small choice list, and the existing Hull chip row in `composer_pill.rs`. Not taken: Zeron's slider or on and off switch, because the choice is three named options, not a level.
-
 ## The control
 
-One new chip, first in the existing chip row (crop box 1, the other chips shift right). It is the same chip as Project, Seat and Model: 24 px, `CONTROL_RADIUS`, 1 px `border`, `text_muted`, 12 px, dropdown caret, leading icon. Label shows the current choice.
+One new chip, first in the existing chip row (the other chips shift right). It is the same chip as Project, Seat and Model: 24 px, `CONTROL_RADIUS`, 1 px `border`, `text_muted`, 12 px, dropdown caret, leading icon. Label shows the current choice.
 
 | Choice | Chip label | Menu line (muted `META_SIZE` under the name) |
 |---|---|---|
@@ -18,7 +16,7 @@ The menu is the shared chip menu, three rows, each full width with the check on 
 
 ## Fields when a mission mode is chosen
 
-The ask area becomes two stacked fields in the same sheet, `spacing::XS` apart (crop boxes 2 and 3). Nothing else on the sheet moves.
+The ask area becomes two stacked fields in the same sheet, `spacing::XS` apart. Nothing else on the sheet moves.
 1. **Goal.** The existing ask textarea, same size, placeholder changes from "Describe the work…" to "What should this mission achieve?". It is the main field and keeps focus on open.
 2. **Done condition.** A second textarea under it, 2 lines tall (`min_h` 56), same border and radius, `COMPOSER_INPUT_SIZE`, placeholder "How will you know it is done?". Both fields have a persistent visible label above them, `META_SIZE`, semibold, `text_muted`, `spacing::XXS` gap: "Goal" and "Done condition". Placeholders stay as hints, never the only label.
 3. **Open-ended helper.** Only for Open-ended, one `META_SIZE` `text_muted` line under the Done condition: "The project lead can add slices as work progresses." (final, product-partner). Say nothing about who marks completion until the contract supports it.
