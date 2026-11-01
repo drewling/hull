@@ -39,7 +39,9 @@ I can't stress enough how important research is on this build. Before designing 
 
 ## How it is built
 
-The work is split into numbered slices, listed in [missions/hull-v1/SPEC.md](missions/hull-v1/SPEC.md), each with its own spec and progress file. The other projects above are sources of concepts only, not code to port (see `docs/PROVENANCE.md`). Each slice works end to end and is verified before it counts as done.
+The work is split into numbered slices, listed in [missions/hull-v1/SPEC.md](missions/hull-v1/SPEC.md), each with its own spec and progress file. Each slice works end to end and is verified before it counts as done. Don't scaffold later slices early, but keep the architecture ready for them.
+
+Pull and port what is useful from the existing repos and my forks of them, without ending up with a fragmented architecture, and rewrite only where needed. What may be ported depends on each source's licence, recorded in `docs/PROVENANCE.md` (the Omnigel bundle, for example, is concepts only).
 
 ## Running this build
 
