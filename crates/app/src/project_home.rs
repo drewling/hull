@@ -11,7 +11,10 @@ use hull_core::{
     UsageCoverage, ViewAvailability,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
-use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecentlyDoneSnapshot, ProjectRecord};
+use hull_runtime::{
+    PodRecord, ProjectMissionSnapshot, ProjectRecentlyDoneItem, ProjectRecentlyDoneSnapshot,
+    ProjectRecord, WorkSnapshot,
+};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -160,7 +163,10 @@ pub(crate) struct ProjectHomeModel {
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub recently_done: ProjectHomeSection<ProjectRecentlyDoneSnapshot>,
     pub recently_done_expanded: Option<bool>,
-    pub opened_recently_done: Option<hull_core::TaskId>,
+    pub opened_recently_done: Option<ProjectRecentlyDoneItem>,
+    pub opened_recently_done_index: usize,
+    pub recently_done_detail: Option<ProjectHomeSection<WorkSnapshot>>,
+    pub recently_done_detail_refreshing: bool,
     pub cost: ProjectCostSummary,
     pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
@@ -245,6 +251,9 @@ impl ProjectHomeModel {
             recently_done: ProjectHomeSection::Loading,
             recently_done_expanded: None,
             opened_recently_done: None,
+            opened_recently_done_index: 0,
+            recently_done_detail: None,
+            recently_done_detail_refreshing: false,
             cost: ProjectCostSummary::unknown(),
             snoozed: HashSet::new(),
             metadata_cursor: None,
@@ -294,6 +303,19 @@ impl ProjectHomeModel {
             Err(error) => ProjectHomeSection::Failed(error),
         };
         true
+    }
+
+    pub(crate) fn recently_done_detail_needs_refresh(&self) -> bool {
+        let Some(opened) = &self.opened_recently_done else {
+            return false;
+        };
+        let ProjectHomeSection::Ready(snapshot) = &self.recently_done else {
+            return false;
+        };
+        if snapshot.project != self.project {
+            return false;
+        }
+        snapshot.items.iter().find(|item| item.task == opened.task) != Some(opened)
     }
 
     pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {

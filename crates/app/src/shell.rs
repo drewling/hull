@@ -80,6 +80,7 @@ mod project_home_age;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
+mod project_recently_done_detail;
 mod project_recently_done_rendering;
 mod project_root_recovery;
 mod seat_control_feedback;
@@ -249,6 +250,8 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    recently_done_detail_task: Option<Task<()>>,
+    recently_done_detail_request_epoch: u64,
     project_root_recovery_task: Option<Task<()>>,
     usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost,
     project_event_task: Option<Task<()>>,
@@ -445,6 +448,8 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            recently_done_detail_task: None,
+            recently_done_detail_request_epoch: 0,
             project_root_recovery_task: None,
             usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost::default(),
             project_event_task: None,
