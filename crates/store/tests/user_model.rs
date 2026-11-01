@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, AttemptId, AttemptRouteSnapshot, AttemptState, BeliefUncertainty, CommandId,
     ConditionalBelief, ConditionalBeliefInput, ContentHash, DecisionHopState, DecisionOption,
@@ -10,7 +9,7 @@ use hull_core::{
     UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput,
+    AdvanceDecisionRouteInput, AdvanceUserBehaviorCursorInput, AnswerDecisionInput,
     CURRENT_SCHEMA_VERSION, CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput,
     RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
 };
@@ -280,9 +279,204 @@ fn register_source(
         .unwrap()
 }
 
+#[test]
+fn source_registration_starts_at_head_and_reenable_moves_learning_floor() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let initial_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    fixture
+        .store
+        .register_model_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: initial_state,
+            before_answer: None,
+            reactivate_removed: false,
+            source: source.clone(),
+        })
+        .unwrap();
 
+    // The answer in this fixture predates registration, so its event is below the new floor.
+    let registered = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(registered.checkpoint_cursor, registered.enable_cursor);
+    assert!(registered.checkpoint_cursor.get() > 0);
 
+    let next_event = fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Cursor advance",
+            "worker",
+        )
+        .unwrap()
+        .last_cursor
+        .unwrap();
+    let advanced = fixture
+        .store
+        .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+            project,
+            model: fixture.model,
+            source: source.id(),
+            expected_checkpoint_revision: registered.checkpoint_revision,
+            expected_control_revision: registered.control_revision,
+            checkpoint_cursor: next_event,
+        })
+        .unwrap();
+    assert_eq!(advanced.checkpoint_cursor, next_event);
+    assert_eq!(
+        advanced.checkpoint_revision,
+        registered.checkpoint_revision + 1
+    );
 
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(2),
+            controls: LearningControls::new(false, true),
+        })
+        .unwrap();
+    let disabled_head = journal_head(&fixture.store, project);
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: advanced.checkpoint_revision,
+                expected_control_revision: advanced.control_revision,
+                checkpoint_cursor: next_event,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(3),
+            controls: LearningControls::new(true, true),
+        })
+        .unwrap();
+    let reenabled = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(reenabled.enable_cursor, disabled_head);
+    assert_eq!(reenabled.checkpoint_cursor, disabled_head);
+    assert_eq!(reenabled.control_revision, advanced.control_revision + 2);
+}
+
+#[test]
+fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let mut expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let late_registration = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        false,
+    );
+    assert!(late_registration.first_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    register_source(&fixture, &source, expected_state, None, false);
+    expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    let original_cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    fixture
+        .store
+        .remove_model_source(RemoveModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.id(),
+        })
+        .unwrap();
+
+    let retry = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        true,
+    );
+    assert!(retry.first_cursor.is_none());
+    assert!(retry.last_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    let expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    let head_before_reactivation = journal_head(&fixture.store, project);
+    register_source(&fixture, &source, expected_state, None, true);
+    let cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    let project_head = journal_head(&fixture.store, project);
+    assert_eq!(cursor.enable_cursor, head_before_reactivation);
+    assert_eq!(cursor.checkpoint_cursor, head_before_reactivation);
+    assert!(project_head > head_before_reactivation);
+    assert!(cursor.control_revision > original_cursor.control_revision);
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: original_cursor.checkpoint_revision,
+                expected_control_revision: original_cursor.control_revision,
+                checkpoint_cursor: cursor.checkpoint_cursor,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
+}
 
 #[test]
 fn schema_42_migration_backfills_active_source_cursor_without_history() {
@@ -704,9 +898,114 @@ fn public_store_bootstraps_records_replays_and_deduplicates_atomically_across_re
     assert!(fixture.directory.path().exists());
 }
 
+#[test]
+fn source_pages_keep_pinned_registration_members_after_removal_and_reject_foreign_cursor() {
+    let fixture = fixture();
+    let mut expected_state = enable_learning(&fixture);
+    let mut sources = Vec::new();
+    for index in 0..3 {
+        let source = source(&fixture, ModelSourceId::new());
+        let episode = episode(&fixture, &source, &format!("choice-{index}"));
+        record(
+            &fixture,
+            expected_state,
+            source.clone(),
+            episode,
+            CommandId::new(),
+        );
+        expected_state = fixture
+            .store
+            .user_model_snapshot(fixture.model, fixture.scope.clone())
+            .unwrap()
+            .state_revision;
+        sources.push(source.id());
+    }
+    let first = fixture
+        .store
+        .model_sources_page(fixture.model, fixture.scope.clone(), None, 1)
+        .unwrap();
+    let cursor = first
+        .next
+        .clone()
+        .expect("three registered sources paginate");
+    let remaining = fixture
+        .store
+        .model_sources_page(
+            fixture.model,
+            fixture.scope.clone(),
+            Some(cursor.clone()),
+            100,
+        )
+        .unwrap();
+    let removed_id = remaining.sources.last().unwrap().id();
+    fixture
+        .store
+        .remove_model_source(RemoveModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: removed_id,
+        })
+        .unwrap();
+    let after_removal = fixture
+        .store
+        .model_sources_page(fixture.model, fixture.scope.clone(), Some(cursor), 100)
+        .unwrap();
+    assert_eq!(after_removal.source_set_revision, 3);
+    assert!(
+        after_removal.sources.iter().any(|source| {
+            source.id() == removed_id && source.status() == SourceStatus::Removed
+        })
+    );
 
+    let wrong_scope =
+        fixture
+            .store
+            .model_sources_page(fixture.model, ModelScope::OwnerGlobal, first.next, 1);
+    assert!(matches!(
+        wrong_scope,
+        Err(StoreError::InvalidUserModelCursor)
+    ));
+    assert_eq!(sources.len(), 3);
+}
 
-
+#[test]
+fn evidence_pages_enforce_complete_response_byte_limit_and_query_bound_cursors() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let episode = episode(&fixture, &source, "bounded-page");
+    record(&fixture, expected_state, source, episode, CommandId::new());
+    assert!(matches!(
+        fixture
+            .store
+            .evidence_page(fixture.model, fixture.scope.clone(), None, 1, 1),
+        Err(StoreError::LimitExceeded)
+    ));
+    let page = fixture
+        .store
+        .evidence_page(fixture.model, fixture.scope.clone(), None, 1, 1024 * 1024)
+        .unwrap();
+    assert_eq!(page.episodes.len(), 1);
+    let foreign_cursor = hull_store::EvidencePageCursor {
+        model: fixture.model,
+        scope: ModelScope::OwnerGlobal,
+        high_water: page.high_water,
+        after: Some(page.high_water),
+    };
+    assert!(matches!(
+        fixture.store.evidence_page(
+            fixture.model,
+            fixture.scope.clone(),
+            Some(foreign_cursor),
+            1,
+            1024 * 1024,
+        ),
+        Err(StoreError::InvalidUserModelCursor)
+    ));
+}
 
 #[test]
 fn non_bootstrap_mutations_report_missing_model_without_persisting_default_state() {
@@ -760,9 +1059,163 @@ fn non_bootstrap_mutations_report_missing_model_without_persisting_default_state
     assert_eq!(aggregate_count, 0);
 }
 
+#[test]
+fn replacement_requires_completed_generation_and_exact_previous_revision_lineage() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode(&fixture, &source, "model-revision-evidence");
+    record(
+        &fixture,
+        expected_state,
+        source,
+        evidence.clone(),
+        CommandId::new(),
+    );
+    let state_after_evidence = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    let generation = completed_generation(&fixture);
+    let first = revision(
+        &fixture,
+        evidence.id(),
+        1,
+        generation,
+        1,
+        None,
+        state_after_evidence,
+    );
+    let first_id = first.id();
+    fixture
+        .store
+        .replace_user_model(ReplaceUserModelInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            revision: first,
+        })
+        .unwrap();
+    let active = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert_eq!(
+        active.active_revision.as_ref().map(UserModelRevision::id),
+        Some(first_id)
+    );
 
+    let wrong_lineage = revision(
+        &fixture,
+        evidence.id(),
+        1,
+        generation,
+        2,
+        None,
+        active.state_revision,
+    );
+    assert!(matches!(
+        fixture.store.replace_user_model(ReplaceUserModelInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            revision: wrong_lineage,
+        }),
+        Err(StoreError::RevisionConflict)
+    ));
+    let after_conflict = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert_eq!(after_conflict, active);
 
+    let next = revision(
+        &fixture,
+        evidence.id(),
+        1,
+        generation,
+        2,
+        Some(first_id),
+        active.state_revision,
+    );
+    fixture
+        .store
+        .replace_user_model(ReplaceUserModelInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            revision: next,
+        })
+        .unwrap();
+    let replaced = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert_eq!(
+        replaced.active_revision.as_ref().unwrap().revision().get(),
+        2
+    );
+}
 
+#[test]
+fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode(&fixture, &source, "disabled-learning-evidence");
+    record(
+        &fixture,
+        expected_state,
+        source,
+        evidence.clone(),
+        CommandId::new(),
+    );
+    let before_disable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    let generation = completed_generation(&fixture);
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: before_disable.state_revision,
+            controls: LearningControls::new(false, true),
+        })
+        .unwrap();
+    let after_disable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    let late_candidate = revision(
+        &fixture,
+        evidence.id(),
+        after_disable.evidence_cursor.get(),
+        generation,
+        1,
+        None,
+        after_disable.state_revision,
+    );
+    assert!(matches!(
+        fixture.store.replace_user_model(ReplaceUserModelInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            revision: late_candidate,
+        }),
+        Err(StoreError::RevisionConflict)
+    ));
+    let unchanged = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert_eq!(unchanged, after_disable);
+    assert!(unchanged.active_revision.is_none());
+}
 
 #[test]
 #[allow(
@@ -1075,11 +1528,98 @@ fn controls_replay_precedes_cas_and_noop_changes_do_not_advance_state_or_events(
     assert_eq!(after_rejections, before_rejections);
 }
 
+#[test]
+fn project_creation_event_cannot_authorize_user_choice_evidence() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode_from_origin(
+        &fixture,
+        &source,
+        "not-a-choice-event",
+        fixture.non_choice_event,
+    );
+    let result = fixture.store.record_evidence(RecordEvidenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        fence: None,
+        model: fixture.model,
+        scope: fixture.scope.clone(),
+        expected_state,
+        source,
+        episode: evidence,
+    });
+    assert!(matches!(result, Err(StoreError::UserModelNotAuthorized)));
+    let snapshot = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope)
+        .unwrap();
+    assert_eq!(snapshot.evidence_cursor, EvidenceCursor::new(0));
+    assert_eq!(snapshot.state_revision, expected_state);
+}
 
+#[test]
+fn user_choice_evidence_must_match_the_authoritative_answer_value() {
+    let fixture = fixture();
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode_with_selection(
+        &fixture,
+        &source,
+        "mismatched-choice",
+        fixture.origin_event,
+        "Option B",
+    );
+    let result = fixture.store.record_evidence(RecordEvidenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        fence: None,
+        model: fixture.model,
+        scope: fixture.scope.clone(),
+        expected_state,
+        source,
+        episode: evidence,
+    });
+    assert!(matches!(result, Err(StoreError::UserModelNotAuthorized)));
+    let snapshot = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope)
+        .unwrap();
+    assert_eq!(snapshot.evidence_cursor, EvidenceCursor::new(0));
+}
 
+#[test]
+fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("owner-global.sqlite3")).unwrap();
+    store
+        .create_project(CommandId::new(), ProjectId::new(), "Cursor high-water")
+        .unwrap();
+    let model = UserModelId::new();
+    let scope = ModelScope::OwnerGlobal;
+    let before = store.user_model_snapshot(model, scope.clone()).unwrap();
+    assert_eq!(before.scope, scope);
+    assert_eq!(before.state_revision, ModelStateRevision::new(0));
+    assert!(!before.controls.learn_enabled());
+    assert!(before.event_cursor.get() > 0);
 
-
-
+    let receipt = store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model,
+            scope: scope.clone(),
+            expected_state: ModelStateRevision::new(0),
+            controls: LearningControls::new(true, false),
+        })
+        .unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let after = store.user_model_snapshot(model, scope).unwrap();
+    assert_eq!(after.state_revision, ModelStateRevision::new(1));
+    assert!(after.controls.learn_enabled());
+    assert!(!after.controls.use_enabled());
+    assert!(after.event_cursor > before.event_cursor);
+}
 
 #[test]
 fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_water() {

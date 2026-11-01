@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
@@ -6,7 +5,7 @@ use hull_core::{
     DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence, ProjectId, QueueItemId,
     Scope, SeatId, TaskId, Timestamp,
 };
-use hull_runtime::{Runtime, RuntimeCommand, RuntimeError};
+use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
     StoreError,
@@ -238,6 +237,121 @@ async fn runtime_decision_command_replay_precedes_fresh_state_validation() {
     ));
 }
 
+#[tokio::test]
+async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_water() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("w3b.sqlite3");
+    let (runtime, store) = make_runtime(&directory, &database);
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let requester = SeatId::new();
+    let other_requester = SeatId::new();
+    create_project_and_seat(&runtime, project, requester).await;
+    create_project_and_seat(&runtime, other_project, other_requester).await;
 
+    let first_time = Timestamp::from_utc(chrono::Utc::now());
+    let (first, _) = Box::pin(create_and_route_to_user(
+        &runtime, &store, project, requester, first_time,
+    ))
+    .await;
+    let second_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(1));
+    let (second, _) = Box::pin(create_and_route_to_user(
+        &runtime,
+        &store,
+        project,
+        requester,
+        second_time,
+    ))
+    .await;
+    let other_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(2));
+    let (foreign, _) = Box::pin(create_and_route_to_user(
+        &runtime,
+        &store,
+        other_project,
+        other_requester,
+        other_time,
+    ))
+    .await;
 
+    let context = DecisionReadContext::for_local_user(vec![project, project]).unwrap();
+    let first_page = runtime
+        .decision_inbox_page(
+            &context,
+            hull_store::DecisionInboxFilter::WaitingOnYou,
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first_page.decisions.len(), 1);
+    assert_eq!(first_page.decisions[0].request.id, first.id);
+    let cursor = first_page
+        .next
+        .expect("second authorized decision has a next page");
 
+    // A new decision after page one must not enter this existing cursor chain.
+    let third_time = Timestamp::from_utc(first_time.as_utc() + chrono::Duration::seconds(3));
+    let (third, _) = Box::pin(create_and_route_to_user(
+        &runtime, &store, project, requester, third_time,
+    ))
+    .await;
+    let second_page = runtime
+        .decision_inbox_page(
+            &context,
+            hull_store::DecisionInboxFilter::WaitingOnYou,
+            Some(cursor.clone()),
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(second_page.high_water, first_page.high_water);
+    assert_eq!(
+        second_page
+            .decisions
+            .iter()
+            .map(|snapshot| snapshot.request.id)
+            .collect::<Vec<_>>(),
+        vec![second.id]
+    );
+    assert!(
+        !second_page
+            .decisions
+            .iter()
+            .any(|snapshot| snapshot.request.id == third.id || snapshot.request.id == foreign.id)
+    );
+
+    // Notification DTO serialization is a metadata-only projection, not decision content.
+    let notifications = runtime
+        .decision_outbox_page(&context, None, 100)
+        .await
+        .unwrap();
+    assert!(
+        notifications
+            .notifications
+            .iter()
+            .any(|notice| notice.decision == first.id)
+    );
+    let serialized = serde_json::to_string(&notifications.notifications).unwrap();
+    assert!(!serialized.contains("Which safe option should be used?"));
+    assert!(!serialized.contains("keep"));
+
+    assert!(matches!(
+        runtime
+            .decision_history_page(&context, other_project, foreign.id, None, 10)
+            .await,
+        Err(RuntimeError::Store(StoreError::DecisionNotFound))
+    ));
+}
+
+#[test]
+fn local_user_decision_context_rejects_empty_and_over_limit_scope() {
+    assert!(matches!(
+        DecisionReadContext::for_local_user(Vec::new()),
+        Err(RuntimeError::InvalidDecisionReadContext)
+    ));
+    let too_many = (0..10_001).map(|_| ProjectId::new()).collect();
+    assert!(matches!(
+        DecisionReadContext::for_local_user(too_many),
+        Err(RuntimeError::InvalidDecisionReadContext)
+    ));
+}

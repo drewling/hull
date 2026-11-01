@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use super::{create_project, start_run};
 use hull_core::{
     AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId, RunId, RunState, SeatId,

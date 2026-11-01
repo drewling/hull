@@ -1,9 +1,9 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, ArtifactRef, CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath,
     QueueItemCloseReason, QueueItemId, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_store::{CreateWorkInput, Store};
+use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 fn create_project_with_seat(store: &Store, name: &str) -> (ProjectId, SeatId) {
@@ -85,7 +85,61 @@ fn create_accepted_work(
     task
 }
 
+#[test]
+fn recently_done_is_bounded_ordered_and_cursor_coherent() {
+    let (_directory, store, project, owner, fence) = open_project_with_owner();
+    let accepted = (0..7)
+        .map(|index| {
+            create_accepted_work(
+                &store,
+                project,
+                owner,
+                fence,
+                &format!("Accepted task {index}"),
+                &format!("Accepted outcome {index}"),
+            )
+        })
+        .collect::<BTreeSet<_>>();
 
+    let page = store
+        .project_recently_done(project)
+        .expect("Recently done page reads");
+    assert_eq!(page.project, project);
+    assert_eq!(page.items.len(), 5);
+    assert!(page.has_more);
+    let returned = page
+        .items
+        .iter()
+        .map(|item| item.task)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(returned.len(), 5);
+    assert!(returned.is_subset(&accepted));
+    assert!(page.items.iter().all(|item| {
+        item.outcome_kind == hull_store::ProjectRecentlyDoneOutcomeKind::Accepted
+            && item.title.starts_with("Accepted task ")
+            && item.accepted_outcome.starts_with("Accepted outcome ")
+            && item.accepted_revision == 3
+            && item.completion.is_none()
+    }));
+    for adjacent in page.items.windows(2) {
+        assert!(adjacent[0].accepted_at >= adjacent[1].accepted_at);
+        if adjacent[0].accepted_at == adjacent[1].accepted_at {
+            assert!(adjacent[0].task <= adjacent[1].task);
+        }
+    }
+    let work = store
+        .work_snapshot(
+            project,
+            *accepted.iter().next().expect("accepted task exists"),
+            100,
+        )
+        .expect("accepted work snapshot reads");
+    assert_eq!(page.work_cursor, work.cursor);
+    assert!(
+        work.completion.is_none(),
+        "assignment completion and user acceptance do not invent a declared work result"
+    );
+}
 
 #[test]
 fn recently_done_is_project_scoped_and_excludes_unaccepted_or_cancelled_work() {
@@ -169,4 +223,13 @@ fn recently_done_is_project_scoped_and_excludes_unaccepted_or_cancelled_work() {
     assert_eq!(other_page.items[0].task, foreign_task);
 }
 
+#[test]
+fn recently_done_rejects_missing_projects() {
+    let directory = TempDir::new().expect("temporary store directory");
+    let store = Store::open(directory.path().join("hull.sqlite3")).expect("store opens");
 
+    assert!(matches!(
+        store.project_recently_done(ProjectId::new()),
+        Err(hull_store::StoreError::ProjectNotFound)
+    ));
+}

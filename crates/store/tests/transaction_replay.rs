@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
     CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
@@ -370,9 +369,140 @@ fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
     );
 }
 
+#[test]
+fn loop_stop_lookup_rejects_mismatched_event_scope_and_correlation() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let input = loop_stop_input(project, owner, fence, run, attempt);
+    let receipt = store
+        .stop_run_with_decision(input.clone(), &operation.as_ref())
+        .unwrap();
+    let decision_cursor = receipt.last_cursor.unwrap().get();
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let other_scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
 
+    for offset in [3, 2, 1] {
+        let cursor = i64::try_from(decision_cursor - offset).unwrap();
+        let original: String = connection
+            .query_row(
+                "SELECT payload FROM events WHERE cursor=?1",
+                [cursor],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut event: hull_core::EventEnvelope = serde_json::from_str(&original).unwrap();
+        let original_scope = event.scope;
+        event.scope = hull_core::JournalScope::Project(other_scope);
+        connection
+            .execute(
+                "UPDATE events SET payload=?2 WHERE cursor=?1",
+                rusqlite::params![cursor, serde_json::to_string(&event).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .interrupted_run_for_decision(project, input.decision.id)
+                .unwrap(),
+            None
+        );
 
+        event.scope = original_scope;
+        event.correlation = CommandId::new();
+        connection
+            .execute(
+                "UPDATE events SET payload=?2 WHERE cursor=?1",
+                rusqlite::params![cursor, serde_json::to_string(&event).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .interrupted_run_for_decision(project, input.decision.id)
+                .unwrap(),
+            None
+        );
+        connection
+            .execute(
+                "UPDATE events SET payload=?2 WHERE cursor=?1",
+                rusqlite::params![cursor, original],
+            )
+            .unwrap();
+    }
 
+    let context_json: String = connection
+        .query_row(
+            "SELECT context_json FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut context: RunContext = serde_json::from_str(&context_json).unwrap();
+    context.scope = other_scope;
+    connection
+        .execute(
+            "UPDATE runs SET context_json=?2 WHERE id=?1",
+            rusqlite::params![run.to_string(), serde_json::to_string(&context).unwrap()],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .interrupted_run_for_decision(project, input.decision.id)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn loop_stop_lookup_rejects_terminal_runs_and_newer_attempts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let input = loop_stop_input(project, owner, fence, run, attempt);
+    store
+        .stop_run_with_decision(input.clone(), &operation.as_ref())
+        .unwrap();
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE runs SET state='completed' WHERE id=?1",
+            [run.to_string()],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .interrupted_run_for_decision(project, input.decision.id)
+            .unwrap(),
+        None
+    );
+    connection
+        .execute(
+            "UPDATE runs SET state='interrupted' WHERE id=?1",
+            [run.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+         SELECT run_id,?2,'interrupted',route_json,owner_seat,owner_generation
+         FROM attempts WHERE run_id=?1 AND attempt_id=?3",
+            rusqlite::params![
+                run.to_string(),
+                AttemptId::new().to_string(),
+                attempt.to_string()
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .interrupted_run_for_decision(project, input.decision.id)
+            .unwrap(),
+        None
+    );
+}
 
 #[test]
 fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
@@ -468,7 +598,74 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     assert_eq!(replay.context.run, run);
 }
 
-
+#[test]
+fn concurrent_decision_retries_admit_only_one_new_attempt() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, prior, operation) = start_attempt(&store, project, owner);
+    let stop = loop_stop_input(project, owner, fence, run, prior);
+    store
+        .stop_run_with_decision(stop.clone(), &operation.as_ref())
+        .unwrap();
+    let pin = store
+        .interrupted_run_for_decision(project, stop.decision.id)
+        .unwrap()
+        .unwrap();
+    let route = store
+        .generation_retry_snapshot(project, run, prior)
+        .unwrap()
+        .latest_attempt
+        .unwrap()
+        .route;
+    release_owner(&store, project, fence, "replay-test-owner");
+    let fence = store
+        .acquire_owner(
+            owner,
+            "concurrent-decision-retry",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    let barrier = Arc::new(Barrier::new(2));
+    let results = std::thread::scope(|scope| {
+        let handles = (0..2)
+            .map(|_| {
+                let store = store.clone();
+                let pin = pin.clone();
+                let route = route.clone();
+                let barrier = barrier.clone();
+                scope.spawn(move || {
+                    let permit = store.begin_project_operation(project).unwrap();
+                    barrier.wait();
+                    store.admit_interrupted_generate_for_decision(
+                        CommandId::new(),
+                        &GeneratePayloadHashV1(ContentHash::sha256(b"racing retry")),
+                        &pin,
+                        AttemptId::new(),
+                        &route,
+                        fence,
+                        &permit.as_ref(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, Err(StoreError::InvalidTransition)))
+            .count(),
+        1
+    );
+}
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
     UsageRecord {

@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 //! Real seat-send and retry commands with isolated, absent OAuth metadata.
 use super::*;
 use hull_core::DomainEvent;

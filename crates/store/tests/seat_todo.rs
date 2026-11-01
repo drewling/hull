@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
     Scope, SeatId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
@@ -221,11 +220,152 @@ fn active_run(
     (run, fence, operation)
 }
 
+#[test]
+fn store_rejects_unfinished_todo_plan_without_exactly_one_active_item() {
+    let fixture = fixture();
+    let initial = fixture
+        .store
+        .get_seat_todo_plan(
+            Actor::Seat(fixture.seat),
+            &[],
+            fixture.project,
+            fixture.seat,
+        )
+        .unwrap();
+    let invalid = TodoPlanContent {
+        items: vec![item("Not started", TodoStatus::Pending)],
+    };
 
+    assert!(matches!(
+        replace(&fixture, CommandId::new(), initial.revision, invalid),
+        Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_seat_todo_plan(
+                Actor::Seat(fixture.seat),
+                &[],
+                fixture.project,
+                fixture.seat
+            )
+            .unwrap(),
+        initial
+    );
+}
 
+#[test]
+fn bulk_user_todo_read_preserves_order_defaults_and_project_isolation() {
+    let fixture = fixture();
+    let second_seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            fixture.project,
+            second_seat,
+            "Reviewer",
+            "reviewer",
+        )
+        .unwrap();
+    let other_project = ProjectId::new();
+    fixture
+        .store
+        .create_project(CommandId::new(), other_project, "Other")
+        .unwrap();
+    let foreign_seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            foreign_seat,
+            "Foreign",
+            "foreign",
+        )
+        .unwrap();
+    let expected = replace(
+        &fixture,
+        CommandId::new(),
+        0,
+        TodoPlanContent {
+            items: vec![item("Current item", TodoStatus::InProgress)],
+        },
+    )
+    .unwrap()
+    .plan;
 
+    let plans = fixture
+        .store
+        .get_seat_todo_plans_for_user(
+            &[fixture.project],
+            fixture.project,
+            &[fixture.seat, second_seat, foreign_seat, fixture.seat],
+        )
+        .unwrap();
 
+    assert_eq!(plans.len(), 4);
+    assert_eq!(plans[0].as_ref().unwrap(), &expected);
+    assert_eq!(plans[1].as_ref().unwrap().seat, second_seat);
+    assert_eq!(plans[1].as_ref().unwrap().revision, 0);
+    assert_eq!(plans[1].as_ref().unwrap().items, Vec::new());
+    assert!(matches!(&plans[2], Err(error) if error.is_kind(&StoreError::SeatNotFound)));
+    assert_eq!(plans[3].as_ref().unwrap(), &expected);
+    assert!(matches!(
+        fixture
+            .store
+            .get_seat_todo_plans_for_user(&[fixture.project], other_project, &[foreign_seat]),
+        Err(error) if error.is_kind(&StoreError::TodoNotAuthorized)
+    ));
+}
 
+#[test]
+fn bulk_todo_read_keeps_malformed_revision_error_local() {
+    let fixture = fixture();
+    let valid_seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            fixture.project,
+            valid_seat,
+            "Reviewer",
+            "reviewer",
+        )
+        .unwrap();
+    replace(
+        &fixture,
+        CommandId::new(),
+        0,
+        TodoPlanContent {
+            items: vec![item("Malformed row", TodoStatus::InProgress)],
+        },
+    )
+    .unwrap();
+    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
+    connection
+        .execute(
+            "UPDATE seat_todo_plans SET revision='not-an-integer'
+             WHERE project_id=?1 AND seat_id=?2",
+            rusqlite::params![fixture.project.to_string(), fixture.seat.to_string()],
+        )
+        .unwrap();
+
+    let plans = fixture
+        .store
+        .get_seat_todo_plans_for_user(
+            &[fixture.project],
+            fixture.project,
+            &[fixture.seat, valid_seat],
+        )
+        .unwrap();
+
+    assert_eq!(plans.len(), 2);
+    assert!(matches!(plans[0], Err(StoreError::Sqlite(_))));
+    assert_eq!(plans[1].as_ref().unwrap().seat, valid_seat);
+    assert_eq!(plans[1].as_ref().unwrap().revision, 0);
+    assert_eq!(plans[1].as_ref().unwrap().items, Vec::new());
+}
 
 #[test]
 fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {

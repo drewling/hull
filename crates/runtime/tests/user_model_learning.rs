@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 //! Slice 06 M6a held-out dataset mechanics only.
 //!
 //! The local owner dataset is never checked into the repository. Set
@@ -131,16 +130,62 @@ fn load_jsonl(path: &Path) -> Result<Vec<HoldoutRecord>, &'static str> {
     Ok(records)
 }
 
+fn aggregate_summary(aggregate: &Aggregate) -> String {
+    format!(
+        "SLICE06_HELDOUT_MECHANICS candidates={} labelled={} skipped_unlabelled={} labelled_groups={} labelled_items={} minimum_50_labelled_items_met={} source_families={} policy_lineages={} accuracy=NOT_RUN",
+        aggregate.candidates,
+        aggregate.labelled_records,
+        aggregate.skipped_unlabelled,
+        aggregate.labelled_groups,
+        aggregate.labelled_items,
+        aggregate.minimum_labelled_items_met,
+        aggregate.source_families,
+        aggregate.policy_lineages
+    )
+}
 
+#[test]
+fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
+    let Some(path) = std::env::var_os("HULL_SLICE06_EVAL_DATASET") else {
+        eprintln!(
+            "SKIP: HULL_SLICE06_EVAL_DATASET is unset; local-only held-out evaluation data was not read"
+        );
+        return;
+    };
 
-
+    let records = load_jsonl(Path::new(&path))
+        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
+    let aggregate = validate_records(&records)
+        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
+    println!("{}", aggregate_summary(&aggregate));
+}
 
 #[cfg(test)]
 mod mechanics_tests {
     use super::*;
     use std::io::Write;
 
-
+    fn synthetic_record(record_id: String, group_id: String, timestamp: &str) -> HoldoutRecord {
+        let item_id = format!("synthetic-item-{record_id}");
+        HoldoutRecord {
+            dataset_revision: "synthetic-mechanics-only".into(),
+            record_id,
+            group_id,
+            item_id,
+            timestamp: DateTime::parse_from_rfc3339(timestamp)
+                .unwrap()
+                .with_timezone(&Utc),
+            source_family: "synthetic-source".into(),
+            policy_lineage: "synthetic-policy".into(),
+            input: "synthetic fixture, not owner data".into(),
+            context_tags: vec!["synthetic".into()],
+            allowed_answers: vec!["synthetic-answer".into()],
+            recorded_answer: Some("synthetic-answer".into()),
+            split: "holdout".into(),
+            redaction_version: "synthetic-scan-v1".into(),
+            scan_passed: true,
+        }
+    }
 
     #[test]
     fn local_jsonl_schema_is_readable_and_parse_errors_are_content_redacted() {
@@ -189,15 +234,139 @@ mod mechanics_tests {
         assert!(!error.contains("SYNTHETIC_SECRET_MARKER"));
     }
 
+    #[test]
+    fn rejects_pre_cutoff_records_and_duplicate_ids() {
+        let old = synthetic_record("r1".into(), "g1".into(), "2026-10-19T23:59:59Z");
+        assert_eq!(
+            validate_records(&[old]).unwrap_err(),
+            "record is outside the declared temporal holdout"
+        );
 
+        let duplicate_a = synthetic_record("same".into(), "g1".into(), "2026-10-20T00:00:00Z");
+        let duplicate_b = synthetic_record("same".into(), "g2".into(), "2026-10-21T00:00:00Z");
+        assert_eq!(
+            validate_records(&[duplicate_a, duplicate_b]).unwrap_err(),
+            "dataset contains duplicate record identifiers"
+        );
+    }
 
+    #[test]
+    fn rejects_unscanned_and_mislabelled_rows() {
+        let mut unscanned = synthetic_record(
+            "record-unscanned".into(),
+            "group-unscanned".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        unscanned.scan_passed = false;
+        assert_eq!(
+            validate_records(&[unscanned]).unwrap_err(),
+            "dataset contains a record without a passing privacy scan"
+        );
 
+        let mut calibration = synthetic_record(
+            "record-calibration".into(),
+            "group-calibration".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        calibration.split = "calibration".into();
+        assert_eq!(
+            validate_records(&[calibration]).unwrap_err(),
+            "record is outside the declared temporal holdout"
+        );
+    }
 
+    #[test]
+    fn reports_fifty_distinct_labelled_items_threshold_without_scoring() {
+        let too_few: Vec<_> = (0..49)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        let below_threshold = validate_records(&too_few).unwrap();
+        assert_eq!(below_threshold.candidates, 49);
+        assert_eq!(below_threshold.labelled_records, 49);
+        assert_eq!(below_threshold.labelled_items, 49);
+        assert!(!below_threshold.minimum_labelled_items_met);
 
+        let enough: Vec<_> = (0..50)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        assert_eq!(
+            validate_records(&enough).unwrap(),
+            Aggregate {
+                candidates: 50,
+                labelled_records: 50,
+                skipped_unlabelled: 0,
+                labelled_groups: 50,
+                labelled_items: 50,
+                source_families: 1,
+                policy_lineages: 1,
+                minimum_labelled_items_met: true,
+            }
+        );
+    }
 
+    #[test]
+    fn pending_labels_do_not_contribute_to_minimum_labelled_item_count() {
+        let mut records: Vec<_> = (0..50)
+            .map(|n| {
+                synthetic_record(
+                    format!("record-{n}"),
+                    format!("group-{n}"),
+                    "2026-10-20T00:00:00Z",
+                )
+            })
+            .collect();
+        for record in records.iter_mut().take(2) {
+            record.recorded_answer = None;
+        }
 
+        let aggregate = validate_records(&records).unwrap();
+        assert_eq!(aggregate.candidates, 50);
+        assert_eq!(aggregate.labelled_records, 48);
+        assert_eq!(aggregate.skipped_unlabelled, 2);
+        assert_eq!(aggregate.labelled_items, 48);
+        assert!(!aggregate.minimum_labelled_items_met);
+    }
 
+    #[test]
+    fn aggregate_output_contains_only_counts_and_explicit_not_run_status() {
+        let record = synthetic_record(
+            "SYNTHETIC_RECORD_SECRET".into(),
+            "SYNTHETIC_GROUP_SECRET".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        let aggregate = validate_records(&[record]).unwrap();
+        let output = aggregate_summary(&aggregate);
+        assert!(output.contains("candidates=1 labelled=1 skipped_unlabelled=0"));
+        assert!(output.contains("accuracy=NOT_RUN"));
+        assert!(!output.contains("SYNTHETIC_RECORD_SECRET"));
+        assert!(!output.contains("SYNTHETIC_GROUP_SECRET"));
+        assert!(!output.contains("synthetic-answer"));
+        assert!(!output.contains("synthetic fixture"));
+    }
 
-
-
+    #[test]
+    fn rejects_empty_string_labels_instead_of_treating_them_as_pending() {
+        let mut record = synthetic_record(
+            "record-empty-label".into(),
+            "group-empty-label".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        record.recorded_answer = Some("  ".into());
+        assert_eq!(
+            validate_records(&[record]).unwrap_err(),
+            "dataset contains an empty label; use null while labeling is pending"
+        );
+    }
 }

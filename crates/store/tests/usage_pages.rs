@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 //! Recorded usage pages use real attempt authority and monotonic report revisions.
 
 use super::{create_roster, start_usage_attempt};

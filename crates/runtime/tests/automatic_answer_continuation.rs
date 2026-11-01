@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use futures_util::stream;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AwayIntervalId, BlockedWorkContext, BlockedWorkItem,
@@ -23,7 +22,9 @@ use hull_store::{
 };
 use std::{
     fs,
+    io::Write,
     path::Path,
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -33,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
 
-
+struct RunningCli(Option<std::process::Child>);
 
 impl Drop for RunningCli {
     fn drop(&mut self) {
@@ -267,7 +268,267 @@ async fn create_routed_block(
     (decision, option)
 }
 
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn optional_saved_oauth_luna_resumes_away_auto_answered_work() {
+    use std::env;
 
+    if env::var("HULL_RUN_REAL_PROVIDER_ACCEPTANCE")
+        .ok()
+        .as_deref()
+        != Some("1")
+    {
+        return;
+    }
+    let scratch = env::var_os("HULL_REAL_PROVIDER_SCRATCH_DIR")
+        .expect("set HULL_REAL_PROVIDER_SCRATCH_DIR to an isolated scratch parent");
+    let auth_dir = env::var_os("HULL_REAL_PROVIDER_AUTH_DIR")
+        .expect("set HULL_REAL_PROVIDER_AUTH_DIR to Hull's saved OAuth metadata directory");
+    let scratch = Path::new(&scratch);
+    let scratch = fs::canonicalize(scratch).expect("scratch parent exists");
+    let allowed_scratch =
+        fs::canonicalize(Path::new(&env::var("HOME").unwrap()).join(".jcode/scratch"))
+            .expect("approved scratch root exists");
+    assert!(scratch.starts_with(allowed_scratch));
+    let root = tempfile::Builder::new()
+        .prefix("slice07-auto-answer-")
+        .tempdir_in(&scratch)
+        .unwrap();
+    let data_dir = root.path().join("hull-data");
+    fs::create_dir_all(&data_dir).unwrap();
+    for name in ["provider-routes.json", "provider-auth.json"] {
+        fs::copy(Path::new(&auth_dir).join(name), data_dir.join(name)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            data_dir.join("provider-auth.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let obligation = QueueItemId::new();
+    let route = RouteId::from("slice07-fixture-route");
+    let provider = Arc::new(ContinuationProvider {
+        calls: AtomicUsize::new(0),
+        received: Arc::new(Mutex::new(Vec::new())),
+    });
+    let (runtime, store) = build_runtime(&data_dir, &route, &provider);
+    seed_project_work(
+        &runtime,
+        &data_dir.join("artifacts"),
+        project,
+        seat,
+        task,
+        obligation,
+        "hi",
+    )
+    .await;
+    let (decision, option) = create_routed_block(&runtime, project, seat, task, obligation).await;
+    enable_away(&runtime).await;
+    let wake = WakeId::new();
+    runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision,
+                expected_revision: DecisionRevision::new(2).unwrap(),
+                command: CommandId::new(),
+                actor: Actor::System,
+                origin: AnswerOrigin::Automatic {
+                    delegating_authority: Actor::User,
+                },
+                selected_option: option,
+                payload: DecisionResponsePayload::ResolveBlock {
+                    answer: "Continue the reversible task".into(),
+                },
+                proposal: None,
+                model_proposal: None,
+                note: Some("Routine and reversible".into()),
+            },
+            fence: None,
+            continuation_wake: Some(wake),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 8)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "automatic answer queues the continuation before the signed CLI starts"
+    );
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(store);
+    fs::rename(data_dir.join("store.sqlite"), data_dir.join("hull.sqlite")).unwrap();
+    fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
+    let route_id = env::var("HULL_REAL_PROVIDER_ROUTE").unwrap_or_else(|_| "luna".into());
+    let mut routes: serde_json::Value =
+        serde_json::from_slice(&fs::read(data_dir.join("provider-routes.json")).unwrap()).unwrap();
+    let route = routes["routes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|route| route["id"] == route_id)
+        .expect("saved OAuth metadata includes the selected proof route");
+    let max_output_tokens = env::var("HULL_REAL_PROVIDER_MAX_OUTPUT_TOKENS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(32);
+    route["max_output_tokens"] = serde_json::json!(max_output_tokens);
+    match env::var("HULL_REAL_PROVIDER_EFFORT").as_deref() {
+        Ok("unset") => {
+            if let Some(fields) = route.as_object_mut() {
+                fields.remove("effort");
+            }
+        }
+        Ok(effort) => route["effort"] = serde_json::json!(effort),
+        Err(_) => route["effort"] = serde_json::json!("low"),
+    }
+    routes["default_route"] = serde_json::json!(route_id);
+    fs::write(
+        data_dir.join("provider-routes.json"),
+        serde_json::to_vec(&routes).unwrap(),
+    )
+    .unwrap();
+
+    let cli = env::var_os("HULL_SIGNED_HULL_CLI")
+        .expect("set HULL_SIGNED_HULL_CLI to the signed Hull executable");
+    let mut child = RunningCli(Some(
+        Command::new(cli)
+            .args(["--json", "run"])
+            .env("HULL_DATA_DIR", &data_dir)
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("ANTHROPIC_API_KEY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the signed Hull CLI child"),
+    ));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let mut interrupted_at_deadline = false;
+    let status = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            interrupted_at_deadline = true;
+            assert_eq!(
+                unsafe { libc::kill(child.0.as_mut().unwrap().id().cast_signed(), libc::SIGINT) },
+                0
+            );
+            break child.0.as_mut().unwrap().wait().unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    };
+    let output = child.0.take().unwrap().wait_with_output().unwrap();
+    let stderr_path = scratch.join(format!(
+        "real-provider-stderr-{}-{}.log",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    #[cfg(unix)]
+    let mut stderr_file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&stderr_path)
+            .expect("create private child stderr log in scratch")
+    };
+    #[cfg(not(unix))]
+    let mut stderr_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stderr_path)
+        .expect("create child stderr log in scratch");
+    stderr_file
+        .write_all(&output.stderr)
+        .expect("persist signed CLI child stderr");
+    assert!(
+        status.success(),
+        "signed Hull CLI exited unsuccessfully ({status}); stderr saved at {}",
+        stderr_path.display()
+    );
+    assert!(
+        !output.stdout.is_empty(),
+        "signed Hull CLI returned no run result"
+    );
+    let observer = Runtime::new(
+        Store::open(data_dir.join("hull.sqlite")).unwrap(),
+        data_dir.join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let snapshot = observer.startup_snapshot(project, 16).await.unwrap();
+    let run = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.task == task)
+        .expect("saved run for the continued task")
+        .context
+        .run;
+    let mut cursor = None;
+    let mut blocks = Vec::new();
+    for _ in 0..16 {
+        let transcript = observer
+            .transcript_content_page(project, run, cursor, 8, 65_536)
+            .await
+            .unwrap();
+        cursor = transcript.next_cursor;
+        blocks.extend(transcript.blocks);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let rendered = serde_json::to_string(&blocks).unwrap_or_default();
+    assert!(
+        rendered.contains("hull_hook.UserPromptSubmitComplete: accepted"),
+        "signed CLI transcript omitted the UserPromptSubmit hook marker"
+    );
+    let response = blocks.iter().rev().find_map(|block| {
+        (block.message.role() == Role::Assistant)
+            .then(|| {
+                block
+                    .message
+                    .content()
+                    .iter()
+                    .find_map(|content| match content {
+                        ContentBlock::Text { text } if !text.trim().is_empty() => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+            })
+            .flatten()
+    });
+    let response = response.unwrap_or_default();
+    assert!(
+        !response.trim().is_empty(),
+        "signed CLI recorded no continuation answer within the 90-second proof window (interrupted_at_deadline={interrupted_at_deadline})"
+    );
+    observer
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    println!("Slice 07 saved-OAuth {route_id} response: {response}");
+}
 
 struct DecisionFixture {
     project: ProjectId,

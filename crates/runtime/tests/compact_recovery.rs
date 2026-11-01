@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 //! Caller-level explicit compact retry coverage through the CLI facade.
 
 use super::*;
@@ -330,4 +329,104 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn compact_retry_warns_when_no_receipt_does_not_prove_no_provider_call() {
+    let directory = TempDir::new().unwrap();
+    let data_dir = directory.path().join("hull-data");
+    write_compact_route_config(&data_dir);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = compact_runtime_with_failure(&data_dir, &calls, Some(2));
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Uncertain compact retry".into(),
+            root: Some(directory.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .await
+        .unwrap();
+    send(
+        &runtime,
+        project,
+        &data_dir,
+        seat,
+        "Record the decision and next action.",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 
+    let now = hull_core::Timestamp::now();
+    let owner_holder = "uncertain-compact-retry".to_owned();
+    let owner_lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            owner_holder.clone(),
+            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+        )
+        .await
+        .unwrap();
+    let error = send(
+        &runtime,
+        project,
+        &data_dir,
+        seat,
+        "/compact Keep the exact decision and next action.",
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("No receipt does not prove the provider was not called"));
+    assert!(error.contains("may make another provider call and incur another charge"));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let saved = runtime
+        .saved_compact_requests(&context, project, seat, None)
+        .await
+        .unwrap();
+    let command = saved.commands.first().copied().unwrap();
+    let replay = send(
+        &runtime,
+        project,
+        &data_dir,
+        seat,
+        &format!("/compact-retry {command}"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["command_id"], command.to_string());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    runtime
+        .release_owner(project, owner_lease.fence, owner_holder)
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

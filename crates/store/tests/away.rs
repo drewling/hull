@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BlockedWorkContext, BriefingKind,
@@ -389,7 +388,101 @@ fn acquire_replacement_recovery_fence(
     (recovery, replacement)
 }
 
+#[test]
+fn handed_off_run_requires_original_attempt_to_finish_even_after_work_returns() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("terminal-handoff.sqlite3")).unwrap();
+    let project = create_project(&store, "Terminal handoff project");
+    let owner = SeatId::new();
+    let target = SeatId::new();
+    create_seat(&store, project, target);
+    let (task, source, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let successor = QueueItemId::new();
 
+    handoff_work(&store, task, source, successor, owner, target, fence);
+
+    let target_fence = acquire_fence(&store, project, target);
+    let returned_successor = QueueItemId::new();
+    handoff_work(
+        &store,
+        task,
+        successor,
+        returned_successor,
+        target,
+        owner,
+        target_fence,
+    );
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            target_fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+
+    assert!(matches!(
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route_snapshot(),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            EffectId::new(),
+            ToolCallId::new(),
+            "handoff-follow-up",
+            ContentHash::sha256(b"arguments"),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert_returned_handoff_chain(&snapshot, successor, returned_successor, owner, target);
+    assert_one_pending_wake_for(&store, project, task, target);
+}
 
 #[test]
 fn admitted_sender_can_cancel_after_handoff_without_cancelling_successor() {
@@ -454,7 +547,42 @@ fn admitted_sender_can_cancel_after_handoff_without_cancelling_successor() {
     )));
 }
 
+#[test]
+fn legacy_run_without_handoff_keeps_ordinary_owner_terminalization() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("legacy-run.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Legacy run project");
+    let owner = SeatId::new();
+    let (_task, _source, run, attempt, fence, operation) = start_run(&store, project, owner);
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE runs SET source_queue_item_id=NULL WHERE id=?1",
+            [run.to_string()],
+        )
+        .unwrap();
 
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+}
 
 #[test]
 fn legacy_run_without_source_pin_stays_fail_closed_but_recovery_can_interrupt_it() {
@@ -953,7 +1081,77 @@ fn assert_briefing_history_pages(
     }
 }
 
+#[test]
+fn public_store_briefing_pages_blocked_history_and_legacy_interruption_conservatively() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("blocked-briefing.sqlite3")).unwrap();
+    let project = create_project(&store, "Blocked briefing history");
 
+    let safe_owner = SeatId::new();
+    let (_, _, safe_run, safe_attempt, safe_fence, safe_operation) =
+        start_tracked_run(&store, project, safe_owner);
+    let unsafe_owner = SeatId::new();
+    let (_, _, unsafe_run, unsafe_attempt, unsafe_fence, unsafe_operation) =
+        start_run(&store, project, unsafe_owner);
+    let legacy_owner = SeatId::new();
+    let (_, _, legacy_run, legacy_attempt, legacy_fence, legacy_operation) =
+        start_run(&store, project, legacy_owner);
+
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+
+    block_safe_briefing_run(&store, safe_run, safe_attempt, safe_fence, &safe_operation);
+
+    let tracked_retry_attempt = prepare_uncertain_briefing_retry(
+        &store,
+        unsafe_run,
+        unsafe_attempt,
+        unsafe_fence,
+        &unsafe_operation,
+    );
+    block_uncertain_briefing_run(
+        &store,
+        unsafe_run,
+        tracked_retry_attempt,
+        unsafe_fence,
+        &unsafe_operation,
+    );
+
+    interrupt_briefing_run(
+        &store,
+        legacy_run,
+        legacy_attempt,
+        legacy_fence,
+        &legacy_operation,
+    );
+
+    assert!(
+        store
+            .blocked_run_resume_status(legacy_run)
+            .unwrap()
+            .is_none()
+    );
+
+    assert_briefing_history_pages(
+        &store,
+        project,
+        interval,
+        &[
+            (BriefingKind::Blocked, safe_run),
+            (BriefingKind::Uncertain, unsafe_run),
+            (BriefingKind::Blocked, unsafe_run),
+            (BriefingKind::Uncertain, legacy_run),
+        ],
+    );
+}
 
 #[test]
 #[allow(
@@ -1751,4 +1949,78 @@ fn work_outcome_rejects_stale_fence_and_unattached_evidence_without_closing_work
 #[path = "work_outcome_cancellation.rs"]
 mod work_outcome_cancellation;
 
+#[test]
+fn later_pending_work_does_not_revoke_declared_run_terminalization() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("later-work-after-outcome.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Later work project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
 
+    store
+        .declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            1,
+            fence,
+            "The declared work result remains durable".to_owned(),
+            Vec::new(),
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    // Model a later legitimate work revision. The current public Store API does not yet expose
+    // adding another obligation to an existing task, so seed the resulting rows directly.
+    let later_item = QueueItemId::new();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE work_intents SET revision=revision+1 WHERE task_id=?1",
+                [task.to_string()],
+            )
+            .unwrap(),
+        1
+    );
+    connection
+        .execute(
+            "INSERT INTO queue_items(id,task_id,owner,state,predecessor,successor,version,blocked_reason) VALUES(?1,?2,?3,'pending',NULL,NULL,1,NULL)",
+            rusqlite::params![later_item.to_string(), task.to_string(), SeatId::new().to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert!(!snapshot.completion.as_ref().unwrap().current);
+    assert!(
+        snapshot
+            .obligations
+            .iter()
+            .any(|obligation| obligation.id == later_item
+                && obligation.state == hull_store::QueueItemState::Pending)
+    );
+}

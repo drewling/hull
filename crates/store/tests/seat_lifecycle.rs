@@ -1,10 +1,9 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
     RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
-    SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
+    HumanControlLease, SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
 };
 use tempfile::TempDir;
 
@@ -201,8 +200,278 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
     assert_eq!(wakes[0].id, wake);
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One lifecycle scenario checks human-control leases and owner validation against explicit time."
+)]
+fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = new_project(&store);
+    let seat = SeatId::new();
+    let (_task, _) = task_with_owner(&store, project, seat);
+    let fence = lease(&store, project, seat);
+    super::test_set_seat_lifecycle(
+        &store,
+        CommandId::new(),
+        project,
+        seat,
+        1,
+        SeatLifecycleState::Awake,
+        Timestamp::now(),
+        SourceRevision::new(
+            ProjectRelativePath::new("settings.json").unwrap(),
+            ContentHash::sha256(b"settings"),
+        ),
+        fence,
+    )
+    .unwrap();
+    let human_lease = HumanControlLease {
+        project,
+        seat,
+        generation: fence.generation,
+        control_revision: 1,
+        expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    };
+    let lease_command = CommandId::new();
+    let lease_receipt = super::test_set_human_control_lease(
+        &store,
+        lease_command,
+        project,
+        seat,
+        0,
+        Some(human_lease.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        super::test_set_human_control_lease(
+            &store,
+            lease_command,
+            project,
+            seat,
+            0,
+            Some(human_lease.clone()),
+        )
+        .unwrap(),
+        lease_receipt
+    );
+    assert_eq!(
+        store
+            .human_control_lease(project, seat, Timestamp::now())
+            .unwrap(),
+        Some(human_lease.clone())
+    );
+    store.validate_owner(fence, Timestamp::now()).unwrap();
+    let expired_time = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2));
+    assert_eq!(
+        store
+            .human_control_lease(project, seat, expired_time)
+            .unwrap(),
+        None
+    );
+    let owner_expired_time = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(6));
+    assert!(matches!(
+        store.validate_owner(fence, owner_expired_time),
+        Err(StoreError::StaleFence)
+    ));
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    assert_eq!(snapshot.seats[0].revision, 2);
+    assert!(matches!(
+        super::test_set_seat_lifecycle(
+            &store,
+            CommandId::new(),
+            project,
+            seat,
+            1,
+            SeatLifecycleState::Dormant,
+            Timestamp::now(),
+            SourceRevision::new(
+                ProjectRelativePath::new("settings.json").unwrap(),
+                ContentHash::sha256(b"stale-settings"),
+            ),
+            fence,
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    let revoke_command = CommandId::new();
+    let revoke_receipt =
+        super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None)
+            .unwrap();
+    assert_eq!(
+        super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None)
+            .unwrap(),
+        revoke_receipt
+    );
+    assert_eq!(
+        store
+            .human_control_lease(project, seat, Timestamp::now())
+            .unwrap(),
+        None
+    );
+    let revoked = store.startup_snapshot(project, 100).unwrap();
+    assert_eq!(revoked.human_control_leases.len(), 1);
+    assert_eq!(revoked.human_control_leases[0].control_revision, 2);
+    assert!(revoked.human_control_leases[0].revoked);
+    assert_eq!(
+        revoked.human_control_leases[0].generation,
+        Some(fence.generation)
+    );
+    assert_eq!(revoked.human_control_leases[0].expires_at, None);
+    assert!(matches!(
+        super::test_set_human_control_lease(
+            &store,
+            CommandId::new(),
+            project,
+            seat,
+            1,
+            Some(HumanControlLease {
+                control_revision: 2,
+                ..human_lease
+            }),
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
 
+    let never_leased_seat = SeatId::new();
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        never_leased_seat,
+        0,
+        None,
+    )
+    .unwrap();
+    let tombstone = store
+        .startup_snapshot(project, 100)
+        .unwrap()
+        .human_control_leases
+        .into_iter()
+        .find(|record| record.seat == never_leased_seat)
+        .unwrap();
+    assert_eq!(tombstone.generation, None);
+    assert_eq!(tombstone.control_revision, 1);
+    assert_eq!(tombstone.expires_at, None);
+    assert!(tombstone.revoked);
+}
 
+#[test]
+fn wake_claim_is_rejected_before_retry_deadline_and_allowed_at_deadline() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = new_project(&store);
+    let source_owner = SeatId::new();
+    let target_owner = SeatId::new();
+    let (task, source) = task_with_owner(&store, project, source_owner);
+    let source_fence = lease(&store, project, source_owner);
+    let successor = QueueItemId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            source_owner,
+            target_owner,
+            source_fence,
+        )
+        .unwrap();
+    let wake = store.pending_wakes(project).unwrap()[0].id;
+    let retry_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
+    super::test_defer_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        0,
+        retry_at,
+        WakeFailure::Transient,
+    )
+    .unwrap();
 
+    let before_deadline = Timestamp::from_utc(retry_at.as_utc() - chrono::Duration::seconds(1));
+    assert!(matches!(
+        super::test_claim_wake(
+            &store,
+            CommandId::new(),
+            project,
+            wake,
+            "seat-lifecycle-test-before-retry-deadline",
+            before_deadline,
+            Timestamp::from_utc(before_deadline.as_utc() + chrono::Duration::minutes(1)),
+        ),
+        Err(StoreError::WakeNotEligible)
+    ));
+    assert_eq!(
+        store.pending_wakes(project).unwrap()[0].next_attempt_at,
+        Some(retry_at)
+    );
 
+    let claim = super::test_claim_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        "seat-lifecycle-test-after-retry-deadline",
+        retry_at,
+        Timestamp::from_utc(retry_at.as_utc() + chrono::Duration::minutes(1)),
+    )
+    .unwrap();
+    assert_eq!(claim.wake, wake);
+    assert!(claim.newly_claimed);
+}
 
+#[test]
+fn active_human_control_blocks_wake_claim_using_injected_clock() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = new_project(&store);
+    let source_owner = SeatId::new();
+    let target_owner = SeatId::new();
+    let (task, source) = task_with_owner(&store, project, source_owner);
+    let source_fence = lease(&store, project, source_owner);
+    let successor = QueueItemId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            source_owner,
+            target_owner,
+            source_fence,
+        )
+        .unwrap();
+    let wake = store.pending_wakes(project).unwrap()[0].id;
+    let target_fence = lease(&store, project, target_owner);
+    let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(30));
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        target_owner,
+        0,
+        Some(HumanControlLease {
+            project,
+            seat: target_owner,
+            generation: target_fence.generation,
+            control_revision: 1,
+            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        }),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        super::test_claim_wake(
+            &store,
+            CommandId::new(),
+            project,
+            wake,
+            "seat-lifecycle-test",
+            now,
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(1)),
+        ),
+        Err(StoreError::HumanControlActive)
+    ));
+}

@@ -1,0 +1,819 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use futures_util::stream;
+use hull_core::{
+    Actor, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
+    ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, DeliveryPolicy, Message, MessageId,
+    MissionId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SliceId,
+    SourceRevision, TaskId, Timestamp, ViewAvailability,
+};
+use hull_providers::{
+    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
+};
+use hull_runtime::{
+    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WorkExecutionInputV1,
+    cli::{self, CliCommand, parse_args},
+    lifecycle::IdlePolicy,
+};
+use hull_store::{
+    AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
+    CreateWorkInput, QueueItemState, Store,
+};
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+
+const PROVIDER_ID: &str = "slice05-acceptance-provider";
+const ROUTE_ID: &str = "slice05-acceptance-route";
+const FAKE_REPLY: &str = "Slice 05 fake provider completed the request";
+type CapturedRequestOptions = (Option<ProviderEffort>, Option<u32>);
+type CapturedRequests = Arc<Mutex<Vec<CapturedRequestOptions>>>;
+
+#[test]
+fn work_create_reports_when_the_app_holds_the_project_store() {
+    let directory = TempDir::new().unwrap();
+    let _app_store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["work", "create", "A task that must not start"])
+        .env("HULL_DATA_DIR", directory.path())
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout.as_slice(), b"");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("work not started: the app holds this project; start it from the app"),
+        "unexpected CLI error: {stderr}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn work_commands_report_queued_creation_and_status_from_binary() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "CLI acceptance seat".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = "work-cli-binary-acceptance".to_owned();
+    let owner = runtime
+        .acquire_owner(
+            project,
+            seat,
+            holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .reconcile_seat_idle(
+            CommandId::new(),
+            project,
+            seat,
+            owner.fence,
+            SourceRevision::new(
+                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
+                ContentHash::sha256(b"CLI acceptance seat configuration"),
+            ),
+            now,
+            Some(now),
+            IdlePolicy {
+                enabled: true,
+                idle_after: chrono::Duration::minutes(5),
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    runtime
+        .release_owner(project, owner.fence, holder)
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let project_text = project.to_string();
+    let seat_text = seat.to_string();
+
+    let (created_stdout, created_json) = run_json_command(
+        directory.path(),
+        &[
+            "work",
+            "create",
+            "--project",
+            project_text.as_str(),
+            "--seat",
+            seat_text.as_str(),
+            "A CLI acceptance task",
+            "--json",
+        ],
+    );
+    assert_eq!(created_json["status"], "queued");
+    assert_eq!(created_json["run"], serde_json::Value::Null);
+    assert_eq!(created_json["run_status"], "not_started");
+    assert!(
+        created_json["start_reason"]
+            .as_str()
+            .unwrap()
+            .contains("no configured provider route")
+    );
+    assert_eq!(created_json["seat"], seat.to_string());
+    eprintln!("hull work create output: {}", created_stdout.trim());
+
+    let task = created_json["task"].as_str().unwrap();
+    let (list_stdout, list_json) = run_json_command(
+        directory.path(),
+        &["work", "list", "--project", project_text.as_str(), "--json"],
+    );
+    assert!(
+        list_json["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|work| { work["task"] == task && work["status"] == "queued" })
+    );
+    eprintln!("hull work list output: {}", list_stdout.trim());
+
+    let (status_stdout, status_json) = run_json_command(
+        directory.path(),
+        &[
+            "work",
+            "status",
+            task,
+            "--project",
+            project_text.as_str(),
+            "--json",
+        ],
+    );
+    assert_eq!(status_json["task"], task);
+    assert_eq!(status_json["status"], "queued");
+    assert_eq!(status_json["run"], serde_json::Value::Null);
+    assert_eq!(status_json["run_status"], serde_json::Value::Null);
+    eprintln!("hull work status output: {}", status_stdout.trim());
+}
+
+fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(args)
+        .env("HULL_DATA_DIR", data_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "hull {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let json = serde_json::from_str(&stdout).unwrap();
+    (stdout, json)
+}
+
+struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
+
+impl Provider for AcceptanceProvider {
+    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        self.1
+            .lock()
+            .unwrap()
+            .push((request.effort(), request.max_output_tokens()));
+        Box::pin(async {
+            Ok(Box::pin(stream::iter([
+                Ok(ProviderEvent::TextDelta(FAKE_REPLY.into())),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+fn route() -> Route {
+    Route::new(
+        RouteId::from(ROUTE_ID),
+        ProviderId::from(PROVIDER_ID),
+        "https://example.invalid",
+        "slice05-acceptance-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([Capability::Streaming]),
+        },
+    )
+}
+
+fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>, requests: &CapturedRequests) -> Runtime {
+    Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route()],
+        vec![ProviderRegistration {
+            id: ProviderId::from(PROVIDER_ID),
+            name: "Slice 05 fake provider".into(),
+            adapter: Arc::new(AcceptanceProvider(calls.clone(), requests.clone())),
+        }],
+    )
+    .unwrap()
+}
+
+fn artifact(project: ProjectId, relative: &str, bytes: &[u8]) -> ArtifactRef {
+    ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/{relative}")).unwrap(),
+        content_hash: ContentHash::sha256(bytes),
+        media_type: Some("text/plain".into()),
+    }
+}
+
+fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBuf {
+    let path = root.join(artifact.path.as_str());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises ad-hoc work creation and decision continuation through the Runtime facade in one disposable acceptance flow."
+)]
+async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
+    let directory = TempDir::new().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = new_runtime(directory.path(), &calls, &requests);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Slice 05 disposable acceptance".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Acceptance builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let lifecycle_holder = "work-routing-acceptance".to_owned();
+    let owner = runtime
+        .acquire_owner(
+            project,
+            seat,
+            lifecycle_holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .reconcile_seat_idle(
+            CommandId::new(),
+            project,
+            seat,
+            owner.fence,
+            SourceRevision::new(
+                ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
+                ContentHash::sha256(b"acceptance seat configuration"),
+            ),
+            now,
+            Some(now),
+            IdlePolicy {
+                enabled: true,
+                idle_after: chrono::Duration::minutes(5),
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    runtime
+        .release_owner(project, owner.fence, lifecycle_holder)
+        .await
+        .unwrap();
+
+    // The current CLI's seat-send path creates and completes an ad-hoc task.
+    // Host route defaults are loaded by the CLI and passed through Runtime to the fake provider.
+    fs::write(
+        directory.path().join("provider-routes.json"),
+        format!(
+            r#"{{"default_route":"{ROUTE_ID}","routes":[{{"id":"{ROUTE_ID}","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","effort":"low","max_output_tokens":64}}]}}"#
+        ),
+    )
+    .unwrap();
+    let source = "Cargo.toml";
+    let seat_text = serde_json::to_value(seat)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = parse_args(&[
+        "seat".into(),
+        seat_text.clone(),
+        "send".into(),
+        "--route".into(),
+        ROUTE_ID.into(),
+        "--source".into(),
+        source.into(),
+        "Build a small ad-hoc result".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let snapshot = runtime.seat_view_snapshot(project, 8).await.unwrap();
+    let seat_view = snapshot
+        .seats
+        .iter()
+        .find(|item| item.seat == seat)
+        .unwrap();
+    let ViewAvailability::Available(generation) = seat_view.generation else {
+        panic!("new seat has a known generation");
+    };
+    let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
+        panic!("new seat has a known control revision");
+    };
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            generation,
+            control_revision,
+            DeliveryPolicy::Automatic,
+        )
+        .await
+        .unwrap();
+
+    let create_work = parse_args(&[
+        "work".into(),
+        "create".into(),
+        "--project".into(),
+        serde_json::to_value(project)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        "A small queued task".into(),
+    ])
+    .unwrap();
+    let queued = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &create_work.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert_eq!(queued["run_status"], "completed");
+    assert_eq!(queued["seat"], serde_json::to_value(seat).unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let task = queued["task"].as_str().unwrap().to_owned();
+    let status = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::WorkStatus {
+            task,
+            project: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(status["status"], "queued");
+    assert_eq!(status["run"], queued["run"]);
+    assert_eq!(status["run_status"], "completed");
+    assert_eq!(status["outcome"], "A small queued task");
+    let listed = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::WorkList { project: None },
+    )
+    .await
+    .unwrap();
+    assert!(listed["works"].as_array().unwrap().iter().any(|work| {
+        work["task"] == queued["task"]
+            && work["status"] == "queued"
+            && work["run"] == queued["run"]
+            && work["run_status"] == "completed"
+    }));
+
+    let ad_hoc = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &request.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ad_hoc["completed"], true);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        requests.lock().unwrap().as_slice(),
+        &[
+            (Some(ProviderEffort::Low), Some(64)),
+            (Some(ProviderEffort::Low), Some(64)),
+        ]
+    );
+    let transcript = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::SeatTranscript {
+            seat: seat_text.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        serde_json::to_string(&transcript)
+            .unwrap()
+            .contains(FAKE_REPLY)
+    );
+
+    // Mission-scoped work is created through the mission CLI and Runtime command path.
+    let mission = MissionId::new();
+    let slice = SliceId::new();
+    runtime
+        .submit(RuntimeCommand::CreateMission {
+            input: CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission,
+                name: "Acceptance mission".into(),
+            },
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSlice {
+            input: CreateSliceInput {
+                command_id: CommandId::new(),
+                parent: Scope::new(project, Some(mission), None).unwrap(),
+                slice,
+                name: "Acceptance slice".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let task = TaskId::new();
+    let obligation = QueueItemId::new();
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
+                title: "Complete mission slice".into(),
+                outcome: "A completed slice with evidence".into(),
+                done_condition: "Provider result is recorded and accepted".into(),
+                first_obligation: obligation,
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
+            owner: seat,
+            route: RouteId::from(ROUTE_ID),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/slice05.toml").unwrap(),
+                ContentHash::sha256(b"slice05 fake route"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Complete the mission slice".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let owner_name = "slice05-mission-acceptance".to_owned();
+    let owner = runtime
+        .acquire_owner(
+            project,
+            seat,
+            owner_name.clone(),
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+
+    let evidence_bytes = FAKE_REPLY.as_bytes();
+    let evidence = artifact(project, "work/slice05-result.txt", evidence_bytes);
+    let evidence_path = persist_artifact(
+        &directory.path().join("artifacts"),
+        &evidence,
+        evidence_bytes,
+    );
+    runtime
+        .submit(RuntimeCommand::CompleteWorkWithEvidence {
+            command_id: CommandId::new(),
+            project,
+            task,
+            item: obligation,
+            expected_work_revision: 1,
+            fence: owner.fence,
+            evidence: vec![evidence],
+        })
+        .await
+        .unwrap();
+    let work = runtime.work_snapshot(project, task, 16).await.unwrap();
+    assert_eq!(
+        work.scope,
+        Scope::new(project, Some(mission), Some(slice)).unwrap()
+    );
+    assert_eq!(work.obligations[0].state, QueueItemState::Completed);
+    fs::remove_file(evidence_path).unwrap();
+    runtime
+        .release_owner(project, owner.fence, owner_name)
+        .await
+        .unwrap();
+
+    // The CLI answers a user-visible blocker in one command, committing the continuation wake.
+    let decision_id = DecisionId::new();
+    let option_id = DecisionOptionId::new();
+    let requester_task = TaskId::new();
+    let requester_obligation = QueueItemId::new();
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task: requester_task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Ask the user".into(),
+                outcome: "The user resolves the blocker".into(),
+                done_condition: "The answer is routed back to the seat".into(),
+                first_obligation: requester_obligation,
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+    let wake_message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Continue the blocked task after the user answers.".into(),
+        }],
+    );
+    let wake_input_bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![wake_message],
+    })
+    .unwrap();
+    let mut wake_input = artifact(project, "work/continuation-input.json", &wake_input_bytes);
+    wake_input.media_type = Some("application/json".into());
+    persist_artifact(
+        &directory.path().join("artifacts"),
+        &wake_input,
+        &wake_input_bytes,
+    );
+    runtime
+        .submit(RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task: requester_task,
+            actor: Actor::User,
+            expected_revision: 0,
+            input: wake_input,
+        })
+        .await
+        .unwrap();
+    let decision_owner_name = "slice05-decision-acceptance".to_owned();
+    let decision_owner = runtime
+        .acquire_owner(
+            project,
+            seat,
+            decision_owner_name.clone(),
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
+        )
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::SetObligationBlocked {
+            command_id: CommandId::new(),
+            task: requester_task,
+            item: requester_obligation,
+            expected_queue_version: 1,
+            fence: decision_owner.fence,
+            reason: Some("Waiting for the user's answer".into()),
+        })
+        .await
+        .unwrap();
+    let created_at = Timestamp::from_utc(chrono::Utc::now());
+    let mut request = DecisionRequest {
+        id: decision_id,
+        revision: DecisionRevision::FIRST,
+        scope: Scope::new(project, None, None).unwrap(),
+        created_at,
+        origin: DecisionOrigin {
+            task: Some(requester_task),
+            obligation: Some(requester_obligation),
+            requester: seat,
+            requester_generation: decision_owner.fence.generation,
+        },
+        route: vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(seat),
+                entered_at: created_at,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: created_at,
+                state: DecisionHopState::Waiting,
+            },
+        ],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            count: 0,
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::ResolveBlock,
+        question: "How should the seat continue?".into(),
+        response_options: vec![DecisionOption {
+            id: option_id,
+            response: DecisionResponseKind::ResolveBlock,
+            label: "Continue with the reviewed answer".into(),
+            constraints: Vec::new(),
+            action: None,
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+    };
+    request.blocked = BlockedWorkContext {
+        count: 1,
+        items: vec![BlockedWorkItem {
+            task: Some(requester_task),
+            obligation: Some(requester_obligation),
+            scope: request.scope,
+            summary: "Resolve the blocked task".into(),
+        }],
+        summary: "One blocked obligation".into(),
+    };
+    runtime
+        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(seat),
+            fence: decision_owner.fence,
+            request,
+        }))
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::AdvanceDecisionRoute(
+            AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision: decision_id,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(seat),
+                fence: Some(decision_owner.fence),
+                user_override_reason: None,
+            },
+        ))
+        .await
+        .unwrap();
+    runtime
+        .release_owner(project, decision_owner.fence, decision_owner_name)
+        .await
+        .unwrap();
+
+    let inbox = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::Inbox,
+    )
+    .await
+    .unwrap();
+    assert_eq!(inbox["decisions"].as_array().unwrap().len(), 1);
+    let answer = parse_args(&[
+        "inbox".into(),
+        "answer".into(),
+        decision_id.to_string(),
+        option_id.to_string(),
+        "safe".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let answered = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &answer.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answered["answered"], true);
+    let empty_inbox = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::Inbox,
+    )
+    .await
+    .unwrap();
+    assert_eq!(empty_inbox["decisions"].as_array().unwrap().len(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].task, requester_task);
+    assert_eq!(wakes[0].target, seat);
+
+    // Mission and routine management now have CLI entry points. Routine waking still cannot be
+    // exercised through a live provider in this acceptance fixture.
+    assert!(parse_args(&["routine".into(), "list".into()]).is_ok());
+    assert!(parse_args(&["mission".into(), "list".into()]).is_ok());
+
+    fs::write(
+        directory.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": ROUTE_ID,
+            "routes": [{
+                "id": ROUTE_ID,
+                "provider_id": PROVIDER_ID,
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1",
+                "model": "slice05-acceptance-model"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let run_runtime = runtime.clone();
+    let run_data_dir = directory.path().to_path_buf();
+    let run = tokio::spawn(async move {
+        cli::run_foreground(&run_runtime, project, &run_data_dir, None).await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let pending = runtime
+                .pending_wakes_due(project, Timestamp::now(), 8)
+                .await
+                .unwrap();
+            if calls.load(Ordering::SeqCst) == 4 && pending.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("hull run should dispatch the committed continuation wake");
+    run.abort();
+    let _ = run.await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, EventCursor, OwnerFence,
     ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
@@ -307,7 +306,137 @@ fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
     }));
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This regression exercises one retry generation from lease replacement through terminal run persistence."
+)]
+fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let (project, run, original_fence, route, operation) = setup(&store);
+    let first_attempt = AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            route.clone(),
+            original_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            AttemptState::Interrupted,
+            original_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Interrupted,
+            original_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
 
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            rusqlite::params![
+                (chrono::Utc::now() - chrono::Duration::seconds(1)).to_rfc3339(),
+                original_fence.seat.to_string()
+            ],
+        )
+        .unwrap();
+    let retry_fence = store
+        .acquire_owner(
+            original_fence.seat,
+            "retry-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    assert!(retry_fence.generation > original_fence.generation);
+
+    let retry_attempt = AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            retry_attempt,
+            route,
+            retry_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let retry_snapshot = store
+        .generation_retry_snapshot(project, run, retry_attempt)
+        .unwrap();
+    let retry_context = retry_snapshot.run.unwrap().context;
+    assert_eq!(retry_context.owner, original_fence);
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            retry_attempt,
+            AttemptState::Completed,
+            original_fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::StaleFence | StoreError::WrongOwner)
+    ));
+
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            retry_attempt,
+            AttemptState::Completed,
+            retry_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            retry_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let (state, historical_owner, historical_generation, current_attempt): (
+        String,
+        String,
+        i64,
+        Option<String>,
+    ) = connection
+        .query_row(
+            "SELECT state,owner_seat,owner_generation,current_attempt_id FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "completed");
+    assert_eq!(historical_owner, original_fence.seat.to_string());
+    assert_eq!(
+        historical_generation,
+        i64::try_from(original_fence.generation.get()).unwrap()
+    );
+    assert_eq!(current_attempt, None);
+}
 
 #[test]
 #[allow(
@@ -545,7 +674,33 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
         .unwrap();
 }
 
+#[test]
+fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let (_project, run, fence, route, operation) = setup(&store);
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Interrupted,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
 
+    assert!(matches!(
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+}
 
 #[test]
 fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {

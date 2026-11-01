@@ -1,14 +1,13 @@
-#![allow(dead_code, unused_imports)]
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentHash,
     CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
-    HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
     HeldDeliverySource, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
     Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
     UsageRoute, UsageStatus, ViewAvailability,
 };
 use hull_store::{
-    GeneratePayloadHashV1, HeldDeliveryInput, SeatMessageAdmission,
+    GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, SeatMessageAdmission,
     SeatMessageAdmissionInput, Store, StoreError,
 };
 use tempfile::TempDir;
@@ -394,11 +393,258 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         .expect("held delivery command completes without leaving the project closed");
 }
 
+#[test]
+fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    let lease = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "busy-seat-admission-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap();
+    let fence = lease.fence;
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            Some(fence.generation),
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+    let _attempt = start_usage_attempt(&store, project, seat, fence);
 
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Message to a busy seat",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let command = CommandId::new();
+    let proposed_run = RunId::new();
+    let proposed_attempt = AttemptId::new();
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"busy seat message"));
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: Some(fence.generation),
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"busy seat route"),
+    );
+    let operation = store.begin_project_operation(project).unwrap();
+    let admission = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            proposed_run,
+            proposed_attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![route_source],
+            seat,
+            "busy-seat-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let SeatMessageAdmission::Held { record, .. } = admission else {
+        panic!("a busy seat should hold the message instead of starting a run");
+    };
+    assert_eq!(record.reason, HeldDeliveryReason::SeatBusy);
+    operation
+        .complete_without_generation(&store)
+        .expect("held message operation completes without a run");
 
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let runs: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM runs WHERE project_id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let proposed_run_exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
+            [proposed_run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs, 1, "only the already-running run should exist");
+    assert!(
+        !proposed_run_exists,
+        "held admission must not create its run row"
+    );
+}
 
+#[test]
+fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Admitted seat message",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
 
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: None,
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"route"),
+    );
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message"));
+    let operation = store.begin_project_operation(project).unwrap();
+    let result = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source.clone()],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
+    let replay = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(replay, SeatMessageAdmission::Admitted(_)));
 
+    assert!(matches!(
+        operation.complete_without_generation(&store),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    let recovery = store.begin_project_recovery(project).unwrap();
+    let hull_store::RecoveryStart::Lease(recovery) = recovery else {
+        panic!("abandoned admitted operation must require recovery");
+    };
+    assert!(matches!(
+        recovery.finish(&store),
+        Err(StoreError::RecoveryBlocked)
+    ));
+    assert!(matches!(
+        store.begin_project_operation(project),
+        Err(StoreError::RecoveryRequired)
+    ));
+}
+
+#[test]
+fn held_delivery_pages_keep_the_initial_sequence_boundary() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+
+    let make_input = || HeldDeliveryInput {
+        id: HeldDeliveryId::new(),
+        project,
+        seat,
+        expected_generation: None,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command: CommandId::new(),
+        },
+        payload: payload(),
+        reason: HeldDeliveryReason::ControlStateUnknown,
+        expected_control_revision: 0,
+    };
+    let first = make_input();
+    let second = make_input();
+    for input in [first.clone(), second.clone()] {
+        store.record_held_delivery(CommandId::new(), input).unwrap();
+    }
+
+    let page_one = store.held_delivery_page(project, seat, None, 1).unwrap();
+    assert_eq!(page_one.records.len(), 1);
+    let continuation = page_one
+        .next_cursor
+        .expect("second record is in the first snapshot");
+    let later = make_input();
+    store
+        .record_held_delivery(CommandId::new(), later.clone())
+        .unwrap();
+
+    let page_two = store
+        .held_delivery_page(project, seat, Some(continuation), 1)
+        .unwrap();
+    assert_eq!(page_two.records.len(), 1);
+    assert_eq!(page_two.records[0].id, second.id);
+    assert!(page_two.next_cursor.is_none());
+    assert!(!page_two.records.iter().any(|record| record.id == later.id));
+}
 
 #[test]
 fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_details() {
@@ -499,7 +745,130 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     assert_eq!(usage.catalog_revisions, vec!["catalog-a", "catalog-b"]);
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One pagination scenario verifies a stable high-water cursor while later transcript commits arrive."
+)]
+fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    create_roster(&store, other_project, &[SeatId::new()]);
 
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Transcript pages",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "transcript-page-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"transcript instructions"),
+    );
+    let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![source],
+            ),
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let artifact = |sequence: u64| ArtifactRef {
+        path: ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap(),
+        content_hash: ContentHash::sha256(sequence.to_string().as_bytes()),
+        media_type: Some("application/json".into()),
+    };
+    for sequence in 1..=2 {
+        store
+            .commit_transcript(
+                CommandId::new(),
+                run,
+                artifact(sequence),
+                sequence,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
+
+    let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
+    assert_eq!(first.high_water_sequence, Some(2));
+    assert_eq!(
+        first
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    let cursor = first
+        .next_cursor
+        .expect("second record remains in this snapshot");
+
+    store
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            artifact(3),
+            3,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    drop(operation);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let second = reopened
+        .transcript_page(project, run, Some(cursor), 1, 4096)
+        .unwrap();
+    assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
+    assert_eq!(second.high_water_sequence, Some(2));
+    assert_eq!(
+        second
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert!(second.next_cursor.is_none());
+    assert!(matches!(
+        reopened.transcript_page(other_project, run, Some(cursor), 1, 4096),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+    assert!(matches!(
+        reopened.transcript_page(project, run, None, 1, 1),
+        Err(StoreError::LimitExceeded)
+    ));
+}
 
 #[test]
 fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown() {
@@ -613,7 +982,89 @@ fn held_delivery_replay_survives_reopen_without_auto_flush() {
     assert!(matches!(record.disposition, HeldDeliveryDisposition::Held));
 }
 
-
+#[test]
+fn held_delivery_retirement_is_audited_without_auto_flush() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    let input = HeldDeliveryInput {
+        id: HeldDeliveryId::new(),
+        project,
+        seat,
+        expected_generation: None,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command: CommandId::new(),
+        },
+        payload: payload(),
+        reason: HeldDeliveryReason::ControlStateUnknown,
+        expected_control_revision: 0,
+    };
+    store
+        .record_held_delivery(CommandId::new(), input.clone())
+        .unwrap();
+    let reopened = store;
+    let record = reopened
+        .held_delivery_page(project, seat, None, 10)
+        .unwrap()
+        .records
+        .remove(0);
+    let retire_command = CommandId::new();
+    let retire_receipt = reopened
+        .retire_held_delivery(RetireHeldDeliveryInput {
+            command_id: retire_command,
+            project,
+            seat,
+            delivery: input.id,
+            expected_revision: record.revision,
+            actor: Actor::User,
+            reason: HeldDeliveryRetirementReason::UserDiscarded,
+        })
+        .unwrap();
+    assert_eq!(
+        reopened.seat_view_snapshot(project, 10).unwrap().seats[0]
+            .delivery
+            .held_delivery_count,
+        ViewAvailability::Available(0)
+    );
+    assert_eq!(
+        reopened
+            .held_delivery_page(project, seat, None, 10)
+            .unwrap()
+            .records
+            .len(),
+        0
+    );
+    assert_eq!(
+        reopened
+            .retire_held_delivery(RetireHeldDeliveryInput {
+                command_id: retire_command,
+                project,
+                seat,
+                delivery: input.id,
+                expected_revision: record.revision,
+                actor: Actor::User,
+                reason: HeldDeliveryRetirementReason::UserDiscarded,
+            },)
+            .unwrap(),
+        retire_receipt
+    );
+    let events = reopened
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::HeldDeliveryRecorded { record } if record.id == input.id
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::HeldDeliveryRetired { delivery, .. } if *delivery == input.id
+    )));
+}
 
 #[test]
 fn generation_control_revision_and_record_revision_are_atomic_preconditions() {
@@ -662,7 +1113,46 @@ fn generation_control_revision_and_record_revision_are_atomic_preconditions() {
     );
 }
 
+#[test]
+fn active_generation_is_not_equivalent_to_no_occupant() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    create_roster(&store, project, &[seat]);
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "delivery-control-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
 
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            Some(fence.generation),
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            1,
+            DeliveryPolicy::Automatic,
+        ),
+        Err(StoreError::StaleFence)
+    ));
+}
 
 #[test]
 fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
