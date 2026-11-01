@@ -189,7 +189,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--mcp-cycle") {
-        run_mcp_cycle().await?;
+        Box::pin(run_mcp_cycle()).await?;
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--production-probe") {
@@ -611,24 +611,22 @@ async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
 
     create_fixture_project(&runtime, project_a, &project_root_a).await?;
     create_fixture_project(&runtime, project_b, &project_root_b).await?;
-    let session_ids = run_project_a_cycle(
+    let session_ids = Box::pin(run_project_a_cycle(
         runtime.clone(),
         project_a,
         route_id.clone(),
         provider_gate,
         call_log_a.clone(),
         start_marker_a.clone(),
-    )
+    ))
     .await?;
 
     run_project_b_isolation(
         &runtime,
         project_b,
         route_id,
-        &call_log_a,
-        &call_log_b,
-        &start_marker_a,
-        &start_marker_b,
+        [&call_log_a, &call_log_b],
+        [&start_marker_a, &start_marker_b],
         &session_ids,
     )
     .await?;
@@ -689,12 +687,12 @@ async fn run_project_b_isolation(
     runtime: &Runtime,
     project: ProjectId,
     route: RouteId,
-    call_log_a: &Path,
-    call_log_b: &Path,
-    start_marker_a: &Path,
-    start_marker_b: &Path,
+    call_logs: [&Path; 2],
+    start_markers: [&Path; 2],
     session_ids: &[mcp_counts::SessionId],
 ) -> Result<(), Box<dyn Error>> {
+    let [call_log_a, call_log_b] = call_logs;
+    let [start_marker_a, start_marker_b] = start_markers;
     let seat = create_fixture_seat(runtime, project, "F6 MCP isolation seat".into()).await?;
     run_fixture_mcp_work(runtime.clone(), project, seat, route).await?;
     mcp_counts::verify_stage(runtime, "project-isolation", Some(session_ids), 2).await?;
