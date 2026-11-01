@@ -180,6 +180,38 @@ impl Runtime {
         .await
     }
 
+    /// Revalidates a selected review link against the current authorized decision and returns a
+    /// safe HTTP(S) URL for the caller to open after an explicit user action.
+    ///
+    /// Missing or unauthorized decisions, stale links, unsupported link kinds, and unsafe URLs
+    /// return `Ok(None)`. Store, worker-admission, and shutdown failures remain errors.
+    ///
+    /// # Errors
+    /// Returns a Runtime or Store error if the current decision cannot be read.
+    pub async fn authorized_review_link_url(
+        &self,
+        context: &DecisionReadContext,
+        project: ProjectId,
+        decision: DecisionId,
+        selected: &hull_core::ReviewLink,
+    ) -> Result<Option<url::Url>, RuntimeError> {
+        let Some(url) = safe_review_link_url(selected) else {
+            return Ok(None);
+        };
+        let Some(snapshot) = self.get_decision(context, project, decision).await? else {
+            return Ok(None);
+        };
+        if !snapshot
+            .request
+            .review_links
+            .iter()
+            .any(|current| current == selected)
+        {
+            return Ok(None);
+        }
+        Ok(Some(url))
+    }
+
     /// Reads one bounded, project-scoped decision event history page.
     ///
     /// # Errors
@@ -283,4 +315,26 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         Ok(ProjectEventSubscription::new(self.clone(), project, after))
     }
+}
+
+fn safe_review_link_url(link: &hull_core::ReviewLink) -> Option<url::Url> {
+    const MAX_REVIEW_LINK_TARGET_BYTES: usize = 2_048;
+
+    let hull_core::ReviewLink::Url { target, .. } = link else {
+        return None;
+    };
+    if target.len() > MAX_REVIEW_LINK_TARGET_BYTES
+        || target.bytes().any(|byte| byte.is_ascii_control())
+    {
+        return None;
+    }
+    let url = url::Url::parse(target).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url)
 }
