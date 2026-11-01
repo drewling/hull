@@ -8,7 +8,7 @@ Shared row, focus and theme components and several Inbox, Learned, Settings and 
 
 - **Learned:** fix and verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
 - **Inbox:** verify Answered, empty, loading, error, narrow and larger-text states, and keyboard access to Refresh.
-- **Sidebar:** fix clipped Needs you titles and check narrow layouts.
+- **Sidebar:** The Needs-you title-row sizing fix is in PR #1008. QA and the designer must recheck narrow states on a matching artifact; native acceptance remains open until that happens.
 - **Hull chat:** review populated and running states, including Stop, retry, persistence, scrolling and Copy. User-bubble and code-block Copy were not implemented at the last recorded checkpoint. Do not claim confirmed cancellation without Runtime confirmation.
 - **Settings:** verify compact-rail selection, shortcut awkward/error states and keyboard behavior. Voice and microphone need real-device verification.
 - **Whole app:** refresh README screenshots. Designer compares each screen to its closest reference and walks the app by mouse and keyboard in light and dark at 900 and 1280 widths. Cover empty, error, long text and focus states. Record and fix remaining noticeable gaps. Main-lead owns acceptance.

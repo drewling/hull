@@ -598,6 +598,7 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
 

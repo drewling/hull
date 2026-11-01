@@ -207,26 +207,67 @@ impl Runtime {
                 ..HostProviderRouteSettings::default()
             });
         }
-        let selection_project = input.project;
-        let selection_seat = input.wake.target;
-        let selection = self
-            .store_call(move |store| store.seat_model_selection(selection_project, selection_seat))
-            .await?;
-        let target = selection
-            .pending
-            .as_ref()
-            .unwrap_or(&selection.current)
-            .clone();
-        let selected_route = match crate::seat_model::resolve_target_route(&route_registry, &target)
-        {
-            Ok(route) => route,
-            Err(RuntimeError::SeatModelRouteUnavailable) => {
-                return Ok(WakeDispatchOutcome::Unavailable {
-                    wake: wake_id,
-                    reason: WakeUnavailableReason::RouteUnavailable,
-                });
-            }
-            Err(error) => return Err(error),
+        let mut prepared_selection = None;
+        for retry in 0..=crate::generation_admission::MAX_STALE_SELECTION_RETRIES {
+            let selection_project = input.project;
+            let selection_seat = input.wake.target;
+            let selection = self
+                .store_call(move |store| {
+                    store.seat_model_selection(selection_project, selection_seat)
+                })
+                .await?;
+            let (target, apply_pending) = crate::seat_model::admission_target(&selection);
+            let target = target.clone();
+            let selected_route =
+                match crate::seat_model::resolve_target_route(&route_registry, &target) {
+                    Ok(route) => route,
+                    Err(RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
+                        let failed = self
+                            .fail_unavailable_pending_selection(
+                                input.project,
+                                input.wake.target,
+                                selection.revision,
+                                &target,
+                                None,
+                            )
+                            .await?;
+                        if failed
+                            || retry == crate::generation_admission::MAX_STALE_SELECTION_RETRIES
+                        {
+                            return Ok(WakeDispatchOutcome::Unavailable {
+                                wake: wake_id,
+                                reason: WakeUnavailableReason::RouteUnavailable,
+                            });
+                        }
+                        let latest = self
+                            .store_call(move |store| {
+                                store.seat_model_selection(selection_project, selection_seat)
+                            })
+                            .await?;
+                        if latest.revision == selection.revision {
+                            return Ok(WakeDispatchOutcome::Unavailable {
+                                wake: wake_id,
+                                reason: WakeUnavailableReason::RouteUnavailable,
+                            });
+                        }
+                        continue;
+                    }
+                    Err(RuntimeError::SeatModelRouteUnavailable) => {
+                        return Ok(WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::RouteUnavailable,
+                        });
+                    }
+                    Err(error) => return Err(error),
+                };
+            prepared_selection = Some((selection, target, apply_pending, selected_route));
+            break;
+        }
+        let Some((selection, target, apply_pending, selected_route)) = prepared_selection else {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::RouteUnavailable,
+            });
         };
         let selected_route_id = RouteId::from(selected_route.route_id.as_str());
         if !self.wake_route_ready(
@@ -415,7 +456,7 @@ impl Runtime {
                     expected_revision: selection.revision,
                     route: selected_route,
                     target,
-                    apply_pending: true,
+                    apply_pending,
                 }),
             )
             .await?;

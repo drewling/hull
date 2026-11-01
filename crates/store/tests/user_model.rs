@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     store
         .create_decision(CreateDecisionInput {
@@ -583,7 +584,6 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
     assert_eq!(cursor_after, cursor_before);
     assert!(certainty_is_unknown);
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(version, 47);
 }
 
 fn record(

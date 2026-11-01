@@ -252,5 +252,6 @@ fn stopped_decision(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     }
 }
