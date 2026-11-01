@@ -534,7 +534,8 @@ fn set_generated_default_after_connect(
     let _lock = lock_provider_routes(data_dir)
         .map_err(HostProviderConfigError::Read)
         .map_err(ProviderConnectionError::Configuration)?;
-    initialize_unlocked(data_dir).map_err(ProviderConnectionError::Configuration)?;
+    initialize_host_provider_routes_unlocked(data_dir)
+        .map_err(ProviderConnectionError::Configuration)?;
     let path = host_provider_routes_path(data_dir);
     let original = read_config(&path)
         .map_err(HostProviderConfigError::Read)
@@ -598,10 +599,6 @@ fn set_explicit_default(
         .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
     atomic_replace_if_unchanged(&path, &original, &updated)
         .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)
-}
-
-fn initialize_unlocked(data_dir: &Path) -> Result<(), HostProviderConfigError> {
-    initialize_host_provider_routes_unlocked(data_dir)
 }
 
 pub(crate) fn mark_generated_default_state(
