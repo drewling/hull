@@ -41,7 +41,7 @@ I can't stress enough how important research is on this build. Before designing 
 
 The work is split into numbered slices, listed in [missions/hull-v1/SPEC.md](missions/hull-v1/SPEC.md), each with its own spec and progress file. Each slice works end to end and is verified before it counts as done. Don't scaffold later slices early, but keep the architecture ready for them.
 
-Learn from the existing repos and my forks of them, then write our own code to one consistent architecture. We don't bring code from other repos into this one. See `docs/PROVENANCE.md`.
+Learn from the existing repos and my forks of them, then write our own code to one consistent architecture. Using them as dependencies is fine, but we don't copy their code into this repo. See `docs/PROVENANCE.md`.
 
 ## Running this build
 
