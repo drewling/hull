@@ -360,14 +360,6 @@ struct AppliedKitTheme {
 
 impl gpui::Global for AppliedKitTheme {}
 
-/// Tokens staged for the T2 kit wiring. Promote each one when a view uses it.
-#[allow(dead_code)]
-pub mod staged {
-    pub const BODY_LINE: f32 = 18.0;
-    pub const META_LINE: f32 = 16.0;
-    pub const LABEL_LINE: f32 = 14.0;
-    pub const TITLE_LINE: f32 = 20.0;
-}
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
 pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
