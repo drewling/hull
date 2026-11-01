@@ -42,6 +42,7 @@ impl WebSearchTool {
                 schema_hash,
             },
             client,
+            duckduckgo_endpoint: super::DUCKDUCKGO_ENDPOINT.to_owned(),
             providers,
             configuration_error,
             cooldowns: Arc::new(Mutex::new(HashMap::new())),

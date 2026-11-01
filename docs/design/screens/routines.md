@@ -2,8 +2,6 @@
 
 User job: "Run this every morning, or once on Friday." A list per project of recurring or one-off work for a seat. Product shape is in [ia.md](../ia.md) (Routines row). This file is the build target for the Slice 11 Routines fixes. Keep what ships: the bordered row list, New routine, Edit, Delete with confirm, Load more, schedule preview with timezone.
 
-References: Codex automations list (name, schedule in words, next run, state), Linear project list (quiet rows). Learn only from Zed.
-
 ## Header
 
 "Routines" title, project name muted, New routine as the one primary button on the right (disabled with a visible reason when the project has no seat: "Add a seat to this project before creating a routine."). A more menu (Ellipsis) in a row has a tooltip and Run now, Pause or Resume, Edit, then a divider and Delete in `status_error`.
@@ -14,7 +12,7 @@ Square full-width list rows from `Theme::list_row`, 1 px `border` between, no in
 
 ## Empty state
 
-Shipped and correct, keep: the shared empty state with the Calendar icon, "No routines yet" and "Schedule work to run on its own, like a daily review." New routine stays in the header as the one primary button. An earlier old frame showed a blank list, treat that frame as stale. Re-capture at the exact head to confirm.
+Shipped and correct, keep: the shared empty state with the Calendar icon, "No routines yet" and "Schedule work to run on its own, like a daily review." New routine stays in the header as the one primary button. An earlier old frame showed a blank list, treat that frame as stale. Re-capture from the shared dev build to confirm.
 
 ## Other states
 
@@ -28,6 +26,6 @@ Up and Down move rows, Enter opens Edit, Cmd-N New routine, M or Shift-F10 opens
 
 ## Evidence
 
-Window-only light and dark frames at the exact head: populated, empty, loading, error, long names, compact width, row menu open, delete confirm. Stills cannot prove hover or motion.
+Window-only light and dark frames from the shared dev build: populated, empty, loading, error, long names, compact width, row menu open, delete confirm. Stills cannot prove hover or motion.
 
 Code: `crates/app/src/routines_view.rs`, `routines_view/presentation.rs`.

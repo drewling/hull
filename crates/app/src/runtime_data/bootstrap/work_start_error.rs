@@ -1,5 +1,5 @@
 use hull_core::ProjectId;
-use hull_runtime::RuntimeError;
+use hull_runtime::{RuntimeError, StoreError};
 use std::{error::Error, fmt, future::Future};
 use tokio::{runtime::Handle, sync::oneshot, task::JoinError};
 
@@ -90,6 +90,7 @@ impl WorkStartError {
             %project,
             operation = self.operation,
             cause_class = self.cause_class(),
+            store_error_class = self.store_error_class(),
             "New Work operation failed"
         );
     }
@@ -116,6 +117,28 @@ impl WorkStartError {
             Some(Cause::Executor(_)) => "executor_cancelled",
             Some(Cause::CompletionChannel(_)) => "completion_channel_closed",
             None => "none",
+        }
+    }
+
+    fn store_error_class(&self) -> &'static str {
+        fn classify(error: &StoreError) -> &'static str {
+            match error {
+                StoreError::Caused { context, .. } => classify(context),
+                StoreError::LifecycleBlocked => "lifecycle_blocked",
+                StoreError::RevisionConflict => "revision_conflict",
+                StoreError::ProjectArchived => "project_archived",
+                StoreError::ProjectNotFound => "project_not_found",
+                StoreError::SeatNotFound => "seat_not_found",
+                StoreError::Io(_) => "io",
+                StoreError::Sqlite(_) => "sqlite",
+                StoreError::Serialization(_) => "serialization",
+                _ => "other_store",
+            }
+        }
+
+        match &self.cause {
+            Some(Cause::Runtime(RuntimeError::Store(error))) => classify(error),
+            _ => "not_store",
         }
     }
 }
@@ -159,6 +182,47 @@ mod tests {
                 .source()
                 .is_some_and(|source| source.to_string().contains(secret))
         );
+    }
+
+    #[test]
+    fn store_error_class_reports_a_static_lifecycle_category() {
+        let error = WorkStartError::runtime(
+            "prepare_seat",
+            "A seat could not be prepared for this work. Retry the same request.",
+            RuntimeError::Store(StoreError::LifecycleBlocked),
+        );
+
+        assert_eq!(error.cause_class(), "store");
+        assert_eq!(error.store_error_class(), "lifecycle_blocked");
+    }
+
+    #[test]
+    fn nested_store_error_class_is_static_and_unknown_details_stay_redacted() {
+        let secret = "sensitive filesystem path";
+        let error = WorkStartError::runtime(
+            "prepare_seat",
+            "A seat could not be prepared for this work. Retry the same request.",
+            RuntimeError::Store(StoreError::Caused {
+                context: Box::new(StoreError::Io(std::io::Error::other(secret))),
+                source: Box::new(std::io::Error::other("sensitive wrapper detail")),
+            }),
+        );
+
+        assert_eq!(error.store_error_class(), "io");
+        assert!(!error.store_error_class().contains(secret));
+        assert!(!format!("{error:?}").contains(secret));
+        assert!(!format!("{error:?}").contains("sensitive wrapper detail"));
+    }
+
+    #[test]
+    fn unclassified_store_error_uses_a_safe_fallback() {
+        let error = WorkStartError::runtime(
+            "prepare_seat",
+            "A seat could not be prepared for this work. Retry the same request.",
+            RuntimeError::Store(StoreError::Poisoned),
+        );
+
+        assert_eq!(error.store_error_class(), "other_store");
     }
 
     #[tokio::test]

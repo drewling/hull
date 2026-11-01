@@ -51,6 +51,7 @@ pub(super) fn repeated_tool_failure(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
 
     StopRunWithDecisionInput {

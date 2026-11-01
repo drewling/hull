@@ -3,7 +3,7 @@ use super::recovery_gate::{ProjectOperationRef, RecoveryRef};
 use super::{
     Actor, AggregateId, CommandId, ContentHash, DomainEvent, FileWriteConflictReason,
     FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath, RunContext,
-    RunId, Scope, StagedWriteRecord, Store, StoreError, Timestamp, append_event,
+    RunId, Scope, SeatId, StagedWriteRecord, Store, StoreError, Timestamp, append_event,
     ensure_no_project_human_control, load_run_context, parse_id, payload_hash, replay_receipt,
     save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
 };
@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+pub mod portable_source_write;
 
 pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
     let root = fs::canonicalize(path)
@@ -316,6 +318,7 @@ pub(super) fn file_write_conflict_reason_text(reason: FileWriteConflictReason) -
         FileWriteConflictReason::TargetChanged => "target_changed",
         FileWriteConflictReason::PostInstallHashMismatch => "post_install_hash_mismatch",
         FileWriteConflictReason::ProjectRootChanged => "project_root_changed",
+        FileWriteConflictReason::SourceRevisionChanged => "source_revision_changed",
     }
 }
 
@@ -326,6 +329,7 @@ pub(super) fn parse_file_write_conflict_reason(
         "target_changed" => Ok(FileWriteConflictReason::TargetChanged),
         "post_install_hash_mismatch" => Ok(FileWriteConflictReason::PostInstallHashMismatch),
         "project_root_changed" => Ok(FileWriteConflictReason::ProjectRootChanged),
+        "source_revision_changed" => Ok(FileWriteConflictReason::SourceRevisionChanged),
         _ => Err(StoreError::MalformedRecord),
     }
 }
@@ -341,11 +345,11 @@ struct StagedWriteIntent {
     scope: Scope,
     owner_fence: OwnerFence,
     undo_unavailable_round_id: Option<i64>,
+    source_seat: Option<SeatId>,
     settled: Option<StagedWriteRecord>,
 }
 
 enum StagedWriteInstallOutcome {
-    Existing(StagedWriteRecord),
     Settle {
         status: FileWriteStatus,
         observed_hash: Option<ContentHash>,
@@ -365,6 +369,8 @@ type StagedWriteIntentRow = (
     Option<String>,
     Option<String>,
     Option<i64>,
+    Option<String>,
+    Option<String>,
 );
 
 impl Store {
@@ -401,6 +407,7 @@ impl Store {
             fence,
             operation,
             None,
+            None,
         )
     }
 
@@ -436,11 +443,16 @@ impl Store {
             fence,
             operation,
             Some(tool_round),
+            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn prepare_staged_write_inner(
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Preparation must validate ownership, source revision, journal and staging in one transaction."
+    )]
+    pub(super) fn prepare_staged_write_inner(
         &self,
         command_id: CommandId,
         project_root: impl AsRef<Path>,
@@ -452,6 +464,7 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
         undo_unavailable_tool_round: Option<u64>,
+        source_seat: Option<SeatId>,
     ) -> Result<FileWriteReceipt, StoreError> {
         let _operation_use = operation.enter_run(self, run)?;
         if operation.project() != project {
@@ -471,6 +484,7 @@ impl Store {
                 &new_hash,
                 fence,
                 undo_unavailable_tool_round,
+                source_seat,
             ),
         )?;
         let receipt = self.with_connection(|connection| {
@@ -489,6 +503,18 @@ impl Store {
             }
             validate_fence(&transaction, fence)?;
             validate_run_owner(&transaction, run, project, fence)?;
+            if let Some(seat) = source_seat {
+                if expected_hash.is_none() || !super::project_lead::lead_matches(&transaction, project, fence.seat)? {
+                    return Err(StoreError::ProjectLeadUnavailable);
+                }
+                portable_source_write::validate_expected_source(
+                    &transaction,
+                    project,
+                    seat,
+                    &path,
+                    expected_hash.as_ref().ok_or(StoreError::MalformedRecord)?,
+                )?;
+            }
             let context_json: String = transaction.query_row(
                 "SELECT context_json FROM runs WHERE id=?1",
                 [run.to_string()],
@@ -515,7 +541,7 @@ impl Store {
                 None => None,
             };
             transaction.execute(
-                "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,undo_unavailable_round_id) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8)",
+                "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,undo_unavailable_round_id,source_entity_kind,source_entity_id) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10)",
                 params![
                     command_id.to_string(),
                     project.to_string(),
@@ -525,6 +551,8 @@ impl Store {
                     expected_hash.as_ref().map(ContentHash::as_str),
                     new_hash.as_str(),
                     undo_unavailable_round_id,
+                    source_seat.map(|_| "seat"),
+                    source_seat.map(|seat| seat.to_string()),
                 ],
             )?;
             append_event(
@@ -601,7 +629,7 @@ impl Store {
             return Ok(record);
         }
         let root = canonical_project_root(project_root)?;
-        let outcome = self.with_connection(|connection| {
+        self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(operation) = operation {
@@ -633,7 +661,7 @@ impl Store {
                 Some("settled") => {
                     let record = load_staged_write_record(&transaction, command_id)?;
                     transaction.commit()?;
-                    return Ok(StagedWriteInstallOutcome::Existing(record));
+                    return Ok(record);
                 }
                 Some("pending") => {}
                 Some(_) => return Err(StoreError::MalformedRecord),
@@ -645,31 +673,33 @@ impl Store {
                 fence,
                 use_recorded_owner,
             )?;
-            let result = Self::dispatch_pending_staged_write(
+            let StagedWriteInstallOutcome::Settle {
+                status,
+                observed_hash,
+                conflict_reason,
+            } = Self::dispatch_pending_staged_write(
                 &transaction,
                 &root,
                 command_id,
                 &intent,
                 fence,
             )?;
-            transaction.commit()?;
-            Ok(result)
-        })?;
-        match outcome {
-            StagedWriteInstallOutcome::Existing(record) => Ok(record),
-            StagedWriteInstallOutcome::Settle {
-                status,
-                observed_hash,
-                conflict_reason,
-            } => self.settle_staged_write(
+            #[cfg(test)]
+            if intent.source_seat.is_some() {
+                staged_write_install_pause::wait_settlement(intent.project, intent.run);
+            }
+            let record = Self::settle_staged_write(
+                &transaction,
                 &intent,
                 fence,
                 status,
                 observed_hash,
                 conflict_reason,
                 use_recorded_owner,
-            ),
-        }
+            )?;
+            transaction.commit()?;
+            Ok(record)
+        })
     }
 
     fn validate_staged_write_install_owner(
@@ -705,6 +735,29 @@ impl Store {
         }
         let target = checked_target_path(root, &intent.path, false)?;
         let target_hash = hash_file_if_present(&target)?;
+        if let Some(seat) = intent.source_seat {
+            let expected_hash = intent
+                .expected_hash
+                .as_ref()
+                .ok_or(StoreError::MalformedRecord)?;
+            match portable_source_write::validate_expected_source(
+                transaction,
+                intent.project,
+                seat,
+                &intent.path,
+                expected_hash,
+            ) {
+                Ok(()) => {}
+                Err(StoreError::SourceRevisionChanged) => {
+                    return Ok(StagedWriteInstallOutcome::Settle {
+                        status: FileWriteStatus::Conflict,
+                        observed_hash: target_hash,
+                        conflict_reason: Some(FileWriteConflictReason::SourceRevisionChanged),
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if target_hash.as_ref() == Some(&intent.new_hash) {
             return Ok(StagedWriteInstallOutcome::Settle {
                 status: FileWriteStatus::Installed,
@@ -875,18 +928,24 @@ impl Store {
         self.with_connection(|connection| {
             let row: Option<StagedWriteIntentRow> = connection
                 .query_row(
-                    "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,observed_hash,conflict_reason,undo_unavailable_round_id FROM staged_writes WHERE command_id=?1",
+            "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,observed_hash,conflict_reason,undo_unavailable_round_id,source_entity_kind,source_entity_id FROM staged_writes WHERE command_id=?1",
                     [command_id.to_string()],
                     |row| {
                         Ok((
                             row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
                             row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?,
+                            row.get(11)?, row.get(12)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((project, root_identity, run, path, expected, new, state, status, observed, reason, undo_unavailable_round_id)) = row else {
+            let Some((project, root_identity, run, path, expected, new, state, status, observed, reason, undo_unavailable_round_id, source_kind, source_id)) = row else {
                 return Err(StoreError::StagedWriteNotFound);
+            };
+            let source_seat = match (source_kind.as_deref(), source_id.as_deref()) {
+                (None, None) => None,
+                (Some("seat"), Some(id)) => Some(parse_id::<SeatId>(id)?),
+                _ => return Err(StoreError::MalformedRecord),
             };
             let context_json: String = connection.query_row(
                 "SELECT context_json FROM runs WHERE id=?1",
@@ -932,13 +991,18 @@ impl Store {
                 scope: context.scope,
                 owner_fence: context.owner,
                 undo_unavailable_round_id,
+                source_seat,
                 settled,
             })
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Settlement atomically validates and records the file result with its source-revision CAS."
+    )]
     fn settle_staged_write(
-        &self,
+        transaction: &Transaction<'_>,
         intent: &StagedWriteIntent,
         fence: OwnerFence,
         status: FileWriteStatus,
@@ -955,89 +1019,109 @@ impl Store {
         {
             return Err(StoreError::MalformedRecord);
         }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let state: Option<String> = transaction
-                .query_row(
-                    "SELECT state FROM staged_writes WHERE command_id=?1",
-                    [intent.command_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(state) = state else {
-                return Err(StoreError::StagedWriteNotFound);
-            };
-            if state == "settled" {
-                let record = load_staged_write_record(&transaction, intent.command_id)?;
-                transaction.commit()?;
-                return Ok(record);
+        let state: Option<String> = transaction
+            .query_row(
+                "SELECT state FROM staged_writes WHERE command_id=?1",
+                [intent.command_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(state) = state else {
+            return Err(StoreError::StagedWriteNotFound);
+        };
+        if state == "settled" {
+            return load_staged_write_record(transaction, intent.command_id);
+        }
+        if use_recorded_owner {
+            if fence != intent.owner_fence {
+                return Err(StoreError::WrongOwner);
             }
-            if use_recorded_owner {
-                if fence != intent.owner_fence {
-                    return Err(StoreError::WrongOwner);
+            ensure_no_project_human_control(transaction, intent.project, Timestamp::now())?;
+        } else {
+            validate_fence(transaction, fence)?;
+        }
+        let (status, conflict_reason) = if status == FileWriteStatus::Installed {
+            if let Some(seat) = intent.source_seat {
+                let expected_hash = intent
+                    .expected_hash
+                    .as_ref()
+                    .ok_or(StoreError::MalformedRecord)?;
+                if portable_source_write::settle_source_revision(
+                    transaction,
+                    intent.project,
+                    seat,
+                    &intent.path,
+                    expected_hash,
+                    &intent.new_hash,
+                )? {
+                    (status, conflict_reason)
+                } else {
+                    (
+                        FileWriteStatus::Conflict,
+                        Some(FileWriteConflictReason::SourceRevisionChanged),
+                    )
                 }
-                ensure_no_project_human_control(&transaction, intent.project, Timestamp::now())?;
             } else {
-                validate_fence(&transaction, fence)?;
+                (status, conflict_reason)
             }
-            let record = staged_write_record(
-                intent.command_id,
-                intent.path.clone(),
-                status,
-                intent.new_hash.clone(),
-                observed_hash.clone(),
-                conflict_reason,
-            );
+        } else {
+            (status, conflict_reason)
+        };
+        let record = staged_write_record(
+            intent.command_id,
+            intent.path.clone(),
+            status,
+            intent.new_hash.clone(),
+            observed_hash.clone(),
+            conflict_reason,
+        );
+        transaction.execute(
+            "UPDATE staged_writes
+                SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4,
+                    undo_unavailable_round_id=NULL
+              WHERE command_id=?1 AND state='pending'",
+            params![
+                intent.command_id.to_string(),
+                file_write_status_text(status),
+                observed_hash.as_ref().map(ContentHash::as_str),
+                conflict_reason.map(file_write_conflict_reason_text),
+            ],
+        )?;
+        if status == FileWriteStatus::Installed
+            && let Some(round_id) = intent.undo_unavailable_round_id
+        {
+            let updated = transaction.execute(
+                "UPDATE project_mutation_rounds SET state='unavailable'
+                  WHERE id=?1 AND project_id=?2 AND run_id=?3",
+                params![round_id, intent.project.to_string(), intent.run.to_string()],
+            )?;
+            if updated != 1 {
+                return Err(StoreError::MalformedRecord);
+            }
             transaction.execute(
-                "UPDATE staged_writes
-                    SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4,
-                        undo_unavailable_round_id=NULL
-                  WHERE command_id=?1 AND state='pending'",
-                params![
-                    intent.command_id.to_string(),
-                    file_write_status_text(status),
-                    observed_hash.as_ref().map(ContentHash::as_str),
-                    conflict_reason.map(file_write_conflict_reason_text),
-                ],
+                "DELETE FROM project_mutation_snapshots WHERE round_id=?1",
+                [round_id],
             )?;
-            if status == FileWriteStatus::Installed
-                && let Some(round_id) = intent.undo_unavailable_round_id
-            {
-                let updated = transaction.execute(
-                    "UPDATE project_mutation_rounds SET state='unavailable'
-                      WHERE id=?1 AND project_id=?2 AND run_id=?3",
-                    params![round_id, intent.project.to_string(), intent.run.to_string()],
-                )?;
-                if updated != 1 {
-                    return Err(StoreError::MalformedRecord);
-                }
-                transaction.execute(
-                    "DELETE FROM project_mutation_snapshots WHERE round_id=?1",
-                    [round_id],
-                )?;
-            }
-            append_event(
-                &transaction,
-                &intent.scope,
-                AggregateId::Run(intent.run),
-                2,
-                intent.command_id,
-                Actor::Seat(fence.seat),
-                DomainEvent::FileWriteSettled {
-                    command: intent.command_id,
-                    project: intent.project,
-                    run: intent.run,
-                    path: intent.path.clone(),
-                    new_hash: intent.new_hash.clone(),
-                    status,
-                    observed_hash,
-                    conflict_reason,
-                },
-            )?;
-            transaction.commit()?;
-            Ok(record)
-        })
+        }
+        append_event(
+            transaction,
+            &intent.scope,
+            AggregateId::Run(intent.run),
+            2,
+            intent.command_id,
+            Actor::Seat(fence.seat),
+            DomainEvent::FileWriteSettled {
+                command: intent.command_id,
+                project: intent.project,
+                run: intent.run,
+                path: intent.path.clone(),
+                new_hash: intent.new_hash.clone(),
+                status,
+                observed_hash,
+                conflict_reason,
+            },
+        )?;
+        Ok(record)
     }
 }
 
@@ -1046,6 +1130,12 @@ mod staged_write_install_pause {
     use super::{ProjectId, RunId};
     use std::sync::{Mutex, mpsc};
 
+    #[derive(Clone, Copy)]
+    enum Point {
+        Install,
+        Settlement,
+    }
+
     struct Pause {
         project: ProjectId,
         run: RunId,
@@ -1053,13 +1143,21 @@ mod staged_write_install_pause {
         resume: mpsc::Receiver<()>,
     }
 
-    static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+    static INSTALL_PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+    static SETTLEMENT_PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
 
-    pub(super) struct Reset(ProjectId, RunId);
+    fn slot(point: Point) -> &'static Mutex<Option<Pause>> {
+        match point {
+            Point::Install => &INSTALL_PAUSE,
+            Point::Settlement => &SETTLEMENT_PAUSE,
+        }
+    }
+
+    pub(super) struct Reset(ProjectId, RunId, Point);
 
     impl Drop for Reset {
         fn drop(&mut self) {
-            if let Ok(mut pause) = PAUSE.lock()
+            if let Ok(mut pause) = slot(self.2).lock()
                 && pause
                     .as_ref()
                     .is_some_and(|pause| pause.project == self.0 && pause.run == self.1)
@@ -1075,23 +1173,50 @@ mod staged_write_install_pause {
         entered: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
     ) -> Reset {
-        *PAUSE.lock().expect("pause hook lock") = Some(Pause {
+        arm_at(Point::Install, project, run, entered, resume)
+    }
+
+    pub(super) fn arm_settlement(
+        project: ProjectId,
+        run: RunId,
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    ) -> Reset {
+        arm_at(Point::Settlement, project, run, entered, resume)
+    }
+
+    fn arm_at(
+        point: Point,
+        project: ProjectId,
+        run: RunId,
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    ) -> Reset {
+        *slot(point).lock().expect("pause hook lock") = Some(Pause {
             project,
             run,
             entered,
             resume,
         });
-        Reset(project, run)
+        Reset(project, run, point)
     }
 
     pub(super) fn wait(project: ProjectId, run: RunId) {
+        wait_at(Point::Install, project, run);
+    }
+
+    pub(super) fn wait_settlement(project: ProjectId, run: RunId) {
+        wait_at(Point::Settlement, project, run);
+    }
+
+    fn wait_at(point: Point, project: ProjectId, run: RunId) {
         let pause = {
-            let mut slot = PAUSE.lock().expect("pause hook lock");
-            if slot
+            let mut pause_slot = slot(point).lock().expect("pause hook lock");
+            if pause_slot
                 .as_ref()
                 .is_some_and(|pause| pause.project == project && pause.run == run)
             {
-                slot.take()
+                pause_slot.take()
             } else {
                 None
             }

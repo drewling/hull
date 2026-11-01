@@ -2,7 +2,7 @@ use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::hook_runtime::PreToolUseRejection;
 use super::project_shell::validate_project_shell_arguments;
 use super::{
-    MAX_PROJECT_FILE_BYTES, PreToolUseSpec, Runtime, RuntimeError, StoreError,
+    MAX_PROJECT_FILE_BYTES, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError,
     ToolExecutionContext, ToolFailure, tool_outcome_class,
 };
 use crate::team_composition;
@@ -130,6 +130,7 @@ impl Runtime {
         transcript_sequence: &mut u64,
         cancellation: CancellationToken,
         operation: ProjectOperationRef,
+        native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
         let project_registration =
@@ -711,7 +712,7 @@ impl Runtime {
         } else {
             match &registration.backend {
                 ToolBackend::Host(tool) => match tool
-                    .invoke_with_project_operation(
+                    .invoke_with_native_search(
                         ToolExecutionContext {
                             run: context.clone(),
                             attempt,
@@ -720,6 +721,7 @@ impl Runtime {
                         call.clone(),
                         cancellation,
                         operation.clone(),
+                        native_search,
                     )
                     .await
                 {

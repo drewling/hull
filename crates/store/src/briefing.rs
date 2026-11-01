@@ -968,6 +968,7 @@ mod tests {
             }],
             evidence: vec![pinned.clone()],
             proposal: None,
+            review_links: Vec::new(),
         };
         store
             .create_decision(crate::CreateDecisionInput {
@@ -1336,6 +1337,8 @@ mod tests {
             .execute_batch(
                 "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE seats DROP COLUMN working_directory_path;
+             ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;",
             )
             .unwrap();
