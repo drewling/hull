@@ -21,6 +21,8 @@ import uuid
 REPO = pathlib.Path(__file__).resolve().parent.parent
 MCP_FIXTURE = REPO / "crates/mcp/tests/fixtures/server.py"
 PROOF_TIMEOUT = 180
+PROOF_REQUEST_TIMEOUT = 10
+WAIT_IDLE_TRANSPORT_GRACE = 5
 FIXTURE_TOOL_NAME = "echo"
 FAKE_API_KEY = "hull-footprint-local-only"
 
@@ -29,6 +31,15 @@ def log_json(path: pathlib.Path, value: dict) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(value, sort_keys=True) + "\n")
         stream.flush()
+
+
+def proof_request_timeout(command: str, fields: dict[str, object]) -> int:
+    if command != "wait_idle":
+        return PROOF_REQUEST_TIMEOUT
+    requested = fields.get("timeout_seconds", 30)
+    if not isinstance(requested, int) or isinstance(requested, bool) or requested < 0:
+        requested = 30
+    return requested + WAIT_IDLE_TRANSPORT_GRACE
 
 
 class ProviderState:
@@ -153,7 +164,7 @@ class ProviderServer(http.server.ThreadingHTTPServer):
 def proof_request(socket_path: pathlib.Path, command: str, **fields: object) -> dict:
     payload = json.dumps({"command": command, **fields}, separators=(",", ":")).encode() + b"\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(10)
+        connection.settimeout(proof_request_timeout(command, fields))
         connection.connect(str(socket_path))
         connection.sendall(payload)
         chunks = bytearray()
@@ -434,7 +445,17 @@ def capture_stage(name: str, count: int, socket_path: pathlib.Path, provider: Pr
     require_counts(after, active=0, completed=expected_completed, failed=0)
     log_json(run_dir / "proof-results.jsonl", {"event": f"{name}_idle_snapshot", "result": after})
     sample_process(process.pid, f"{name}_post_idle", window, run_dir)
-    return expected_completed + count
+    return expected_completed
+
+
+def sample_stage_plan(seat_count: int, skip_mcp_cycle: bool) -> tuple[tuple[str, int, str | None], ...]:
+    stages: list[tuple[str, int, str | None]] = [("cohort", seat_count, None)]
+    if seat_count == 20 and not skip_mcp_cycle:
+        stages.extend(
+            (f"mcp_cycle_{index}", count, "start_mcp_cycle_stage")
+            for index, count in enumerate((1, 20, 1), 1)
+        )
+    return tuple(stages)
 
 
 def run_sample(args: argparse.Namespace, app: pathlib.Path, artifact_hash: str, seed_bin: pathlib.Path, sample_index: int, seat_count: int, provider: ProviderState, provider_server: ProviderServer, evidence_root: pathlib.Path) -> None:
@@ -478,14 +499,19 @@ def run_sample(args: argparse.Namespace, app: pathlib.Path, artifact_hash: str, 
         if not any("hull.sqlite" in line for line in open_handles):
             raise RuntimeError("desktop process tree has no open handle to the isolated Hull SQLite database")
         proof_request(socket_path, "prepare", seat_count=seat_count)
-        completed = capture_stage("cohort", seat_count, socket_path, provider, process, args.window_seconds, run_dir, seat_count)
-        if seat_count == 20 and not args.skip_mcp_cycle:
-            for cycle_stage, stage_count in enumerate((1, 20, 1), 1):
-                completed = capture_stage(
-                    f"mcp_cycle_{cycle_stage}", stage_count, socket_path, provider, process,
-                    args.window_seconds, run_dir, completed + stage_count,
-                    stage_command="start_mcp_cycle_stage",
-                )
+        completed = 0
+        for stage_name, stage_count, stage_command in sample_stage_plan(seat_count, args.skip_mcp_cycle):
+            completed = capture_stage(
+                stage_name,
+                stage_count,
+                socket_path,
+                provider,
+                process,
+                args.window_seconds,
+                run_dir,
+                completed + stage_count,
+                stage_command=stage_command,
+            )
         summary = proof_request(socket_path, "snapshot")
         log_json(run_dir / "proof-results.jsonl", {"event": "final_snapshot", "result": summary})
         require_counts(summary, active=0, completed=completed, failed=0)
