@@ -733,8 +733,8 @@ mod tests {
         let missing = ProjectRelativePath::new("missing-directory").unwrap();
         assert!(matches!(
             resolve_working_directory(Some(root.path()), Some(&missing)).await,
-            Err(RuntimeError::ContextSourceUnavailableCause(_))
-                | Err(RuntimeError::ContextSourceUnavailable)
+            Err(RuntimeError::ContextSourceUnavailableCause(_)
+                | RuntimeError::ContextSourceUnavailable)
         ));
 
         let linked = root.path().join("linked");
