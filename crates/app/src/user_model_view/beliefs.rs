@@ -156,6 +156,7 @@ impl UserModelView {
                         })
                         .child(
                             h_flex()
+                                .debug_selector(|| format!("learned-belief-header-{index}"))
                                 .w_full()
                                 .items_center()
                                 .justify_between()
