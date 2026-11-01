@@ -695,7 +695,8 @@ async fn run_project_b_isolation(
     start_marker_b: &Path,
     session_ids: &[mcp_counts::SessionId],
 ) -> Result<(), Box<dyn Error>> {
-    run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route).await?;
+    let seat = create_fixture_seat(runtime, project, "F6 MCP isolation seat".into()).await?;
+    run_fixture_mcp_work(runtime.clone(), project, seat, route).await?;
     mcp_counts::verify_stage(runtime, "project-isolation", Some(session_ids), 2).await?;
     if call_log_lines(call_log_a) != 22 || call_log_lines(call_log_b) != 1 {
         return Err("project-scoped MCP calls were not isolated".into());
@@ -719,8 +720,9 @@ async fn run_project_a_cycle(
     call_log: PathBuf,
     start_marker: PathBuf,
 ) -> Result<Vec<mcp_counts::SessionId>, Box<dyn Error>> {
+    let first_seat = create_fixture_seat(&runtime, project, "F6 MCP initial seat".into()).await?;
     provider_gate.set_held(true);
-    let first_work = run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route.clone());
+    let first_work = run_fixture_mcp_work(runtime.clone(), project, first_seat, route.clone());
     tokio::pin!(first_work);
     tokio::select! {
         result = &mut first_work => {
@@ -738,7 +740,12 @@ async fn run_project_a_cycle(
     provider_gate.set_held(false);
     first_work.await?;
 
-    let seats: Vec<_> = (0..20).map(|_| SeatId::new()).collect();
+    let mut seats = Vec::with_capacity(20);
+    for index in 0..20 {
+        seats.push(
+            create_fixture_seat(&runtime, project, format!("F6 MCP growth seat {index}")).await?,
+        );
+    }
     provider_gate.set_held(true);
     let growth = seats
         .iter()
@@ -844,6 +851,24 @@ async fn create_fixture_project(
         })
         .await?;
     Ok(())
+}
+
+async fn create_fixture_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    name: String,
+) -> Result<SeatId, Box<dyn Error>> {
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name,
+            role: "Builder".into(),
+        })
+        .await?;
+    Ok(seat)
 }
 
 async fn run_fixture_mcp_work(
