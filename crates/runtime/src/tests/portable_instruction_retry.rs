@@ -1,6 +1,272 @@
 use super::*;
 use hull_store::{PortableDefinitionEntity, PrepareLeadSeatInstructionWrite};
 
+#[derive(Clone, Copy, Debug)]
+enum RecoveryBoundary {
+    BlockedResume,
+    InterruptedRetry,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PortableSourceMutation {
+    MissingReference,
+    ChangedRevision,
+}
+
+#[allow(clippy::too_many_lines)] // One durable fixture covers both recovery boundaries and mutations.
+async fn recovery_rejects_portable_source_mutation(
+    boundary: RecoveryBoundary,
+    mutation: PortableSourceMutation,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("portable-project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::create_dir_all(project_root.join("roles")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let instruction_path = ProjectRelativePath::new("roles/lead.md").unwrap();
+    std::fs::write(
+        project_root.join(instruction_path.as_str()),
+        "original lead instructions",
+    )
+    .unwrap();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(
+            r#"{{"version":1,"project":{{"id":"{project}","name":"Portable recovery"}},"project_lead_seat_id":"{seat}","seats":[{{"id":"{seat}","name":"Lead","role":"lead","instructions":"roles/lead.md"}}]}}"#
+        ),
+    )
+    .unwrap();
+
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    );
+    runtime
+        .import_project_folder(project_root.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Recover portable run".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let original_source = runtime
+        .store_call(move |store| store.portable_project_definition_sources(project))
+        .await
+        .unwrap()
+        .unwrap()
+        .references
+        .into_iter()
+        .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
+        .unwrap()
+        .source;
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let wake_source = SourceRevision::new(
+        ProjectRelativePath::new("requests/start.md").unwrap(),
+        ContentHash::sha256(b"wake input"),
+    );
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let scope = Scope::new(project, None, None).unwrap();
+    let route = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision: route_source.clone(),
+        credential_ref: None,
+    };
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+    let holder = format!("hull-runtime:{run}");
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let operation_for_seed = operation_ref.clone();
+    let holder_for_seed = holder.clone();
+    let source_for_seed = original_source.clone();
+    let route_for_seed = route_source.clone();
+    let wake_for_seed = wake_source.clone();
+    let fence = runtime
+        .store_call(move |store| {
+            let admission = store.admit_generate(
+                CommandId::new(),
+                &GeneratePayloadHashV1(ContentHash::sha256(b"seed portable recovery")),
+                run,
+                attempt,
+                task,
+                &scope,
+                vec![route_for_seed, source_for_seed, wake_for_seed],
+                seat,
+                &holder_for_seed,
+                expiry,
+                &operation_for_seed,
+            )?;
+            store.start_attempt_with_dispatch_tracking(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                admission.context.owner,
+                &operation_for_seed,
+            )?;
+            Ok(admission.context.owner)
+        })
+        .await
+        .unwrap();
+
+    match boundary {
+        RecoveryBoundary::InterruptedRetry => {
+            let operation_for_interrupt = operation_ref.clone();
+            runtime
+                .store_call(move |store| {
+                    store.transition_attempt(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        AttemptState::Interrupted,
+                        fence,
+                        &operation_for_interrupt,
+                    )?;
+                    store.transition_run(
+                        CommandId::new(),
+                        run,
+                        RunState::Interrupted,
+                        fence,
+                        &operation_for_interrupt,
+                    )?;
+                    store.release_owner(fence, &holder, &operation_for_interrupt)
+                })
+                .await
+                .unwrap();
+        }
+        RecoveryBoundary::BlockedResume => {
+            let (transcript_records, transcript_snapshot) = runtime
+                .store_call(move |store| store.context_transcripts_with_snapshot(run))
+                .await
+                .unwrap();
+            let input = hull_store::BlockInterruptedRunInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                fence,
+                transcript_records,
+                transcript_snapshot,
+            };
+            let operation_for_block = operation_ref.clone();
+            runtime
+                .store_call(move |store| store.block_interrupted_run(&input, &operation_for_block))
+                .await
+                .unwrap();
+            operation.bind_generation(run, attempt).unwrap();
+            operation.complete_generation(&runtime).await.unwrap();
+            runtime.release_owner(project, fence, holder).await.unwrap();
+        }
+    }
+    drop(operation);
+    drop(operation_ref);
+    runtime.reconcile_startup(project, 100).await.unwrap();
+
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    match mutation {
+        PortableSourceMutation::MissingReference => {
+            database
+                .execute(
+                    "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                )
+                .unwrap();
+        }
+        PortableSourceMutation::ChangedRevision => {
+            let updated = b"changed lead instructions";
+            let changed_hash = ContentHash::sha256(updated);
+            std::fs::write(project_root.join(instruction_path.as_str()), updated).unwrap();
+            database
+                .execute(
+                    "UPDATE portable_definition_sources SET content_hash=?3 WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                    params![project.to_string(), seat.to_string(), changed_hash.to_string()],
+                )
+                .unwrap();
+        }
+    }
+    drop(database);
+
+    let result = match boundary {
+        RecoveryBoundary::InterruptedRetry => {
+            runtime
+                .submit(RuntimeCommand::RetryInterrupted {
+                    command_id: CommandId::new(),
+                    project,
+                    run,
+                    attempt: AttemptId::new(),
+                    messages: Vec::new(),
+                    max_output_tokens: Some(32),
+                })
+                .await
+        }
+        RecoveryBoundary::BlockedResume => {
+            runtime
+                .resume_blocked_run(
+                    CommandId::new(),
+                    project,
+                    run,
+                    AttemptId::new(),
+                    Vec::new(),
+                    Some(32),
+                    None,
+                )
+                .await
+        }
+    };
+    assert!(
+        matches!(result, Err(RuntimeError::ContextSourceUnavailable)),
+        "recovery accepted a {mutation:?} source at {boundary:?}: {result:?}"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_retry_rejects_missing_portable_instruction_reference_before_dispatch() {
+    recovery_rejects_portable_source_mutation(
+        RecoveryBoundary::InterruptedRetry,
+        PortableSourceMutation::MissingReference,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn blocked_resume_rejects_changed_portable_instruction_pin_before_dispatch() {
+    recovery_rejects_portable_source_mutation(
+        RecoveryBoundary::BlockedResume,
+        PortableSourceMutation::ChangedRevision,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn blocked_resume_rejects_missing_portable_instruction_reference_before_dispatch() {
+    recovery_rejects_portable_source_mutation(
+        RecoveryBoundary::BlockedResume,
+        PortableSourceMutation::MissingReference,
+    )
+    .await;
+}
+
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,

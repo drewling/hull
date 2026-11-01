@@ -249,15 +249,15 @@ impl Runtime {
         let sources: Option<PortableProjectDefinitionSources> = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;
-        let Some(source) = sources.and_then(|sources| {
-            sources
-                .references
-                .into_iter()
-                .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-                .map(|reference| reference.source)
-        }) else {
+        let Some(sources) = sources else {
             return Ok(None);
         };
+        let source = sources
+            .references
+            .into_iter()
+            .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
+            .map(|reference| reference.source)
+            .ok_or(RuntimeError::ContextSourceUnavailable)?;
         let roster = self.project_roster(project, 1).await?;
         let Some(root) = roster.project.root else {
             return Err(RuntimeError::ContextSourceUnavailable);
