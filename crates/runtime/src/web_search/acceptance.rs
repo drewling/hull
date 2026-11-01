@@ -1,13 +1,16 @@
 use super::{CONFIG_FILE, ProviderKind, SearchProvider, WebSearchTool};
-use crate::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration, cli};
+use crate::{
+    NativeSearchContext, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
+    ToolRegistration, cli,
+};
 use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, ProjectId, ProviderCallId, SeatId, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderSearchResult,
+    ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_store::Store;
 use reqwest::Client;
@@ -124,6 +127,7 @@ fn search_provider(kind: ProviderKind, key: &str, endpoint: String) -> SearchPro
 
 fn loopback_search_tool(providers: Vec<SearchProvider>) -> WebSearchTool {
     let mut tool = WebSearchTool::with_providers(providers, false);
+    tool.duckduckgo_endpoint = "http://127.0.0.1:0/html/".to_owned();
     tool.client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -178,21 +182,37 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
             "bounded test query".to_owned(),
             4,
             &CancellationToken::new(),
+            None,
         )
         .await
         .unwrap_or_else(|_| panic!("first loopback search should return a bounded result"));
     assert_eq!(first.status, "partial");
-    assert_eq!(first.attempts[0].provider, "exa");
-    assert_eq!(first.attempts[0].reason, "rate_limited");
+    assert_eq!(first.attempts[0].provider, "duckduckgo");
+    let exa_attempt = first
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "exa")
+        .unwrap_or_else(|| panic!("Exa fallback attempt should be reported"));
+    assert_eq!(exa_attempt.reason, "rate_limited");
     assert_eq!(first.results[0].provider, "tavily");
 
     let second = tool
-        .search("repeat query".to_owned(), 4, &CancellationToken::new())
+        .search(
+            "repeat query".to_owned(),
+            4,
+            &CancellationToken::new(),
+            None,
+        )
         .await
         .unwrap_or_else(|_| panic!("fallback loopback search should return a bounded result"));
     assert_eq!(second.status, "partial");
-    assert_eq!(second.attempts[0].provider, "exa");
-    assert_eq!(second.attempts[0].reason, "rate_limited_cooldown");
+    assert_eq!(second.attempts[0].provider, "duckduckgo");
+    let exa_attempt = second
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "exa")
+        .unwrap_or_else(|| panic!("Exa cooldown attempt should be reported"));
+    assert_eq!(exa_attempt.reason, "rate_limited_cooldown");
     assert_eq!(second.results[0].provider, "tavily");
     let diagnostics = serde_json::to_string(&(&first.attempts, &second.attempts)).unwrap();
     assert!(!diagnostics.contains("fixture-secret"));
@@ -217,25 +237,29 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
 #[tokio::test]
 async fn empty_results_from_every_route_are_reported_as_empty() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let listener_addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{listener_addr}");
     let empty_response = json!({ "results": [] }).to_string();
     let server = tokio::spawn(serve_responses(
         listener,
         vec![
+            html_response("<html><body>No results</body></html>"),
             response(200, "OK", "", &empty_response),
             response(200, "OK", "", &empty_response),
         ],
     ));
-    let tool = loopback_search_tool(vec![
+    let mut tool = loopback_search_tool(vec![
         search_provider(ProviderKind::Exa, "exa-fixture-secret", endpoint.clone()),
         search_provider(ProviderKind::Tavily, "tavily-fixture-secret", endpoint),
     ]);
+    tool.duckduckgo_endpoint = format!("http://{listener_addr}/html/");
 
     let output = tool
         .search(
             "bounded empty query".to_owned(),
             4,
             &CancellationToken::new(),
+            None,
         )
         .await
         .unwrap_or_else(|_| panic!("empty loopback responses should be structured outcomes"));
@@ -243,12 +267,12 @@ async fn empty_results_from_every_route_are_reported_as_empty() {
 
     assert_eq!(
         requests.len(),
-        2,
+        3,
         "empty results fall through to the next route"
     );
     assert_eq!(output.status, "empty");
     assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 2);
+    assert_eq!(output.attempts.len(), 3);
     assert!(
         output
             .attempts
@@ -278,16 +302,21 @@ async fn exhausted_routes_return_unavailable_without_provider_wire_details() {
             "bounded failure query".to_owned(),
             4,
             &CancellationToken::new(),
+            None,
         )
         .await
         .unwrap_or_else(|_| panic!("provider errors should become bounded outcomes"));
     let requests = server.await.unwrap();
     let serialized = serde_json::to_string(&output).unwrap();
 
-    assert_eq!(requests.len(), 2, "each usable route is attempted once");
+    assert_eq!(
+        requests.len(),
+        2,
+        "each configured provider is attempted once"
+    );
     assert_eq!(output.status, "unavailable");
     assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 2);
+    assert_eq!(output.attempts.len(), 3);
     assert!(
         output
             .attempts
@@ -306,22 +335,246 @@ async fn unsupported_native_search_configuration_returns_explicit_unavailable() 
         r#"{"providers":[{"provider":"native","api_key_env":"EXA_API_KEY"}]}"#,
     )
     .unwrap();
-    let tool = WebSearchTool::from_data_dir(directory.path());
+    let mut tool = WebSearchTool::from_data_dir(directory.path());
+    tool.duckduckgo_endpoint = "http://127.0.0.1:0/html/".to_owned();
+    tool.client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build();
 
     let output = tool
         .search(
             "bounded native query".to_owned(),
             4,
             &CancellationToken::new(),
+            None,
         )
         .await
         .unwrap_or_else(|_| panic!("unsupported native config should fail closed safely"));
 
     assert_eq!(output.status, "unavailable");
     assert!(output.results.is_empty());
-    assert_eq!(output.attempts.len(), 1);
-    assert_eq!(output.attempts[0].provider, "configuration");
-    assert_eq!(output.attempts[0].reason, "configuration_invalid");
+    assert_eq!(output.attempts.len(), 2);
+    assert_eq!(output.attempts[0].provider, "duckduckgo");
+    assert_eq!(output.attempts[1].provider, "configuration");
+    assert_eq!(output.attempts[1].reason, "configuration_invalid");
+}
+
+struct NativeSearchFixture {
+    route: RouteId,
+    fail: bool,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for NativeSearchFixture {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        CapabilityAvailability::default()
+    }
+
+    fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
+        (route.id == self.route).then_some("fixture-native")
+    }
+
+    fn native_web_search(
+        &self,
+        route: &Route,
+        query: &str,
+        max_results: usize,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        assert_eq!(route.id, self.route);
+        assert_eq!(query, "fixture query");
+        assert_eq!(max_results, 1);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let fail = self.fail;
+        Box::pin(async move {
+            if fail {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            Ok(vec![ProviderSearchResult {
+                title: "Native source".to_owned(),
+                url: "https://example.test/native".to_owned(),
+                snippet: "Native result".to_owned(),
+            }])
+        })
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
+}
+
+fn native_route(id: &str) -> Route {
+    Route::new(
+        RouteId::from(id),
+        ProviderId::from("native-fixture-provider"),
+        "https://fixture.invalid",
+        "native-fixture-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::default(),
+            available: CapabilityAvailability::default(),
+        },
+    )
+}
+
+#[tokio::test]
+async fn native_results_win_before_duckduckgo_and_keep_route_attribution() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(NativeSearchFixture {
+        route: RouteId::from("native-route"),
+        fail: false,
+        calls: calls.clone(),
+    });
+    let route = native_route("native-route");
+    let context = NativeSearchContext::new(provider.clone(), route).unwrap();
+    let other_route = native_route("other-route");
+    assert!(NativeSearchContext::new(provider, other_route).is_none());
+    let tool = loopback_search_tool(Vec::new());
+
+    let output = tool
+        .search(
+            "fixture query".to_owned(),
+            1,
+            &CancellationToken::new(),
+            Some(&context),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("native search should return a result"));
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(output.status, "success");
+    assert_eq!(output.results[0].provider, "fixture-native");
+    assert_eq!(output.results[0].url, "https://example.test/native");
+    assert!(output.attempts.is_empty());
+}
+
+#[tokio::test]
+async fn unsupported_native_search_falls_through_to_duckduckgo_before_exa() {
+    let ddg_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let ddg_addr = ddg_listener.local_addr().unwrap();
+    let ddg_server = tokio::spawn(async move {
+        let (mut stream, _) = ddg_listener.accept().await.unwrap();
+        let request = read_request(&mut stream).await;
+        let body = r#"<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fddg">DuckDuckGo source</a><a class="result__snippet">A &amp; B</a>"#;
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        request
+    });
+    let exa_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let exa_addr = exa_listener.local_addr().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(NativeSearchFixture {
+        route: RouteId::from("native-route"),
+        fail: true,
+        calls: calls.clone(),
+    });
+    let context = NativeSearchContext::new(provider, native_route("native-route")).unwrap();
+    let mut tool = loopback_search_tool(vec![search_provider(
+        ProviderKind::Exa,
+        "fixture-exa-key",
+        format!("http://{exa_addr}"),
+    )]);
+    tool.duckduckgo_endpoint = format!("http://{ddg_addr}/html/");
+
+    let output = tool
+        .search(
+            "fixture query".to_owned(),
+            1,
+            &CancellationToken::new(),
+            Some(&context),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("DuckDuckGo fallback should produce a result"));
+
+    let request = ddg_server.await.unwrap();
+    assert!(request.starts_with("POST /html/ HTTP/1.1"));
+    assert!(request.contains("q=fixture+query"));
+    assert!(!request.contains("fixture-exa-key"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(output.status, "partial");
+    assert_eq!(output.attempts[0].provider, "fixture-native");
+    assert_eq!(output.attempts[0].reason, "native_search_unsupported");
+    assert_eq!(output.results[0].provider, "duckduckgo");
+    assert_eq!(output.results[0].title, "DuckDuckGo source");
+    assert_eq!(output.results[0].snippet, "A & B");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), exa_listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn native_search_capability_bounds_input_and_is_one_shot() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(NativeSearchFixture {
+        route: RouteId::from("native-route"),
+        fail: false,
+        calls: calls.clone(),
+    });
+    let context = NativeSearchContext::new(provider, native_route("native-route")).unwrap();
+
+    assert!(matches!(
+        context
+            .search(&"q".repeat(513), 1, CancellationToken::new())
+            .await,
+        Err(ProviderError::InvalidRequest)
+    ));
+    assert!(matches!(
+        context
+            .search("fixture query", 21, CancellationToken::new())
+            .await,
+        Err(ProviderError::InvalidRequest)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    assert!(
+        context
+            .search("fixture query", 1, CancellationToken::new())
+            .await
+            .is_ok()
+    );
+    assert!(matches!(
+        context
+            .search("fixture query", 1, CancellationToken::new())
+            .await,
+        Err(ProviderError::InvalidRequest)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn cancelled_search_does_not_dispatch_native_or_fallback_requests() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(NativeSearchFixture {
+        route: RouteId::from("native-route"),
+        fail: false,
+        calls: calls.clone(),
+    });
+    let context = NativeSearchContext::new(provider, native_route("native-route")).unwrap();
+    let tool = loopback_search_tool(Vec::new());
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+
+    assert!(matches!(
+        tool.search("fixture query".to_owned(), 1, &cancellation, Some(&context))
+            .await,
+        Err(super::SearchFailure::Cancelled)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 struct SourceAnswerProvider {
