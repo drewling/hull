@@ -13,9 +13,9 @@ use hull_core::{
     ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelSourceId,
 };
 
-use super::UserModelView;
 use super::beliefs::trust_label;
-use super::interaction::{BeliefRowId, belief_element_id, toggle_belief_evidence_visibility};
+use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
+use super::{EvidenceRenderContext, UserModelView};
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing};
 
@@ -235,15 +235,16 @@ impl UserModelView {
         &self,
         bundle: &UserModelBundle,
         belief: &ConditionalBelief,
-        row_id: &BeliefRowId,
-        index: usize,
-        theme: &Theme,
+        context: &EvidenceRenderContext<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let dimension = belief.dimension();
-        let container = div().id(belief_element_id("belief-expansion", dimension, index));
-        if self.expanded_belief.as_ref() != Some(row_id) {
+        let container = div().id(belief_element_id(
+            "belief-expansion",
+            context.dimension,
+            context.index,
+        ));
+        if self.expanded_belief.as_ref() != Some(context.row_id) {
             return container;
         }
 
@@ -255,7 +256,7 @@ impl UserModelView {
                 div()
                     .pl(px(spacing::LG))
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
+                    .text_color(context.theme.text_muted)
                     .child(if episodes.is_empty() && bundle.evidence.next.is_none() {
                         "No evidence recorded."
                     } else {
@@ -265,7 +266,7 @@ impl UserModelView {
         }
 
         let total = lines.len();
-        let show_all = self.show_all_evidence.as_ref() == Some(row_id);
+        let show_all = self.show_all_evidence.as_ref() == Some(context.row_id);
         let visible = if show_all {
             total
         } else {
@@ -277,30 +278,26 @@ impl UserModelView {
             .flex_col()
             .gap(px(spacing::XS));
         for line in lines.into_iter().take(visible) {
-            expansion = expansion.child(render_belief_evidence_line(line, theme));
+            expansion = expansion.child(render_belief_evidence_line(line, context.theme));
         }
         if total > EVIDENCE_PREVIEW {
-            expansion = expansion.child(self.render_evidence_expand_button(
-                row_id, dimension, index, total, show_all, theme, window, cx,
-            ));
+            expansion = expansion
+                .child(self.render_evidence_expand_button(context, total, show_all, window, cx));
         }
         expansion
     }
 
     fn render_evidence_expand_button(
         &self,
-        row_id: &BeliefRowId,
-        dimension: hull_core::ModelDimension,
-        index: usize,
+        context: &EvidenceRenderContext<'_>,
         total: usize,
         show_all: bool,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let weak = cx.entity().downgrade();
-        let row_id = row_id.clone();
-        let button_id = belief_element_id("belief-show-all", dimension, index);
+        let row_id = context.row_id.clone();
+        let button_id = belief_element_id("belief-show-all", context.dimension, context.index);
         let button_focus = window
             .use_keyed_state(button_id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -316,10 +313,10 @@ impl UserModelView {
         h_flex()
             .id(belief_element_id(
                 "belief-show-all-anchor",
-                dimension,
-                index,
+                context.dimension,
+                context.index,
             ))
-            .debug_selector(|| format!("learned-show-all-{index}"))
+            .debug_selector(|| format!("learned-show-all-{}", context.index))
             .on_prepaint(move |bounds, window, _cx| {
                 if !pending_reveal.replace(false) || !button_focus.is_focused(window) {
                     return;
@@ -336,7 +333,7 @@ impl UserModelView {
                     .tab_stop(true)
                     .small()
                     .ghost()
-                    .focus_visible(|style| style.border_2().border_color(theme.focus))
+                    .focus_visible(|style| style.border_2().border_color(context.theme.focus))
                     .h(px(CONTROL_HEIGHT_SM))
                     .px(px(spacing::SM))
                     .on_click(move |_, _, cx| {

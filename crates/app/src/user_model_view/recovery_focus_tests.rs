@@ -312,7 +312,16 @@ fn tab_into_show_all_reveals_once_and_keeps_manual_scroll_while_focused(
                 <= viewport.origin.y + viewport.size.height,
         "Tab-triggered prepaint brings Show all into the viewport"
     );
-    let show_all_button = show_all_bounds_after_tab;
+    assert_show_all_click_keeps_focus(&host, window, &row_id, &show_all_bounds_after_tab);
+    assert_manual_scroll_is_not_overridden(&host, window, &viewport);
+}
+
+fn assert_show_all_click_keeps_focus(
+    host: &Entity<PageHost>,
+    window: &mut VisualTestContext,
+    row_id: &BeliefRowId,
+    show_all_button: &gpui::Bounds<gpui::Pixels>,
+) {
     let show_all_position = gpui::point(
         show_all_button.origin.x + gpui::px(48.0),
         show_all_button.origin.y + show_all_button.size.height / 2.0,
@@ -357,7 +366,13 @@ fn tab_into_show_all_reveals_once_and_keeps_manual_scroll_while_focused(
         assert!(focused);
         window.draw(cx).clear(cx);
     });
+}
 
+fn assert_manual_scroll_is_not_overridden(
+    host: &Entity<PageHost>,
+    window: &mut VisualTestContext,
+    viewport: &gpui::Bounds<gpui::Pixels>,
+) {
     let scroll_position = gpui::point(
         viewport.origin.x + viewport.size.width / 2.0,
         viewport.origin.y + viewport.size.height / 2.0,
@@ -366,7 +381,7 @@ fn tab_into_show_all_reveals_once_and_keeps_manual_scroll_while_focused(
     window.simulate_event(gpui::ScrollWheelEvent {
         position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-400.0))),
-        modifiers: Default::default(),
+        modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
     });
     window.run_until_parked();
@@ -503,11 +518,12 @@ fn clicking_show_all_does_not_trigger_a_keyboard_scroll_reveal(test_cx: &mut gpu
 fn keyboard_navigation_keeps_the_selected_belief_inside_the_scroll_viewport(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    const ROW_COUNT: usize = 36;
+
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
     wait_until(&host, window, |view| !view.loading);
 
-    const ROW_COUNT: usize = 36;
     window.update(|window, cx| {
         let view = host.read(cx).view.clone();
         view.update(cx, |view, cx| {
