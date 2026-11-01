@@ -96,12 +96,12 @@ pub use context_compaction::{
     InvalidateContextCheckpointInput,
 };
 pub use decision::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
-    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, ProposalTerminalTransition,
-    RecordDecisionModelProposalInput, StopRunWithDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
+    CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
+    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt,
+    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
+    DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink,
+    ProposalTerminalTransition, RecordDecisionModelProposalInput, StopRunWithDecisionInput,
     TransitionDecisionModelProposalInput,
 };
 pub(crate) use events::{
@@ -115,7 +115,7 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub(crate) use human_control::ensure_no_project_human_control;
+pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
@@ -221,7 +221,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 46;
+pub const CURRENT_SCHEMA_VERSION: i64 = 47;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

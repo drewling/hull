@@ -10,6 +10,7 @@ State: in progress.
 - Runtime team and project tools persist membership and enforce project scope. The App has a sidebar destination for confirmed pod membership in progress.
 - Seats can declare bounded work outcomes with selected evidence; assignment closure remains distinct from user acceptance. Decision answers and continuations use durable receipts and recovery.
 - Runtime and Store expose mission-scoped recorded usage across direct and slice work, with currency-separated amounts and incomplete coverage. App presentation and end-to-end mission-cost acceptance remain open.
+- Store persists durable run-bound ask-user decisions, validates the exact active run/attempt and owner fence before replay, and binds command receipts to both IDs. Runtime integration remains pending.
 - New Work streams provisional output and preserves authored work through restart/recovery. Seat control holds accepted delivery until handback, then replays it once.
 
 ## Acceptance gaps
