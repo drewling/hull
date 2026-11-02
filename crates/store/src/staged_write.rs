@@ -495,10 +495,15 @@ impl Store {
         tool_round: u64,
         writes: &[PatchRecoveryWrite],
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<(), StoreError> {
         if writes.is_empty() || writes.len() > 10_000 || tool_round == 0 {
             return Err(StoreError::LimitExceeded);
         }
+        if operation.project() != project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = operation.enter_run(self, run)?;
         let root = canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
         let round = i64::try_from(tool_round)
@@ -506,30 +511,6 @@ impl Store {
         let batch_size = i64::try_from(writes.len())
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let empty_hash = ContentHash::sha256(b"");
-        let stage = stage_directory(&root, true)?;
-        let mut seen = std::collections::HashSet::with_capacity(writes.len());
-        for write in writes {
-            if !seen.insert(write.path.as_str()) {
-                return Err(StoreError::InvalidProjectMutation);
-            }
-            let target = checked_target_path(&root, &write.path, false)?;
-            let stage_temp = patch_stage_temp_path(&target, write.command_id);
-            match fs::symlink_metadata(&stage_temp) {
-                Ok(_) => return Err(StoreError::RecoveryRequired),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-            if hash_file_if_present(&target)? != write.before_hash {
-                return Err(StoreError::RecoveryRequired);
-            }
-            if let Some(expected) = &write.before_hash
-                && !preserve_original(&root, write.command_id, &target, expected)?
-            {
-                return Err(StoreError::RecoveryRequired);
-            }
-        }
-        File::open(stage)?.sync_all()?;
-
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_fence(&transaction, fence)?;
@@ -543,6 +524,29 @@ impl Store {
             if has_pending_batch {
                 return Err(StoreError::RecoveryRequired);
             }
+            let stage = stage_directory(&root, true)?;
+            let mut seen = std::collections::HashSet::with_capacity(writes.len());
+            for write in writes {
+                if !seen.insert(write.path.as_str()) {
+                    return Err(StoreError::InvalidProjectMutation);
+                }
+                let target = checked_target_path(&root, &write.path, false)?;
+                let stage_temp = patch_stage_temp_path(&target, write.command_id);
+                match fs::symlink_metadata(&stage_temp) {
+                    Ok(_) => return Err(StoreError::RecoveryRequired),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+                if hash_file_if_present(&target)? != write.before_hash {
+                    return Err(StoreError::RecoveryRequired);
+                }
+                if let Some(expected) = &write.before_hash
+                    && !preserve_original(&root, write.command_id, &target, expected)?
+                {
+                    return Err(StoreError::RecoveryRequired);
+                }
+            }
+            File::open(stage)?.sync_all()?;
             for write in writes {
                 let after_exists = write.after_hash.is_some();
                 let new_hash = write
@@ -583,7 +587,12 @@ impl Store {
         tool_round: u64,
         after_images: &[ProjectMutationAfterImage],
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<(), StoreError> {
+        if operation.project() != project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = operation.enter_run(self, run)?;
         let root = canonical_project_root(project_root.as_ref())?;
         let rows = self.patch_batch_rows(batch_id, project)?;
         let round = i64::try_from(tool_round)
@@ -632,15 +641,13 @@ impl Store {
                 "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending'",
                 params![project.to_string(), run.to_string(), batch_id.to_string()],
             )?;
-            // Keep cleanup under the same fenced transaction as settlement. A stale caller must
-            // not remove payloads belonging to the current owner before being rejected.
-            Self::cleanup_patch_stage_files(&rows, &root)?;
             transaction.commit()?;
+            // The operation guard and connection coordinator remain held through cleanup, but
+            // cleanup starts only after the durable settlement has committed.
+            let _ = Self::cleanup_patch_stage_files(&rows, &root);
+            let _ = Self::cleanup_patch_batch_files(&rows, &root);
             Ok(())
         })?;
-        // Settlement is already committed. Cleanup failure must not make Runtime roll back files
-        // while the undo snapshots say the batch completed.
-        let _ = Self::cleanup_patch_batch_files(&rows, &root);
         Ok(())
     }
 
@@ -655,6 +662,7 @@ impl Store {
         project: ProjectId,
         run: RunId,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<(), StoreError> {
         self.retire_project_patch_batch_inner(
             batch_id,
@@ -662,6 +670,7 @@ impl Store {
             project,
             run,
             Some(fence),
+            Some(operation),
         )
     }
 
@@ -674,7 +683,14 @@ impl Store {
         recovery: &RecoveryRef,
     ) -> Result<(), StoreError> {
         let _recovery_use = recovery.enter(self, project)?;
-        self.retire_project_patch_batch_inner(batch_id, project_root.as_ref(), project, run, None)
+        self.retire_project_patch_batch_inner(
+            batch_id,
+            project_root.as_ref(),
+            project,
+            run,
+            None,
+            None,
+        )
     }
 
     fn retire_project_patch_batch_inner(
@@ -684,7 +700,14 @@ impl Store {
         project: ProjectId,
         run: RunId,
         fence: Option<OwnerFence>,
+        operation: Option<&ProjectOperationRef>,
     ) -> Result<(), StoreError> {
+        if operation.is_some_and(|operation| operation.project() != project) {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = operation
+            .map(|operation| operation.enter_run(self, run))
+            .transpose()?;
         let rows = self.patch_batch_rows(batch_id, project)?;
         if rows.is_empty() {
             return Ok(());
@@ -717,7 +740,6 @@ impl Store {
             }) {
                 return Err(StoreError::RecoveryRequired);
             }
-            Self::cleanup_patch_stage_files(&rows, &root)?;
             for row in &rows {
                 transaction.execute(
                     "DELETE FROM project_mutation_snapshots WHERE state='pending' AND path=?1
@@ -730,9 +752,10 @@ impl Store {
                 params![project.to_string(), run.to_string(), batch_id.to_string()],
             )?;
             transaction.commit()?;
+            let _ = Self::cleanup_patch_stage_files(&rows, &root);
+            let _ = Self::cleanup_patch_batch_files(&rows, &root);
             Ok(())
         })?;
-        let _ = Self::cleanup_patch_batch_files(&rows, &root);
         Ok(())
     }
 
@@ -754,7 +777,7 @@ impl Store {
         }
         let root = canonical_project_root(project_root.as_ref())?;
         let batches = self.pending_patch_batch_ids(project, max_records)?;
-        let mut recovered = 0;
+        let mut preflight = Vec::with_capacity(batches.len());
         for batch_id in batches {
             let rows = self.patch_batch_rows(batch_id, project)?;
             if rows.is_empty() {
@@ -802,6 +825,11 @@ impl Store {
                 }
                 targets.push((target, before));
             }
+            preflight.push((batch_id, first.run, rows, targets));
+        }
+
+        let mut recovered = 0;
+        for (batch_id, run, rows, targets) in preflight {
             for (row, (target, already_before)) in rows.iter().zip(&targets) {
                 if *already_before {
                     continue;
@@ -814,7 +842,7 @@ impl Store {
                 }
             }
             self.retire_project_patch_batch_under_recovery(
-                batch_id, &root, project, first.run, recovery,
+                batch_id, &root, project, run, recovery,
             )?;
             recovered += 1;
         }
@@ -2163,6 +2191,7 @@ mod tests {
                     after_hash: Some(ContentHash::sha256(b"after")),
                 }],
                 fence,
+                &operation,
             )
             .expect("batch journal and before image are durable");
 
@@ -2204,6 +2233,64 @@ mod tests {
     }
 
     #[test]
+    fn abandoned_operation_cannot_create_patch_backup_or_journal() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("existing.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        let stale_operation = operation.clone();
+        drop((operation, permit));
+
+        assert!(matches!(
+            store.prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path,
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+                &stale_operation,
+            ),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(
+            !backup_path(&root, command).exists(),
+            "rejected operation does not create a backup"
+        );
+        let journaled: bool = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE recovery_batch_id=?1)",
+                    [batch.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("journal state is readable");
+        assert!(
+            !journaled,
+            "rejected operation does not create recovery rows"
+        );
+    }
+
+    #[test]
     fn stale_owner_cannot_clean_patch_payload_before_completion_is_rejected() {
         let PreparedInstall {
             _directory,
@@ -2213,7 +2300,7 @@ mod tests {
             run,
             fence,
             permit: _permit,
-            operation: _operation,
+            operation,
             ..
         } = prepared_install();
         let path = ProjectRelativePath::new("result.txt").expect("target path");
@@ -2239,6 +2326,7 @@ mod tests {
                     after_hash: Some(ContentHash::sha256(b"after")),
                 }],
                 fence,
+                &operation,
             )
             .expect("batch journal is durable");
 
@@ -2262,6 +2350,7 @@ mod tests {
                     1,
                     &after_images,
                     stale_fence,
+                    &operation,
                 )
                 .is_err()
         );
@@ -2280,6 +2369,7 @@ mod tests {
                 1,
                 &after_images,
                 fence,
+                &operation,
             )
             .expect("current owner completes and cleans the payload");
         assert!(!stage_temp.exists());
@@ -2295,7 +2385,7 @@ mod tests {
             run,
             fence,
             permit: _permit,
-            operation: _operation,
+            operation,
             ..
         } = prepared_install();
         let path = ProjectRelativePath::new("result.txt").expect("target path");
@@ -2321,6 +2411,7 @@ mod tests {
                     after_hash: Some(ContentHash::sha256(b"after")),
                 }],
                 fence,
+                &operation,
             )
             .expect("batch journal is durable");
 
@@ -2329,7 +2420,7 @@ mod tests {
         let stale_fence = OwnerFence::new(SeatId::new(), fence.generation);
         assert!(
             store
-                .retire_project_patch_batch(batch, &root, project, run, stale_fence)
+                .retire_project_patch_batch(batch, &root, project, run, stale_fence, &operation)
                 .is_err()
         );
         assert_eq!(
@@ -2338,7 +2429,7 @@ mod tests {
         );
 
         store
-            .retire_project_patch_batch(batch, &root, project, run, fence)
+            .retire_project_patch_batch(batch, &root, project, run, fence, &operation)
             .expect("current owner retires the batch");
         assert!(!stage_temp.exists());
     }
@@ -2377,6 +2468,7 @@ mod tests {
                     after_hash: Some(after_hash),
                 }],
                 fence,
+                &operation,
             )
             .expect("batch journal and before image are durable");
         std::fs::write(&target, b"after").expect("simulate installed patch");
@@ -2482,6 +2574,7 @@ mod tests {
                     },
                 ],
                 fence,
+                &operation,
             )
             .expect("all before-images are journaled");
         std::fs::write(&already_restored, b"initially installed bytes")
@@ -2557,6 +2650,7 @@ mod tests {
                     },
                 ],
                 fence,
+                &operation,
             )
             .expect("both writes are journaled");
         std::fs::write(&first_target, b"first after").expect("simulate first install");
@@ -2633,6 +2727,7 @@ mod tests {
                     },
                 ],
                 fence,
+                &operation,
             )
             .expect("both backups are journaled");
         std::fs::write(&first_target, b"first after").expect("simulate first install");
@@ -2661,6 +2756,96 @@ mod tests {
     }
 
     #[test]
+    fn pending_patch_batches_are_globally_preflighted_before_any_restore() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let first_target = root.join("first.txt");
+        let second_target = root.join("second.txt");
+        std::fs::write(&first_target, b"first before").expect("first before-image");
+        std::fs::write(&second_target, b"second before").expect("second before-image");
+        let first_command = CommandId::new();
+        let second_command = CommandId::new();
+        let batch_a = CommandId::new();
+        let batch_b = CommandId::new();
+        let (first_batch, second_batch) = if batch_a.to_string() < batch_b.to_string() {
+            (batch_a, batch_b)
+        } else {
+            (batch_b, batch_a)
+        };
+        store
+            .prepare_project_patch_batch(
+                first_batch,
+                &root,
+                project,
+                run,
+                1,
+                &[
+                    PatchRecoveryWrite {
+                        command_id: first_command,
+                        path: ProjectRelativePath::new("first.txt").expect("first path"),
+                        before_hash: Some(ContentHash::sha256(b"first before")),
+                        after_hash: Some(ContentHash::sha256(b"first after")),
+                    },
+                    PatchRecoveryWrite {
+                        command_id: second_command,
+                        path: ProjectRelativePath::new("second.txt").expect("second path"),
+                        before_hash: Some(ContentHash::sha256(b"second before")),
+                        after_hash: Some(ContentHash::sha256(b"second after")),
+                    },
+                ],
+                fence,
+                &operation,
+            )
+            .expect("both writes are journaled");
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE staged_writes SET recovery_batch_id=?1,recovery_batch_size=1
+                     WHERE command_id=?2",
+                    params![second_batch.to_string(), second_command.to_string()],
+                )?;
+                connection.execute(
+                    "UPDATE staged_writes SET recovery_batch_size=1 WHERE command_id=?1",
+                    [first_command.to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("model two pending batches in the recovery journal");
+        std::fs::write(&first_target, b"first after").expect("simulate first install");
+        std::fs::write(&second_target, b"second after").expect("simulate second install");
+        std::fs::remove_file(backup_path(&root, second_command)).expect("remove later backup");
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batches require recovery");
+        };
+
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert_eq!(
+            std::fs::read(&first_target).expect("first target remains installed"),
+            b"first after"
+        );
+        assert_eq!(
+            std::fs::read(&second_target).expect("second target remains installed"),
+            b"second after"
+        );
+    }
+
+    #[test]
     fn concurrent_patch_batch_prepares_cannot_both_claim_the_project() {
         let PreparedInstall {
             _directory,
@@ -2669,6 +2854,8 @@ mod tests {
             project,
             run,
             fence,
+            permit: _permit,
+            operation,
             ..
         } = prepared_install();
         let target = root.join("shared.txt");
@@ -2679,6 +2866,7 @@ mod tests {
             let store = store.clone();
             let root = root.clone();
             let barrier = barrier.clone();
+            let operation = operation.clone();
             let write = PatchRecoveryWrite {
                 command_id: CommandId::new(),
                 path: ProjectRelativePath::new("shared.txt").expect("target path"),
@@ -2695,6 +2883,7 @@ mod tests {
                     1,
                     &[write],
                     fence,
+                    &operation,
                 )
             })
         });

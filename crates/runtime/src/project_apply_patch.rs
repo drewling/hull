@@ -236,6 +236,7 @@ impl Runtime {
         let run = context.run.run;
         let tool_round = context.tool_round;
         let fence = context.fence();
+        let operation = context.operation.clone();
         if let Err(error) = self
             .store_call(move |store| {
                 store.prepare_project_patch_batch(
@@ -246,6 +247,7 @@ impl Runtime {
                     tool_round,
                     &recovery_writes,
                     fence,
+                    &operation,
                 )
             })
             .await
@@ -420,6 +422,7 @@ impl Runtime {
         let seat = context.fence().seat;
         let tool_round = context.tool_round;
         let fence = context.fence();
+        let operation = context.operation.clone();
         let root = root.to_path_buf();
         self.store_call(move |store| {
             store.complete_project_patch_batch(
@@ -431,6 +434,7 @@ impl Runtime {
                 tool_round,
                 &after_images,
                 fence,
+                &operation,
             )
         })
         .await
@@ -447,8 +451,9 @@ impl Runtime {
         let root = root.to_path_buf();
         let run = context.run.run;
         let fence = context.fence();
+        let operation = context.operation.clone();
         self.store_call(move |store| {
-            store.retire_project_patch_batch(batch_id, root, project, run, fence)
+            store.retire_project_patch_batch(batch_id, root, project, run, fence, &operation)
         })
         .await
         .map_err(|error| error.to_string())

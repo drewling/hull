@@ -99,6 +99,9 @@ fn version_53_upgrade_preserves_wake_continuation_context() {
         .unwrap();
     let wake = WakeId::new();
     let continuation_context = "preserve this exact continuation";
+    let project_root = directory.path().join("migration-project");
+    let (staged_command, root_identity, run, staged_path) =
+        create_migration_pending_staged_write(&store, project, &project_root);
     drop(store);
 
     let legacy = rusqlite::Connection::open(&database).unwrap();
@@ -137,13 +140,112 @@ fn version_53_upgrade_preserves_wake_continuation_context() {
         preserved.continuation_context.as_deref(),
         Some(continuation_context)
     );
+    assert_eq!(
+        std::fs::read(
+            project_root
+                .join(".hull")
+                .join("staging")
+                .join(format!("{staged_command}.stage"))
+        )
+        .unwrap(),
+        b"legacy after image"
+    );
     drop(migrated);
 
     let verification = rusqlite::Connection::open(&database).unwrap();
+    assert_preserved_pending_staged_write(
+        &verification,
+        staged_command,
+        project,
+        &root_identity,
+        run,
+        &staged_path,
+    );
     let version = verification
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
+}
+
+fn create_migration_pending_staged_write(
+    store: &Store,
+    project: ProjectId,
+    project_root: &std::path::Path,
+) -> (CommandId, String, RunId, ProjectRelativePath) {
+    std::fs::create_dir_all(project_root).unwrap();
+    std::fs::write(project_root.join("pending.txt"), b"legacy before image").unwrap();
+    let run_owner = SeatId::new();
+    let (fence, run, _attempt, operation) = start_attempt(store, project, run_owner);
+    let staged_command = CommandId::new();
+    let staged_path = ProjectRelativePath::new("pending.txt").unwrap();
+    store
+        .prepare_staged_write(
+            staged_command,
+            project_root,
+            project,
+            run,
+            staged_path.clone(),
+            Some(ContentHash::sha256(b"legacy before image")),
+            b"legacy after image",
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let root_identity = std::fs::canonicalize(project_root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    drop(operation);
+    (staged_command, root_identity, run, staged_path)
+}
+
+fn assert_preserved_pending_staged_write(
+    connection: &rusqlite::Connection,
+    command: CommandId,
+    project: ProjectId,
+    root_identity: &str,
+    run: RunId,
+    path: &ProjectRelativePath,
+) {
+    let preserved: (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    ) = connection
+        .query_row(
+            "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state
+             FROM staged_writes WHERE command_id=?1",
+            [command.to_string()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(preserved.0, project.to_string());
+    assert_eq!(preserved.1, root_identity);
+    assert_eq!(preserved.2, run.to_string());
+    assert_eq!(preserved.3, path.as_str());
+    assert_eq!(
+        preserved.4.as_deref(),
+        Some(ContentHash::sha256(b"legacy before image").as_str())
+    );
+    assert_eq!(
+        preserved.5,
+        ContentHash::sha256(b"legacy after image").to_string()
+    );
+    assert_eq!(preserved.6, "pending");
 }
 
 fn create_project(store: &Store) -> ProjectId {

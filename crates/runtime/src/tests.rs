@@ -1937,6 +1937,7 @@ async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
                 1,
                 &[write],
                 lease.fence,
+                &operation.as_ref(),
             )
         })
         .await
