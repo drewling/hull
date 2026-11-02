@@ -22,6 +22,22 @@ impl SchedulerClock for BoundaryClock {
     }
 }
 
+struct FixedClock {
+    now: Timestamp,
+    reads: AtomicUsize,
+}
+
+impl SchedulerClock for FixedClock {
+    fn now(&self) -> Timestamp {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.now
+    }
+
+    fn sleep_until<'a>(&'a self, _: Timestamp) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(std::future::pending())
+    }
+}
+
 async fn exhausted_one_off(runtime: &Runtime) {
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -154,4 +170,105 @@ async fn scheduler_at_clock_limit_keeps_exhausted_routines_responsive_to_shutdow
         0,
         "no fabricated deadline"
     );
+}
+
+#[tokio::test]
+async fn reopened_runtime_admits_a_due_routine_once_across_repeated_scans() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "routine-restart".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "scheduled-worker".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    let authored = runtime
+        .author_routine_input(project, "hi".into())
+        .await
+        .unwrap();
+    let scheduled_at = Timestamp::now();
+    let due = Timestamp::from_utc(scheduled_at.as_utc() + chrono::Duration::minutes(1));
+    let routine = RoutineId::new();
+    runtime
+        .create_routine(CreateRoutineInput {
+            command_id: CommandId::new(),
+            scheduled_at,
+            definition: RoutineDefinition {
+                id: routine,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None).unwrap(),
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Reply".into(),
+                    done_condition: "Reply recorded".into(),
+                    payload: authored.payload,
+                    source_revision: authored.source_revision,
+                },
+                recurrence: Recurrence::OneOff { at: due },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let reopened = test_runtime(root.path());
+    let now = Timestamp::from_utc(due.as_utc() + chrono::Duration::seconds(1));
+    let clock = Arc::new(FixedClock {
+        now: now.clone(),
+        reads: AtomicUsize::new(0),
+    });
+    reopened
+        .start_routine_scheduler_with_clock(clock.clone())
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let wakes = reopened
+                .pending_wakes_due(project, now.clone(), 10)
+                .await
+                .unwrap();
+            if wakes.len() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    reopened.inner.routine_scheduler_changed.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while clock.reads.load(Ordering::SeqCst) < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let wakes = reopened.pending_wakes_due(project, now, 10).await.unwrap();
+    assert_eq!(
+        wakes.len(),
+        1,
+        "a repeated scan must not admit another wake"
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
