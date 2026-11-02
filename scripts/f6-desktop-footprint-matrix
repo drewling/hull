@@ -578,14 +578,23 @@ def main() -> int:
         print(f"artifact verified: {app} sha256={artifact_hash}; evidence directory: {run_dir}")
         return 0
 
-    metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=REPO, text=True))
+    cargo_env = os.environ.copy()
+    cargo_env["CARGO_BUILD_RUSTC_WRAPPER"] = ""
+    cargo_env["RUSTC_WRAPPER"] = ""
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=REPO,
+        text=True,
+        env=cargo_env,
+    ))
     seed_bin = pathlib.Path(metadata["target_directory"]) / "debug/examples/f6_footprint"
     build = subprocess.run(
-        [str(REPO / "scripts/cargo-gate"), "cargo", "build", "--locked", "-p", "hull-runtime", "--example", "f6_footprint"],
+        ["cargo", "build", "--locked", "-p", "hull-runtime", "--example", "f6_footprint"],
         cwd=REPO,
         capture_output=True,
         text=True,
         check=False,
+        env=cargo_env,
     )
     (run_dir / "seed-build.stdout.log").write_text(build.stdout, encoding="utf-8")
     (run_dir / "seed-build.stderr.log").write_text(build.stderr, encoding="utf-8")
@@ -605,7 +614,7 @@ def main() -> int:
         "window_seconds": args.window_seconds,
         "provider": "local OpenAI Responses-compatible fixture",
         "mcp": "local stdio fixture",
-        "build_command": "scripts/cargo-gate cargo build --locked -p hull-runtime --example f6_footprint",
+        "build_command": "cargo build --locked -p hull-runtime --example f6_footprint",
     })
     try:
         for seat_count in args.seat_counts:

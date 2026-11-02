@@ -2,10 +2,10 @@ use super::run_state::project_blocked_run_state;
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
-    ProjectOperationRef, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store,
-    StoreError, Timestamp, append_event, current_cursor, load_run_context, load_unsettled_effects,
-    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
-    pending_queue_item_id, replay_receipt, run_state_text, save_receipt,
+    ProjectOperationRef, QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState,
+    Store, StoreError, Timestamp, append_event, current_cursor, load_run_context,
+    load_unsettled_effects, next_aggregate_version, parse_attempt_state, parse_id, parse_run_state,
+    payload_hash, pending_queue_item_id, replay_receipt, run_state_text, save_receipt,
     start_attempt_in_transaction, validate_completed_outcome_attempt_fence, validate_fence,
     validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
     validate_unblocked_pending_obligation,
@@ -13,6 +13,33 @@ use super::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
+    /// Returns the current attempt's persisted source obligation for a run.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed store error if the run/attempt/fence is not current, the run has no source
+    /// obligation, or persisted data cannot be read safely.
+    pub fn run_source_obligation(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+        fence: OwnerFence,
+    ) -> Result<QueueItemId, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            validate_run_attempt_fence(&transaction, run, attempt, fence)?;
+            let source_item: Option<String> = transaction.query_row(
+                "SELECT source_queue_item_id FROM runs WHERE id=?1",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            let source_item = source_item.ok_or(StoreError::InvalidTransition)?;
+            let source_item = parse_id(&source_item)?;
+            transaction.commit()?;
+            Ok(source_item)
+        })
+    }
+
     /// Persists the immutable authored-source pin and initial run transition.
     ///
     /// # Errors

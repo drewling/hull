@@ -168,6 +168,7 @@ fn landing_request_probe(
         inner: ConfigurableToolProvider {
             calls,
             saw_tool_result,
+            tool_name: "project.complete_work",
             fragment: serde_json::to_string(&config.arguments).unwrap(),
             arguments: config.arguments,
         },

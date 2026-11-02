@@ -38,6 +38,7 @@ async fn run_hooked_project_write(
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls,
             saw_tool_result: saw_result,
+            tool_name: "project.write_file",
             arguments: initial_input,
             fragment,
         }),
@@ -303,6 +304,133 @@ async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_rest
 }
 
 #[tokio::test]
+async fn user_prompt_submit_json_block_prevents_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&user_data_dir).unwrap();
+    let block_output = serde_json::json!({
+        "decision": "block",
+        "reason": "Prompt policy denied this request"
+    })
+    .to_string()
+    .replace('\'', "'\\''");
+    let command = format!("cat >/dev/null; printf '%s' '{block_output}'");
+    let config = serde_json::json!({
+        "hooks": {
+            "UserPromptSubmit": [{
+                "hooks": [{"type": "command", "command": command}]
+            }]
+        }
+    });
+    write_hook_config(&user_data_dir, &config);
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run_id = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run_id,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "This prompt must be vetoed",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "JSON block from UserPromptSubmit must veto before the model provider is called"
+    );
+    let transcript = runtime.load_transcript_history(run_id).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text == "hull_hook.UserPromptSubmitComplete: vetoed")
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn user_prompt_submit_hook_receives_prompt_beyond_64_kib() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{"type": "command", "command": "cat > hook-input; printf '%s' '{}'"}]
+                }]
+            }
+        }),
+    );
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run_id = RunId::new();
+    let prompt = "p".repeat(96 * 1024);
+    create_project_and_task(&runtime, project, seat, task).await;
+    let submission = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run_id,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            &prompt,
+            Some(32),
+        ))
+        .await;
+
+    assert!(
+        submission.is_ok(),
+        "large-prompt hook submission failed: {submission:?}"
+    );
+    let hook_input: serde_json::Value =
+        serde_json::from_slice(&fs::read(project_root.join("hook-input")).unwrap()).unwrap();
+    assert_eq!(hook_input["prompt"].as_str(), Some(prompt.as_str()));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn user_prompt_submit_exit_two_prevents_provider_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -434,10 +562,25 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let root = tempfile::tempdir().unwrap();
+    let denied = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "File write denied by hook",
+            "updatedInput": {
+                "path": "must-not-be-written.txt",
+                "content": "deny wins over replacement input",
+                "expected_hash": null
+            }
+        }
+    })
+    .to_string()
+    .replace('\'', "'\\''");
+    let command = format!("cat >/dev/null; printf '%s' '{denied}'");
     let (runtime, project, run, project_root, submission) = Box::pin(run_hooked_project_write(
         root.path(),
         initial.clone(),
-        "cat >/dev/null; exit 2",
+        &command,
     ))
     .await;
     assert!(
@@ -458,6 +601,60 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
             _ => None,
         })
         .expect("PreToolUse veto result is present");
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            call,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+            ..
+        } if call == denied_call
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call, .. } if call == denied_call
+    )));
+    assert!(!project_root.join("original.txt").exists());
+    assert!(!project_root.join("must-not-be-written.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pre_tool_use_exit_two_prevents_file_write() {
+    let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
+    let (runtime, project, run, project_root, submission) = Box::pin(run_hooked_project_write(
+        root.path(),
+        initial,
+        "cat >/dev/null; exit 2",
+    ))
+    .await;
+    assert!(
+        submission.is_ok(),
+        "exit-2 veto should be returned as a tool result: {submission:?}"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let denied_call = transcript
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Denied { .. }) =>
+            {
+                assert!(result.effect_id().is_none());
+                Some(result.call_id())
+            }
+            _ => None,
+        })
+        .expect("exit-2 PreToolUse veto result is present");
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
