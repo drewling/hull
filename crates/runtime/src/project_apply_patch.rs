@@ -1338,7 +1338,7 @@ mod tests {
     use super::{
         ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
         install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
-        stage_patch, validate_patch, write_temporary,
+        stage_patch, validate_patch, write_temporary, write_temporary_at,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1387,11 +1387,41 @@ mod tests {
             default_mode
         );
 
+        let journaled_new = write_temporary_at(
+            &temporary.path().join("journaled-new.tmp"),
+            b"journaled new file",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(journaled_new)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            default_mode
+        );
+
         let existing_mode = std::fs::Permissions::from_mode(0o640);
         let restored =
             write_temporary(temporary.path(), b"restored content", Some(&existing_mode)).unwrap();
         assert_eq!(
             std::fs::metadata(restored).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+
+        let journaled_existing = write_temporary_at(
+            &temporary.path().join("journaled-existing.tmp"),
+            b"journaled restored content",
+            Some(&existing_mode),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(journaled_existing)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o640
         );
 
