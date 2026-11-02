@@ -4,7 +4,7 @@
 
 - Build the running Hull app; Tayo judges the app, not documents.
 - Preserve `GOAL.md` and `GOAL-V2.md` goals. V2 includes reusable skills and commands, lifecycle hooks, sourced web research, agent-run teams, and one same-store operator.
-- Protect correctness on send, persistence, and data-loss paths.
+- Hull is alpha. Build the simplest thing that works, with ordinary error handling. No recovery journals, leases, inventories, fences, or coordinators unless something real has broken.
 - Prefer existing seams; add no machinery without a concrete need.
 - Work in minutes, not hours; keep independent work moving.
 - Keep docs to 5 to 10 percent of the work and write only what changes what someone builds next.
@@ -61,7 +61,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- Keep each PR to one behavior change and aim for about 300 changed lines. Include only safety fixes needed for that behavior. Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
+- Keep each PR to one behavior change and aim for about 300 changed lines.  Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. A PR merges when fmt, strict Clippy, and its tests pass on its own head. Reviewers block only for a failing check or a leaked secret. Crash, race, and data-loss worries are notes or unchecked SPEC boxes, not blockers.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build, not a per-PR app build.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
@@ -117,7 +117,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 
 ## Rules
 
-- When it improves the change, remove dead, duplicate, or overbuilt internals in the touched area. Preserve `GOAL.md` and `GOAL-V2.md` capabilities, especially correctness on send, persistence, and data-loss paths. Keep larger refactors separate.
+- When it improves the change, remove dead, duplicate, or overbuilt internals in the touched area. Preserve `GOAL.md` and `GOAL-V2.md` capabilities. Keep larger refactors separate.
 - When a bug is found, ask once why the process missed it. Update one general guidance line only if the answer applies broadly. Otherwise, fix the bug without adding process.
 
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
