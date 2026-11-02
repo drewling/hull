@@ -486,13 +486,13 @@ async fn stage_and_install_patch(
             "patch installation could not complete; filesystem state could not be verified",
         ))
     })?;
-    result.map_err(install_patch_failure)?;
+    result.map_err(|failure| install_patch_failure(&failure))?;
     Ok(staged)
 }
 
-fn install_patch_failure(failure: InstallFailure) -> PatchFailure {
+fn install_patch_failure(failure: &InstallFailure) -> PatchFailure {
     let rollback_verified = failure.rollback_failed_paths.is_empty();
-    let outcome = install_failure_outcome(&failure);
+    let outcome = install_failure_outcome(failure);
     if rollback_verified {
         PatchFailure::safe_to_discard(outcome)
     } else {
@@ -1568,7 +1568,7 @@ mod tests {
                 })
                 .unwrap_err();
                 assert!(!install_failure.rollback_failed_paths.is_empty());
-                install_patch_failure(install_failure)
+                install_patch_failure(&install_failure)
             }
             UncertainFailurePath::Cancellation | UncertainFailurePath::SnapshotCompletion => {
                 let mut staged = stage_patch(&project_root, planned).unwrap();
@@ -1699,7 +1699,7 @@ mod tests {
             )
             .unwrap_err();
         assert!(install_failure.rollback_failed_paths.is_empty());
-        let failure = install_patch_failure(install_failure);
+        let failure = install_patch_failure(&install_failure);
         assert!(matches!(
             &failure.capture_disposition,
             PatchCaptureDisposition::DiscardNew
