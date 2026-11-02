@@ -164,12 +164,17 @@ fn select_seat_for_start(
         .iter()
         .filter(|seat| seat_is_start_eligible(seat))
         .min_by_key(|seat| {
+            let policy_rank = match seat.desired_policy {
+                Some(DeliveryPolicy::Automatic) => 0,
+                Some(DeliveryPolicy::Paused) => 1,
+                None => 2,
+            };
             let lifecycle_rank = match seat.lifecycle {
                 Some(SeatLifecycleState::Awake | SeatLifecycleState::IdlePending) => 0,
                 Some(SeatLifecycleState::Dormant) => 1,
                 None => 2,
             };
-            (lifecycle_rank, seat.seat)
+            (policy_rank, lifecycle_rank, seat.seat)
         })
         .map(|seat| seat.seat))
 }
