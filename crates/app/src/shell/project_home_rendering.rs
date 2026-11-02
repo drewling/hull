@@ -126,6 +126,11 @@ pub(super) fn project_scope_view(
             );
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, theme, shell));
+            if let Some(slices) =
+                super::project_scope_slices::project_scope_slices(model, scope, theme, shell)
+            {
+                content = content.child(slices);
+            }
         }
         content.child(
             div()
