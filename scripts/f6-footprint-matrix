@@ -29,7 +29,7 @@ fi
 
 source_commit="$(git rev-parse HEAD)"
 source_branch="$(git branch --show-current)"
-target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.target_directory')"
+target_dir="$(CARGO_BUILD_RUSTC_WRAPPER= RUSTC_WRAPPER= cargo metadata --locked --no-deps --format-version 1 | jq -r '.target_directory')"
 hull_bin="$target_dir/debug/hull"
 runner_bin="$target_dir/debug/examples/f6_footprint"
 run_dir="$scratch_root/hull-footprint-${source_commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -39,7 +39,7 @@ mkdir -p "$run_dir"
     printf 'source_commit=%s\nsource_branch=%s\nworktree_clean=true\n' "$source_commit" "$source_branch"
     printf 'samples_per_cell=%s\nidle_after_seconds=%s\n' "$samples" "$idle_after_seconds"
     printf 'macos_version=%s\narchitecture=%s\n' "$(sw_vers -productVersion 2>/dev/null || printf unavailable)" "$(uname -m)"
-    printf 'rustc=%s\ncargo=%s\nbuild_profile=debug\n' "$(rustc --version)" "$(cargo --version)"
+    printf 'rustc=%s\ncargo=%s\nbuild_profile=debug\n' "$(rustc --version)" "$(CARGO_BUILD_RUSTC_WRAPPER= RUSTC_WRAPPER= cargo --version)"
     printf 'mcp=controlled local stdio fixture; no paid or remote provider\n'
     printf 'host_path=active Runtime facade; idle production hull CLI\n'
     printf 'sqlite_lifecycle_reader=normal WAL-aware sqlite3 open; PRAGMA query_only=ON; fixed SELECT statements only\n'
@@ -54,7 +54,7 @@ mkdir -p "$run_dir"
 } > "$run_dir/provenance.txt"
 
 set +e
-cargo build --locked -p hull-runtime --bin hull --example f6_footprint \
+CARGO_BUILD_RUSTC_WRAPPER= RUSTC_WRAPPER= cargo build --locked -p hull-runtime --bin hull --example f6_footprint \
     > "$run_dir/build.stdout.log" 2> "$run_dir/build.stderr.log"
 build_status=$?
 set -e
@@ -72,7 +72,7 @@ printf 'hull_binary=%s\nhull_sha256=%s\nrunner_binary=%s\nrunner_sha256=%s\n' \
     "$hull_bin" "$hull_sha256" "$runner_bin" "$runner_sha256" >> "$run_dir/provenance.txt"
 
 set +e
-cargo run --locked -p hull-runtime --example f6_footprint -- \
+CARGO_BUILD_RUSTC_WRAPPER= RUSTC_WRAPPER= cargo run --locked -p hull-runtime --example f6_footprint -- \
     --measure --samples "$samples" --hull-bin "$hull_bin" \
     --idle-after-seconds "$idle_after_seconds" \
     > "$run_dir/observations.csv" 2> "$run_dir/runner.stderr.log"
