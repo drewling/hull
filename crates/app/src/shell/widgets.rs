@@ -722,6 +722,10 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
     count == crate::decisions::InboxCountState::Failed
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keeps compact sidebar state, project availability, callbacks, and row elements explicit without a one-use context wrapper."
+)]
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
@@ -778,7 +782,6 @@ pub(super) fn narrow_sidebar(
             "Routines",
             shell.clone(),
             AppDestination::Routines,
-            true,
             None,
         ))
         .child(rail_destination_button(
@@ -788,8 +791,7 @@ pub(super) fn narrow_sidebar(
             "What Hull has learned",
             shell.clone(),
             AppDestination::UserModel,
-            learned_available,
-            Some("Select a project to view what Hull has learned"),
+            (!learned_available).then_some("Select a project to view what Hull has learned"),
         ))
         .child(narrow_rail_seat_list(
             statuses,
@@ -934,9 +936,9 @@ pub(super) fn rail_destination_button(
     label: &'static str,
     shell: gpui::WeakEntity<AppShell>,
     destination: AppDestination,
-    available: bool,
     unavailable_tooltip: Option<&'static str>,
 ) -> impl IntoElement {
+    let available = unavailable_tooltip.is_none();
     let theme = *theme;
     div()
         .h(px(SEAT_ROW_HEIGHT))
