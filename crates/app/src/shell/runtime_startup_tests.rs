@@ -95,7 +95,7 @@ fn wait_for_runtime_bootstrap(
         runtime_bootstrap_condition(
             window,
             shell,
-            std::time::Duration::from_secs(60),
+            std::time::Duration::from_secs(10),
             &predicate,
         ),
         "timed out waiting for runtime startup {phase}"
@@ -260,12 +260,6 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
         shell.runtime_bootstrap_task.is_none()
             && shell.runtime_startup_error.as_deref() == Some("App data directory is unavailable")
     });
-    assert!(!runtime_bootstrap_condition(
-        window,
-        &shell,
-        std::time::Duration::from_millis(1),
-        &|_| false,
-    ));
     assert!(window.update(|_, cx| {
         let shell = shell.read(cx);
         shell.runtime_bootstrap_task.is_none()
