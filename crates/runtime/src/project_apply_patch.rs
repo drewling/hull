@@ -223,15 +223,19 @@ impl Runtime {
         let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
             Ok(staged) => staged,
             Err(error) => {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
+                if !patch_outcome_requires_recovery_marker(&error) {
+                    self.discard_patch_captures(project, context, &captures)
+                        .await;
+                }
                 return error;
             }
         };
         if cancellation.is_cancelled() {
             let outcome = rollback_cancelled_patch(staged).await;
-            self.discard_patch_captures(project, context, &captures)
-                .await;
+            if !patch_outcome_requires_recovery_marker(&outcome) {
+                self.discard_patch_captures(project, context, &captures)
+                    .await;
+            }
             return outcome;
         }
         if let Err(error) = self
@@ -239,8 +243,10 @@ impl Runtime {
             .await
         {
             let rollback_failed_paths = rollback_staged_patch_async(staged).await;
-            self.discard_patch_captures(project, context, &captures)
-                .await;
+            if matches!(&rollback_failed_paths, Ok(paths) if paths.is_empty()) {
+                self.discard_patch_captures(project, context, &captures)
+                    .await;
+            }
             return match rollback_failed_paths {
                 Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
                 Ok(paths) => patch_error(
@@ -444,7 +450,12 @@ async fn stage_and_install_patch(
         (staged, result)
     })
     .await
-    .map_err(|_| patch_error("patch_failed", "patch installation could not complete"))?;
+    .map_err(|_| {
+        patch_error(
+            "patch_rollback",
+            "patch installation outcome could not be verified; recovery marker retained",
+        )
+    })?;
     result.map_err(|failure| install_failure_outcome(&failure))?;
     Ok(staged)
 }
@@ -484,6 +495,11 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
+/// Unresolved rollback leaves pending snapshots as the only fail-closed startup marker.
+fn patch_outcome_requires_recovery_marker(outcome: &ToolOutcome) -> bool {
+    matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
+}
+
 fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
     let message = if failure.rollback_failed_paths.is_empty() {
         format!(
@@ -497,7 +513,12 @@ fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
             display_paths(&failure.rollback_failed_paths)
         )
     };
-    patch_error("patch_install_failed", &message)
+    let code = if failure.rollback_failed_paths.is_empty() {
+        "patch_install_failed"
+    } else {
+        "patch_rollback"
+    };
+    patch_error(code, &message)
 }
 
 fn display_paths(paths: &[ProjectRelativePath]) -> String {
@@ -1435,5 +1456,26 @@ mod tests {
                 b"before three\n"
             );
         }
+    }
+
+    #[test]
+    fn unverified_patch_rollback_keeps_recovery_marker() {
+        use super::{
+            InstallFailure, ToolOutcome, install_failure_outcome,
+            patch_outcome_requires_recovery_marker,
+        };
+
+        let uncertain = install_failure_outcome(&InstallFailure {
+            failed_path: path("one.txt"),
+            rollback_failed_paths: vec![path("one.txt")],
+        });
+        assert!(patch_outcome_requires_recovery_marker(&uncertain));
+        assert!(matches!(uncertain, ToolOutcome::Error { code, .. } if code == "patch_rollback"));
+
+        let restored = install_failure_outcome(&InstallFailure {
+            failed_path: path("one.txt"),
+            rollback_failed_paths: Vec::new(),
+        });
+        assert!(!patch_outcome_requires_recovery_marker(&restored));
     }
 }
