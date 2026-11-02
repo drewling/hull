@@ -63,6 +63,16 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
         .await
         .unwrap();
     drop(operation);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    // This fixture is testing stale-run recovery, not the live-owner guard.
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(calls.clone()),
+        }),
+    );
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let command_id = CommandId::new();
