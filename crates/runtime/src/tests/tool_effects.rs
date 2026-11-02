@@ -13,6 +13,7 @@ async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() 
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result,
+            tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "../outside.txt",
                 "content": "must not escape",
@@ -76,6 +77,7 @@ async fn malformed_tool_argument_fragments_never_create_an_effect() {
         Arc::new(ConfigurableToolProvider {
             calls: calls.clone(),
             saw_tool_result: saw_result,
+            tool_name: "echo",
             arguments: serde_json::json!({"text": "hello"}),
             fragment: "{".into(),
         }),
@@ -144,6 +146,7 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: Arc::new(AtomicBool::new(false)),
+            tool_name: "echo",
             arguments: serde_json::json!({"text": ""}),
             fragment: r#"{"text":""}"#.into(),
         }),
@@ -383,6 +386,7 @@ async fn cancelled_tool_after_dispatch_is_persisted_as_uncertain() {
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result,
+            tool_name: "echo",
             arguments: serde_json::json!({"text": "hello"}),
             fragment: r#"{"text":"hello"}"#.into(),
         }),

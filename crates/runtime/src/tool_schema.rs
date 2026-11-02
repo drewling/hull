@@ -179,6 +179,15 @@ pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
 }
 
 fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    if let Some(variants) = schema.get("oneOf") {
+        return variants.as_array().is_some_and(|variants| {
+            variants
+                .iter()
+                .filter(|variant| value_matches_schema(value, variant))
+                .count()
+                == 1
+        });
+    }
     if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array)
         && !values.contains(value)
     {

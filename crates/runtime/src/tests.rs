@@ -287,6 +287,7 @@ struct TurnLimitProvider {
 struct ConfigurableToolProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
+    tool_name: &'static str,
     arguments: serde_json::Value,
     fragment: String,
 }
@@ -665,17 +666,25 @@ impl Provider for ConfigurableToolProvider {
                 ])) as ProviderStream);
             }
             let provider_call_id = ProviderCallId::new("file-call-1").unwrap();
+            let Some(name) = request
+                .tools()
+                .iter()
+                .find(|tool| tool.name == self.tool_name)
+                .map(|tool| tool.name.clone())
+            else {
+                return Err(ProviderError::Transient);
+            };
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::ToolCallStarted {
                     index: 0,
                     provider_call_id: provider_call_id.clone(),
-                    name: request.tools()[0].name.clone(),
+                    name: name.clone(),
                 }),
                 Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
                 Ok(ProviderEvent::ToolCallComplete {
                     index: 0,
                     provider_call_id,
-                    name: request.tools()[0].name.clone(),
+                    name,
                     arguments,
                 }),
                 Ok(ProviderEvent::Usage(TokenUsage {
