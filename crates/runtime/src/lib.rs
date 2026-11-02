@@ -2149,7 +2149,8 @@ impl Runtime {
                             && matches!(outcome, ToolOutcome::Success { .. })
                         {
                             awaiting_user_answer = true;
-                            final_text = "Waiting for your answer before continuing this work.".to_owned();
+                            final_text.clear();
+                            final_text.push_str("Waiting for your answer before continuing this work.");
                         }
                     }
                     tool_failure_loop.finish_tool_round();
