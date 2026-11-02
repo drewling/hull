@@ -25,7 +25,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge each PR independently; do not batch merges.
-5. Run `cargo fmt --check`, strict Clippy (`-D warnings`), and existing tests on each PR's own head before merging. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
+5. After each PR is independently merged into `staging`, run `cargo fmt --check`, strict workspace Clippy (`-D warnings`), and existing tests on the resulting integrated staging head. Do not merge another PR during the run. Advance `main` only by fast-forwarding that green staging commit. Staging PRs use merge commits or rebase, never squash.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check queue ownership and pickup when it matters to the work.
@@ -61,7 +61,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- Keep each PR to one behavior change and aim for about 300 changed lines. Include only safety fixes needed for that behavior. Never trade away reliability on data-loss or send paths.
+- Keep each PR to one behavior change and aim for about 300 changed lines. Include only safety fixes needed for that behavior. Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build, not a per-PR app build.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
