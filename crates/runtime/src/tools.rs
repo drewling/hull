@@ -790,7 +790,6 @@ impl ToolRegistration {
                 "properties": {
                     "offset": {
                         "type": "integer",
-                        "minimum": 0,
                         "description": "Optional project-list offset from the previous page response."
                     }
                 },
