@@ -12,7 +12,7 @@ Batch 4 remains open: registered subprocess stdin honors its host-selected per-r
 
 ### Verified increment
 
-- [x] Removed Hull's aggregate 8 KiB ceiling on registered fixed arguments. The focused process integration test launches `/usr/bin/printf` with an 8 KiB+ fixed argument and verifies the execution result.
+- [x] Replaced Hull's aggregate 8 KiB ceiling on registered fixed arguments with host-selected per-registration byte and argument-count budgets. Registration rejects either excess, and immutable arguments are shared across calls instead of deep-cloned per invocation. The focused process integration test launches `/usr/bin/printf` with an 8 KiB+ fixed argument inside its explicit budget and verifies the execution result. OS spawn failures remain reported as `process_start_failed`.
 
 ## Critical recovery boundary
 
