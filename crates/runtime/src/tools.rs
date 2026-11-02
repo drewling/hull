@@ -341,13 +341,13 @@ impl ToolBackend {
 }
 
 const MAX_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PROCESS_INPUT_BYTES: usize = 64 * 1024;
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PROCESS_ARGUMENT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessLimits {
     pub timeout: Duration,
+    /// Maximum stdin bytes accepted for this registered process.
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
 }
@@ -947,8 +947,8 @@ impl ToolRegistration {
     /// Registers one explicitly host-authorized command with fixed arguments.
     ///
     /// The model supplies only bounded stdin data. It cannot select an executable, add
-    /// arguments, alter environment variables, or choose a working directory. `timeout` and
-    /// byte limits are additionally capped by Runtime hard limits.
+    /// arguments, alter environment variables, or choose a working directory. Runtime enforces
+    /// the selected stdin limit and caps the timeout, fixed arguments, and output.
     /// On Unix, Runtime kills the owned process group and bounds the final output drain. A
     /// descendant that calls `setsid` and escapes that group may outlive the timeout; Runtime
     /// reports an uncertain effect rather than treating that execution as successful.
@@ -971,7 +971,6 @@ impl ToolRegistration {
             || limits.timeout.is_zero()
             || limits.timeout > MAX_PROCESS_TIMEOUT
             || limits.max_input_bytes == 0
-            || limits.max_input_bytes > MAX_PROCESS_INPUT_BYTES
             || limits.max_output_bytes == 0
             || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
             || fixed_args.iter().any(|arg| arg.contains('\0'))
