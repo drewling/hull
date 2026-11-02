@@ -38,6 +38,7 @@ async fn run_hooked_project_write(
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls,
             saw_tool_result: saw_result,
+            tool_name: "project.write_file",
             arguments: initial_input,
             fragment,
         }),
@@ -366,6 +367,66 @@ async fn user_prompt_submit_json_block_prevents_provider_dispatch() {
                 if text == "hull_hook.UserPromptSubmitComplete: vetoed")
         })
     }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn user_prompt_submit_hook_receives_prompt_beyond_64_kib() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{"type": "command", "command": "cat > hook-input; printf '%s' '{}'"}]
+                }]
+            }
+        }),
+    );
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run_id = RunId::new();
+    let prompt = "p".repeat(96 * 1024);
+    create_project_and_task(&runtime, project, seat, task).await;
+    let submission = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run_id,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            &prompt,
+            Some(32),
+        ))
+        .await;
+
+    assert!(
+        submission.is_ok(),
+        "large-prompt hook submission failed: {submission:?}"
+    );
+    let hook_input: serde_json::Value =
+        serde_json::from_slice(&fs::read(project_root.join("hook-input")).unwrap()).unwrap();
+    assert_eq!(hook_input["prompt"].as_str(), Some(prompt.as_str()));
+    assert_eq!(requests.lock().unwrap().len(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

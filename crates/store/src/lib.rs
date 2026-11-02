@@ -180,9 +180,9 @@ pub use project_work::{
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
-    DeleteRoutineInput, EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
-    ScheduledOccurrenceHistory, SetRoutinePausedInput,
+    DeleteOwnRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineLastRun,
+    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
 pub use routine_send::{
     BeginRoutineSendInput, MAX_ROUTINE_SEND_PAGE_SIZE, MAX_ROUTINE_SEND_PAYLOAD_BYTES,

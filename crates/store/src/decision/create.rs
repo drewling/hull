@@ -56,7 +56,12 @@ fn create_decision_inner(
         if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
             return Ok(receipt);
         }
-        persist_decision_create(transaction, input, &hash)
+        persist_decision_create(
+            transaction,
+            input,
+            &hash,
+            run_binding.map(|(run, _, _)| run),
+        )
     })
 }
 
@@ -112,6 +117,7 @@ fn persist_decision_create(
     transaction: Transaction<'_>,
     input: &CreateDecisionInput,
     hash: &ContentHash,
+    source_run: Option<RunId>,
 ) -> Result<CommitReceipt, StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
@@ -169,6 +175,7 @@ fn persist_decision_create(
     let snapshot = DecisionSnapshot {
         request: request.clone(),
         blocker_pin: pin,
+        source_run,
         model_proposal: None,
     };
     let cursor = crate::append_event(

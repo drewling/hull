@@ -1,6 +1,6 @@
 //! Seeds an isolated, minimal Runtime-backed launch fixture for ADR 0007.
 //!
-//! Run through scripts/cargo-gate:
+//! Run directly with Cargo:
 //! `cargo run -p hull-runtime --example launch_perf_fixture_seed -- <empty-data-dir>`.
 //! The app can then open that directory with `--data-dir <empty-data-dir>`.
 
