@@ -492,6 +492,11 @@ mod tests {
         use hull_runtime::{ProjectRecentlyDoneItem, ProjectRecentlyDoneSnapshot};
 
         test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| {
+            cx.set_global(crate::keymap::KeymapState::with_path(
+                std::path::PathBuf::new(),
+            ));
+        });
         let task = TaskId::new();
         let other_task = TaskId::new();
         let (harness, window) = test_cx.add_window_view(|window, cx| {
@@ -600,6 +605,29 @@ mod tests {
                     .map(|item| item.task),
                 Some(task)
             );
+            assert!(detail_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("secondary-[");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                None
+            );
+            assert!(row_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
             assert!(detail_focus.contains_focused(window, cx));
         });
 

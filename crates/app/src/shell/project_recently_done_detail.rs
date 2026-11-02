@@ -30,7 +30,17 @@ pub(super) fn recently_done_detail(
                 return;
             }
             let key = event.keystroke.key.to_ascii_lowercase();
+            let is_back_shortcut =
+                cx.try_global::<crate::keymap::KeymapState>()
+                    .is_some_and(|state| {
+                        crate::keymap::matches_state(
+                            event,
+                            crate::keymap::ActionId::BackToRecentlyDone,
+                            state,
+                        )
+                    });
             let dismisses_detail = key == "escape"
+                || is_back_shortcut
                 || (matches!(key.as_str(), "enter" | "space")
                     && dismissal_focus.is_focused(window));
             if dismisses_detail {

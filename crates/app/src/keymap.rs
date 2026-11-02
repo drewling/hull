@@ -25,6 +25,7 @@ pub(crate) enum ActionId {
     RetryStoppedRun,
     OpenInbox,
     OpenAwayBriefing,
+    BackToRecentlyDone,
 }
 
 impl ActionId {
@@ -49,6 +50,7 @@ impl ActionId {
             Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
+            Self::BackToRecentlyDone => "back_to_recently_done",
         }
     }
 }
@@ -184,6 +186,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Navigation",
         chord: "f1",
         context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::BackToRecentlyDone,
+        label: "Back to Recently done",
+        section: "Navigation",
+        chord: "secondary-[",
+        context: "Recently done detail",
     },
     ActionBinding {
         id: ActionId::RetryStoppedRun,
@@ -551,6 +560,14 @@ mod tests {
                 binding(action).unwrap().context
             ));
         }
+    }
+
+    #[test]
+    fn recently_done_back_shortcut_is_contextual_and_editable() {
+        let binding = binding(ActionId::BackToRecentlyDone).expect("registered action");
+        assert_eq!(binding.chord, "secondary-[");
+        assert_eq!(binding.section, "Navigation");
+        assert_eq!(binding.context, "Recently done detail");
     }
 
     #[test]
