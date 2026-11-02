@@ -8,6 +8,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::{collections::HashSet, ffi::OsString};
 
+#[path = "src/archive_path.rs"]
+mod archive_path;
 #[path = "src/cache_staging.rs"]
 mod cache_staging;
 
@@ -185,20 +187,20 @@ fn download_prebuilt_libs(
 
     let archive_path = cache_root.join(&archive_name);
     println!("cargo:rerun-if-changed={}", archive_path.display());
-    let cached_archive_is_valid = match fs::symlink_metadata(&archive_path) {
+    let (cached_archive_is_valid, cached_archive_exists) = match fs::symlink_metadata(&archive_path)
+    {
         Ok(metadata) if metadata.file_type().is_file() => {
             let actual_sha256 = archive_sha256(&archive_path)?;
             if actual_sha256 == expected_sha256 {
-                true
+                (true, true)
             } else {
                 eprintln!(
-                    "Cached sherpa-onnx archive SHA-256 mismatch for {}: expected {}, got {}; replacing this generated cache entry",
+                    "Cached sherpa-onnx archive SHA-256 mismatch for {}: expected {}, got {}; it will be replaced if safe",
                     archive_path.display(),
                     expected_sha256,
                     actual_sha256
                 );
-                fs::remove_file(&archive_path)?;
-                false
+                (false, true)
             }
         }
         Ok(_) => {
@@ -208,16 +210,32 @@ fn download_prebuilt_libs(
             )
             .into());
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (false, false),
         Err(error) => return Err(error.into()),
     };
 
     if !cached_archive_is_valid {
         if let Some(local_archive_dir) = env::var_os("SHERPA_ONNX_ARCHIVE_DIR") {
             let local_archive_path = PathBuf::from(local_archive_dir).join(&archive_name);
-            if !local_archive_path.is_file() {
+            let local_archive_metadata = fs::metadata(&local_archive_path).map_err(|error| {
+                format!(
+                    "Could not inspect SHERPA_ONNX_ARCHIVE_DIR archive {}: {error}",
+                    local_archive_path.display()
+                )
+            })?;
+            if !local_archive_metadata.is_file() {
                 return Err(format!(
                     "SHERPA_ONNX_ARCHIVE_DIR does not contain expected archive: {}",
+                    local_archive_path.display()
+                )
+                .into());
+            }
+
+            if cached_archive_exists
+                && archive_path::same_existing_path(&local_archive_path, &archive_path)?
+            {
+                return Err(format!(
+                    "SHERPA_ONNX_ARCHIVE_DIR archive resolves to the corrupt generated cache entry; refusing to remove caller-owned archive {}",
                     local_archive_path.display()
                 )
                 .into());
@@ -226,6 +244,9 @@ fn download_prebuilt_libs(
             verify_archive(&local_archive_path, expected_sha256)?;
             copy_file_atomically(&local_archive_path, &archive_path)?;
         } else {
+            if cached_archive_exists {
+                fs::remove_file(&archive_path)?;
+            }
             let url = download_url(&archive_name);
             eprintln!("Downloading sherpa-onnx libs from {url}");
 
