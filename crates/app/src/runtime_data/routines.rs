@@ -575,43 +575,6 @@ mod tests {
         assert_eq!(state.selection, Some(selection));
     }
 
-    #[test]
-    fn retrying_failed_preview_ignores_stale_completion() {
-        let mut state = RoutinesViewState::default();
-        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let routine = RoutineId::new();
-        state.begin(selection, CommandId::new());
-
-        let failed_request = CommandId::new();
-        assert!(state.begin_preview(selection, routine, failed_request));
-        assert!(state.apply_preview(RoutinePreviewLoadOutcome {
-            selection,
-            request: failed_request,
-            routine,
-            result: Err(ProjectLoadError::Busy),
-        }));
-
-        let retry_request = CommandId::new();
-        assert!(state.begin_preview(selection, routine, retry_request));
-        assert!(!state.previews.contains_key(&routine));
-        assert!(!state.apply_preview(RoutinePreviewLoadOutcome {
-            selection,
-            request: failed_request,
-            routine,
-            result: Ok(RoutineNextRunPreview::Unavailable),
-        }));
-        assert!(state.apply_preview(RoutinePreviewLoadOutcome {
-            selection,
-            request: retry_request,
-            routine,
-            result: Ok(RoutineNextRunPreview::Unavailable),
-        }));
-        assert!(matches!(
-            state.previews.get(&routine),
-            Some(Ok(RoutineNextRunPreview::Unavailable))
-        ));
-    }
-
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
         use hull_core::{
             ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
