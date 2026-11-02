@@ -102,6 +102,33 @@ struct CapturedSnapshot {
     capture: ProjectMutationCapture,
 }
 
+#[derive(Clone, Copy)]
+enum PatchCaptureDisposition {
+    DiscardNew,
+    PreservePending,
+}
+
+struct PatchFailure {
+    outcome: ToolOutcome,
+    capture_disposition: PatchCaptureDisposition,
+}
+
+impl PatchFailure {
+    fn safe_to_discard(outcome: ToolOutcome) -> Self {
+        Self {
+            outcome,
+            capture_disposition: PatchCaptureDisposition::DiscardNew,
+        }
+    }
+
+    fn uncertain(outcome: ToolOutcome) -> Self {
+        Self {
+            outcome,
+            capture_disposition: PatchCaptureDisposition::PreservePending,
+        }
+    }
+}
+
 pub(crate) struct SnapshotRestoreReport {
     pub(crate) restored_paths: Vec<ProjectRelativePath>,
     pub(crate) already_restored_paths: Vec<ProjectRelativePath>,
@@ -164,7 +191,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         let paths = planned.iter().map(|change| change.path.clone()).collect();
         stage_and_install_patch(&root, planned, CancellationToken::new())
             .await
-            .map_err(tool_outcome_message)?;
+            .map_err(|failure| tool_outcome_message(failure.outcome))?;
         paths
     };
     Ok(SnapshotRestoreReport {
@@ -222,39 +249,26 @@ impl Runtime {
         };
         let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
             Ok(staged) => staged,
-            Err(error) => {
-                self.discard_patch_captures(project, context, &captures)
+            Err(failure) => {
+                return self
+                    .finish_patch_failure(project, context, &captures, failure)
                     .await;
-                return error;
             }
         };
         if cancellation.is_cancelled() {
-            let outcome = rollback_cancelled_patch(staged).await;
-            self.discard_patch_captures(project, context, &captures)
+            let failure = rollback_cancelled_patch(staged).await;
+            return self
+                .finish_patch_failure(project, context, &captures, failure)
                 .await;
-            return outcome;
         }
         if let Err(error) = self
             .complete_patch_snapshots(project, context, &staged)
             .await
         {
-            let rollback_failed_paths = rollback_staged_patch_async(staged).await;
-            self.discard_patch_captures(project, context, &captures)
+            let failure = rollback_after_snapshot_completion_failure(staged, error).await;
+            return self
+                .finish_patch_failure(project, context, &captures, failure)
                 .await;
-            return match rollback_failed_paths {
-                Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
-                Ok(paths) => patch_error(
-                    "patch_rollback",
-                    &format!(
-                        "snapshot completion failed: {error}; rollback could not restore: {}",
-                        display_paths(&paths)
-                    ),
-                ),
-                Err(()) => patch_error(
-                    "patch_rollback",
-                    &format!("snapshot completion failed: {error}; rollback could not be verified"),
-                ),
-            };
         }
 
         ToolOutcome::Success {
@@ -387,6 +401,23 @@ impl Runtime {
                 .await;
         }
     }
+
+    async fn finish_patch_failure(
+        &self,
+        project: ProjectId,
+        context: &ProjectMutationContext,
+        captures: &[CapturedSnapshot],
+        failure: PatchFailure,
+    ) -> ToolOutcome {
+        if matches!(
+            failure.capture_disposition,
+            PatchCaptureDisposition::DiscardNew
+        ) {
+            self.discard_patch_captures(project, context, captures)
+                .await;
+        }
+        failure.outcome
+    }
 }
 
 async fn validate_project_patch(
@@ -412,25 +443,30 @@ async fn stage_and_install_patch(
     root: &Path,
     planned: Vec<PlannedFileChange>,
     cancellation: CancellationToken,
-) -> Result<Vec<StagedChange>, ToolOutcome> {
+) -> Result<Vec<StagedChange>, PatchFailure> {
     let root_for_stage = root.to_path_buf();
     let staged =
         match tokio::task::spawn_blocking(move || stage_patch(&root_for_stage, planned)).await {
             Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return Err(patch_error("patch_failed", &error.to_string())),
+            Ok(Err(error)) => {
+                return Err(PatchFailure::safe_to_discard(patch_error(
+                    "patch_failed",
+                    &error.to_string(),
+                )));
+            }
             Err(_) => {
-                return Err(patch_error(
+                return Err(PatchFailure::safe_to_discard(patch_error(
                     "patch_failed",
                     "patch staging could not complete",
-                ));
+                )));
             }
         };
     if cancellation.is_cancelled() {
         cleanup_stages(&staged);
-        return Err(patch_error(
+        return Err(PatchFailure::safe_to_discard(patch_error(
             "cancelled",
             "patch was cancelled before any files changed",
-        ));
+        )));
     }
     let (staged, result) = tokio::task::spawn_blocking(move || {
         let mut staged = staged;
@@ -444,28 +480,67 @@ async fn stage_and_install_patch(
         (staged, result)
     })
     .await
-    .map_err(|_| patch_error("patch_failed", "patch installation could not complete"))?;
-    result.map_err(|failure| install_failure_outcome(&failure))?;
+    .map_err(|_| {
+        PatchFailure::uncertain(patch_error(
+            "patch_failed",
+            "patch installation could not complete; filesystem state could not be verified",
+        ))
+    })?;
+    result.map_err(install_patch_failure)?;
     Ok(staged)
 }
 
-async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
+fn install_patch_failure(failure: InstallFailure) -> PatchFailure {
+    let rollback_verified = failure.rollback_failed_paths.is_empty();
+    let outcome = install_failure_outcome(&failure);
+    if rollback_verified {
+        PatchFailure::safe_to_discard(outcome)
+    } else {
+        PatchFailure::uncertain(outcome)
+    }
+}
+
+async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> PatchFailure {
     match rollback_staged_patch_async(staged).await {
-        Ok(paths) if paths.is_empty() => patch_error(
+        Ok(paths) if paths.is_empty() => PatchFailure::safe_to_discard(patch_error(
             "cancelled",
             "patch was cancelled and all changed files were restored",
-        ),
-        Ok(paths) => patch_error(
+        )),
+        Ok(paths) => PatchFailure::uncertain(patch_error(
             "patch_rollback",
             &format!(
                 "patch was cancelled; rollback could not restore: {}",
                 display_paths(&paths)
             ),
-        ),
-        Err(()) => patch_error(
+        )),
+        Err(()) => PatchFailure::uncertain(patch_error(
             "patch_rollback",
             "patch was cancelled; rollback could not be verified",
-        ),
+        )),
+    }
+}
+
+async fn rollback_after_snapshot_completion_failure(
+    staged: Vec<StagedChange>,
+    completion_error: String,
+) -> PatchFailure {
+    match rollback_staged_patch_async(staged).await {
+        Ok(paths) if paths.is_empty() => {
+            PatchFailure::safe_to_discard(patch_error("snapshot_failed", &completion_error))
+        }
+        Ok(paths) => PatchFailure::uncertain(patch_error(
+            "patch_rollback",
+            &format!(
+                "snapshot completion failed: {completion_error}; rollback could not restore: {}",
+                display_paths(&paths)
+            ),
+        )),
+        Err(()) => PatchFailure::uncertain(patch_error(
+            "patch_rollback",
+            &format!(
+                "snapshot completion failed: {completion_error}; rollback could not be verified"
+            ),
+        )),
     }
 }
 
@@ -1113,13 +1188,19 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
-        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
-        stage_patch, validate_patch, write_temporary,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PatchCaptureDisposition, PlannedFileChange,
+        create_private_temp_file, install_one, install_patch_failure, install_staged_patch,
+        read_project_file, restore_project_mutation_snapshots,
+        rollback_after_snapshot_completion_failure, rollback_cancelled_patch, stage_patch,
+        validate_patch, write_temporary,
     };
-    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+    use crate::project_mutation::ProjectMutationContext;
+    use hull_core::{
+        AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, TaskId,
+    };
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
     use std::collections::BTreeMap;
+    use std::path::Path;
     use tempfile::TempDir;
 
     fn path(value: &str) -> ProjectRelativePath {
@@ -1427,6 +1508,217 @@ mod tests {
         assert_eq!(
             std::fs::read(root.join("three.txt")).unwrap(),
             b"before three\n"
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum UncertainFailurePath {
+        Install,
+        Cancellation,
+        SnapshotCompletion,
+    }
+
+    async fn assert_uncertain_rollback_preserves_captures(
+        root: &Path,
+        failure_path: UncertainFailurePath,
+    ) {
+        let project_root = root.join("project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        std::fs::write(project_root.join("first.txt"), b"before first").unwrap();
+        std::fs::write(project_root.join("second.txt"), b"before second").unwrap();
+
+        let runtime = crate::tests::test_runtime(root);
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let (run_context, operation) =
+            crate::tests::project_file_tools::seed_project_mutation_conflict_run(
+                &runtime, project, seat, task, run, attempt,
+            )
+            .await;
+        let context = ProjectMutationContext::new(run_context, 1, operation.reference()).unwrap();
+        let planned = vec![
+            PlannedFileChange {
+                path: path("first.txt"),
+                before: Some(b"before first".to_vec()),
+                after: Some(b"after first".to_vec()),
+            },
+            PlannedFileChange {
+                path: path("second.txt"),
+                before: Some(b"before second".to_vec()),
+                after: Some(b"after second".to_vec()),
+            },
+        ];
+        let captures = runtime
+            .capture_patch_snapshots(project, &project_root, &context, &planned)
+            .await
+            .unwrap();
+        let failure = match failure_path {
+            UncertainFailurePath::Install => {
+                let mut staged = stage_patch(&project_root, planned).unwrap();
+                let install_failure = install_staged_patch(&mut staged, |index, _| {
+                    if index == 1 {
+                        std::fs::write(project_root.join("first.txt"), b"external edit").unwrap();
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap_err();
+                assert!(!install_failure.rollback_failed_paths.is_empty());
+                install_patch_failure(install_failure)
+            }
+            UncertainFailurePath::Cancellation | UncertainFailurePath::SnapshotCompletion => {
+                let mut staged = stage_patch(&project_root, planned).unwrap();
+                assert!(install_staged_patch(&mut staged, |_, _| Ok(())).is_ok());
+                std::fs::write(project_root.join("first.txt"), b"external edit").unwrap();
+                match failure_path {
+                    UncertainFailurePath::Cancellation => rollback_cancelled_patch(staged).await,
+                    UncertainFailurePath::SnapshotCompletion => {
+                        rollback_after_snapshot_completion_failure(
+                            staged,
+                            "injected snapshot completion failure".to_owned(),
+                        )
+                        .await
+                    }
+                    UncertainFailurePath::Install => unreachable!(),
+                }
+            }
+        };
+        assert!(matches!(
+            &failure.capture_disposition,
+            PatchCaptureDisposition::PreservePending
+        ));
+        runtime
+            .finish_patch_failure(project, &context, &captures, failure)
+            .await;
+
+        let fence = context.fence();
+        let snapshots = runtime
+            .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
+            .await
+            .unwrap();
+        assert_eq!(snapshots.len(), 2);
+        assert!(snapshots.iter().all(|snapshot| {
+            snapshot.state == ProjectMutationSnapshotState::Pending
+                && snapshot.before_bytes.is_some()
+        }));
+    }
+
+    #[tokio::test]
+    async fn uncertain_install_cancellation_and_snapshot_rollbacks_preserve_captures() {
+        let install_root = TempDir::new().unwrap();
+        assert_uncertain_rollback_preserves_captures(
+            install_root.path(),
+            UncertainFailurePath::Install,
+        )
+        .await;
+
+        let cancellation_root = TempDir::new().unwrap();
+        assert_uncertain_rollback_preserves_captures(
+            cancellation_root.path(),
+            UncertainFailurePath::Cancellation,
+        )
+        .await;
+
+        let completion_root = TempDir::new().unwrap();
+        assert_uncertain_rollback_preserves_captures(
+            completion_root.path(),
+            UncertainFailurePath::SnapshotCompletion,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn verified_patch_rollback_discards_only_new_captures() {
+        let root = TempDir::new().unwrap();
+        let project_root = root.path().join("project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        std::fs::write(project_root.join("first.txt"), b"before first").unwrap();
+        std::fs::write(project_root.join("second.txt"), b"before second").unwrap();
+
+        let runtime = crate::tests::test_runtime(root.path());
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let (run_context, operation) =
+            crate::tests::project_file_tools::seed_project_mutation_conflict_run(
+                &runtime, project, seat, task, run, attempt,
+            )
+            .await;
+        let context = ProjectMutationContext::new(run_context, 1, operation.reference()).unwrap();
+        let first_path = path("first.txt");
+        let fence = context.fence();
+        let first_path_for_store = first_path.clone();
+        let root_for_store = project_root.clone();
+        runtime
+            .store_call(move |store| {
+                store.capture_project_mutation_before(
+                    root_for_store,
+                    project,
+                    run,
+                    seat,
+                    1,
+                    &first_path_for_store,
+                    fence,
+                )
+            })
+            .await
+            .unwrap();
+
+        let planned = vec![
+            PlannedFileChange {
+                path: first_path.clone(),
+                before: Some(b"before first".to_vec()),
+                after: Some(b"after first".to_vec()),
+            },
+            PlannedFileChange {
+                path: path("second.txt"),
+                before: Some(b"before second".to_vec()),
+                after: Some(b"after second".to_vec()),
+            },
+        ];
+        let captures = runtime
+            .capture_patch_snapshots(project, &project_root, &context, &planned)
+            .await
+            .unwrap();
+        assert!(!captures[0].capture.newly_captured);
+        assert!(captures[1].capture.newly_captured);
+
+        let mut staged = stage_patch(&project_root, planned).unwrap();
+        let install_failure =
+            install_staged_patch(
+                &mut staged,
+                |index, _| {
+                    if index == 1 { Err(()) } else { Ok(()) }
+                },
+            )
+            .unwrap_err();
+        assert!(install_failure.rollback_failed_paths.is_empty());
+        let failure = install_patch_failure(install_failure);
+        assert!(matches!(
+            &failure.capture_disposition,
+            PatchCaptureDisposition::DiscardNew
+        ));
+        runtime
+            .finish_patch_failure(project, &context, &captures, failure)
+            .await;
+
+        let fence = context.fence();
+        let snapshots = runtime
+            .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
+            .await
+            .unwrap();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].path, first_path);
+        assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Pending);
+        assert_eq!(
+            snapshots[0].before_bytes.as_deref(),
+            Some(&b"before first"[..])
         );
     }
 }

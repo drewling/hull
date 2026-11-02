@@ -2826,4 +2826,4 @@ async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

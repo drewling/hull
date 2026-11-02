@@ -311,7 +311,7 @@ async fn public_project_write_accepts_content_above_previous_one_mib_limit() {
     assert!(written.iter().all(|byte| *byte == b'x'));
 }
 
-async fn seed_project_mutation_conflict_run(
+pub(crate) async fn seed_project_mutation_conflict_run(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,

@@ -69,7 +69,7 @@ mod process_execution;
 #[path = "tests/process_policy.rs"]
 mod process_policy;
 #[path = "tests/project_file_tools.rs"]
-mod project_file_tools;
+pub(crate) mod project_file_tools;
 #[path = "tests/project_write_invalid_root.rs"]
 mod project_write_invalid_root;
 #[path = "tests/prompt_context.rs"]
@@ -1152,7 +1152,7 @@ impl Provider for GatedProvider {
     }
 }
 
-fn test_runtime(root: &Path) -> Runtime {
+pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(root, Arc::new(ScriptedProvider { calls: None }))
 }
 
