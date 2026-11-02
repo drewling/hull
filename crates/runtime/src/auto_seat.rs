@@ -1,14 +1,16 @@
 //! Shared Auto and explicit-seat selection rules for new work.
 
 use hull_core::{
-    SeatAttention, SeatId, SeatLifecycleState, SeatView, SeatViewSnapshot, ViewAvailability,
+    AttentionReason, SeatAttention, SeatId, SeatLifecycleState, SeatView, SeatViewSnapshot,
+    ViewAvailability,
 };
 
 /// Returns seats that can receive new work, ordered by Auto-selection preference.
 ///
 /// Awake and idle-pending seats come first, followed by dormant seats, then seats whose
-/// lifecycle is unknown. Ties are stable by seat ID. Unavailable snapshots and seats that
-/// need attention, are already running, or have unavailable current-run data are excluded.
+/// lifecycle is unknown. Ties are stable by seat ID. Unavailable snapshots and seats that need
+/// attention other than a prior failure, are already running, or have unavailable current-run
+/// data are excluded.
 #[must_use]
 pub fn eligible_seat_ids(snapshot: &SeatViewSnapshot) -> Vec<SeatId> {
     if !matches!(snapshot.availability, ViewAvailability::Available(())) {
@@ -25,8 +27,13 @@ pub fn eligible_seat_ids(snapshot: &SeatViewSnapshot) -> Vec<SeatId> {
 }
 
 fn eligible_priority(seat: &SeatView) -> Option<u8> {
-    if seat.attention != SeatAttention::None
-        || !matches!(&seat.current_run, ViewAvailability::Available(None))
+    if !matches!(
+        seat.attention,
+        SeatAttention::None
+            | SeatAttention::NeedsAttention {
+                reason: AttentionReason::Failed
+            }
+    ) || !matches!(&seat.current_run, ViewAvailability::Available(None))
     {
         return None;
     }
@@ -126,5 +133,29 @@ mod tests {
 
         snapshot.availability = ViewAvailability::Unknown;
         assert_eq!(eligible_seat_ids(&snapshot), Vec::<SeatId>::new());
+    }
+
+    #[test]
+    fn failed_attention_is_eligible_only_when_no_run_is_active() {
+        let seat_id = SeatId::new();
+        let mut failed = seat_view(
+            seat_id,
+            ViewAvailability::Available(SeatLifecycleState::Awake),
+        );
+        failed.attention = SeatAttention::NeedsAttention {
+            reason: AttentionReason::Failed,
+        };
+        let mut snapshot = SeatViewSnapshot {
+            project: hull_core::ProjectId::new(),
+            cursor: hull_core::EventCursor::new(0),
+            observed_at: hull_core::Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![failed.clone()],
+        };
+        assert_eq!(eligible_seat_ids(&snapshot), vec![seat_id]);
+
+        failed.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
+        snapshot.seats = vec![failed];
+        assert!(eligible_seat_ids(&snapshot).is_empty());
     }
 }
