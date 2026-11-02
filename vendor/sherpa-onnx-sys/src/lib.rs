@@ -47,6 +47,10 @@ pub mod tts;
 pub mod vad;
 pub mod wave;
 
+#[cfg(test)]
+#[path = "cache_staging.rs"]
+mod cache_staging;
+
 pub use audio_tagging::*;
 pub use kws::*;
 pub use offline_asr::*;
