@@ -544,9 +544,7 @@ fn close_recently_done_detail(
 mod tests {
     use super::{acceptance_matches, linked_completion_matches};
     use hull_core::{Actor, SeatId, TaskId, Timestamp};
-    use hull_runtime::{
-        ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    };
+    use hull_runtime::{ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem};
 
     #[test]
     fn completion_evidence_requires_the_exact_accepted_report_link() {
@@ -556,7 +554,6 @@ mod tests {
         let item = ProjectRecentlyDoneItem {
             task: TaskId::new(),
             title: "Reviewed task".to_owned(),
-            outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
             accepted_outcome: "The authored outcome".to_owned(),
             accepted_revision: 12,
             accepted_at,

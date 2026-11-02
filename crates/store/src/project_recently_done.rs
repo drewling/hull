@@ -8,12 +8,6 @@ use serde::{Deserialize, Serialize};
 /// Maximum number of accepted work items returned for Project Home Recently done.
 pub const MAX_PROJECT_RECENTLY_DONE_ITEMS: usize = 5;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectRecentlyDoneOutcomeKind {
-    Accepted,
-}
-
 /// Explicit agent-authored completion linked to the exact revision the user accepted.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRecentlyDoneCompletion {
@@ -30,7 +24,6 @@ pub struct ProjectRecentlyDoneCompletion {
 pub struct ProjectRecentlyDoneItem {
     pub task: TaskId,
     pub title: String,
-    pub outcome_kind: ProjectRecentlyDoneOutcomeKind,
     /// The authored outcome description for the accepted work revision, not generated result text.
     pub accepted_outcome: String,
     pub accepted_revision: u64,
@@ -177,7 +170,6 @@ impl Store {
                 items.push(ProjectRecentlyDoneItem {
                     task: parse_id(&task_text)?,
                     title,
-                    outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
                     accepted_outcome,
                     accepted_revision: u64::try_from(revision).map_err(|source| {
                         StoreError::caused(StoreError::MalformedRecord, source)

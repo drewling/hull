@@ -165,7 +165,6 @@ impl Store {
                         && candidate.envelope.cursor <= high_water
                 })
                 .collect();
-            candidates.sort_by_key(|candidate| candidate.envelope.cursor);
             let has_more = candidates.len() > input.limit;
             candidates.truncate(input.limit);
             projection::attach_tool_activity(
