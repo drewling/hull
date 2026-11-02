@@ -200,12 +200,11 @@ fn can_provision_native_seat(seats: &[StartSeat]) -> bool {
     if seats.is_empty() {
         return true;
     }
-    let all_known_busy = seats.iter().all(|seat| {
+    seats.iter().all(|seat| {
         seat.attention == SeatAttention::None
             && matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
             && seat.desired_policy == Some(DeliveryPolicy::Automatic)
-    });
-    all_known_busy
+    })
 }
 
 #[cfg(test)]
