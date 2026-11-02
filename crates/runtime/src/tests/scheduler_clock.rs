@@ -248,10 +248,7 @@ async fn reopened_runtime_admits_a_due_routine_once_across_repeated_scans() {
     })
     .await
     .unwrap();
-    let wakes = reopened
-        .pending_wakes_due(project, now, 10)
-        .await
-        .unwrap();
+    let wakes = reopened.pending_wakes_due(project, now, 10).await.unwrap();
     assert_eq!(wakes.len(), 1, "the first completed scan admits one wake");
 
     reopened.inner.routine_scheduler_changed.notify_one();
