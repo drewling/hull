@@ -21,6 +21,7 @@ struct TeamCompositionProvider {
     seat: SeatId,
     other_project_seat: Option<SeatId>,
     worker_lookup_missions: bool,
+    worker_create_mission: bool,
 }
 
 impl Provider for TeamCompositionProvider {
@@ -47,6 +48,7 @@ impl Provider for TeamCompositionProvider {
         let saw_plan_data = self.saw_plan_data.clone();
         let other_project_seat = self.other_project_seat;
         let worker_lookup_missions = self.worker_lookup_missions;
+        let worker_create_mission = self.worker_create_mission;
         let finish_after = self.finish_after;
         Box::pin(async move {
             let runtime = runtime
@@ -78,6 +80,7 @@ impl Provider for TeamCompositionProvider {
                         | "project.delegate_work"
                         | "project.list_seats"
                         | "project.list_missions"
+                        | "project.create_mission"
                         | "project.read_seat_plan"
                 )
             }) {
@@ -118,7 +121,13 @@ impl Provider for TeamCompositionProvider {
                 return Ok(text_response());
             }
 
-            tool_response(invocation, seat, &request, worker_lookup_missions)
+            tool_response(
+                invocation,
+                seat,
+                &request,
+                worker_lookup_missions,
+                worker_create_mission,
+            )
         })
     }
 }
@@ -205,6 +214,7 @@ fn tool_response(
     seat: SeatId,
     request: &ProviderRequest,
     worker_lookup_missions: bool,
+    worker_create_mission: bool,
 ) -> Result<ProviderStream, ProviderError> {
     let pod_ids = created_pod_ids(request);
     let listing_seats = invocation == 0
@@ -219,6 +229,11 @@ fn tool_response(
             .any(|tool| tool.name == "project.list_seats");
     let (name, arguments) = if listing_seats {
         ("project.list_seats", serde_json::json!({}))
+    } else if worker_turn && worker_create_mission {
+        (
+            "project.create_mission",
+            serde_json::json!({"name": "Worker mission"}),
+        )
     } else if worker_turn && worker_lookup_missions {
         ("project.list_missions", serde_json::json!({}))
     } else if worker_turn {
@@ -233,22 +248,26 @@ fn tool_response(
                 serde_json::json!({"seat_id": seat.to_string()}),
             ),
             2 => (
+                "project.create_mission",
+                serde_json::json!({"name": "Roadmap"}),
+            ),
+            3 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Builders"}),
             ),
-            3 => (
+            4 => (
                 "project.rename_pod",
                 serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
             ),
-            4 => (
+            5 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Reviewers"}),
             ),
-            5 => (
+            6 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
             ),
-            6 => (
+            7 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
@@ -293,6 +312,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_delegate_work(project),
         ToolRegistration::project_list_seats(project),
         ToolRegistration::project_list_missions(project),
+        ToolRegistration::project_create_mission(project),
         ToolRegistration::project_read_seat_plan(project),
     ]
 }
@@ -320,13 +340,14 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         saw_denied_result,
         saw_team_schema: saw_team_schema.clone(),
         saw_project_roster: saw_project_roster.clone(),
-        finish_after: 8,
+        finish_after: 9,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
         seat,
         other_project_seat: Some(other_project_seat),
         worker_lookup_missions: false,
+        worker_create_mission: false,
         saw_plan_data: saw_plan_data.clone(),
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -390,6 +411,8 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
     )
     .await;
 
+    assert_project_mission_created(&runtime, project, other_project).await;
+
     assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
     verify_team_composition_replay_and_reopen(
         root.path(),
@@ -403,14 +426,34 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
     .await;
 }
 
+async fn assert_project_mission_created(
+    runtime: &Runtime,
+    project: ProjectId,
+    other_project: ProjectId,
+) {
+    let missions = runtime.project_mission_snapshot(project).await.unwrap();
+    assert_eq!(missions.missions.len(), 1);
+    assert_eq!(missions.missions[0].name, "Roadmap");
+    let other_missions = runtime
+        .project_mission_snapshot(other_project)
+        .await
+        .unwrap();
+    assert_eq!(other_missions.missions.len(), 0);
+}
+
 #[tokio::test]
 async fn worker_cannot_dispatch_project_seat_lookup() {
-    assert_worker_lookup_denied(false).await;
+    assert_worker_lookup_denied(false, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_mission_lookup() {
-    assert_worker_lookup_denied(true).await;
+    assert_worker_lookup_denied(true, false).await;
+}
+
+#[tokio::test]
+async fn worker_cannot_dispatch_project_mission_creation() {
+    assert_worker_lookup_denied(false, true).await;
 }
 
 #[tokio::test]
@@ -454,6 +497,10 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
         })
         .await
         .unwrap();
+    let registration = ToolRegistration::project_create_mission(project);
+    assert_eq!(registration.project_scope(), Some(project));
+    assert_eq!(registration.backend.requires_project_lead(), Some(project));
+
     let registration = ToolRegistration::project_list_missions(project);
     assert_eq!(registration.project_scope(), Some(project));
     assert_eq!(registration.backend.requires_project_lead(), Some(project));
@@ -485,7 +532,7 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
     assert_eq!(tree["missions"], serde_json::json!([]));
 }
 
-async fn assert_worker_lookup_denied(worker_lookup_missions: bool) {
+async fn assert_worker_lookup_denied(worker_lookup_missions: bool, worker_create_mission: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
@@ -523,6 +570,7 @@ async fn assert_worker_lookup_denied(worker_lookup_missions: bool) {
         seat: worker,
         other_project_seat: None,
         worker_lookup_missions,
+        worker_create_mission,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
     assert_cancelled_seat_plan_read(&runtime, project, worker).await;
@@ -574,6 +622,8 @@ async fn assert_worker_lookup_denied(worker_lookup_missions: bool) {
         runtime.project_roster(project, 20).await.unwrap().pods,
         Vec::new()
     );
+    let missions = runtime.project_mission_snapshot(project).await.unwrap();
+    assert_eq!(missions.missions.len(), 0);
 }
 
 async fn assert_team_composition_outputs(
@@ -596,7 +646,7 @@ async fn assert_team_composition_outputs(
         ["Platform", "Reviewers"]
     );
     assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 9);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 10);
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_team_schema.load(Ordering::SeqCst));
     assert!(saw_project_roster.load(Ordering::SeqCst));
@@ -633,7 +683,7 @@ fn assert_team_snapshots_preserve_runtime_ownership(
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 9);
+    assert_eq!(observations.len(), 10);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0].seat, seat);
