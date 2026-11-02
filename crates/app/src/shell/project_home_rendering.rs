@@ -438,6 +438,10 @@ pub(super) fn project_home_activity_label(activity: hull_core::LastActivity) -> 
     }
 }
 
+fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
+    visible_row_count == 0 && has_more
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
@@ -466,23 +470,17 @@ fn project_home_sections(
     let project = model.project;
     if let Some(needs_you) = needs_you {
         let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
-        if visible_rows.is_empty() {
-            let has_more = needs_you.next.is_some();
-            let message = if has_more {
-                "No visible decisions on this page"
-            } else {
-                "No unsnoozed decisions need your attention"
-            };
-            let mut empty = div()
+        let has_more = needs_you.next.is_some();
+        if should_show_needs_you_empty_state(visible_rows.len(), has_more) {
+            let weak = shell.clone();
+            let empty = div()
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XS))
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
-                .child(message);
-            if has_more {
-                let weak = shell.clone();
-                empty = empty.child(
+                .child("No visible decisions on this page")
+                .child(
                     Button::new("project-home-more-decisions-empty")
                         .label("See all in Inbox")
                         .ghost()
@@ -493,14 +491,8 @@ fn project_home_sections(
                             });
                         }),
                 );
-            }
-            let heading = if has_more {
-                "Needs you".to_owned()
-            } else {
-                format!("Needs you · {}", visible_rows.len())
-            };
-            sections = sections.child(project_home_section(heading, empty, theme));
-        } else {
+            sections = sections.child(project_home_section("Needs you", empty, theme));
+        } else if !visible_rows.is_empty() {
             let mut rows = div()
                 .flex()
                 .flex_col()
@@ -1144,4 +1136,16 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
         ""
     };
     format!("{prefix}{}", totals.join(" · "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_needs_you_empty_state;
+
+    #[test]
+    fn needs_you_empty_state_requires_an_additional_page() {
+        assert!(!should_show_needs_you_empty_state(0, false));
+        assert!(should_show_needs_you_empty_state(0, true));
+        assert!(!should_show_needs_you_empty_state(1, true));
+    }
 }
