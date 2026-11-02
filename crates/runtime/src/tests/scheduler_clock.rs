@@ -24,16 +24,16 @@ impl SchedulerClock for BoundaryClock {
 
 struct FixedClock {
     now: Timestamp,
-    reads: AtomicUsize,
+    sleeps: AtomicUsize,
 }
 
 impl SchedulerClock for FixedClock {
     fn now(&self) -> Timestamp {
-        self.reads.fetch_add(1, Ordering::SeqCst);
         self.now
     }
 
     fn sleep_until<'a>(&'a self, _: Timestamp) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        self.sleeps.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::pending())
     }
 }
@@ -235,30 +235,28 @@ async fn reopened_runtime_admits_a_due_routine_once_across_repeated_scans() {
     let now = Timestamp::from_utc(due.as_utc() + chrono::Duration::seconds(1));
     let clock = Arc::new(FixedClock {
         now: now.clone(),
-        reads: AtomicUsize::new(0),
+        sleeps: AtomicUsize::new(0),
     });
     reopened
         .start_routine_scheduler_with_clock(clock.clone())
         .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            let wakes = reopened
-                .pending_wakes_due(project, now.clone(), 10)
-                .await
-                .unwrap();
-            if wakes.len() == 1 {
-                break;
-            }
+        while clock.sleeps.load(Ordering::SeqCst) < 1 {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
+    let wakes = reopened
+        .pending_wakes_due(project, now.clone(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1, "the first completed scan admits one wake");
 
     reopened.inner.routine_scheduler_changed.notify_one();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while clock.reads.load(Ordering::SeqCst) < 2 {
+        while clock.sleeps.load(Ordering::SeqCst) < 2 {
             tokio::task::yield_now().await;
         }
     })
