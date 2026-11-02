@@ -50,8 +50,10 @@ mod tests {
         let caller_archive = cache_alias.join("archive.tar.bz2");
         fs::write(&cache_archive, b"archive").expect("create archive");
 
-        assert!(same_existing_path(&caller_archive, &cache_archive)
-            .expect("compare aliased archive paths"));
+        assert!(
+            same_existing_path(&caller_archive, &cache_archive)
+                .expect("compare aliased archive paths")
+        );
 
         fs::remove_dir_all(root).expect("remove temporary test directory");
     }
