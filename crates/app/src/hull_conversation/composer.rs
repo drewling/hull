@@ -313,7 +313,10 @@ fn render_ready_command_suggestions(
     panel
 }
 
-fn suggestion_diagnostics_notice(diagnostics: &[CommandDiagnostic], theme: &Theme) -> gpui::Div {
+fn suggestion_diagnostics_notice(
+    diagnostics: &[CommandDiagnostic],
+    theme: &Theme,
+) -> impl IntoElement {
     let details = diagnostics
         .iter()
         .map(|diagnostic| format!("{}: {}", diagnostic.source.display(), diagnostic.message))
