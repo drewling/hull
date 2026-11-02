@@ -20,13 +20,23 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     let first_mission = hull_core::MissionId::new();
     let second_mission = hull_core::MissionId::new();
     let slice = SliceId::new();
-    create_tree(&store, project, seat, first_mission, second_mission, slice);
+    let second_slice = SliceId::new();
+    create_tree(
+        &store,
+        project,
+        seat,
+        first_mission,
+        second_mission,
+        slice,
+        second_slice,
+    );
     let (decision, option) = create_slice_decisions(&store, project, seat, first_mission, slice);
 
     let before_reopen = store.project_mission_snapshot(project).unwrap();
     assert_eq!(before_reopen.missions.len(), 2);
     assert_eq!(before_reopen.missions[0].id, first_mission);
     assert_eq!(before_reopen.missions[0].slices[0].id, slice);
+    assert_eq!(before_reopen.missions[0].slices[1].id, second_slice);
     assert_eq!(before_reopen.missions[0].needs_you_count, 1);
     assert_eq!(before_reopen.missions[0].slices[0].needs_you_count, 1);
     assert_eq!(before_reopen.missions[1].needs_you_count, 0);
@@ -51,6 +61,7 @@ fn create_tree(
     first_mission: hull_core::MissionId,
     second_mission: hull_core::MissionId,
     slice: SliceId,
+    second_slice: SliceId,
 ) {
     store
         .create_project(CommandId::new(), project, "Sidebar project")
@@ -77,6 +88,14 @@ fn create_tree(
             parent: Scope::new(project, Some(first_mission), None).unwrap(),
             slice,
             name: "First slice".to_owned(),
+        })
+        .unwrap();
+    store
+        .create_slice(CreateSliceInput {
+            command_id: CommandId::new(),
+            parent: Scope::new(project, Some(first_mission), None).unwrap(),
+            slice: second_slice,
+            name: "Second slice".to_owned(),
         })
         .unwrap();
 }

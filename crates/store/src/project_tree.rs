@@ -97,8 +97,8 @@ fn load_missions(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
 ) -> Result<Vec<ProjectMission>, StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT id,name FROM missions WHERE project_id=?1 ORDER BY rowid,id")?;
+    let mut statement =
+        transaction.prepare("SELECT id,name FROM missions WHERE project_id=?1 ORDER BY rowid")?;
     let rows = statement.query_map([project.to_string()], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
@@ -115,7 +115,7 @@ fn load_missions(
     drop(statement);
 
     let mut slices_statement = transaction
-        .prepare("SELECT id,mission_id,name FROM slices WHERE project_id=?1 ORDER BY rowid,id")?;
+        .prepare("SELECT id,mission_id,name FROM slices WHERE project_id=?1 ORDER BY rowid")?;
     let slices = slices_statement.query_map([project.to_string()], |row| {
         Ok((
             row.get::<_, String>(0)?,
