@@ -933,32 +933,67 @@ fn write_temporary(
 }
 
 fn create_private_temp_file(path: &Path) -> Result<(File, Permissions), std::io::Error> {
+    let default_permissions = default_file_permissions(path.parent().unwrap_or(Path::new(".")))?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o666);
+        options.mode(0o600);
     }
     let file = options.open(path)?;
-    let default_permissions = match file.metadata() {
-        Ok(metadata) => metadata.permissions(),
+    Ok((file, default_permissions))
+}
+
+#[cfg(unix)]
+fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for _ in 0..3 {
+        let path = parent.join(format!(".hull-mode-{}.tmp", hull_core::CommandId::new()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o666);
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let permissions = match file.metadata() {
+            Ok(metadata) => metadata.permissions(),
+            Err(error) => {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        drop(file);
+        fs::remove_file(&path)?;
+        return Ok(permissions);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create permissions probe",
+    ))
+}
+
+#[cfg(not(unix))]
+fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
+    let path = parent.join(format!(".hull-mode-{}.tmp", hull_core::CommandId::new()));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let permissions = file.metadata().map(|metadata| metadata.permissions());
+    drop(file);
+    let permissions = match permissions {
+        Ok(permissions) => permissions,
         Err(error) => {
-            drop(file);
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(&path);
             return Err(error);
         }
     };
-    #[cfg(unix)]
-    if let Err(error) = {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(Permissions::from_mode(0o600))
-    } {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(error);
-    }
-    Ok((file, default_permissions))
+    fs::remove_file(&path)?;
+    Ok(permissions)
 }
 
 fn install_staged_patch(
@@ -1101,6 +1136,13 @@ mod tests {
         let (file, default_permissions) = create_private_temp_file(&private_path).unwrap();
         let default_mode = default_permissions.mode() & 0o777;
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(std::fs::read_dir(temporary.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".hull-mode-")
+        }));
         drop(file);
         std::fs::remove_file(private_path).unwrap();
 
