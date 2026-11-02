@@ -680,6 +680,18 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectListOwnRoutines { .. } = &registration.backend {
+            crate::tools::routine::list_own_routines(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
                 .await
@@ -1133,7 +1145,8 @@ fn validate_tool_backend(
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectReadSeatPlan { project }
-    | ToolBackend::ProjectCreateRoutine { project } = backend
+    | ToolBackend::ProjectCreateRoutine { project }
+    | ToolBackend::ProjectListOwnRoutines { project } = backend
     {
         return if context.scope.project() == *project {
             Ok(())
@@ -1186,6 +1199,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
+        | ToolBackend::ProjectListOwnRoutines { .. }
         | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")
         }
