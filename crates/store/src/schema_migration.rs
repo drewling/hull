@@ -865,5 +865,20 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 51)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 51 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision)
+             SELECT seats.project_id,seats.id,'automatic',0 FROM seats
+             WHERE NOT EXISTS(
+                 SELECT 1 FROM seat_delivery_controls
+                 WHERE seat_delivery_controls.project_id=seats.project_id
+                     AND seat_delivery_controls.seat_id=seats.id
+             );",
+        )?;
+        transaction.pragma_update(None, "user_version", 52)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
