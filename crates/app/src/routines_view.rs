@@ -31,20 +31,19 @@ use hull_core::{
 };
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, QueueItemId, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
-    WakeId, format_local_timestamp,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, QueueItemId,
+    Recurrence, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
+    Timestamp, ValidatedZone, WakeId, format_local_timestamp,
 };
-use hull_runtime::RoutineNextRunPreview;
 use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
 #[cfg(debug_assertions)]
 use hull_runtime::{RoutineListItem, RoutineListPage};
+use hull_runtime::{RoutineNextRunPreview, WorkSnapshot};
 
 use crate::components::{empty_state, error_state, loading_state};
-#[cfg(debug_assertions)]
 use crate::shell::runtime_data::ProjectLoadError;
 #[cfg(debug_assertions)]
 use crate::shell::runtime_data::routines::RoutinePageLoadOutcome;
@@ -116,6 +115,25 @@ fn last_runs_capture_next_due(routine: RoutineId) -> Option<NextDue> {
     })
 }
 
+#[cfg(debug_assertions)]
+fn captured_last_run(
+    project: ProjectId,
+    routine: RoutineId,
+    state: hull_runtime::RoutineLastRunState,
+    at: Timestamp,
+) -> hull_runtime::RoutineLastRun {
+    hull_runtime::RoutineLastRun {
+        project,
+        routine,
+        occurrence: OccurrenceId::new(),
+        task: TaskId::new(),
+        obligation: QueueItemId::new(),
+        run: RunId::new(),
+        state,
+        at,
+    }
+}
+
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
     selection: ProjectSelection,
@@ -124,6 +142,8 @@ pub(crate) struct RoutinesView {
     shell: gpui::WeakEntity<AppShell>,
     load_task: Option<Task<()>>,
     preview_task: Option<Task<()>>,
+    declared_result: Option<DeclaredResultDetail>,
+    declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
@@ -182,6 +202,61 @@ enum FrequencyChange {
     #[default]
     Unchanged,
     UserSelected,
+}
+
+struct DeclaredResultDetail {
+    selection: ProjectSelection,
+    routine: RoutineId,
+    last_run: hull_runtime::RoutineLastRun,
+    load: DeclaredResultLoad,
+}
+
+enum DeclaredResultLoad {
+    Loading,
+    Loaded(Result<Box<WorkSnapshot>, ProjectLoadError>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DeclaredResultValue {
+    Text(String),
+    NoDeclaration,
+    DifferentSource,
+    BindingMismatch,
+}
+
+const MAX_DECLARED_RESULT_CHARS: usize = 1_200;
+
+fn declared_result_value(
+    project: ProjectId,
+    routine: RoutineId,
+    last_run: hull_runtime::RoutineLastRun,
+    snapshot_project: ProjectId,
+    snapshot_task: TaskId,
+    completion: Option<(&str, QueueItemId, RunId)>,
+) -> DeclaredResultValue {
+    if last_run.project != project
+        || last_run.routine != routine
+        || snapshot_project != project
+        || snapshot_task != last_run.task
+    {
+        return DeclaredResultValue::BindingMismatch;
+    }
+    let Some((result, source_item, source_run)) = completion else {
+        return DeclaredResultValue::NoDeclaration;
+    };
+    if source_item != last_run.obligation || source_run != last_run.run {
+        return DeclaredResultValue::DifferentSource;
+    }
+    let mut chars = result.chars();
+    let bounded = chars
+        .by_ref()
+        .take(MAX_DECLARED_RESULT_CHARS)
+        .collect::<String>();
+    DeclaredResultValue::Text(if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
+    })
 }
 
 fn frequency_for_recurrence(recurrence: &Recurrence) -> Option<bool> {
@@ -284,6 +359,8 @@ impl RoutinesView {
             shell,
             load_task: None,
             preview_task: None,
+            declared_result: None,
+            declared_result_task: None,
             pending_command: None,
             pending_author: None,
             mutation_busy: false,
@@ -593,7 +670,7 @@ impl RoutinesView {
             });
             self.state.last_runs.insert(
                 id,
-                last_run.map(|state| hull_runtime::RoutineLastRun { state, at: now }),
+                last_run.map(|state| captured_last_run(project, id, state, now)),
             );
             let preview = next_due.map_or(RoutineNextRunPreview::Unavailable, |due| {
                 RoutineNextRunPreview::Stored {
@@ -697,6 +774,8 @@ impl RoutinesView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.declared_result = None;
+        self.declared_result_task = None;
         #[cfg(debug_assertions)]
         if self.capture_fixture.take().is_some() {
             self.state = RoutinesViewState::default();
@@ -939,6 +1018,82 @@ impl RoutinesView {
         self.state.previews.remove(&routine);
         self.load_missing_previews(cx);
         cx.notify();
+    }
+
+    fn toggle_declared_result(
+        &mut self,
+        routine: RoutineId,
+        last_run: Option<hull_runtime::RoutineLastRun>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(last_run) = last_run else {
+            return;
+        };
+        if last_run.project != self.selection.project() || last_run.routine != routine {
+            return;
+        }
+        let is_open = self.declared_result.as_ref().is_some_and(|detail| {
+            detail.selection == self.selection
+                && detail.routine == routine
+                && detail.last_run == last_run
+        });
+        if is_open {
+            self.declared_result = None;
+            self.declared_result_task = None;
+            cx.notify();
+            return;
+        }
+        self.load_declared_result(routine, last_run, cx);
+    }
+
+    fn load_declared_result(
+        &mut self,
+        routine: RoutineId,
+        last_run: hull_runtime::RoutineLastRun,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = self.selection;
+        self.declared_result = Some(DeclaredResultDetail {
+            selection,
+            routine,
+            last_run,
+            load: DeclaredResultLoad::Loading,
+        });
+        let data = self.data.clone();
+        self.declared_result_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.work_snapshot(last_run.task).await;
+            let _ = this.update(cx, |view, cx| {
+                let Some(detail) = view.declared_result.as_mut() else {
+                    return;
+                };
+                if detail.selection != selection
+                    || detail.routine != routine
+                    || detail.last_run != last_run
+                {
+                    return;
+                }
+                detail.load = DeclaredResultLoad::Loaded(result.map(Box::new));
+                view.declared_result_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn retry_declared_result(
+        &mut self,
+        routine: RoutineId,
+        last_run: hull_runtime::RoutineLastRun,
+        cx: &mut Context<Self>,
+    ) {
+        if self.declared_result.as_ref().is_some_and(|detail| {
+            detail.selection == self.selection
+                && detail.routine == routine
+                && detail.last_run == last_run
+                && matches!(detail.load, DeclaredResultLoad::Loaded(Err(_)))
+        }) {
+            self.load_declared_result(routine, last_run, cx);
+        }
     }
 
     fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
@@ -2120,14 +2275,24 @@ mod tests {
             last_run_display(None, now, &time_zone),
             ("Not run yet".to_owned(), None)
         );
+        let run_identity = hull_runtime::RoutineLastRun {
+            project: hull_core::ProjectId::new(),
+            routine: hull_core::RoutineId::new(),
+            occurrence: hull_core::OccurrenceId::new(),
+            task: hull_core::TaskId::new(),
+            obligation: hull_core::QueueItemId::new(),
+            run: hull_core::RunId::new(),
+            state: RoutineLastRunState::Failed,
+            at: now,
+        };
         let (failed, tooltip) = last_run_display(
             Some(RoutineLastRun {
-                state: RoutineLastRunState::Failed,
                 at: Timestamp::from_utc(
                     DateTime::parse_from_rfc3339("2026-10-24T23:15:00Z")
                         .expect("valid last-run timestamp")
                         .to_utc(),
                 ),
+                ..run_identity
             }),
             now,
             &time_zone,
@@ -2146,11 +2311,101 @@ mod tests {
                         .expect("valid older timestamp")
                         .to_utc(),
                 ),
+                ..run_identity
             }),
             now,
             &time_zone,
         );
         assert_eq!(older, "Succeeded · Oct 24");
+    }
+
+    #[test]
+    fn declared_result_requires_matching_project_task_and_source_run() {
+        let project = hull_core::ProjectId::new();
+        let routine = hull_core::RoutineId::new();
+        let occurrence = hull_core::OccurrenceId::new();
+        let task = hull_core::TaskId::new();
+        let obligation = hull_core::QueueItemId::new();
+        let run = hull_core::RunId::new();
+        let last_run = hull_runtime::RoutineLastRun {
+            project,
+            routine,
+            occurrence,
+            task,
+            obligation,
+            run,
+            state: hull_runtime::RoutineLastRunState::Uncertain,
+            at: Timestamp::now(),
+        };
+        let value = |snapshot_project, snapshot_task, completion| {
+            super::declared_result_value(
+                project,
+                routine,
+                last_run,
+                snapshot_project,
+                snapshot_task,
+                completion,
+            )
+        };
+
+        assert_eq!(
+            value(project, task, Some(("saved", obligation, run))),
+            super::DeclaredResultValue::Text("saved".to_owned())
+        );
+        assert_eq!(
+            value(project, task, None),
+            super::DeclaredResultValue::NoDeclaration
+        );
+        assert_eq!(
+            value(
+                project,
+                task,
+                Some(("newer", hull_core::QueueItemId::new(), run))
+            ),
+            super::DeclaredResultValue::DifferentSource
+        );
+        assert_eq!(
+            value(
+                project,
+                task,
+                Some(("newer run", obligation, hull_core::RunId::new()))
+            ),
+            super::DeclaredResultValue::DifferentSource
+        );
+        assert_eq!(
+            value(hull_core::ProjectId::new(), task, None),
+            super::DeclaredResultValue::BindingMismatch
+        );
+        assert_eq!(
+            super::declared_result_value(
+                project,
+                hull_core::RoutineId::new(),
+                last_run,
+                project,
+                task,
+                None,
+            ),
+            super::DeclaredResultValue::BindingMismatch
+        );
+        assert_eq!(
+            value(project, hull_core::TaskId::new(), None),
+            super::DeclaredResultValue::BindingMismatch
+        );
+        assert_eq!(
+            value(
+                project,
+                task,
+                Some((
+                    "x".repeat(super::MAX_DECLARED_RESULT_CHARS + 1).as_str(),
+                    obligation,
+                    run
+                ))
+            ),
+            super::DeclaredResultValue::Text(format!(
+                "{}…",
+                "x".repeat(super::MAX_DECLARED_RESULT_CHARS)
+            ))
+        );
     }
 
     #[test]
