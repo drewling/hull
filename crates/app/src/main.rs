@@ -189,7 +189,7 @@ fn install_app_commands(cx: &mut App) {
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(420.), px(300.)), cx);
+    let bounds = Bounds::centered(None, size(px(420.), px(360.)), cx);
     if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -197,7 +197,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
                 title: Some("About Hull".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(420.), px(300.))),
+            window_min_size: Some(size(px(420.), px(360.))),
             ..Default::default()
         },
         |window, cx| {
