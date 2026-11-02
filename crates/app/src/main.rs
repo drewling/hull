@@ -127,16 +127,7 @@ fn main() {
                 },
                 move |window, cx| {
                     let shell = cx.new(|cx| AppShell::new(window, cx, window_launch));
-                    window.on_window_should_close(cx, |window, cx| {
-                        let is_last_window = cx.windows().len() == 1;
-                        let active_response = cx.global::<QuitWarningState>().response_active();
-                        if is_last_window && active_response {
-                            show_quit_warning(window, cx);
-                            false
-                        } else {
-                            true
-                        }
-                    });
+                    install_quit_guard(window, cx);
                     shell
                 },
             ) {
@@ -153,6 +144,17 @@ fn main() {
             }
             let _ = window;
         });
+}
+
+fn install_quit_guard(window: &mut Window, cx: &mut App) {
+    window.on_window_should_close(cx, |window, cx| {
+        if cx.global::<QuitWarningState>().response_active() {
+            show_quit_warning(window, cx);
+            false
+        } else {
+            true
+        }
+    });
 }
 
 fn install_app_commands(cx: &mut App) {
@@ -195,6 +197,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
             ..Default::default()
         },
         |window, cx| {
+            install_quit_guard(window, cx);
             let appearance = theme::effective_appearance(window.appearance());
             cx.new(|_| AboutWindow::new(appearance))
         },
@@ -228,7 +231,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
     let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Quit")];
     let response = window.prompt(
         PromptLevel::Warning,
-        "A response is still running. Quitting may stop it before it finishes.",
+        "A Hull chat response is still running. Quitting may stop it before it finishes.",
         None,
         &answers,
         cx,
@@ -241,4 +244,61 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShowAbout, install_quit_guard, show_about};
+    use crate::quit_warning::QuitWarningState;
+    use gpui::{AppContext, Context, Render, TestAppContext, VisualTestContext, Window};
+
+    struct TestRoot;
+
+    impl Render for TestRoot {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+
+    fn open_guarded_window(cx: &mut TestAppContext) -> gpui::WindowHandle<TestRoot> {
+        cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                install_quit_guard(window, cx);
+                cx.new(|_| TestRoot)
+            })
+            .expect("test window should open")
+        })
+    }
+
+    #[gpui::test]
+    fn active_hull_chat_response_guards_main_and_auxiliary_window_closes(cx: &mut TestAppContext) {
+        let state = QuitWarningState::default();
+        cx.update(|cx| cx.set_global(state.clone()));
+        let main = open_guarded_window(cx);
+        let about = cx.update(|cx| {
+            show_about(&ShowAbout, cx);
+            cx.windows()
+                .into_iter()
+                .last()
+                .expect("About should open a window")
+        });
+        state.set_response_active(true);
+
+        let mut main_context = VisualTestContext::from_window(main.into(), cx);
+        assert!(!main_context.simulate_close());
+
+        // Model cancelling the first prompt, then closing the final auxiliary window.
+        state.end_prompt();
+        let mut about_context = VisualTestContext::from_window(about, cx);
+        assert!(!about_context.simulate_close());
+        assert!(state.response_active());
+        assert!(
+            !state.begin_prompt(),
+            "the auxiliary close should open its own prompt"
+        );
+    }
 }
