@@ -1747,6 +1747,119 @@ async fn runtime_holds_exclusive_store_coordinator_while_open() {
 }
 
 #[tokio::test]
+async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("pending.txt"), b"before image").unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "pending-patch-recovery".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "pending patch recovery".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1));
+    let lease = runtime
+        .acquire_owner(project, seat, format!("hull-runtime:{run}"), expires_at)
+        .await
+        .unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![source.clone()],
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: source,
+        credential_ref: None,
+    };
+    let pending_path = ProjectRelativePath::new("pending.txt").unwrap();
+    runtime
+        .store_call(move |store| {
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                lease.fence,
+                &operation.as_ref(),
+            )?;
+            store.capture_project_mutation_before(
+                &project_root,
+                project,
+                run,
+                seat,
+                1,
+                &pending_path,
+                lease.fence,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        runtime.reconcile_startup(project, 32).await,
+        Err(RuntimeError::StartupReconciliationRequired)
+    ));
+    let snapshot = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap()
+            .state,
+        RunState::Running
+    );
+    assert_eq!(
+        snapshot
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt)
+            .unwrap()
+            .state,
+        AttemptState::Running
+    );
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
