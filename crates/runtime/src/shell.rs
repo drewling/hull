@@ -359,7 +359,6 @@ fn flush_pending_output(state: &mut ShellTaskState) {
 
 fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {
     let width = match bytes[start] {
-        0x00..=0x7F => 1,
         0xC2..=0xDF => 2,
         0xE0..=0xEF => 3,
         0xF0..=0xF4 => 4,
@@ -373,8 +372,7 @@ fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {
         Ok(_) => end,
         Err(error) => error
             .error_len()
-            .map(|length| start + length.min(end - start))
-            .unwrap_or(end),
+            .map_or(end, |length| start + length.min(end - start)),
     }
 }
 
