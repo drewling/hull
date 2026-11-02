@@ -115,9 +115,11 @@ impl Runtime {
                 store.startup_recovery_snapshot(project, max_records, max_records)
             })
             .await?;
+        if snapshot.pending_project_mutation_snapshots {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
         let now = chrono::Utc::now();
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
-
         if !snapshot.staged_writes.is_empty() {
             let Some(root) = self.project_write_root(project)? else {
                 return Err(RuntimeError::StartupReconciliationRequired);
@@ -135,6 +137,9 @@ impl Runtime {
             })
             .await?;
         let now = chrono::Utc::now();
+        if snapshot.pending_project_mutation_snapshots {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
         let interrupted_runs = snapshot
             .runs
@@ -235,6 +240,7 @@ impl Runtime {
             || has_running_attempt
             || !snapshot.unsettled_effect_runs.is_empty()
             || !snapshot.staged_writes.is_empty()
+            || snapshot.pending_project_mutation_snapshots
         {
             return Err(RuntimeError::StartupReconciliationRequired);
         }

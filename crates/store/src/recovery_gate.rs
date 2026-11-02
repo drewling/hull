@@ -15,7 +15,10 @@ fn project_has_recovery_blockers(
             "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))
              OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
              OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
-             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
+             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')
+             OR EXISTS(SELECT 1 FROM project_mutation_snapshots s
+                       JOIN project_mutation_rounds r ON r.id=s.round_id
+                       WHERE r.project_id=?1 AND s.state='pending')",
             [project.to_string()],
             |row| row.get(0),
         )

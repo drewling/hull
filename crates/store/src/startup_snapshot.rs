@@ -247,6 +247,15 @@ impl Store {
             let owners = load_recovery_owners(&transaction, &project_text)?;
             let staged_writes =
                 load_pending_staged_writes(&transaction, project, max_pending_staged_writes)?;
+            let pending_project_mutation_snapshots: bool = transaction.query_row(
+                "SELECT EXISTS(
+                     SELECT 1 FROM project_mutation_snapshots s
+                     JOIN project_mutation_rounds r ON r.id=s.round_id
+                     WHERE r.project_id=?1 AND s.state='pending'
+                 )",
+                [&project_text],
+                |row| row.get(0),
+            )?;
 
             transaction.commit()?;
             Ok(StartupRecoverySnapshot {
@@ -255,6 +264,7 @@ impl Store {
                 unsettled_effect_runs,
                 owners,
                 staged_writes,
+                pending_project_mutation_snapshots,
             })
         })
     }
