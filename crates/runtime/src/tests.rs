@@ -1829,9 +1829,9 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "The persisted run, patch journal, and reopen sequence are clearest in one acceptance test."
+    reason = "The persisted run and pending patch journal are clearest in one owner-fence regression."
 )]
-async fn runtime_startup_recovers_a_persisted_patch_batch_before_run_reconciliation() {
+async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -1870,7 +1870,7 @@ async fn runtime_startup_recovers_a_persisted_patch_batch_before_run_reconciliat
         .await
         .unwrap();
 
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1));
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(2));
     let lease = runtime
         .acquire_owner(project, seat, format!("hull-runtime:{run}"), expires_at)
         .await
@@ -1926,16 +1926,15 @@ async fn runtime_startup_recovers_a_persisted_patch_batch_before_run_reconciliat
         .await
         .unwrap();
     fs::write(&target, b"after image").unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let reopened = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ScriptedProvider { calls: None }),
-        vec![ToolRegistration::project_file_write(project, &project_root)],
-    );
-    reopened.reconcile_startup(project, 32).await.unwrap();
+    assert!(matches!(
+        runtime.reconcile_startup(project, 32).await,
+        Err(RuntimeError::StartupReconciliationRequired)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"after image");
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    runtime.reconcile_startup(project, 32).await.unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"before image");
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn assert_pending_patch_snapshot_keeps_run_active(
