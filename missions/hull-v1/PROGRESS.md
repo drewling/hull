@@ -4,6 +4,8 @@ Current state (2026-11-01): Slice 13, Emergency stabilise, is active under the o
 
 Slices 04 to 12 retain implementation or acceptance work. Slice 12 has substantial implementation with open proof gaps. See each slice's `PROGRESS.md` for current status.
 
+Through main `565e932f`, transcript messages and fenced code have copy actions and keyboard-reachable code scrolling (#1138). Native visual, keyboard and VoiceOver evidence remains in [Open nits](NOTES.md#open-nits) (#1143). User-model import selections above five files have read-only paged previews, not cross-page adoption (#1139); journal reads reject future high-water boundaries (#1141). See [user-model progress](slices/06-user-model/PROGRESS.md) for its remaining proof gaps. The Slice 13 host sample was idle with no cohort or active work, and is not matrix or budget acceptance (#1124). Recent Runtime and Store increments are summarized in [V2 progress](../hull-v2/PROGRESS.md), not as V1 acceptance.
+
 - [x] Research, architecture, foundation (closed slices 01 to 03, in git history)
 - [ ] Slices 04 to 12 accepted against their proof contracts
 - [ ] Final native grade against Zed and Zeron
