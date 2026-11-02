@@ -215,10 +215,10 @@ fn quit(_: &Quit, cx: &mut App) {
     let window = cx
         .active_window()
         .or_else(|| cx.windows().into_iter().next());
-    if let Some(window) = window {
-        if let Err(error) = window.update(cx, |_, window, cx| show_quit_warning(window, cx)) {
-            tracing::warn!(%error, "could not show quit confirmation");
-        }
+    if let Some(window) = window
+        && let Err(error) = window.update(cx, |_, window, cx| show_quit_warning(window, cx))
+    {
+        tracing::warn!(%error, "could not show quit confirmation");
     }
 }
 
@@ -250,7 +250,9 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
 mod tests {
     use super::{ShowAbout, install_quit_guard, show_about};
     use crate::quit_warning::QuitWarningState;
-    use gpui::{AppContext, Context, Render, TestAppContext, VisualTestContext, Window};
+    use gpui::{
+        AppContext, Context, Render, TestAppContext, VisualTestContext, Window, WindowOptions,
+    };
 
     struct TestRoot;
 
@@ -266,7 +268,7 @@ mod tests {
 
     fn open_guarded_window(cx: &mut TestAppContext) -> gpui::WindowHandle<TestRoot> {
         cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
+            cx.open_window(WindowOptions::default(), |window, cx| {
                 install_quit_guard(window, cx);
                 cx.new(|_| TestRoot)
             })
