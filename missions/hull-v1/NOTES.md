@@ -26,7 +26,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 
 - Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
 - Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
-- Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
 - Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
