@@ -79,6 +79,9 @@ impl HullConversationView {
             CommandSuggestionState::Idle | CommandSuggestionState::Loading => {
                 panel.child(suggestion_message("Loading commands and skills…", theme))
             }
+            CommandSuggestionState::Unavailable(message) => {
+                panel.child(suggestion_message(message, theme))
+            }
             CommandSuggestionState::Failed(message) => {
                 render_failed_command_suggestions(panel, message, theme, cx)
             }
