@@ -23,6 +23,14 @@ struct CreateRoutineArguments {
     weekdays: Option<Vec<i8>>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateOwnRoutineArguments {
+    title: String,
+    instruction: String,
+    at: String,
+}
+
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
 
 #[derive(Deserialize)]
@@ -304,6 +312,96 @@ pub(crate) async fn create_routine(
         Err(_) => ToolOutcome::Unknown {
             reason: "routine creation was not confirmed; read project routines before retrying"
                 .into(),
+        },
+    }
+}
+
+pub(crate) async fn create_own_routine(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine creation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    if arguments.title.trim().is_empty() || arguments.instruction.trim().is_empty() {
+        return invalid_arguments();
+    }
+    let Ok(at) = serde_json::from_value::<Timestamp>(serde_json::Value::String(arguments.at))
+    else {
+        return invalid_arguments();
+    };
+    let project = context.run.scope.project();
+    let seat = context.run.owner.seat;
+    let Ok(scope) = Scope::new(project, None, None) else {
+        return invalid_arguments();
+    };
+    let call_uuid = call.id().as_uuid();
+    let routine = RoutineId::from_uuid(call_uuid);
+    let message_id = MessageId::from_uuid(call_uuid);
+    let Ok(authored) = runtime
+        .author_routine_input_for_tool(project, arguments.instruction, message_id)
+        .await
+    else {
+        return ToolOutcome::Unknown {
+            reason: "routine input could not be pinned; check your routine list before retrying"
+                .into(),
+        };
+    };
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope,
+        target: seat,
+        work: PinnedRoutineWork {
+            outcome: arguments.title,
+            done_condition: "The routine's requested work is complete and verified.".into(),
+            payload: authored.payload,
+            source_revision: authored.source_revision,
+        },
+        recurrence: Recurrence::OneOff { at },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::<PausedRange>::new(),
+        next_due: None,
+    };
+    let input = CreateRoutineInput {
+        command_id: CommandId::from_uuid(call_uuid),
+        scheduled_at: Timestamp::now(),
+        definition,
+    };
+    match runtime
+        .create_routine_for_seat(input, context.run.run, context.run.owner)
+        .await
+    {
+        Ok(_) => {
+            let Ok(Some(item)) = runtime.routine(project, routine).await else {
+                return created_without_readback(routine, project);
+            };
+            if item.deleted_at.is_some()
+                || item.definition.id != routine
+                || item.definition.scope.project() != project
+                || item.definition.target != seat
+            {
+                return created_without_readback(routine, project);
+            }
+            let preview = runtime.preview_routine_next(project, routine).await.ok();
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: persisted_confirmation(project, &item.definition, preview.as_ref()),
+                }],
+            }
+        }
+        Err(_) => ToolOutcome::Unknown {
+            reason: "routine creation was not confirmed; list your routines before retrying".into(),
         },
     }
 }

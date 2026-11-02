@@ -682,6 +682,18 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectCreateOwnRoutine { .. } = &registration.backend {
+            crate::tools::routine::create_own_routine(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectListOwnRoutines { .. } = &registration.backend {
             crate::tools::routine::list_own_routines(
                 self,
@@ -1210,6 +1222,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListMissions { .. }
         | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
+        | ToolBackend::ProjectCreateOwnRoutine { .. }
         | ToolBackend::ProjectListOwnRoutines { .. }
         | ToolBackend::ProjectCancelOwnRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
