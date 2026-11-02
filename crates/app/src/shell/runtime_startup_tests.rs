@@ -54,18 +54,25 @@ fn wait_for_runtime_bootstrap(
     phase: &str,
     predicate: impl Fn(&super::AppShell) -> bool,
 ) {
+    // This bounds repeated parked waits; an individual scheduler drain is synchronous.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         window.run_until_parked();
-        let task_ready = window.update(|_, cx| {
+        let reached = window.update(|_, cx| {
+            let shell = shell.read(cx);
             shell
-                .read(cx)
                 .runtime_bootstrap_task
                 .as_ref()
                 .map_or(true, |task| task.is_ready())
+                && predicate(shell)
         });
-        if task_ready {
+        if reached {
             break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for runtime startup {phase}"
+        );
     }
     assert!(
         window.update(|_, cx| predicate(shell.read(cx))),
