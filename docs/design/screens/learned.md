@@ -2,6 +2,8 @@
 
 User job: "See what Hull thinks I want, and fix it." Beliefs about how the user decides, with the evidence behind each, correctable and forgettable. Product shape is in [ia.md](../ia.md) and `docs/design/screens/` user model notes. This file is the build target for the Slice 11 learned fixes. Keep what ships: the beliefs list, evidence preview with Show all and Show fewer, Correct, Forget source, import, the learning-off line.
 
+Learned has one app-wide home in the sidebar after Routines, outside the project tree. Do not repeat it under each project. The page must identify the scope of beliefs and preserve project-specific learning controls; an app-wide entry does not merge project data or silently change its scope. If a project is required and none is available, show why the destination is unavailable rather than leaving a dead control.
+
 ## Breadcrumb
 
 Title area reads "Learned" as the page title. A breadcrumb is only shown inside a nested view (a belief or an import), as "Learned" then a `ChevronRight` icon at 12 px in `text_faint`, then the belief name. The chevron is an icon, never a typed character, and "Learned" is a link with hover and focus. The top level has no breadcrumb.
