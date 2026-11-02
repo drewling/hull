@@ -42,7 +42,7 @@ Source search of `crates/app/src` at staging, plus the shared-dev frames viewed 
 - [ ] Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
 - [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
 
-## Simpler first view
+## Proposed simpler first view
 
 - **Project Home:** Lead with one Active work list for what is happening and needs attention. Remove the separate Seats and Seat plans lists from the first view; keep access to seats in the sidebar and seat plans from their relevant seat or work detail. Preserve existing information and actions, including loading, empty and error states, rather than deleting the underlying capabilities.
 - **Mission usage:** Put cost and token usage on one compact line instead of two. Keep currencies distinct and retain estimate, partial and unknown labels. Mission cost remains available as required by GOAL.md.
