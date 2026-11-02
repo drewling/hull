@@ -82,9 +82,9 @@ fn format_own_routines(page: RoutineListPage, seat: SeatId) -> String {
         format!("Routines targeted to your seat:\n{}", routines.join("\n"))
     };
     if let Some(next_offset) = page.next_offset {
-        response.push_str(&format!(
-            "\nMore entries may be available. Continue with offset {next_offset}."
-        ));
+        response.push_str("\nMore entries may be available. Continue with offset ");
+        response.push_str(&next_offset.to_string());
+        response.push('.');
     }
     response
 }
@@ -100,8 +100,7 @@ fn format_routine_item(item: RoutineListItem) -> String {
     let next_run = definition
         .next_due
         .as_ref()
-        .map(next_run_label)
-        .unwrap_or_else(|| "not scheduled".to_owned());
+        .map_or_else(|| "not scheduled".to_owned(), next_run_label);
     let last_run = item.last_run.map_or_else(
         || "none".to_owned(),
         |last_run| {
