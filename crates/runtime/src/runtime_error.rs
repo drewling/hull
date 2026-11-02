@@ -129,6 +129,8 @@ pub enum RuntimeError {
     StoreWorkerFailed,
     #[error("blocking Store worker failed")]
     StoreWorkerFailedCause(#[source] tokio::task::JoinError),
+    #[error("blocking command discovery worker failed")]
+    CommandDiscoveryWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
     #[error("Generate command payload could not be encoded")]
