@@ -93,19 +93,12 @@ pub(crate) async fn handoff_work(
         Ok(_) => return handoff_rejected(),
         Err(error) => return command_failure(error),
     };
-    let mut active = snapshot.obligations.iter().filter(|obligation| {
-        obligation.owner == context.run.owner.seat && obligation.state == QueueItemState::Pending
-    });
-    let Some(source) = active.next().map(|obligation| obligation.id) else {
+    let call_uuid = call.id().as_uuid();
+    let successor = QueueItemId::from_uuid(call_uuid);
+    let Some(source) = handoff_source(&snapshot, context.run.owner.seat, successor) else {
         return handoff_rejected();
     };
-    if active.next().is_some() {
-        return handoff_rejected();
-    }
-
-    let call_uuid = call.id().as_uuid();
     let task = context.run.task;
-    let successor = QueueItemId::from_uuid(call_uuid);
     let to_owner = arguments.to_owner;
     let from_owner = context.run.owner.seat;
     let fence = context.run.owner;
@@ -132,6 +125,29 @@ pub(crate) async fn handoff_work(
         },
         Err(error) => command_failure(error),
     }
+}
+
+fn handoff_source(
+    snapshot: &hull_store::WorkSnapshot,
+    owner: SeatId,
+    successor: QueueItemId,
+) -> Option<QueueItemId> {
+    if let Some(prior) = snapshot.obligations.iter().find_map(|obligation| {
+        let handoff = obligation.handoff.as_ref()?;
+        (obligation.id == successor
+            && handoff.task == snapshot.task
+            && handoff.successor == successor
+            && handoff.from_owner == owner)
+            .then_some(handoff.source)
+    }) {
+        return Some(prior);
+    }
+
+    let mut active = snapshot.obligations.iter().filter(|obligation| {
+        obligation.owner == owner && obligation.state == QueueItemState::Pending
+    });
+    let source = active.next()?.id;
+    active.next().is_none().then_some(source)
 }
 
 fn invalid_arguments() -> ToolOutcome {
@@ -165,5 +181,72 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         _ => ToolOutcome::Unknown {
             reason: "handoff outcome is uncertain; read project work before retrying".into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{EventCursor, ProjectId, Scope, TaskId, WorkHandoffContext};
+    use hull_store::{WorkHandoffRecord, WorkObligationRecord, WorkSnapshot};
+
+    #[test]
+    fn retry_uses_prior_source_for_store_receipt_resolution() {
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        let target = SeatId::new();
+        let source = QueueItemId::new();
+        let successor = QueueItemId::new();
+        let snapshot = WorkSnapshot {
+            task,
+            scope: Scope::new(ProjectId::new(), None, None).unwrap(),
+            title: "Retry handoff".into(),
+            outcome: "One successor".into(),
+            done_condition: "One wake".into(),
+            revision: 1,
+            execution_input: None,
+            obligations: vec![
+                WorkObligationRecord {
+                    id: source,
+                    owner,
+                    state: QueueItemState::HandedOff,
+                    queue_version: 1,
+                    predecessor: None,
+                    successor: Some(successor),
+                    blocked_reason: None,
+                    handoff: None,
+                },
+                WorkObligationRecord {
+                    id: successor,
+                    owner: target,
+                    state: QueueItemState::Pending,
+                    queue_version: 1,
+                    predecessor: Some(source),
+                    successor: None,
+                    blocked_reason: None,
+                    handoff: Some(WorkHandoffRecord {
+                        task,
+                        source,
+                        successor,
+                        from_owner: owner,
+                        to_owner: target,
+                        context: WorkHandoffContext {
+                            summary: "Original outcome".into(),
+                            next_action: "Continue".into(),
+                            evidence: Vec::new(),
+                        },
+                    }),
+                },
+            ],
+            evidence: Vec::new(),
+            completion: None,
+            cancellation: None,
+            acceptance: None,
+            cursor: EventCursor::ZERO,
+        };
+
+        assert_eq!(handoff_source(&snapshot, owner, successor), Some(source));
+        assert_eq!(handoff_source(&snapshot, SeatId::new(), successor), None);
+        assert_eq!(handoff_source(&snapshot, owner, QueueItemId::new()), None);
     }
 }
