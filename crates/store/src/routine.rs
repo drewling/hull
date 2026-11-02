@@ -6,7 +6,7 @@ use super::{
 };
 use hull_core::{
     Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OwnerFence, RoutineDefinition,
-    RoutineId, RoutineRevision, RunId, RunState, TaskId, WakeId,
+    RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,17 @@ pub struct DeleteRoutineInput {
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub deleted_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeleteOwnRoutineInput {
+    pub command_id: super::CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub run: RunId,
+    pub fence: OwnerFence,
+    pub routine: RoutineId,
+    pub expected_revision: RoutineRevision,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -630,6 +641,90 @@ impl Store {
                     routine: input.routine,
                     revision: input.expected_revision,
                     deleted_at: input.deleted_at,
+                },
+            )?;
+            let receipt = routine_receipt(input.command_id, Some(cursor));
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Soft-deletes a routine only when it is targeted to the requesting seat.
+    ///
+    /// Ownership and the admitted run owner fence are checked inside the same transaction as the
+    /// deletion. Replay identity excludes generated deletion time while including the fence, so an
+    /// exact retry returns its original receipt after ownership changes.
+    ///
+    /// # Errors
+    /// Returns an error when the routine is missing, belongs to another seat, the run owner fence
+    /// is stale, the revision changed, or persistence fails.
+    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    pub fn delete_own_routine(
+        &self,
+        input: DeleteOwnRoutineInput,
+    ) -> Result<CommitReceipt, StoreError> {
+        let hash = payload_hash(
+            "delete_own_routine",
+            &(
+                input.project,
+                input.seat,
+                input.run,
+                input.fence,
+                input.routine,
+                input.expected_revision,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+            let run_project =
+                crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
+            if run_project != input.project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let record = load_routine(&transaction, input.project, input.routine)?;
+            if record.definition.target != input.seat {
+                return Err(StoreError::RoutineNotFound);
+            }
+            if input.seat != input.fence.seat {
+                return Err(StoreError::WrongOwner);
+            }
+            if record.deleted_at.is_some() {
+                let receipt = routine_receipt(input.command_id, None);
+                save_receipt(&transaction, &hash, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            if record.definition.revision != input.expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            let deleted_at = Timestamp::now();
+            transaction.execute(
+                "UPDATE routines SET deleted_at=?3,updated_at=?3
+                 WHERE project_id=?1 AND routine_id=?2 AND revision=?4 AND deleted_at IS NULL",
+                params![
+                    input.project.to_string(),
+                    input.routine.to_string(),
+                    timestamp_text(deleted_at),
+                    i64::try_from(input.expected_revision.get())
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                ],
+            )?;
+            let cursor = append_event(
+                &transaction,
+                &record.definition.scope,
+                AggregateId::Routine(input.routine),
+                next_aggregate_version(&transaction, "routine", &input.routine.to_string())?,
+                input.command_id,
+                Actor::Seat(input.seat),
+                DomainEvent::RoutineDeleted {
+                    routine: input.routine,
+                    revision: input.expected_revision,
+                    deleted_at,
                 },
             )?;
             let receipt = routine_receipt(input.command_id, Some(cursor));
