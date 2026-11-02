@@ -14,9 +14,11 @@ use hull_store::{
 };
 use std::{
     fs,
+    future::Future,
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
 
@@ -540,21 +542,26 @@ impl Runtime {
         mut input: CreateRoutineInput,
         run: RunId,
         fence: OwnerFence,
-    ) -> Result<CommitReceipt, RuntimeError> {
+        cancellation: &CancellationToken,
+    ) -> Result<Option<CommitReceipt>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
-        self.verify_routine_payload(
-            input.definition.scope.project(),
-            input.definition.work.payload.clone(),
-            input.definition.work.source_revision.clone(),
+        let receipt = verify_then_submit_if_not_cancelled(
+            cancellation,
+            self.verify_routine_payload(
+                input.definition.scope.project(),
+                input.definition.work.payload.clone(),
+                input.definition.work.source_revision.clone(),
+            ),
+            || self.store_call(move |store| store.create_routine_for_seat(input, run, fence)),
         )
         .await?;
-        let receipt = self
-            .store_call(move |store| store.create_routine_for_seat(input, run, fence))
-            .await?;
+        let Some(receipt) = receipt else {
+            return Ok(None);
+        };
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(Some(receipt))
     }
 
     /// Persists a new immutable routine revision after validating its pinned work payload.
@@ -758,6 +765,23 @@ impl Runtime {
     }
 }
 
+async fn verify_then_submit_if_not_cancelled<T, V, S, Fut>(
+    cancellation: &CancellationToken,
+    verification: V,
+    submit: S,
+) -> Result<Option<T>, RuntimeError>
+where
+    V: Future<Output = Result<(), RuntimeError>>,
+    S: FnOnce() -> Fut,
+    Fut: Future<Output = Result<T, RuntimeError>>,
+{
+    verification.await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    submit().await.map(Some)
+}
+
 fn write_routine_input(
     artifact_root: &Path,
     project: ProjectId,
@@ -889,6 +913,44 @@ fn preview_item(item: Option<RoutineListItem>) -> RoutineNextRunPreview {
 mod tests {
     use super::*;
     use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
+
+    #[tokio::test]
+    async fn stop_during_routine_payload_verification_prevents_store_submission() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::sync::oneshot;
+
+        let cancellation = CancellationToken::new();
+        let (verification_started_tx, verification_started_rx) = oneshot::channel();
+        let (resume_verification_tx, resume_verification_rx) = oneshot::channel();
+        let verification = async move {
+            let _ = verification_started_tx.send(());
+            resume_verification_rx.await.unwrap();
+            Ok(())
+        };
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let submit_count = Arc::clone(&submissions);
+        let mut operation = Box::pin(verify_then_submit_if_not_cancelled(
+            &cancellation,
+            verification,
+            move || async move {
+                submit_count.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, RuntimeError>(())
+            },
+        ));
+
+        tokio::select! {
+            started = verification_started_rx => assert!(started.is_ok()),
+            result = &mut operation => panic!("Store submission must remain behind payload verification: {result:?}"),
+        }
+        cancellation.cancel();
+        resume_verification_tx.send(()).unwrap();
+
+        assert_eq!(operation.await.unwrap(), None);
+        assert_eq!(submissions.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
