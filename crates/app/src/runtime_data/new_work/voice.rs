@@ -55,7 +55,7 @@ pub(super) fn hold_release_handler(
     }))
 }
 
-const MAX_RECORDING: Duration = Duration::from_secs(30);
+const MAX_RECORDING: Duration = hull_runtime::MAX_VOICE_RECORDING_DURATION;
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 
 async fn wait_for_monitor_interval(executor: &gpui::BackgroundExecutor) {
@@ -279,9 +279,6 @@ impl NewWorkComposer {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
-                            this.status.routine_notice = Some(
-                                "Stopped at 30 seconds. Dictate again to continue.".to_owned(),
-                            );
                             this.stop_voice_capture(app);
                             return false;
                         }
@@ -331,7 +328,12 @@ impl NewWorkComposer {
                         return;
                     }
                     match result {
-                        Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
+                        Ok(VoiceUpdate::Draft {
+                            target,
+                            text,
+                            reached_duration_limit,
+                            ..
+                        }) if target == context.target => {
                             let Some(context) = this.voice_context.take() else {
                                 return;
                             };
@@ -355,6 +357,11 @@ impl NewWorkComposer {
                                     editor.replace_all(replacement, window, app);
                                     editor.set_selected_range(insertion_at..insertion_at, app);
                                 });
+                                if reached_duration_limit {
+                                    this.status.routine_notice = Some(
+                                        crate::voice_controls::duration_limit_notice(),
+                                    );
+                                }
                             } else {
                                 this.voice_state = VoiceState::Failed;
                                 this.status.error = Some(

@@ -315,6 +315,8 @@ pub enum VoiceUpdate {
         session: VoiceSessionId,
         target: VoiceTarget,
         text: TranscriptText,
+        /// True when capture automatically stopped at its selected duration limit.
+        reached_duration_limit: bool,
     },
     Cancelled {
         session: VoiceSessionId,
