@@ -45,8 +45,7 @@ impl RuntimeHostData {
             .begin_operation()
             .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
         let runtime = self.runtime.clone();
-        Ok(self
-            .executor
+        self.executor
             .spawn(async move {
                 let _guard = guard;
                 runtime
@@ -54,7 +53,7 @@ impl RuntimeHostData {
                     .await
             })
             .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?)
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
     /// Completes provider login while preserving in-flight Runtime operations and project state.

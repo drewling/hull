@@ -22,6 +22,8 @@ use hull_runtime::{
 pub(super) struct ProviderProfiles {
     data: Option<RuntimeHostData>,
     rows: Vec<ProviderProfileRow>,
+    active_actions: HashMap<String, u64>,
+    next_action_id: u64,
     load_error: bool,
     generation: u64,
 }
@@ -72,7 +74,7 @@ impl ProviderProfiles {
         data: Option<RuntimeHostData>,
         cx: &mut Context<ShortcutsView>,
     ) {
-        self.data = data.clone();
+        self.data.clone_from(&data);
         self.generation = self.generation.wrapping_add(1);
         self.load_error = false;
         let Some(data) = data else {
@@ -81,14 +83,11 @@ impl ProviderProfiles {
             return;
         };
 
-        let options = match data.provider_connection_options() {
-            Ok(options) => options,
-            Err(_) => {
-                self.rows.clear();
-                self.load_error = true;
-                cx.notify();
-                return;
-            }
+        let Ok(options) = data.provider_connection_options() else {
+            self.rows.clear();
+            self.load_error = true;
+            cx.notify();
+            return;
         };
 
         let generation = self.generation;
@@ -121,6 +120,7 @@ impl ProviderProfiles {
             let previous = previous_rows
                 .iter()
                 .find(|row| row.option.route_id == option.route_id);
+            let busy = self.action_is_busy(option.route_id.as_str());
             self.rows.push(ProviderProfileRow {
                 option,
                 label,
@@ -129,7 +129,7 @@ impl ProviderProfiles {
                     || cx.focus_handle().tab_stop(true),
                     |row| row.action_focus.clone(),
                 ),
-                busy: false,
+                busy,
                 feedback: None,
                 observation_revision: 0,
             });
@@ -139,6 +139,28 @@ impl ProviderProfiles {
             self.observe_row(index, generation, cx);
         }
         cx.notify();
+    }
+
+    fn action_is_busy(&self, route_id: &str) -> bool {
+        self.active_actions.contains_key(route_id)
+    }
+
+    fn begin_action(&mut self, route_id: &str) -> Option<u64> {
+        if self.action_is_busy(route_id) {
+            return None;
+        }
+        self.next_action_id = self.next_action_id.wrapping_add(1).max(1);
+        let action_id = self.next_action_id;
+        self.active_actions.insert(route_id.to_owned(), action_id);
+        Some(action_id)
+    }
+
+    fn finish_action(&mut self, route_id: &str, action_id: u64) -> bool {
+        if self.active_actions.get(route_id) != Some(&action_id) {
+            return false;
+        }
+        self.active_actions.remove(route_id);
+        true
     }
 
     pub(super) fn render(
@@ -313,17 +335,23 @@ impl ProviderProfiles {
         let Some(data) = self.data.clone() else {
             return;
         };
-        let Some(row) = self.rows.get_mut(index) else {
+        let Some(row) = self.rows.get(index) else {
             return;
         };
         if row.busy {
             return;
         }
-        row.busy = true;
-        row.feedback = None;
         let route_id = row.option.route_id.clone();
         let action_focus = row.action_focus.clone();
-        let generation = self.generation;
+        let Some(action_id) = self.begin_action(route_id.as_str()) else {
+            return;
+        };
+        let Some(row) = self.rows.get_mut(index) else {
+            self.finish_action(route_id.as_str(), action_id);
+            return;
+        };
+        row.busy = true;
+        row.feedback = None;
         let parent_focus = cx.entity().read(cx).focus.clone();
         let window_handle = cx.entity().read(cx).window_handle;
         cx.notify();
@@ -333,7 +361,7 @@ impl ProviderProfiles {
                 ProfileAction::SignIn => data
                     .reconnect_provider(route_id.clone())
                     .await
-                    .map(reconnect_message)
+                    .map(|outcome| reconnect_message(&outcome))
                     .map_err(|_| "Sign in failed. Check provider setup."),
                 ProfileAction::SignOut => data
                     .logout_provider(route_id.clone())
@@ -346,25 +374,26 @@ impl ProviderProfiles {
             let is_error = outcome.is_err();
             let message = outcome.unwrap_or_else(|message| message);
             let updated = this.update(cx, |view, cx| {
-                if view.provider_profiles.generation != generation {
+                let profiles = &mut view.provider_profiles;
+                if !profiles.finish_action(route_id.as_str(), action_id) {
                     return false;
                 }
-                let Some(index) = view
-                    .provider_profiles
+                let Some(index) = profiles
                     .rows
                     .iter()
                     .position(|row| row.option.route_id.as_str() == route_id.as_str())
                 else {
                     return false;
                 };
-                let row = &mut view.provider_profiles.rows[index];
+                let row = &mut profiles.rows[index];
                 row.busy = false;
                 row.feedback = Some(ProfileFeedback {
                     message,
                     is_error,
                     retry_sign_in: is_error && matches!(action, ProfileAction::SignIn),
                 });
-                view.provider_profiles.observe_row(index, generation, cx);
+                let generation = profiles.generation;
+                profiles.observe_row(index, generation, cx);
                 cx.notify();
                 true
             });
@@ -397,129 +426,8 @@ fn render_profile_row(
         row.status,
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
     );
-    let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
-    let now = chrono::Utc::now().timestamp();
-    let (status_label, status_tip) = status_presentation(row.status, now);
-    let status_label = if row.busy {
-        if is_saved {
-            "Signing out…".to_owned()
-        } else {
-            "Waiting for browser…".to_owned()
-        }
-    } else {
-        status_label
-    };
-
-    let action = match action_kind {
-        ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
-            .label(if row.busy {
-                if is_saved {
-                    "Signing out…"
-                } else {
-                    "Waiting…"
-                }
-            } else {
-                "Checking…"
-            })
-            .small()
-            .outline()
-            .disabled(true)
-            .track_focus(&action_focus),
-        ProfileActionKind::SignOut => {
-            let restore_focus = action_focus.clone();
-            Button::new(format!("{row_id}-action"))
-                .label("Sign out")
-                .small()
-                .ghost()
-                .tooltip("Removes saved credentials for this route from this Mac")
-                .track_focus(&action_focus)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.provider_profiles.start_action(
-                        index,
-                        ProfileAction::SignOut,
-                        restore_focus.clone(),
-                        cx,
-                    );
-                }))
-        }
-        ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
-            .label("Retry")
-            .small()
-            .ghost()
-            .track_focus(&action_focus)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.provider_profiles.observe_row_from_action(index, cx);
-            })),
-        kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
-            let restore_focus = action_focus.clone();
-            Button::new(format!("{row_id}-action"))
-                .label(if kind == ProfileActionKind::TryAgain {
-                    "Try again"
-                } else {
-                    "Sign in"
-                })
-                .small()
-                .primary()
-                .track_focus(&action_focus)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.provider_profiles.start_action(
-                        index,
-                        ProfileAction::SignIn,
-                        restore_focus.clone(),
-                        cx,
-                    );
-                }))
-        }
-        ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
-            .label("Sign in")
-            .small()
-            .outline()
-            .disabled(true)
-            .track_focus(&action_focus),
-    };
-
-    let status_line = if matches!(row.status, ProfileStatus::Checking) && !row.busy {
-        div().h(px(META_SIZE)).w(px(112.0)).bg(theme.hover)
-    } else {
-        let label = div()
-            .id(format!("{row_id}-status"))
-            .min_w_0()
-            .flex_1()
-            .truncate()
-            .text_size(px(META_SIZE))
-            .text_color(if is_saved && !row.busy {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .child(status_label);
-        let label = if let Some(tooltip) = status_tip {
-            label
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                .into_any_element()
-        } else {
-            label.into_any_element()
-        };
-        let mut line = div()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .items_center()
-            .gap(px(spacing::XS));
-        if is_saved && !row.busy {
-            line = line.child(
-                div()
-                    .w(px(6.0))
-                    .h(px(6.0))
-                    .rounded_full()
-                    .bg(theme.status_running),
-            );
-        }
-        if row.busy {
-            line = line.child(Spinner::new().small().color(theme.status_waiting.into()));
-        }
-        line.child(label)
-    };
+    let status_line = render_profile_status_line(&row_id, row, is_saved, theme);
+    let action = render_profile_action(index, &row_id, row, &action_focus, cx);
 
     let content = div()
         .w_full()
@@ -559,6 +467,152 @@ fn render_profile_row(
         .child(action);
 
     theme.list_row(content.id(row_id), false).into_any_element()
+}
+
+fn render_profile_action(
+    index: usize,
+    row_id: &str,
+    row: &ProviderProfileRow,
+    action_focus: &FocusHandle,
+    cx: &mut Context<ShortcutsView>,
+) -> Button {
+    let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
+    let is_saved = matches!(
+        row.status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
+    );
+    match action_kind {
+        ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
+            .label(if row.busy {
+                if is_saved {
+                    "Signing out…"
+                } else {
+                    "Waiting…"
+                }
+            } else {
+                "Checking…"
+            })
+            .small()
+            .outline()
+            .disabled(true)
+            .track_focus(action_focus),
+        ProfileActionKind::SignOut => {
+            let restore_focus = action_focus.clone();
+            Button::new(format!("{row_id}-action"))
+                .label("Sign out")
+                .small()
+                .ghost()
+                .tooltip("Removes saved credentials for this route from this Mac")
+                .track_focus(action_focus)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_profiles.start_action(
+                        index,
+                        ProfileAction::SignOut,
+                        restore_focus.clone(),
+                        cx,
+                    );
+                }))
+        }
+        ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
+            .label("Retry")
+            .small()
+            .ghost()
+            .track_focus(action_focus)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.provider_profiles.observe_row_from_action(index, cx);
+            })),
+        kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
+            let restore_focus = action_focus.clone();
+            Button::new(format!("{row_id}-action"))
+                .label(if kind == ProfileActionKind::TryAgain {
+                    "Try again"
+                } else {
+                    "Sign in"
+                })
+                .small()
+                .primary()
+                .track_focus(action_focus)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_profiles.start_action(
+                        index,
+                        ProfileAction::SignIn,
+                        restore_focus.clone(),
+                        cx,
+                    );
+                }))
+        }
+        ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
+            .label("Sign in")
+            .small()
+            .outline()
+            .disabled(true)
+            .track_focus(action_focus),
+    }
+}
+
+fn render_profile_status_line(
+    row_id: &str,
+    row: &ProviderProfileRow,
+    is_saved: bool,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    if matches!(row.status, ProfileStatus::Checking) && !row.busy {
+        return div()
+            .h(px(META_SIZE))
+            .w(px(112.0))
+            .bg(theme.hover)
+            .into_any_element();
+    }
+
+    let now = chrono::Utc::now().timestamp();
+    let (status_label, status_tip) = status_presentation(row.status, now);
+    let status_label = if row.busy {
+        if is_saved {
+            "Signing out…".to_owned()
+        } else {
+            "Waiting for browser…".to_owned()
+        }
+    } else {
+        status_label
+    };
+    let label = div()
+        .id(format!("{row_id}-status"))
+        .min_w_0()
+        .flex_1()
+        .truncate()
+        .text_size(px(META_SIZE))
+        .text_color(if is_saved && !row.busy {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .child(status_label);
+    let label = if let Some(tooltip) = status_tip {
+        label
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .into_any_element()
+    } else {
+        label.into_any_element()
+    };
+    let mut line = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(spacing::XS));
+    if is_saved && !row.busy {
+        line = line.child(
+            div()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded_full()
+                .bg(theme.status_running),
+        );
+    }
+    if row.busy {
+        line = line.child(Spinner::new().small().color(theme.status_waiting.into()));
+    }
+    line.child(label).into_any_element()
 }
 
 fn profile_action_kind(
@@ -603,7 +657,7 @@ fn provider_label(provider: AuthProvider) -> &'static str {
     }
 }
 
-fn reconnect_message(outcome: ProviderReconnectOutcome) -> &'static str {
+fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
     match outcome {
         ProviderReconnectOutcome::SignInCompleted { .. } => {
             "Sign-in completed. Provider access is not verified until a request succeeds."
@@ -621,7 +675,6 @@ fn reconnect_message(outcome: ProviderReconnectOutcome) -> &'static str {
 fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String, Option<String>) {
     match status {
         ProfileStatus::Checking => ("Checking saved credentials…".to_owned(), None),
-        ProfileStatus::Unavailable => ("Couldn't check sign-in status".to_owned(), None),
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
             ("Not signed in".to_owned(), None)
         }
@@ -655,12 +708,11 @@ fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String,
                 tooltip,
             )
         }
-        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable { .. }) => {
-            ("Couldn't check sign-in status".to_owned(), None)
-        }
-        ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable { .. }) => {
-            ("Couldn't check sign-in status".to_owned(), None)
-        }
+        ProfileStatus::Unavailable
+        | ProfileStatus::Observed(
+            OAuthCredentialObservationState::LookupUnavailable { .. }
+            | OAuthCredentialObservationState::Uninspectable { .. },
+        ) => ("Couldn't check sign-in status".to_owned(), None),
     }
 }
 
@@ -702,5 +754,35 @@ mod tests {
             profile_action_kind(ProfileStatus::Unavailable, false, failed_sign_in),
             ProfileActionKind::RetryStatus
         );
+    }
+
+    #[test]
+    fn active_provider_action_stays_busy_when_settings_rows_rebuild() {
+        let mut profiles = ProviderProfiles::default();
+        let action_id = profiles
+            .begin_action("route-a")
+            .expect("action should start");
+
+        profiles.rows.clear();
+
+        assert!(profiles.action_is_busy("route-a"));
+        assert!(profiles.finish_action("route-a", action_id));
+        assert!(!profiles.action_is_busy("route-a"));
+    }
+
+    #[test]
+    fn stale_provider_action_completion_cannot_finish_a_newer_action() {
+        let mut profiles = ProviderProfiles::default();
+        let stale_action = profiles
+            .begin_action("route-a")
+            .expect("action should start");
+        assert!(profiles.finish_action("route-a", stale_action));
+        let current_action = profiles
+            .begin_action("route-a")
+            .expect("new action should start");
+
+        assert!(!profiles.finish_action("route-a", stale_action));
+        assert!(profiles.action_is_busy("route-a"));
+        assert!(profiles.finish_action("route-a", current_action));
     }
 }
