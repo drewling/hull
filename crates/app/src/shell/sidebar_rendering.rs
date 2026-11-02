@@ -181,6 +181,7 @@ pub(super) fn project_list_rows(
             selected,
             row_group: &row_group,
             reorder_position,
+            has_root: project.root.is_some(),
         };
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
             super::sidebar_project_menu::project_actions_button(menu, shell),
