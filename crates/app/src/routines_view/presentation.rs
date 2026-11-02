@@ -225,10 +225,10 @@ impl RoutinesView {
                                 .gap(px(spacing::XS))
                                 .child(
                                     div()
-                                        .text_size(px(BODY_SIZE))
+                                        .text_size(px(META_SIZE))
                                         .text_color(theme.text_muted)
                                         .child(
-                                            "The run may not have finished. This is what it declared.",
+                                            "Run may be unfinished. This is the declared result.",
                                         ),
                                 )
                                 .child(result)
