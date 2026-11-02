@@ -1554,7 +1554,7 @@ mod tests {
         ));
         assert!(matches!(
             stopped.seats[0].current_task,
-            ViewAvailability::Available(Some(current_task)) if current_task == task
+            ViewAvailability::Available(Some(current_task)) if current_task.id == task
         ));
         let existing_conversation = store
             .transcript_page(project, run, None, 10, 16_384)
