@@ -314,6 +314,7 @@ pub(super) fn attach_tool_activity(
     start: EventCursor,
     high_water: EventCursor,
     candidates: &mut [Candidate],
+    incomplete: Option<&super::BriefingIncomplete>,
 ) -> Result<(), StoreError> {
     let runs: BTreeSet<_> = candidates
         .iter()
@@ -325,82 +326,32 @@ pub(super) fn attach_tool_activity(
     let mut activity: BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>> =
         runs.iter().map(|run| (*run, BTreeMap::new())).collect();
     let start = super::to_i64(start)?;
-    let high_water = super::to_i64(high_water)?;
     let max_payload = i64::try_from(super::MAX_EVENT_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
 
     for project in projects {
-        let mut statement = transaction.prepare(
-            "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+        let project_high_water = match incomplete {
+            Some(incomplete) if incomplete.blocked_project == *project => {
+                incomplete.blocker_project_scanned_through
+            }
+            Some(incomplete) if incomplete.fully_scanned_projects.contains(project) => {
+                Some(high_water)
+            }
+            Some(_) => None,
+            None => Some(high_water),
+        };
+        let Some(project_high_water) = project_high_water else {
+            continue;
+        };
+        scan_project_activity(
+            transaction,
+            *project,
+            start,
+            project_high_water,
+            max_payload,
+            &runs,
+            &mut activity,
         )?;
-        let rows = statement.query_map(
-            params![project.to_string(), start, high_water, max_payload],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )?;
-        for row in rows {
-            let (stored_cursor, payload, payload_bytes) = row?;
-            if usize::try_from(payload_bytes)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
-                > super::MAX_EVENT_PAYLOAD_BYTES
-            {
-                return Err(StoreError::LimitExceeded);
-            }
-            let payload = payload.ok_or(StoreError::LimitExceeded)?;
-            let envelope: EventEnvelope = serde_json::from_str(&payload)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            if u64::try_from(stored_cursor)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                != envelope.cursor.get()
-                || envelope.scope.project() != Some(*project)
-            {
-                return Err(StoreError::MalformedRecord);
-            }
-            match &envelope.event {
-                DomainEvent::EffectIntent { run, tool_name, .. } if runs.contains(run) => {
-                    push_activity(
-                        &mut activity,
-                        *run,
-                        classify_tool_name(tool_name),
-                        ToolActivityOutcome::Admitted,
-                    );
-                }
-                DomainEvent::EffectDispatchAdmitted { run, effect, .. } if runs.contains(run) => {
-                    let (effect_run, category) =
-                        load_effect_activity_identity(transaction, *project, *effect)?;
-                    if effect_run != *run {
-                        return Err(StoreError::MalformedRecord);
-                    }
-                    push_activity(
-                        &mut activity,
-                        *run,
-                        category,
-                        ToolActivityOutcome::Dispatched,
-                    );
-                }
-                DomainEvent::EffectSettled { effect, outcome } => {
-                    let (run, category) =
-                        load_effect_activity_identity(transaction, *project, *effect)?;
-                    if runs.contains(&run) {
-                        push_activity(&mut activity, run, category, classify_tool_outcome(outcome));
-                    }
-                }
-                DomainEvent::ToolCallNotDispatched {
-                    run,
-                    category,
-                    outcome,
-                    ..
-                } if runs.contains(run) => {
-                    push_activity(&mut activity, *run, *category, (*outcome).into());
-                }
-                _ => {}
-            }
-        }
     }
 
     for candidate in candidates {
@@ -413,6 +364,84 @@ pub(super) fn attach_tool_activity(
                     count: *count,
                 })
                 .collect();
+        }
+    }
+    Ok(())
+}
+
+fn scan_project_activity(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    start: i64,
+    project_high_water: EventCursor,
+    max_payload: i64,
+    runs: &BTreeSet<RunId>,
+    activity: &mut BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>>,
+) -> Result<(), StoreError> {
+    let project_high_water = super::to_i64(project_high_water)?;
+    let mut statement = transaction.prepare(
+        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+    )?;
+    let rows = statement.query_map(
+        params![project.to_string(), start, project_high_water, max_payload],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        },
+    )?;
+    for row in rows {
+        let (stored_cursor, payload, payload_bytes) = row?;
+        if usize::try_from(payload_bytes)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
+            > super::MAX_EVENT_PAYLOAD_BYTES
+        {
+            return Err(StoreError::LimitExceeded);
+        }
+        let payload = payload.ok_or(StoreError::LimitExceeded)?;
+        let envelope: EventEnvelope = serde_json::from_str(&payload)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        if u64::try_from(stored_cursor)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+            != envelope.cursor.get()
+            || envelope.scope.project() != Some(project)
+        {
+            return Err(StoreError::MalformedRecord);
+        }
+        match &envelope.event {
+            DomainEvent::EffectIntent { run, tool_name, .. } if runs.contains(run) => {
+                push_activity(
+                    activity,
+                    *run,
+                    classify_tool_name(tool_name),
+                    ToolActivityOutcome::Admitted,
+                );
+            }
+            DomainEvent::EffectDispatchAdmitted { run, effect, .. } if runs.contains(run) => {
+                let (effect_run, category) =
+                    load_effect_activity_identity(transaction, project, *effect)?;
+                if effect_run != *run {
+                    return Err(StoreError::MalformedRecord);
+                }
+                push_activity(activity, *run, category, ToolActivityOutcome::Dispatched);
+            }
+            DomainEvent::EffectSettled { effect, outcome } => {
+                let (run, category) = load_effect_activity_identity(transaction, project, *effect)?;
+                if runs.contains(&run) {
+                    push_activity(activity, run, category, classify_tool_outcome(outcome));
+                }
+            }
+            DomainEvent::ToolCallNotDispatched {
+                run,
+                category,
+                outcome,
+                ..
+            } if runs.contains(run) => {
+                push_activity(activity, *run, *category, (*outcome).into());
+            }
+            _ => {}
         }
     }
     Ok(())
