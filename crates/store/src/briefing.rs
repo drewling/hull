@@ -583,7 +583,7 @@ mod tests {
                 .blocker_project_scanned_through
                 .is_some_and(|cursor| { cursor < incomplete.blocked_cursor })
         );
-        assert!(incomplete.fully_scanned_projects.is_empty());
+        assert_eq!(incomplete.fully_scanned_projects, Vec::<ProjectId>::new());
         assert_eq!(
             incomplete.projects_not_fully_scanned,
             vec![blocked_project, unscanned_project]
