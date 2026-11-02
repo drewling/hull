@@ -168,13 +168,54 @@ impl RoutinesView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let uncertain = detail.last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
+        let body = self.render_declared_result_body(routine, detail, uncertain, theme, cx);
+        div()
+            .id(format!("routine-result-detail-{routine}"))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .bg(theme.surface)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child("Result"),
+                    )
+                    .when(uncertain, |header| {
+                        header.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_waiting)
+                                .child("Outcome uncertain"),
+                        )
+                    }),
+            )
+            .child(body)
+    }
+
+    fn render_declared_result_body(
+        &self,
+        routine: RoutineId,
+        detail: &DeclaredResultDetail,
+        uncertain: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let last_run = detail.last_run;
-        let uncertain = last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
-        let body = match &detail.load {
+        match &detail.load {
             DeclaredResultLoad::Loading => div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Loading declared result…")
+                .child("Loading result…")
                 .into_any_element(),
             DeclaredResultLoad::Loaded(Err(_)) => div()
                 .flex()
@@ -184,7 +225,7 @@ impl RoutinesView {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Couldn't load declared result."),
+                        .child("Couldn't load result."),
                 )
                 .child(
                     Button::new(format!("routine-result-retry-{routine}"))
@@ -213,59 +254,45 @@ impl RoutinesView {
                     snapshot.task,
                     completion,
                 ) {
-                    DeclaredResultValue::Text(result) => div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text)
-                        .child(result)
-                        .into_any_element(),
+                    DeclaredResultValue::Text(result) => {
+                        let result = div()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text)
+                            .child(result);
+                        if uncertain {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XS))
+                                .child(
+                                    div()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(
+                                            "Run may be unfinished. This is the declared result.",
+                                        ),
+                                )
+                                .child(result)
+                                .into_any_element()
+                        } else {
+                            result.into_any_element()
+                        }
+                    }
                     DeclaredResultValue::NoDeclaration => div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child("No declared result for this run.")
                         .into_any_element(),
-                    DeclaredResultValue::DifferentSource => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("The saved result belongs to a different run.")
-                        .into_any_element(),
-                    DeclaredResultValue::BindingMismatch => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No result is linked to this routine run.")
-                        .into_any_element(),
-                }
-            }
-        };
-        div()
-            .id(format!("routine-result-detail-{routine}"))
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .bg(theme.surface)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
+                    DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
                         div()
                             .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
-                            .child("Declared result"),
-                    )
-                    .when(uncertain, |header| {
-                        header.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_waiting)
-                                .child("Outcome uncertain"),
-                        )
-                    }),
-            )
-            .child(body)
+                            .child("No result is linked to this run.")
+                            .into_any_element()
+                    }
+                }
+            }
+        }
     }
 
     fn render_routine_actions(
@@ -296,7 +323,7 @@ impl RoutinesView {
             .gap(px(spacing::XS))
             .child(
                 Button::new(format!("routine-result-{routine_id}"))
-                    .label("Declared result")
+                    .label("Result")
                     .small()
                     .ghost()
                     .disabled(last_run.is_none())
