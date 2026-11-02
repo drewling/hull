@@ -43,3 +43,21 @@ Source search of `crates/app/src` at staging, plus the shared-dev frames viewed 
 - [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
 
 Over-complicated, candidates to remove after Tayo agrees: Project Home stacks Active work, Seats and Seat plans, three lists for one question ("what is happening"). Mission scope shows both cost and tokens as separate lines, where one line would do. The palette no-match state carries a "Clear search" row plus a footer, where the footer alone is enough.
+
+## Settings > Providers (App gap, design 2026-11-02)
+
+Tayo: sign in to OpenAI/ChatGPT and Anthropic from Settings. This reuses the existing `hull auth login` flow and the `hull auth status` data (`NoSavedSession`, `SavedSession` with access-token expiry, `LookupUnavailable`, `Uninspectable`). No new auth machinery. Page pattern is Settings > Shortcuts: main-area page, 720 max column, section label, full-width rows at `ROW_HEIGHT`, shared hover, selected and focus states. Add Providers as a section only when it is built.
+
+```
+Providers
+Sign in to use your subscription.
+ OpenAI / ChatGPT    ● Signed in · renews automatically            [Sign out]
+ Anthropic           Not signed in                                  [Sign in]
+```
+
+- [ ] Each provider row shows name, a muted status line and one right-aligned action. Signed in: success dot, "Signed in", and "Access token expires in 3 h" only when the expiry is known (relative time via `format.rs`, absolute time in a tooltip). Action: ghost "Sign out". Not signed in: "Not signed in", primary "Sign in".
+- [ ] An expired access token is not an expired session. Show "renews automatically". Show "Needs sign in again" in the waiting colour only after a real refresh failure, with primary "Sign in".
+- [ ] Signing in uses the existing flow and shows "Waiting for browser" with a spinner and "Cancel". Failure is an inline "Sign in failed. <short reason>" with "Try again". Signing out shows "Signing out…", needs no confirm, and the tooltip says "Removes saved credentials from this Mac".
+- [ ] Loading shows a skeleton status line with the action disabled, never "Not signed in" as a default. `LookupUnavailable` or `Uninspectable` shows "Couldn't check sign-in status" with ghost "Retry". No tokens, account ids or secrets appear.
+- [ ] Keyboard: Tab reaches each row action, Enter activates it, focus returns to the action after sign in or out. Both themes, 900 and 1280 wide, status line truncates and the action stays right-aligned.
+- [ ] Evidence: running-app light and dark frames of the empty (both not signed in) and signed-in states, plus loading and error if a fixture exists. Unshown states stay ungraded.
