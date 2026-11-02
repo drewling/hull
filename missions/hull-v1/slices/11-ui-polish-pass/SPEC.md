@@ -42,7 +42,11 @@ Source search of `crates/app/src` at staging, plus the shared-dev frames viewed 
 - [ ] Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
 - [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
 
-Over-complicated, candidates to remove after Tayo agrees: Project Home stacks Active work, Seats and Seat plans, three lists for one question ("what is happening"). Mission scope shows both cost and tokens as separate lines, where one line would do. The palette no-match state carries a "Clear search" row plus a footer, where the footer alone is enough.
+## Simpler first view
+
+- **Project Home:** Lead with one Active work list for what is happening and needs attention. Remove the separate Seats and Seat plans lists from the first view; keep access to seats in the sidebar and seat plans from their relevant seat or work detail. Preserve existing information and actions, including loading, empty and error states, rather than deleting the underlying capabilities.
+- **Mission usage:** Put cost and token usage on one compact line instead of two. Keep currencies distinct and retain estimate, partial and unknown labels. Mission cost remains available as required by GOAL.md.
+- **Palette no match:** Remove the redundant Clear search row. Keep one concise no-match message and the existing footer's keyboard guidance; the user can edit or clear the query normally. Do not hide errors or recovery actions in other palette states.
 
 ## Settings > Providers (App gap, design 2026-11-02)
 
