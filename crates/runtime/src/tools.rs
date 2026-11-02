@@ -298,6 +298,9 @@ pub(crate) enum ToolBackend {
     ProjectCreateRoutine {
         project: ProjectId,
     },
+    ProjectListOwnRoutines {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -371,6 +374,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
+            | ToolBackend::ProjectListOwnRoutines { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -772,6 +776,29 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectCreateRoutine { project },
+            schema,
+        }
+    }
+
+    /// Registers a bounded read-only listing of routines targeted to the calling seat.
+    #[must_use]
+    pub fn project_list_own_routines(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.list_own_routines",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "offset": {
+                        "type": "integer",
+                        "description": "Optional project-list offset from the previous page response."
+                    }
+                },
+                "required": [],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectListOwnRoutines { project },
             schema,
         }
     }
