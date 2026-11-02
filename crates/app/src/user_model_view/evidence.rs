@@ -194,7 +194,7 @@ impl UserModelView {
                 .debug_selector(|| "user-model-evidence-next-button".to_owned())
                 .label("Load more evidence")
                 .small()
-                .ghost()
+                .outline()
                 .disabled(self.loading || self.activity.is_busy())
                 .on_click(cx.listener(|view, _, _, cx| view.load_more_evidence(cx)))
                 .into_any_element()
