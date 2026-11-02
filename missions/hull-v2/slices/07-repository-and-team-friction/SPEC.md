@@ -23,6 +23,4 @@ Repository guidance, names and folders have discoverable authoritative homes. Re
 
 ## Proof contract
 
-- [ ] Each chosen change is tied to a real friction observation, source path, consumer and owner. No speculative reorganization.
-- [ ] Changed guidance matches shipped behavior and affected references/consumers work. Active work and history remain intact.
-- [ ] A real navigation or workflow check demonstrates the selected improvement. Report remaining gaps without claiming unrelated improvements.
+Dropped: the separate repository-process proof boxes for friction tracking, guidance reconciliation and navigation checks. Fix concrete friction in existing work instead of maintaining a standalone inventory or acceptance process. Preserve working references, active work and history when making changes.
