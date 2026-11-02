@@ -349,12 +349,10 @@ struct StagedWriteIntent {
     settled: Option<StagedWriteRecord>,
 }
 
-enum StagedWriteInstallOutcome {
-    Settle {
-        status: FileWriteStatus,
-        observed_hash: Option<ContentHash>,
-        conflict_reason: Option<FileWriteConflictReason>,
-    },
+struct StagedWriteInstallOutcome {
+    status: FileWriteStatus,
+    observed_hash: Option<ContentHash>,
+    conflict_reason: Option<FileWriteConflictReason>,
 }
 
 type StagedWriteIntentRow = (
@@ -673,7 +671,7 @@ impl Store {
                 fence,
                 use_recorded_owner,
             )?;
-            let StagedWriteInstallOutcome::Settle {
+            let StagedWriteInstallOutcome {
                 status,
                 observed_hash,
                 conflict_reason,
@@ -727,7 +725,7 @@ impl Store {
         fence: OwnerFence,
     ) -> Result<StagedWriteInstallOutcome, StoreError> {
         if root.to_string_lossy() != intent.root_identity {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::Conflict,
                 observed_hash: None,
                 conflict_reason: Some(FileWriteConflictReason::ProjectRootChanged),
@@ -749,7 +747,7 @@ impl Store {
             ) {
                 Ok(()) => {}
                 Err(StoreError::SourceRevisionChanged) => {
-                    return Ok(StagedWriteInstallOutcome::Settle {
+                    return Ok(StagedWriteInstallOutcome {
                         status: FileWriteStatus::Conflict,
                         observed_hash: target_hash,
                         conflict_reason: Some(FileWriteConflictReason::SourceRevisionChanged),
@@ -759,7 +757,7 @@ impl Store {
             }
         }
         if target_hash.as_ref() == Some(&intent.new_hash) {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::Installed,
                 observed_hash: target_hash,
                 conflict_reason: None,
@@ -775,7 +773,7 @@ impl Store {
         let stage_bytes = match fs::read(&stage) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(StagedWriteInstallOutcome::Settle {
+                return Ok(StagedWriteInstallOutcome {
                     status: FileWriteStatus::MissingStage,
                     observed_hash: target_hash,
                     conflict_reason: None,
@@ -784,14 +782,14 @@ impl Store {
             Err(error) => return Err(error.into()),
         };
         if ContentHash::sha256(&stage_bytes) != intent.new_hash {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::CorruptStage,
                 observed_hash: target_hash,
                 conflict_reason: None,
             });
         }
         if target_hash != intent.expected_hash {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::Conflict,
                 observed_hash: target_hash,
                 conflict_reason: Some(FileWriteConflictReason::TargetChanged),
@@ -800,7 +798,7 @@ impl Store {
         if let Some(expected) = &intent.expected_hash
             && !preserve_original(root, command_id, &target, expected)?
         {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::Conflict,
                 observed_hash: hash_file_if_present(&target)?,
                 conflict_reason: Some(FileWriteConflictReason::TargetChanged),
@@ -813,13 +811,13 @@ impl Store {
         }
         let observed_hash = hash_file_if_present(&target)?;
         if observed_hash.as_ref() != Some(&intent.new_hash) {
-            return Ok(StagedWriteInstallOutcome::Settle {
+            return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::Conflict,
                 observed_hash,
                 conflict_reason: Some(FileWriteConflictReason::PostInstallHashMismatch),
             });
         }
-        Ok(StagedWriteInstallOutcome::Settle {
+        Ok(StagedWriteInstallOutcome {
             status: FileWriteStatus::Installed,
             observed_hash,
             conflict_reason: None,
