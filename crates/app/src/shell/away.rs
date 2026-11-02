@@ -414,6 +414,16 @@ impl AppShell {
         self.away.briefing_error.is_some()
     }
 
+    pub(crate) fn away_footer_briefing_state(&self) -> crate::away_footer::AwayBriefingState {
+        if self.away_briefing_failed() {
+            crate::away_footer::AwayBriefingState::Failed
+        } else if self.away_briefing_available() {
+            crate::away_footer::AwayBriefingState::Available
+        } else {
+            crate::away_footer::AwayBriefingState::Hidden
+        }
+    }
+
     pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination != AppDestination::AwayBriefing {
             self.away.return_focus = window.focused(cx);

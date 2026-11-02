@@ -80,6 +80,74 @@ fn click_retry(
     });
 }
 
+fn seed_away_return_interval(
+    data: &super::runtime_data::RuntimeHostData,
+    interval: hull_core::AwayIntervalId,
+) {
+    let seed_executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("presence setup executor starts");
+    seed_executor.block_on(async {
+        let policy = data.load_away_policy().await.expect("Away policy loads");
+        data.set_away_presence(hull_core::SetPresenceInput {
+            command_id: hull_core::CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .await
+        .expect("Away transition persists");
+        let policy = data.load_away_policy().await.expect("Away policy reloads");
+        data.set_away_presence(hull_core::SetPresenceInput {
+            command_id: hull_core::CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .expect("Present transition persists");
+    });
+}
+
+fn mount_runtime_startup_harness(
+    test_cx: &mut gpui::TestAppContext,
+    data_dir: std::path::PathBuf,
+) -> (Entity<RuntimeStartupHarness>, &mut gpui::VisualTestContext) {
+    test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                AppLaunch {
+                    data_dir: Some(data_dir),
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    provider_usage_fixture: None,
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                },
+            )
+        });
+        RuntimeStartupHarness {
+            shell,
+            render_shell: true,
+        }
+    })
+}
+
+fn has_accessible_button(window: &mut gpui::VisualTestContext, label: &str) -> bool {
+    window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .any(|snapshot| {
+                snapshot.role() == Some(gpui::Role::Button) && snapshot.label() == Some(label)
+            })
+    })
+}
+
 #[gpui::test]
 fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
     test_cx: &mut gpui::TestAppContext,
@@ -187,55 +255,10 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
     let host = super::runtime_data::RuntimeHost::shared_at(data_dir.clone())
         .expect("real RuntimeHost starts");
     let data = host.data();
-    let seed_executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("presence setup executor starts");
     let interval = hull_core::AwayIntervalId::new();
-    seed_executor.block_on(async {
-        let policy = data.load_away_policy().await.expect("Away policy loads");
-        data.set_away_presence(hull_core::SetPresenceInput {
-            command_id: hull_core::CommandId::new(),
-            actor: hull_core::Actor::User,
-            expected_revision: policy.revision,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .await
-        .expect("Away transition persists");
-        let policy = data.load_away_policy().await.expect("Away policy reloads");
-        data.set_away_presence(hull_core::SetPresenceInput {
-            command_id: hull_core::CommandId::new(),
-            actor: hull_core::Actor::User,
-            expected_revision: policy.revision,
-            mode: hull_core::PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .await
-        .expect("Present transition persists");
-    });
+    seed_away_return_interval(&data, interval);
 
-    let launch_data_dir = data_dir.clone();
-    let (harness, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| {
-            super::AppShell::new(
-                window,
-                cx,
-                AppLaunch {
-                    data_dir: Some(launch_data_dir.clone()),
-                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    provider_usage_fixture: None,
-                    capture_decision: None,
-                    capture_answered: false,
-                    capture_retry_proposal: false,
-                },
-            )
-        });
-        RuntimeStartupHarness {
-            shell,
-            render_shell: true,
-        }
-    });
+    let (harness, window) = mount_runtime_startup_harness(test_cx, data_dir.clone());
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
     window.update(|_, cx| {
@@ -270,14 +293,7 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
     assert!(!initial_state.3, "failed first page should stop loading");
 
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let footer_retry = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .any(|snapshot| {
-                snapshot.role() == Some(gpui::Role::Button)
-                    && snapshot.label() == Some("Retry latest Away briefing")
-            })
-    });
+    let footer_retry = has_accessible_button(window, "Retry latest Away briefing");
     assert!(
         footer_retry,
         "the failed first page must expose footer Retry"
@@ -300,13 +316,7 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
     );
     assert!(retried_state.1);
     assert!(!retried_state.2, "failed retry must not mark activity seen");
-    let page_retry = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .any(|snapshot| {
-                snapshot.role() == Some(gpui::Role::Button) && snapshot.label() == Some("Retry")
-            })
-    });
+    let page_retry = has_accessible_button(window, "Retry");
     assert!(page_retry, "briefing error page must offer another Retry");
 
     window.update(|_, cx| {
@@ -320,6 +330,5 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
         });
     });
     drop(data);
-    drop(seed_executor);
     drop(host);
 }

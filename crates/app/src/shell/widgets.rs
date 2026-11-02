@@ -412,10 +412,9 @@ pub(super) fn sidebar(
         .child(away_sidebar_row(
             theme,
             selection.away.status,
-            false,
+            crate::away_footer::AwayFooterLayout::Full,
             selection.away.busy,
-            selection.away.briefing_available,
-            selection.away.briefing_error,
+            selection.away.briefing,
             shell.clone(),
         ))
         .child(settings_sidebar_row(
@@ -450,20 +449,18 @@ pub(super) fn provider_usage_footer(
 fn away_sidebar_row(
     theme: &Theme,
     status: crate::away_footer::AwayFooterStatus,
-    compact: bool,
+    layout: crate::away_footer::AwayFooterLayout,
     busy: bool,
-    has_briefing: bool,
-    briefing_error: bool,
+    briefing: crate::away_footer::AwayBriefingState,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let toggle_shell = shell.clone();
     crate::away_footer::render(
         theme,
         status,
-        compact,
+        layout,
         busy,
-        has_briefing,
-        briefing_error,
+        briefing,
         move |checked, window, cx| {
             let _ = toggle_shell.update(cx, |shell, cx| {
                 shell.request_away_mode(*checked, window, cx);
@@ -796,10 +793,9 @@ pub(super) fn narrow_sidebar(
         .child(away_sidebar_row(
             &theme,
             selection.away.status,
-            true,
+            crate::away_footer::AwayFooterLayout::Compact,
             selection.away.busy,
-            selection.away.briefing_available,
-            selection.away.briefing_error,
+            selection.away.briefing,
             shell,
         ))
         .child(centered_rail_item(
