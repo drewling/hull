@@ -567,6 +567,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE routine_send_operations;
                  ALTER TABLE seats DROP COLUMN working_directory_path;
                  ALTER TABLE seats DROP COLUMN working_directory_revision;
+                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
                  PRAGMA user_version=13;",
             )
             .unwrap();
@@ -980,7 +981,7 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
 
 #[test]
 fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
-    let (_directory, store, project, requester, task, item, fence) = setup();
+    let (directory, store, project, requester, task, item, fence) = setup();
     let request = request(project, requester, task, item, fence.generation);
     let decision = request.id;
     store
@@ -1010,7 +1011,48 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         reason: "Request withdrawn".to_owned(),
         continuation_wake: None,
     };
-    store.cancel_decision(cancel.clone()).unwrap();
+    let receipt = store.cancel_decision(cancel.clone()).unwrap();
+    #[derive(serde::Serialize)]
+    struct LegacyCancelPayload<'a> {
+        kind: &'static str,
+        data: (
+            DecisionId,
+            DecisionRevision,
+            Actor,
+            Option<OwnerFence>,
+            &'a str,
+        ),
+    }
+    let legacy_hash = ContentHash::sha256(
+        &serde_json::to_vec(&LegacyCancelPayload {
+            kind: "cancel_decision",
+            data: (
+                cancel.decision,
+                cancel.expected_revision,
+                cancel.actor,
+                cancel.fence,
+                &cancel.reason,
+            ),
+        })
+        .unwrap(),
+    );
+    let database = directory.path().join("decision.sqlite3");
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "UPDATE receipts SET payload_hash=?1 WHERE command_id=?2",
+            rusqlite::params![legacy_hash.as_str(), cancel.command_id.to_string()],
+        )
+        .unwrap();
+    assert_eq!(store.cancel_decision(cancel.clone()).unwrap(), receipt);
+
+    let mut changed_wake = cancel.clone();
+    changed_wake.continuation_wake = Some(WakeId::new());
+    assert!(matches!(
+        store.cancel_decision(changed_wake),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
     let mut changed_cancel = cancel;
     changed_cancel.reason = "Different reason".to_owned();
     assert!(matches!(
