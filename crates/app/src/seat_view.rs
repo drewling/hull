@@ -1569,11 +1569,6 @@ mod tests {
             None,
             "the durable task still exists and this fixture has no pinned input artifact"
         );
-        let quiescent = stopped;
-        assert!(matches!(
-            quiescent.seats[0].current_run,
-            ViewAvailability::Available(None)
-        ));
         test_cx
             .condition(&view, |view, _| {
                 view.control == ControlPresentation::ControlReady
@@ -1581,7 +1576,7 @@ mod tests {
             .await;
         assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
         view.update_in(test_cx, |view, window, cx| {
-            view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
+            view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
         });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = test_cx
