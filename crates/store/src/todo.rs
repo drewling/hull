@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, OwnerFence, ProjectId, RunId, Scope, SeatId,
-    Timestamp, TodoItem, TodoPlan, TodoPlanContent,
+    Actor, AggregateId, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, OwnerFence,
+    ProjectId, RunId, Scope, SeatId, Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{
     OptionalExtension, Transaction, TransactionBehavior, params,
@@ -223,6 +223,13 @@ impl Store {
         &self,
         input: ReplaceSeatTodoPlanInput,
     ) -> Result<SeatTodoPlanCommit, StoreError> {
+        input
+            .content
+            .validate_serialized_size()
+            .map_err(|source| match source {
+                TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
+                source => StoreError::caused(StoreError::InvalidTodoPlan, source),
+            })?;
         let hash = crate::payload_hash(
             "replace_seat_todo_plan",
             &(
@@ -252,10 +259,10 @@ impl Store {
             {
                 return Err(StoreError::TodoNotAuthorized);
             }
-            input
-                .content
-                .validate()
-                .map_err(|source| StoreError::caused(StoreError::InvalidTodoPlan, source))?;
+            input.content.validate().map_err(|source| match source {
+                TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
+                source => StoreError::caused(StoreError::InvalidTodoPlan, source),
+            })?;
             crate::validate_project_seat(&transaction, input.project, input.seat)?;
             let current = load_plan(&transaction, input.project, input.seat)?;
             if current.revision != input.expected_revision {
@@ -342,7 +349,12 @@ fn decode_plan(
         (Some(revision), Some(items)) => (
             u64::try_from(revision)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            serde_json::from_str::<Vec<TodoItem>>(&items)?,
+            {
+                if items.len() > MAX_TODO_PLAN_SERIALIZED_BYTES {
+                    return Err(StoreError::TodoPlanTooLarge);
+                }
+                serde_json::from_str::<Vec<TodoItem>>(&items)?
+            },
         ),
         _ => return Err(StoreError::MalformedRecord),
     };
@@ -356,7 +368,10 @@ fn decode_plan(
         items: plan.items.clone(),
     }
     .validate()
-    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    .map_err(|source| match source {
+        TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
+        source => StoreError::caused(StoreError::MalformedRecord, source),
+    })?;
     Ok(plan)
 }
 

@@ -1,9 +1,10 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, Message, OwnerFence, TodoItem, TodoPlanContent,
-    ToolCall, ToolOutcome, ToolSchema,
+    Actor, CommandId, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message,
+    OwnerFence, ProjectId, SeatId, TodoItem, TodoPlan, TodoPlanContent, ToolCall, ToolOutcome,
+    ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -12,6 +13,8 @@ use crate::{
     DecisionReadContext, Runtime, RuntimeError,
     tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration},
 };
+
+use crate::todo_nudge::SAVED_PLAN_ITEM_WINDOW;
 
 const TOOL_NAME: &str = "todo";
 
@@ -104,6 +107,33 @@ struct TodoArguments {
     action: String,
     expected_revision: Option<u64>,
     items: Option<Vec<TodoItem>>,
+    cursor: Option<TodoReadCursor>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TodoReadCursor {
+    project: ProjectId,
+    seat: SeatId,
+    revision: u64,
+    offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct TodoPlanPage {
+    project: ProjectId,
+    seat: SeatId,
+    revision: u64,
+    offset: usize,
+    items: Vec<TodoItem>,
+    next_cursor: Option<TodoReadCursor>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TodoReadPageError {
+    CursorScope,
+    StaleCursor,
+    InvalidOffset,
 }
 
 struct TodoTool {
@@ -119,8 +149,19 @@ pub(super) fn tool_registration(
     let schema_value = json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["read", "replace"]},
+            "action": {"type": "string", "enum": ["read", "read_page", "replace"]},
             "expected_revision": {"type": ["integer", "null"]},
+            "cursor": {
+                "type": ["object", "null"],
+                "properties": {
+                    "project": {"type": "string"},
+                    "seat": {"type": "string"},
+                    "revision": {"type": "integer"},
+                    "offset": {"type": "integer"}
+                },
+                "required": ["project", "seat", "revision", "offset"],
+                "additionalProperties": false
+            },
             "items": {
                 "type": "array",
                 "items": {
@@ -243,8 +284,37 @@ async fn execute_todo_action(
     let run = context.run.run;
     let seat = context.run.owner.seat;
     let actor = Actor::Seat(seat);
+    let is_page_read = arguments.action == "read_page";
+    let page_cursor = arguments.cursor;
     let result = match arguments.action.as_str() {
         "read" => {
+            if arguments.cursor.is_some() {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "A todo read cursor can only be used with the read_page action.",
+                ));
+            }
+            run_todo_store_call(
+                store_workers,
+                store,
+                project_operation.clone(),
+                run,
+                cancellation,
+                move |store: Store| {
+                    store
+                        .get_seat_todo_plan(actor, &[], project, seat)
+                        .map_err(RuntimeError::Store)
+                },
+            )
+            .await
+        }
+        "read_page" => {
+            if arguments.expected_revision.is_some() || arguments.items.is_some() {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "A paged todo read accepts only its action and optional continuation cursor.",
+                ));
+            }
             run_todo_store_call(
                 store_workers,
                 store,
@@ -260,6 +330,12 @@ async fn execute_todo_action(
             .await
         }
         "replace" => {
+            if arguments.cursor.is_some() {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "A todo read cursor cannot be used to replace a plan.",
+                ));
+            }
             let (Some(expected_revision), Some(items)) =
                 (arguments.expected_revision, arguments.items)
             else {
@@ -311,6 +387,24 @@ async fn execute_todo_action(
         )),
         Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
         Err(_) => Err(ToolFailure),
+        Ok(plan) if is_page_read => match todo_plan_page(plan, project, seat, page_cursor) {
+            Ok(page) => match serde_json::to_string(&page) {
+                Ok(text) => Ok(ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text }],
+                }),
+                Err(_) => Err(ToolFailure),
+            },
+            Err(TodoReadPageError::CursorScope | TodoReadPageError::InvalidOffset) => {
+                Ok(tool_error(
+                    "invalid_cursor",
+                    "The todo page cursor does not match this seat or page range.",
+                ))
+            }
+            Err(TodoReadPageError::StaleCursor) => Ok(tool_error(
+                "revision_conflict",
+                "The todo plan changed. Restart the paged read from its first page.",
+            )),
+        },
         Ok(plan) => match serde_json::to_string(&plan) {
             Ok(text) => Ok(ToolOutcome::Success {
                 content: vec![ContentBlock::Text { text }],
@@ -318,6 +412,45 @@ async fn execute_todo_action(
             Err(_) => Err(ToolFailure),
         },
     }
+}
+
+fn todo_plan_page(
+    plan: TodoPlan,
+    project: ProjectId,
+    seat: SeatId,
+    cursor: Option<TodoReadCursor>,
+) -> Result<TodoPlanPage, TodoReadPageError> {
+    let offset = match cursor {
+        Some(cursor) if cursor.project != project || cursor.seat != seat => {
+            return Err(TodoReadPageError::CursorScope);
+        }
+        Some(cursor) if cursor.revision != plan.revision => {
+            return Err(TodoReadPageError::StaleCursor);
+        }
+        Some(cursor) => cursor.offset,
+        None => 0,
+    };
+    if offset > plan.items.len() {
+        return Err(TodoReadPageError::InvalidOffset);
+    }
+
+    let end = offset
+        .saturating_add(SAVED_PLAN_ITEM_WINDOW)
+        .min(plan.items.len());
+    let next_cursor = (end < plan.items.len()).then_some(TodoReadCursor {
+        project,
+        seat,
+        revision: plan.revision,
+        offset: end,
+    });
+    Ok(TodoPlanPage {
+        project,
+        seat,
+        revision: plan.revision,
+        offset,
+        items: plan.items[offset..end].to_vec(),
+        next_cursor,
+    })
 }
 
 enum TodoStoreCall<T> {
@@ -361,6 +494,14 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
+    if matches!(error, StoreError::TodoPlanTooLarge) {
+        return tool_error(
+            "todo_plan_too_large",
+            &format!(
+                "The saved todo plan exceeds the {MAX_TODO_PLAN_SERIALIZED_BYTES}-byte safety limit."
+            ),
+        );
+    }
     if error.is_kind(&StoreError::InvalidTodoPlan) {
         return tool_error("invalid_todo_plan", "The resulting todo plan is invalid.");
     }
@@ -384,7 +525,7 @@ mod tests {
     use hull_core::{
         AttemptId, ContentBlock, EffectId, Generation, Message, MessageId, OwnerFence, ProjectId,
         ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-        TodoStatus, ToolCallId,
+        TodoItemId, TodoPlan, TodoStatus, ToolCallId,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -485,6 +626,90 @@ mod tests {
         assert!(diagnostics.contains("todo tool store mutex is poisoned"));
         assert!(diagnostics.contains("error=poisoned lock"));
         assert!(!diagnostics.contains("test poison"));
+    }
+
+    #[test]
+    fn todo_pages_cover_the_saved_plan_and_reject_foreign_or_stale_cursors() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let items = (0..101)
+            .map(|index| TodoItem {
+                id: TodoItemId::new(),
+                title: format!("Saved step {index}"),
+                status: if index == 0 {
+                    TodoStatus::InProgress
+                } else {
+                    TodoStatus::Pending
+                },
+                blocked_reason: None,
+            })
+            .collect::<Vec<_>>();
+        let plan = TodoPlan {
+            project,
+            seat,
+            revision: 7,
+            items,
+        };
+        let expected_ids = plan
+            .items
+            .iter()
+            .map(|item| item.id.to_string())
+            .collect::<Vec<_>>();
+
+        let first_page = todo_plan_page(plan.clone(), project, seat, None).unwrap();
+        assert_eq!(first_page.items.len(), SAVED_PLAN_ITEM_WINDOW);
+        assert_eq!(first_page.offset, 0);
+        let encoded = serde_json::to_value(&first_page).unwrap();
+        assert_eq!(encoded["revision"], 7);
+        assert_eq!(
+            encoded["items"].as_array().unwrap().len(),
+            SAVED_PLAN_ITEM_WINDOW
+        );
+        let first_cursor = first_page.next_cursor.unwrap();
+
+        let mut seen_ids = first_page
+            .items
+            .iter()
+            .map(|item| item.id.to_string())
+            .collect::<Vec<_>>();
+        let mut cursor = Some(first_cursor);
+        while let Some(next_cursor) = cursor {
+            let page = todo_plan_page(plan.clone(), project, seat, Some(next_cursor)).unwrap();
+            assert_eq!(page.offset, seen_ids.len());
+            assert!(page.items.len() <= SAVED_PLAN_ITEM_WINDOW);
+            seen_ids.extend(page.items.iter().map(|item| item.id.to_string()));
+            cursor = page.next_cursor;
+        }
+        assert_eq!(seen_ids, expected_ids);
+
+        let changed_plan = TodoPlan {
+            revision: plan.revision + 1,
+            ..plan.clone()
+        };
+        assert!(matches!(
+            todo_plan_page(changed_plan, project, seat, Some(first_cursor)),
+            Err(TodoReadPageError::StaleCursor)
+        ));
+
+        let foreign_cursor = TodoReadCursor {
+            seat: SeatId::new(),
+            ..first_cursor
+        };
+        assert!(matches!(
+            todo_plan_page(plan, project, seat, Some(foreign_cursor)),
+            Err(TodoReadPageError::CursorScope)
+        ));
+    }
+
+    #[test]
+    fn oversized_saved_plan_has_a_specific_provider_error() {
+        match store_error(&StoreError::TodoPlanTooLarge) {
+            ToolOutcome::Error { code, message } => {
+                assert_eq!(code, "todo_plan_too_large");
+                assert!(message.contains(&MAX_TODO_PLAN_SERIALIZED_BYTES.to_string()));
+            }
+            _ => panic!("oversized saved plans must return a visible tool error"),
+        }
     }
 
     #[tokio::test]
