@@ -1839,6 +1839,14 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
         .store_call(move |store| store.recovery_snapshot(project))
         .await
         .unwrap();
+    assert_pending_patch_snapshot_keeps_run_active(&snapshot, run, attempt);
+}
+
+fn assert_pending_patch_snapshot_keeps_run_active(
+    snapshot: &hull_store::RecoverySnapshot,
+    run: RunId,
+    attempt: AttemptId,
+) {
     assert_eq!(
         snapshot
             .runs

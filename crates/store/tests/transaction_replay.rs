@@ -75,6 +75,74 @@ fn version_52_upgrade_preserves_pending_wake_intents() {
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
+#[test]
+fn version_53_upgrade_preserves_wake_continuation_context() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Migration task".into(),
+            outcome: "Preserve the pending wake".into(),
+            done_condition: "The wake survives upgrade".into(),
+            first_obligation: QueueItemId::new(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let wake = WakeId::new();
+    let continuation_context = "preserve this exact continuation";
+    drop(store);
+
+    let legacy = rusqlite::Connection::open(&database).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context)
+             VALUES (?1,?2,?3,?4,'pending',?5)",
+            rusqlite::params![
+                wake.to_string(),
+                project.to_string(),
+                task.to_string(),
+                owner.to_string(),
+                continuation_context,
+            ],
+        )
+        .unwrap();
+    legacy
+        .execute_batch(
+            "DROP INDEX staged_writes_by_recovery_batch;
+             ALTER TABLE staged_writes DROP COLUMN recovery_tool_round;
+             ALTER TABLE staged_writes DROP COLUMN recovery_after_exists;
+             ALTER TABLE staged_writes DROP COLUMN recovery_batch_size;
+             ALTER TABLE staged_writes DROP COLUMN recovery_batch_id;
+             PRAGMA user_version=53;",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let migrated = Store::open(&database).unwrap();
+    let pending = migrated.pending_wakes(project).unwrap();
+    let preserved = pending
+        .iter()
+        .find(|candidate| candidate.id == wake)
+        .expect("pending wake remains after upgrade");
+    assert_eq!(preserved.continuation_context.as_deref(), Some(continuation_context));
+    drop(migrated);
+
+    let verification = rusqlite::Connection::open(&database).unwrap();
+    let version = verification
+        .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+}
+
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store

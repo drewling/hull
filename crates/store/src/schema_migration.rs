@@ -888,5 +888,41 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 53)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 53 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        for (name, definition) in [
+            ("recovery_batch_id", "TEXT"),
+            (
+                "recovery_batch_size",
+                "INTEGER CHECK(recovery_batch_size IS NULL OR recovery_batch_size > 0)",
+            ),
+            (
+                "recovery_after_exists",
+                "INTEGER NOT NULL DEFAULT 1 CHECK(recovery_after_exists IN (0,1))",
+            ),
+            (
+                "recovery_tool_round",
+                "INTEGER CHECK(recovery_tool_round IS NULL OR recovery_tool_round > 0)",
+            ),
+        ] {
+            let exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes') WHERE name=?1)",
+                [name],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                transaction.execute_batch(&format!(
+                    "ALTER TABLE staged_writes ADD COLUMN {name} {definition};"
+                ))?;
+            }
+        }
+        transaction.execute_batch(
+            "CREATE INDEX IF NOT EXISTS staged_writes_by_recovery_batch
+                 ON staged_writes(project_id,recovery_batch_id,state);",
+        )?;
+        transaction.pragma_update(None, "user_version", 54)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
