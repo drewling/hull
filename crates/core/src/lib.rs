@@ -59,7 +59,9 @@ pub use seat_view::{
     ViewAvailability,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
-pub use todo::{TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus};
+pub use todo::{
+    MAX_TODO_PLAN_SERIALIZED_BYTES, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus,
+};
 pub use tool_activity::{
     ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary, ToolCallNoDispatchOutcome,
 };
