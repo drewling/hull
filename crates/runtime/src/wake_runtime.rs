@@ -9,6 +9,8 @@ use hull_store::QueueItemState;
 
 const HANDOFF_MESSAGE_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x2cc8_3fd8_80a7_4a19_b4a7_7245_41d6_a7bf);
+const ANSWER_MESSAGE_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x5e31_8bc2_2f14_44fd_b462_ba55_eb11_5df2);
 
 fn handoff_messages(record: &hull_store::WorkHandoffRecord) -> [Message; 2] {
     let identity = format!("{}:{}:{}", record.task, record.source, record.successor);
@@ -53,6 +55,22 @@ fn handoff_messages(record: &hull_store::WorkHandoffRecord) -> [Message; 2] {
     [framing, data]
 }
 
+fn answer_context_message(wake: WakeId, context: &str) -> Message {
+    let id = MessageId::from_uuid(uuid::Uuid::new_v5(
+        &ANSWER_MESSAGE_NAMESPACE,
+        wake.to_string().as_bytes(),
+    ));
+    Message::new(
+        id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!(
+                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+            ),
+        }],
+    )
+}
+
 #[cfg(test)]
 mod handoff_message_tests {
     use super::*;
@@ -91,6 +109,22 @@ mod handoff_message_tests {
                     && text.contains(&record.context.next_action)
                     && text.contains(&record.from_owner.to_string())
                     && text.contains(&record.to_owner.to_string()))
+        }));
+    }
+
+    #[test]
+    fn answer_context_message_identity_is_stable_for_one_wake() {
+        let wake = WakeId::new();
+        let context = r#"{"question":"Which route?","response":{"kind":"choose","value":{"kind":"text","value":"safe"}}}"#;
+
+        let first = answer_context_message(wake, context);
+        let retry = answer_context_message(wake, context);
+
+        assert_eq!(first, retry);
+        assert_eq!(first.role(), Role::User);
+        assert!(first.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("Which route?") && text.contains("safe"))
         }));
     }
 }
@@ -382,6 +416,9 @@ impl Runtime {
             let [framing, data] = handoff_messages(handoff);
             messages.insert(0, framing);
             messages.push(data);
+        }
+        if let Some(context) = input.wake.continuation_context.as_deref() {
+            messages.push(answer_context_message(wake_id, context));
         }
 
         let operation = self.begin_project_operation(project).await?;
