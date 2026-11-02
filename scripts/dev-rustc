@@ -1,14 +1,6 @@
 #!/bin/sh
 # Cargo passes the actual compiler first. Preserve its arguments and status.
 set -eu
-# Cargo's target discovery can omit CARGO, so an outer sccache probes this
-# wrapper as a compiler directly. Discovery never links or signs an output.
-case "${1-}" in
-    -vV|--version|--print|--print=*) exec "${RUSTC:-rustc}" "$@" ;;
-    # A cold sccache can also invoke the detected compiler without Cargo's
-    # compiler argument. Keep compilation on the normal signing path below.
-    -*) set -- "${RUSTC:-rustc}" "$@" ;;
-esac
 "$@"
 
 [ "$(uname -s)" = Darwin ] || exit 0
