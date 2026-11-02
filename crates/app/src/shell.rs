@@ -83,6 +83,7 @@ mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
 mod project_root_recovery;
+mod project_scope_slices;
 mod seat_control_feedback;
 mod sidebar_rendering;
 mod sidebar_rows;

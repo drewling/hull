@@ -8,7 +8,7 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 - Runtime-backed project, seat, work and decision views with bounded loading, empty, unavailable and error states.
 - Store-backed lead seat-instruction content revisions use a staged journal with full old-source-reference CAS and restart-safe recovery. The Runtime facade now exposes a lead-only updater for existing portable sources; Runtime coverage exercises read-before-update and retry generation pinning, while Store coverage exercises CAS and staged recovery. Updates invalidate undo state when the source revision changes. The updater is split into validation and staging helpers so strict Clippy can remain enabled; acceptance evidence and open gaps are unchanged.
 - Seat takeover and handback flow with an explicit control request, active-run drain, confirmation and handback. Runtime coverage proves held messages replay once after handback; the production composer guard is implemented.
-- Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
+- Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope, lists navigable mission child slices with nonzero projected waiting-on-you counts and an empty state, and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
 
 ## Acceptance gaps
 
