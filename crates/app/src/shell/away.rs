@@ -993,58 +993,7 @@ impl AppShell {
             let project = briefing_project_destination(item.project, &self.project_items);
             content = content.child(briefing_item(item, theme, shell, long_reference, project));
         }
-        if let Some(incomplete) = &self.away.briefing_incomplete {
-            let mut message = format!(
-                "An event payload of {} bytes exceeds the {}-byte limit in project {} at cursor {}. Readable results from the scanned scope are shown. {} projects were fully scanned and {} were not fully scanned. No safe continuation is available.",
-                incomplete.payload_bytes,
-                incomplete.payload_limit_bytes,
-                incomplete.blocked_project,
-                incomplete.blocked_cursor.get(),
-                incomplete.fully_scanned_projects.len(),
-                incomplete.projects_not_fully_scanned.len(),
-            );
-            let unscanned_projects = incomplete
-                .projects_not_fully_scanned
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            message.push_str(&format!(
-                " Not fully scanned project IDs: {unscanned_projects}."
-            ));
-            if incomplete.additional_items_omitted {
-                message.push_str(
-                    " The page limit also hides additional results from the readable scope.",
-                );
-            }
-            if incomplete.tool_activity_may_be_incomplete {
-                message.push_str(" Tool activity summaries may also be incomplete.");
-            }
-            let mut notice = div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .pt(px(spacing::MD))
-                .text_size(px(META_SIZE))
-                .text_color(theme.status_waiting)
-                .child("Briefing is incomplete.")
-                .child(message);
-            if self.away.briefing_error.is_none() {
-                notice = notice.child(
-                    Button::new("away-briefing-retry-incomplete")
-                        .label(if self.away.page_loading {
-                            "Retrying…"
-                        } else {
-                            "Retry from beginning"
-                        })
-                        .small()
-                        .ghost()
-                        .disabled(self.away.page_loading)
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.retry_away_briefing(cx);
-                        })),
-                );
-            }
+        if let Some(notice) = self.render_away_incomplete_notice(theme, cx) {
             content = content.child(notice);
         }
         if self.away.briefing_error.is_some() {
@@ -1096,6 +1045,65 @@ impl AppShell {
             );
         }
         content
+    }
+
+    fn render_away_incomplete_notice(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let incomplete = self.away.briefing_incomplete.as_ref()?;
+        let mut message = format!(
+            "An event payload of {} bytes exceeds the {}-byte limit in project {} at cursor {}. Readable results from the scanned scope are shown. {} projects were fully scanned and {} were not fully scanned. No safe continuation is available.",
+            incomplete.payload_bytes,
+            incomplete.payload_limit_bytes,
+            incomplete.blocked_project,
+            incomplete.blocked_cursor.get(),
+            incomplete.fully_scanned_projects.len(),
+            incomplete.projects_not_fully_scanned.len(),
+        );
+        let unscanned_projects = incomplete
+            .projects_not_fully_scanned
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        message.push_str(" Not fully scanned project IDs: ");
+        message.push_str(&unscanned_projects);
+        message.push('.');
+        if incomplete.additional_items_omitted {
+            message
+                .push_str(" The page limit also hides additional results from the readable scope.");
+        }
+        if incomplete.tool_activity_may_be_incomplete {
+            message.push_str(" Tool activity summaries may also be incomplete.");
+        }
+        let mut notice = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .pt(px(spacing::MD))
+            .text_size(px(META_SIZE))
+            .text_color(theme.status_waiting)
+            .child("Briefing is incomplete.")
+            .child(message);
+        if self.away.briefing_error.is_none() {
+            notice = notice.child(
+                Button::new("away-briefing-retry-incomplete")
+                    .label(if self.away.page_loading {
+                        "Retrying…"
+                    } else {
+                        "Retry from beginning"
+                    })
+                    .small()
+                    .ghost()
+                    .disabled(self.away.page_loading)
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.retry_away_briefing(cx);
+                    })),
+            );
+        }
+        Some(notice)
     }
 
     fn render_unloaded_away_content(
