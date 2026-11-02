@@ -200,9 +200,6 @@ pub(super) fn project_list_rows(
                 shell,
             ));
         }
-        if is_current_project {
-            rows = rows.child(project_navigation_rows(&theme, shell, selection));
-        }
     }
     if let Some(notice) = notice {
         rows = rows.child(projects_status(notice, &theme));
@@ -251,6 +248,7 @@ pub(super) fn project_navigation_rows(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     selection: &SidebarSelection,
+    has_project: bool,
 ) -> impl IntoElement {
     let weak_routines = shell.clone();
     let routines = crate::hull_row::HullRow::new("project-routines", theme)
@@ -282,7 +280,7 @@ pub(super) fn project_navigation_rows(
         });
     let weak_user_model = shell.clone();
     let user_model = crate::hull_row::HullRow::new("project-user-model", theme)
-        .selected(selection.destination == super::AppDestination::UserModel)
+        .selected(has_project && selection.destination == super::AppDestination::UserModel)
         .h(px(SEAT_ROW_HEIGHT))
         .w_full()
         .items_center()
@@ -305,8 +303,14 @@ pub(super) fn project_navigation_rows(
                 )
                 .child(div().min_w_0().truncate().child("What Hull has learned")),
         )
+        .when(!has_project, |row| {
+            row.opacity(0.5)
+                .tooltip("Select a project to view what Hull has learned")
+        })
         .on_click(move |_, window, cx| {
-            let _ = weak_user_model.update(cx, |shell, cx| shell.open_user_model(window, cx));
+            if has_project {
+                let _ = weak_user_model.update(cx, |shell, cx| shell.open_user_model(window, cx));
+            }
         });
     div()
         .w_full()

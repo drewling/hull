@@ -45,7 +45,7 @@ Source search of `crates/app/src` at staging, plus the shared-dev frames viewed 
 ## Proposed simpler first view
 
 - **Project Home:** Lead with one Active work list for what is happening and needs attention. Remove the separate Seats and Seat plans lists from the first view; keep access to seats in the sidebar and seat plans from their relevant seat or work detail. Preserve existing information and actions, including loading, empty and error states, rather than deleting the underlying capabilities.
-- **Mission usage:** Put cost and token usage on one compact line instead of two. Keep currencies distinct and retain estimate, partial and unknown labels. Mission cost remains available as required by GOAL.md.
+- **Mission usage:** Before: separate `Cost est. $0.012` and `Tokens est. 2,760` lines. After: one muted line, `Cost est. $0.012 · Tokens est. 2,760`. Keep currencies distinct and retain estimate, partial and unknown labels, for example `Cost unknown · Tokens est. 2,760` or `Cost at least $0.012 · Tokens unknown`. Never replace unknown with zero. Mission cost remains available as required by GOAL.md.
 - **Palette no match:** Remove the redundant Clear search row. Keep one concise no-match message and the existing footer's keyboard guidance; the user can edit or clear the query normally. Do not hide errors or recovery actions in other palette states.
 
 ## Settings > Providers (App gap, design 2026-11-02)
