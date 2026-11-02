@@ -297,6 +297,24 @@ impl AppShell {
         self.away.page_loading
     }
 
+    #[cfg(test)]
+    pub(super) fn away_recovery_state_for_test(
+        &self,
+    ) -> (Option<AwayIntervalId>, bool, bool, bool, u64) {
+        (
+            self.away.interval.as_ref().map(|interval| interval.id),
+            self.away.briefing_error.is_some(),
+            self.away.seen_snapshot.is_some(),
+            self.away.page_loading,
+            self.away.briefing_request_id,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn away_retry_has_loaded_page_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.next.is_some()
+    }
+
     #[cfg(feature = "offscreen-capture")]
     pub(super) fn initialize_away_capture(&mut self) {
         if !self.capture_mode {
@@ -392,6 +410,20 @@ impl AppShell {
                 && self.away.briefing_error.is_some()
     }
 
+    pub(crate) fn away_briefing_failed(&self) -> bool {
+        self.away.briefing_error.is_some()
+    }
+
+    pub(crate) fn away_footer_briefing_state(&self) -> crate::away_footer::AwayBriefingState {
+        if self.away_briefing_failed() {
+            crate::away_footer::AwayBriefingState::Failed
+        } else if self.away_briefing_available() {
+            crate::away_footer::AwayBriefingState::Available
+        } else {
+            crate::away_footer::AwayBriefingState::Hidden
+        }
+    }
+
     pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination != AppDestination::AwayBriefing {
             self.away.return_focus = window.focused(cx);
@@ -399,7 +431,9 @@ impl AppShell {
         self.away.focus_done_pending = true;
         self.set_destination(AppDestination::AwayBriefing, cx);
         let needs_load = self.away.returned_interval != ReturnedIntervalState::Loading
-            && (self.away.interval.is_none() || self.away.context.is_none());
+            && (self.away.briefing_error.is_some()
+                || self.away.interval.is_none()
+                || self.away.context.is_none());
         if needs_load {
             self.retry_away_briefing(cx);
         }

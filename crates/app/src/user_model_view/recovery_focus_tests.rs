@@ -358,7 +358,7 @@ fn assert_show_all_click_keeps_focus(
                 .map(|(_, focus)| focus.clone())
                 .expect("Show fewer remains available");
             (
-                view.show_all_evidence.as_ref() == Some(&row_id),
+                view.show_all_evidence.as_ref() == Some(row_id),
                 button_focus.is_focused(window),
             )
         };

@@ -44,11 +44,12 @@ pub(super) fn palette_results_rows(
     scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
     let no_matches = !palette.query().is_empty()
-        && palette.results().len() == 1
-        && matches!(
-            &palette.results()[0].id,
-            PaletteResultId::Command(PaletteCommandId::ClearSearch)
-        );
+        && palette.results().iter().any(|result| {
+            matches!(
+                &result.id,
+                PaletteResultId::Command(PaletteCommandId::ClearSearch)
+            )
+        });
     let mut rows = div()
         .flex()
         .flex_col()
@@ -147,6 +148,7 @@ fn palette_result_row(
 ) -> impl IntoElement {
     let hover_result_id = result.id.clone();
     let click_result_id = result.id.clone();
+    let retry_row = matches!(&result.id, PaletteResultId::PromptCommandRetry);
     let hover_shell = (*shell).clone();
     let click_shell = (*shell).clone();
     let mut row = crate::hull_row::HullRow::new(("palette-row", index), theme)
@@ -175,7 +177,9 @@ fn palette_result_row(
             let _ = click_shell.update(cx, |shell, cx| {
                 if shell.palette.select_result(&click_result_id) {
                     shell.palette_notice = None;
-                    shell.activate_palette_selection(window, cx, false);
+                    if !retry_row {
+                        shell.activate_palette_selection(window, cx, false);
+                    }
                 }
             });
         });
@@ -216,7 +220,9 @@ fn palette_result_row(
             .text_ellipsis()
             .child(detail.to_owned()),
     );
-    if let Availability::Unavailable(reason) = &result.availability
+    if matches!(&result.id, PaletteResultId::PromptCommandRetry) {
+        row = row.child(palette_retry_button(shell));
+    } else if let Availability::Unavailable(reason) = &result.availability
         && result.detail.as_str() != reason.as_str()
         && !matches!(
             &result.id,
@@ -240,6 +246,20 @@ fn palette_result_row(
         row = row.child(Kbd::new(stroke));
     }
     row
+}
+
+fn palette_retry_button(shell: &gpui::WeakEntity<AppShell>) -> impl IntoElement {
+    let retry_shell = shell.clone();
+    Button::new("palette-command-retry")
+        .label("Retry")
+        .small()
+        .outline()
+        .on_click(move |_, _, cx| {
+            let _ = retry_shell.update(cx, |shell, cx| {
+                shell.palette_notice = None;
+                shell.refresh_palette_commands(cx);
+            });
+        })
 }
 
 fn palette_result_label(

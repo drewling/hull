@@ -319,7 +319,7 @@ impl AppShell {
                     away: AwaySidebarSelection {
                         status: self.away_footer_status(),
                         busy: self.away_footer_busy(),
-                        briefing_available: self.away_briefing_available(),
+                        briefing: self.away_footer_briefing_state(),
                     },
                     overlay_focus: focus
                         .roster
@@ -430,7 +430,7 @@ impl AppShell {
                     away: AwaySidebarSelection {
                         status: self.away_footer_status(),
                         busy: self.away_footer_busy(),
-                        briefing_available: self.away_briefing_available(),
+                        briefing: self.away_footer_briefing_state(),
                     },
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,

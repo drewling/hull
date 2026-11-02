@@ -160,6 +160,88 @@ fn successful_away_retry_returns_focus_to_done(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn failed_away_briefing_exposes_retry_in_wide_and_compact_sidebars(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, _| shell.prepare_failed_away_capture_for_test());
+        PaletteActivationHarness { shell }
+    });
+
+    for width in [900.0, 500.0] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let retry_is_discoverable = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.label() == Some("Retry latest Away briefing")
+                })
+        });
+        assert!(
+            retry_is_discoverable,
+            "missing Retry action at width {width}"
+        );
+    }
+    drop(harness);
+}
+
+#[gpui::test]
+fn reopening_failed_partial_briefing_retries_with_retained_context(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, _| shell.prepare_partial_away_capture_for_test());
+        PaletteActivationHarness { shell }
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let (interval, request_id) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let state = shell.away_recovery_state_for_test();
+        assert!(state.0.is_some(), "partial briefing retains its interval");
+        assert!(state.1, "partial briefing starts in the failed state");
+        assert!(shell.away_retry_has_loaded_page_for_test());
+        (state.0, state.4)
+    });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
+    });
+
+    let retried = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .away_recovery_state_for_test()
+    });
+    assert_eq!(retried.0, interval, "retry keeps the returned interval");
+    assert!(
+        retried.4 > request_id,
+        "retry requests the failed page again"
+    );
+    assert!(window.update(|_, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .away_retry_has_loaded_page_for_test()
+    }));
+    drop(harness);
+}
+
+#[gpui::test]
 fn partial_away_retry_focuses_done_while_loading(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
