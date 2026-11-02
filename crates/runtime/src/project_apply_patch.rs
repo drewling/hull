@@ -1031,13 +1031,14 @@ fn stage_patch_inner(
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
         let command_id = match command_ids.as_mut() {
-            Some(ids) => match ids.next() {
-                Some(command_id) => command_id,
-                None => {
+            Some(ids) => {
+                if let Some(command_id) = ids.next() {
+                    command_id
+                } else {
                     cleanup_stages(&staged);
                     return Err(ApplyPatchError::FilesystemFailure);
                 }
-            },
+            }
             None => CommandId::new(),
         };
         let result = (|| {
