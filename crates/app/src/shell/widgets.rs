@@ -559,7 +559,7 @@ pub(super) fn sidebar_seat_roster(
                     sidebar_width,
                     &theme,
                     RowState {
-                        selected: selection.destination != AppDestination::Inbox
+                        selected: !selection.destination.is_inbox()
                             && selection.selected_index == Some(seat_index),
                         keyboard_focused: keyboard_row_is_focused(
                             selection.keyboard_navigation_active,
@@ -850,8 +850,7 @@ fn narrow_rail_seat_list(
         range
             .map(|index| {
                 let (status, name) = statuses[index].clone();
-                let selected =
-                    destination != AppDestination::Inbox && selected_index == Some(index);
+                let selected = !destination.is_inbox() && selected_index == Some(index);
                 let rail_focus = keyboard_row_is_focused(
                     keyboard_navigation_active && destination == AppDestination::Seats,
                     rail_index,

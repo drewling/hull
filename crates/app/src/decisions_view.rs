@@ -127,6 +127,8 @@ pub(crate) struct DecisionsView {
     focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
+    project_scope: Option<ProjectId>,
+    scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
     window_handle: gpui::AnyWindowHandle,
@@ -187,6 +189,42 @@ impl DecisionsView {
         }
     }
 
+    pub(crate) fn set_project_scope(
+        &mut self,
+        project_scope: Option<ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        let filter_changed =
+            project_scope.is_some() && self.state.filter != DecisionInboxFilter::WaitingOnYou;
+        if project_scope.is_some() {
+            self.state.change_filter(DecisionInboxFilter::WaitingOnYou);
+        }
+        if self.project_scope == project_scope && !filter_changed {
+            return;
+        }
+
+        self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
+        self.project_scope = project_scope;
+        self.focus_first_row_pending = true;
+        self.close_detail();
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        self.cancel_answer_recording(cx);
+        self.state.clear_for_project_scope_change();
+        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+        self.direct_decision_target = None;
+        self.direct_decision_projects.clear();
+        self.direct_decision_loading = None;
+        self.inbox_voice = voice::InboxVoice::default();
+        self.editor_decision = None;
+        self.history.clear();
+        self.history_for = None;
+        self.notices.error = None;
+        self.notices.toast = None;
+        self.snoozed_toast = None;
+        self.reload(false, cx);
+    }
+
     pub(crate) fn snooze_from_project_home(
         &mut self,
         decision: DecisionId,
@@ -208,6 +246,24 @@ impl DecisionsView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
+        capture_retry_proposal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_scoped(
+            data,
+            initial_filter,
+            None,
+            capture_retry_proposal,
+            window,
+            cx,
+        )
+    }
+
+    pub(crate) fn new_scoped(
+        data: RuntimeProjectData,
+        initial_filter: DecisionInboxFilter,
+        project_scope: Option<ProjectId>,
         capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -271,6 +327,8 @@ impl DecisionsView {
             focus_first_row_pending: false,
             state: InboxState::default(),
             data,
+            project_scope,
+            scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
             window_handle,
@@ -483,6 +541,7 @@ impl DecisionsView {
         };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
+        let project_scope = self.project_scope;
         let data = self.data.clone();
         let existing_projects = self.state.authorized_projects.clone();
         let snoozed = self.state.snoozed.clone();
@@ -500,7 +559,10 @@ impl DecisionsView {
                     return;
                 }
             };
-            let result = data.load_inbox(request, ids.clone(), filter, cursor).await;
+            let query_ids = inbox_query_project_ids(&ids, project_scope);
+            let result = data
+                .load_inbox(request, query_ids.clone(), filter, cursor)
+                .await;
             let seat_names = match result.result.as_ref() {
                 Ok(page) => {
                     load_project_seat_names(
@@ -516,7 +578,7 @@ impl DecisionsView {
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count_excluding(ids.clone(), snoozed).await)
+                Some(data.load_inbox_count_excluding(query_ids, snoozed).await)
             };
             let load_succeeded = result.result.is_ok()
                 && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
@@ -1273,6 +1335,31 @@ impl DecisionsView {
         }
     }
 
+    fn finish_successful_answer(
+        &mut self,
+        command: CommandId,
+        learning: ManualAnswerLearningStatus,
+        cx: &mut Context<Self>,
+    ) {
+        let finished = self.state.finish_answer(command, Ok(()));
+        let scope_changed = self.take_pending_scope_reload();
+        if finished && !scope_changed {
+            let confirmation = match learning {
+                ManualAnswerLearningStatus::Unavailable => {
+                    "Answer recorded; learning could not be updated."
+                }
+                ManualAnswerLearningStatus::NotApplicable
+                | ManualAnswerLearningStatus::Disabled
+                | ManualAnswerLearningStatus::Drained => "Answer recorded",
+            };
+            self.notices.confirm_action(confirmation, Instant::now());
+        }
+        cx.emit(InboxCountInvalidated {
+            snoozed_decisions: self.state.snoozed.clone(),
+        });
+        self.reload_after_answer(cx);
+    }
+
     fn submit(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         let command = input.answer.command;
         let data = self.data.clone();
@@ -1281,23 +1368,12 @@ impl DecisionsView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(submission) => {
-                        this.state.finish_answer(command, Ok(()));
-                        let confirmation = match submission.learning {
-                            ManualAnswerLearningStatus::Unavailable => {
-                                "Answer recorded; learning could not be updated."
-                            }
-                            ManualAnswerLearningStatus::NotApplicable
-                            | ManualAnswerLearningStatus::Disabled
-                            | ManualAnswerLearningStatus::Drained => "Answer recorded",
-                        };
-                        this.notices.confirm_action(confirmation, Instant::now());
-                        cx.emit(InboxCountInvalidated {
-                            snoozed_decisions: this.state.snoozed.clone(),
-                        });
-                        this.reload_after_answer(cx);
+                        this.finish_successful_answer(command, submission.learning, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
-                        if this.state.finish_rejected_answer(command, reason) {
+                        let finished = this.state.finish_rejected_answer(command, reason);
+                        this.take_pending_scope_reload();
+                        if finished {
                             this.reload_after_answer(cx);
                         }
                     }
@@ -1306,9 +1382,12 @@ impl DecisionsView {
                             command,
                             retry_answer_status(&error).to_owned(),
                         );
+                        let scope_reload = this.take_pending_scope_reload();
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
                             this.state.status = InboxStatus::Disconnected;
+                        } else if scope_reload {
+                            this.reload(false, cx);
                         }
                     }
                 }
@@ -1355,6 +1434,10 @@ impl DecisionsView {
 }
 
 impl DecisionsView {
+    fn take_pending_scope_reload(&mut self) -> bool {
+        std::mem::take(&mut self.scope_reload_after_answer_pending)
+    }
+
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirmation = None;
         self.confirmation_focus = ConfirmationFocusState::Idle;
@@ -1488,6 +1571,17 @@ fn focus_inbox_after_selection(
 
 fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
     state.visible_rows().next().map(|row| row.request.id)
+}
+
+fn inbox_query_project_ids(
+    authorized_projects: &[ProjectId],
+    project_scope: Option<ProjectId>,
+) -> Vec<ProjectId> {
+    match project_scope {
+        Some(project) if authorized_projects.contains(&project) => vec![project],
+        Some(_) => Vec::new(),
+        None => authorized_projects.to_vec(),
+    }
 }
 
 fn option_payloads(
