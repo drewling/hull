@@ -146,7 +146,7 @@ pub use project_mutation::{
 };
 pub use project_recently_done::{
     MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
-    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
+    ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
