@@ -43,6 +43,7 @@ No raw `px(11.)`, `px(12.)` or `px(16.)` in the view. Spacing uses `spacing::*` 
 
 - **Loading:** the header is real, with three skeleton message blocks and the composer. Never an empty pane.
 - **No run yet:** "No messages yet" centred in the column, with the composer ready. Sending starts the seat.
+- **Unknown run:** keep the draft editable, show that sending is paused until seat work status refreshes, and do not submit on Enter or Send. Local context and recovery commands remain available.
 - **Chat error:** an inline line in the column with Retry. The header and composer stay.
 - **Plan error:** the strip row says "Couldn't load the plan", with the Refresh icon button.
 - **900 wide:** the column and composer fill the width with 16 px padding. The overflow menu stays and the meta line truncates from the end.
