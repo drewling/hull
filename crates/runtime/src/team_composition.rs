@@ -1,8 +1,8 @@
 use crate::{
-    Actor, CommandId, CreatePodInput, OwnerFence, PodId, ProjectId, RenamePodInput, RunId, Runtime,
-    RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, CreateMissionInput, CreatePodInput, OwnerFence, PodId, ProjectId,
+    RenamePodInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
-use hull_core::ContentBlock;
+use hull_core::{ContentBlock, MissionId};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -88,6 +88,56 @@ pub(super) async fn list_project_missions(
             code: "project_missions_unavailable".into(),
             message: "the current project missions could not be encoded".into(),
         },
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateMissionArguments {
+    name: String,
+}
+
+pub(super) async fn create_mission(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+    fence: OwnerFence,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "mission creation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) = serde_json::from_value::<CreateMissionArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_mission_command".into(),
+            message: "mission creation requires a nonempty name".into(),
+        };
+    };
+    if arguments.name.trim().is_empty() {
+        return ToolOutcome::Error {
+            code: "invalid_mission_command".into(),
+            message: "mission creation requires a nonempty name".into(),
+        };
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "mission creation did not start; no change was applied".into(),
+        };
+    }
+    let mission = MissionId::from_uuid(call.id().as_uuid());
+    let input = CreateMissionInput {
+        command_id: CommandId::from_uuid(call.id().as_uuid()),
+        project,
+        mission,
+        name: arguments.name,
+    };
+    match runtime.create_mission_for_lead(input, run, fence).await {
+        Ok(_) => success(format!("Created mission {mission}.")),
+        Err(error) => mission_command_failure(error),
     }
 }
 
@@ -442,6 +492,29 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         _ => ToolOutcome::Unknown {
             reason: "pod command outcome is uncertain; read the project roster before retrying"
                 .into(),
+        },
+    }
+}
+
+fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(error)
+            if !matches!(
+                error,
+                crate::StoreError::Sqlite(_)
+                    | crate::StoreError::Io(_)
+                    | crate::StoreError::Serialization(_)
+                    | crate::StoreError::Poisoned
+                    | crate::StoreError::Caused { .. }
+            ) =>
+        {
+            ToolOutcome::Error {
+                code: "mission_creation_rejected".into(),
+                message: "mission creation was rejected; inspect the current project's mission list before issuing a new creation".into(),
+            }
+        }
+        _ => ToolOutcome::Unknown {
+            reason: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }

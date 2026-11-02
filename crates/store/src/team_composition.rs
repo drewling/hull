@@ -396,6 +396,7 @@ fn timestamp_text(timestamp: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CreateMissionInput;
 
     fn create_project_with_seat(
         store: &Store,
@@ -723,19 +724,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let lead = SeatId::new();
+    struct LeadRunAuthority {
+        run: RunId,
+        attempt: hull_core::AttemptId,
+        fence: OwnerFence,
+        operation: crate::ProjectOperationPermit,
+        operation_ref: crate::ProjectOperationRef,
+    }
+
+    fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
         let task = hull_core::TaskId::new();
-        store
-            .create_project(CommandId::new(), project, "Lead revocation race")
-            .unwrap();
-        store
-            .ensure_project_lead(CommandId::new(), project, lead)
-            .unwrap();
         store
             .create_task(
                 CommandId::new(),
@@ -751,7 +749,7 @@ mod tests {
         let fence = store
             .acquire_owner(
                 lead,
-                "lead-revocation-race-test",
+                "lead-authority-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
                 &operation_ref,
             )
@@ -792,25 +790,49 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
+        LeadRunAuthority {
+            run,
+            attempt,
+            fence,
+            operation,
+            operation_ref,
+        }
+    }
 
+    fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
+        store
+            .create_project(CommandId::new(), project, "Lead authority test")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+    }
+
+    #[test]
+    fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let lead = SeatId::new();
+        create_lead_project(&store, project, lead);
+        let authority = lead_run_authority(&store, project, lead);
         store
             .record_project_lead_effect_intent(
                 CommandId::new(),
-                run,
-                attempt,
+                authority.run,
+                authority.attempt,
                 hull_core::EffectId::new(),
                 hull_core::ToolCallId::new(),
                 "project.create_pod",
                 hull_core::ContentHash::sha256(br#"{"name":"Late pod"}"#),
-                fence,
-                &operation_ref,
+                authority.fence,
+                &authority.operation_ref,
                 project,
             )
             .unwrap();
         store
             .revoke_project_lead(CommandId::new(), project, lead)
             .unwrap();
-
         assert!(matches!(
             store.create_pod_for_lead(
                 CreatePodInput {
@@ -820,11 +842,101 @@ mod tests {
                     name: "Late pod".to_owned(),
                     actor: Actor::Seat(lead),
                 },
+                authority.run,
+                authority.fence,
+            ),
+            Err(StoreError::ProjectLeadUnavailable)
+        ));
+        assert_eq!(store.project_roster(project, 10).unwrap().pods, Vec::new());
+    }
+
+    #[test]
+    fn lead_mission_creation_replays_after_store_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store_path = directory.path().join("team-composition.sqlite3");
+        let store = Store::open(&store_path).unwrap();
+        let project = ProjectId::new();
+        let lead = SeatId::new();
+        create_lead_project(&store, project, lead);
+        let authority = lead_run_authority(&store, project, lead);
+        store
+            .record_project_lead_effect_intent(
+                CommandId::new(),
+                authority.run,
+                authority.attempt,
+                hull_core::EffectId::new(),
+                hull_core::ToolCallId::new(),
+                "project.create_mission",
+                hull_core::ContentHash::sha256(br#"{"name":"Lead mission"}"#),
+                authority.fence,
+                &authority.operation_ref,
+                project,
+            )
+            .unwrap();
+        let mission_input = CreateMissionInput {
+            command_id: CommandId::new(),
+            project,
+            mission: hull_core::MissionId::new(),
+            name: "Lead mission".to_owned(),
+        };
+        let mission_receipt = store
+            .create_mission_for_lead(mission_input.clone(), authority.run, authority.fence)
+            .unwrap();
+        let run = authority.run;
+        let fence = authority.fence;
+        drop(authority.operation_ref);
+        drop(authority.operation);
+        drop(store);
+        let store = Store::open(&store_path).unwrap();
+        assert_eq!(
+            store
+                .create_mission_for_lead(mission_input.clone(), run, fence)
+                .unwrap(),
+            mission_receipt
+        );
+        assert!(matches!(
+            store.create_mission_for_lead(
+                CreateMissionInput {
+                    name: "Changed mission".to_owned(),
+                    ..mission_input.clone()
+                },
+                run,
+                fence,
+            ),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        let event = store
+            .events_after(project, hull_core::EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|event| event.aggregate == AggregateId::Mission(mission_input.mission))
+            .expect("lead mission creation must be recorded");
+        assert_eq!(event.actor, Actor::Seat(lead));
+
+        store
+            .revoke_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        assert!(matches!(
+            store.create_mission_for_lead(
+                CreateMissionInput {
+                    command_id: CommandId::new(),
+                    project,
+                    mission: hull_core::MissionId::new(),
+                    name: "Late mission".to_owned(),
+                },
                 run,
                 fence,
             ),
             Err(StoreError::ProjectLeadUnavailable)
         ));
-        assert_eq!(store.project_roster(project, 10).unwrap().pods, Vec::new());
+        assert_eq!(
+            store
+                .project_mission_snapshot(project)
+                .unwrap()
+                .missions
+                .len(),
+            1
+        );
     }
 }
