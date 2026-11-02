@@ -101,6 +101,20 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
         let observed = fixture.requested.lock().unwrap().clone().unwrap();
         assert!(observed.contains("Routine intent"), "{observed}");
         assert!(
+            observed.contains("Never guess missing or ambiguous schedule details"),
+            "{observed}"
+        );
+        assert!(observed.contains("IANA time zone"), "{observed}");
+        assert!(
+            observed.contains("weekdays for weekly schedules"),
+            "{observed}"
+        );
+        assert!(
+            observed.contains("one-off, daily, and weekly schedules"),
+            "{observed}"
+        );
+        assert!(observed.contains("persisted target"), "{observed}");
+        assert!(
             observed.contains("Review support tickets monthly"),
             "{observed}"
         );
