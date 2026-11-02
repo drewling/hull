@@ -585,6 +585,20 @@ mod tests {
             store.replay_seat_working_directory_for_run(&input, &operation.as_ref()),
             Err(StoreError::WrongOwner)
         ));
+        let late_change = SetSeatWorkingDirectoryForRunInput {
+            command_id: CommandId::new(),
+            expected_revision: changed.working_directory.revision,
+            path: Some(ProjectRelativePath::new("apps/after-handoff").unwrap()),
+            ..input.clone()
+        };
+        assert!(matches!(
+            store.set_seat_working_directory_for_run(late_change, &operation.as_ref()),
+            Err(StoreError::WrongOwner)
+        ));
+        assert_eq!(
+            store.seat_working_directory(project, seat).unwrap(),
+            changed.working_directory
+        );
 
         let event_json: String = store
             .with_connection(|connection| {
