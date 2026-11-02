@@ -88,6 +88,13 @@ pub(super) fn backup_path(root: &Path, command_id: CommandId) -> PathBuf {
         .join(format!("{command_id}.backup"))
 }
 
+fn patch_stage_temp_path(target: &Path, command_id: CommandId) -> PathBuf {
+    target
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(format!(".hull-apply-{command_id}.tmp"))
+}
+
 pub(super) fn checked_target_path(
     root: &Path,
     relative: &ProjectRelativePath,
@@ -465,6 +472,12 @@ impl Store {
                 return Err(StoreError::InvalidProjectMutation);
             }
             let target = checked_target_path(&root, &write.path, false)?;
+            let stage_temp = patch_stage_temp_path(&target, write.command_id);
+            match fs::symlink_metadata(&stage_temp) {
+                Ok(_) => return Err(StoreError::RecoveryRequired),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
             if hash_file_if_present(&target)? != write.before_hash {
                 return Err(StoreError::RecoveryRequired);
             }
@@ -549,6 +562,7 @@ impl Store {
         {
             return Err(StoreError::InvalidProjectMutation);
         }
+        Self::cleanup_patch_stage_files(&rows, &root)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_fence(&transaction, fence)?;
@@ -620,6 +634,7 @@ impl Store {
         }) {
             return Err(StoreError::RecoveryRequired);
         }
+        Self::cleanup_patch_stage_files(&rows, &root)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for row in &rows {
@@ -832,19 +847,29 @@ impl Store {
 
     fn cleanup_patch_batch_files(rows: &[PatchBatchRow], root: &Path) -> Result<(), StoreError> {
         for row in rows {
-            for path in [
-                stage_path(root, row.command_id),
-                backup_path(root, row.command_id),
-            ] {
-                if let Err(error) = fs::remove_file(path)
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(error.into());
-                }
+            let path = backup_path(root, row.command_id);
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(error.into());
             }
         }
         if let Ok(directory) = stage_directory(root, false) {
             File::open(directory)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn cleanup_patch_stage_files(rows: &[PatchBatchRow], root: &Path) -> Result<(), StoreError> {
+        for row in rows {
+            let target = checked_target_path(root, &row.path, false)?;
+            let path = patch_stage_temp_path(&target, row.command_id);
+            if let Err(error) = fs::remove_file(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(error.into());
+            }
+            sync_parent_directory(&path)?;
         }
         Ok(())
     }
@@ -1872,6 +1897,78 @@ mod tests {
     }
 
     #[test]
+    fn patch_batch_recovery_cleans_payload_temp_when_target_was_not_installed() {
+        let PreparedInstall {
+            _directory: directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("result.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path,
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+            )
+            .expect("batch journal and before image are durable");
+
+        let stage_temp = patch_stage_temp_path(&target, command);
+        let unrelated_temp = target.parent().unwrap().join(".hull-apply-user-file.tmp");
+        std::fs::write(&stage_temp, b"partial staged payload")
+            .expect("simulate interrupted staging before installation");
+        std::fs::write(&unrelated_temp, b"unrelated user file").expect("unrelated sibling file");
+        drop(operation);
+        drop(permit);
+        let database = directory.path().join("store.sqlite3");
+        drop(store);
+        let store = Store::open(database).expect("store reopens after the simulated restart");
+
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("recovery lease starts")
+        else {
+            panic!("pending batch requires recovery");
+        };
+        assert_eq!(
+            store
+                .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+                .expect("staging-only crash is safely retired"),
+            1
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("before image remains"),
+            b"before"
+        );
+        assert!(
+            !stage_temp.exists(),
+            "orphaned journaled payload is cleaned"
+        );
+        assert_eq!(
+            std::fs::read(unrelated_temp).expect("unrelated file survives"),
+            b"unrelated user file"
+        );
+    }
+
+    #[test]
     fn patch_batch_recovery_restores_an_installed_target_after_restart_boundary() {
         let PreparedInstall {
             _directory: directory,
@@ -1908,6 +2005,10 @@ mod tests {
             )
             .expect("batch journal and before image are durable");
         std::fs::write(&target, b"after").expect("simulate installed patch");
+        let stage_temp = patch_stage_temp_path(&target, command);
+        let unrelated_temp = target.parent().unwrap().join(".hull-apply-user-file.tmp");
+        std::fs::write(&stage_temp, b"staged after payload").expect("simulate interrupted staging");
+        std::fs::write(&unrelated_temp, b"unrelated user file").expect("unrelated sibling file");
         drop(operation);
         drop(permit);
         let database = directory.path().join("store.sqlite3");
@@ -1929,6 +2030,14 @@ mod tests {
             std::fs::read(&target).expect("third state remains untouched"),
             b"third state"
         );
+        assert_eq!(
+            std::fs::read(&stage_temp).expect("unsafe recovery preserves payload"),
+            b"staged after payload"
+        );
+        assert_eq!(
+            std::fs::read(&unrelated_temp).expect("unrelated file remains"),
+            b"unrelated user file"
+        );
         std::fs::write(&target, b"after").expect("restore recorded after state for retry");
         assert_eq!(
             store
@@ -1937,6 +2046,14 @@ mod tests {
             1
         );
         assert_eq!(std::fs::read(&target).expect("restored target"), b"before");
+        assert!(
+            !stage_temp.exists(),
+            "recovery removes the journaled payload temp"
+        );
+        assert_eq!(
+            std::fs::read(unrelated_temp).expect("unrelated file survives"),
+            b"unrelated user file"
+        );
     }
 
     #[test]
