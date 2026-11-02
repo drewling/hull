@@ -1,6 +1,6 @@
 # Slice 05 progress
 
-Planned, not started. No operator behavior or acceptance is claimed.
+The bounded startup-preservation cut is in PR #1097. Slice 05 acceptance remains open.
 
 ## Next, in order
 
