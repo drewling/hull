@@ -8,7 +8,7 @@ Store now exposes `fail_pending_seat_model_change`: it CAS-checks the exact pend
 
 ## Open gaps
 
-- Finish independent integrated review and remaining picker/wake checks, including saved seat routes without host defaults or global defaults forwarded.
+- Focused picker, persistence and wake checks now cover a saved explicit route with no host default and no legacy route forwarded to wake dispatch; all three focused tests pass. Independent review of the remaining picker/wake outcomes is still open.
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
 - Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. No isolated model route is approved, so do not use owner credentials or claim real-model acceptance.
 - All SPEC proof boxes remain open.

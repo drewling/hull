@@ -42,7 +42,7 @@ async fn seat_model_change_replay_returns_original_receipt_after_route_disappear
     );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
+            default_route: None,
             route_source: Some(source.clone()),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()

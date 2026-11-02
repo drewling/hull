@@ -92,7 +92,7 @@ mod tests {
         );
         let route_id = RouteId::from("openai:standard");
         let settings = HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
+            default_route: None,
             route_source: Some(source.clone()),
             route_summaries: vec![ConfiguredRouteSummary {
                 id: route_id.clone(),
@@ -117,11 +117,8 @@ mod tests {
                 pending: Some(pending.clone()),
                 outcome: Some(hull_core::SeatModelSelectionOutcome::Pending),
             },
-            current_route: hull_runtime::SeatModelRouteStatus::Configured {
-                route_id: route_id.clone(),
-                provider_id: "openai".to_owned(),
-                provider_name: "OpenAI".to_owned(),
-                model: "gpt-test".to_owned(),
+            current_route: hull_runtime::SeatModelRouteStatus::Unavailable {
+                reason: hull_runtime::SeatModelUnavailableReason::NoHostDefault,
             },
             pending_route: Some(hull_runtime::SeatModelRouteStatus::Configured {
                 route_id,
@@ -133,6 +130,10 @@ mod tests {
 
         let choices = choices(&settings, Some(&selection));
 
+        assert_eq!(
+            choices[0].disabled_reason.as_deref(),
+            Some("No host default route configured")
+        );
         assert!(!choices[0].selected);
         assert!(choices[1].selected);
         assert_eq!(choices[1].target, Some(pending));

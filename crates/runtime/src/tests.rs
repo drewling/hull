@@ -4590,7 +4590,7 @@ async fn scheduler_wake_uses_selected_route_defaults_without_a_selection_race() 
     );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
+            default_route: None,
             route_source: Some(source.clone()),
             configured_routes: vec![RouteId::from("scripted-route"), route_b_id.clone()],
             request_defaults: vec![(
@@ -4626,8 +4626,8 @@ async fn scheduler_wake_uses_selected_route_defaults_without_a_selection_race() 
             holder: "selected-route-defaults".into(),
             now,
             expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
-            route: Some(RouteId::from("scripted-route")),
-            route_source: Some(source),
+            route: None,
+            route_source: None,
             effort: None,
             max_output_tokens: None,
         })
