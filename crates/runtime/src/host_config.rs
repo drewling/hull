@@ -459,8 +459,10 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_complete_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_missions(project));
+    tools.push(ToolRegistration::project_create_mission(project));
     tools.push(ToolRegistration::project_read_seat_plan(project));
     tools.push(ToolRegistration::project_create_routine(project));
+    tools.push(ToolRegistration::project_create_own_routine(project));
     tools.push(ToolRegistration::project_list_own_routines(project));
     tools.push(ToolRegistration::project_cancel_own_routine(project));
     tools.push(ToolRegistration::project_update_lead_seat_instructions(
