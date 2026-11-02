@@ -434,6 +434,13 @@ impl SeatView {
         }
     }
 
+    fn active_stop_error(&self) -> Option<String> {
+        self.stop_error
+            .as_ref()
+            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.active_run())
+            .map(|(_, _, message)| message.clone())
+    }
+
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_active_task = matches!(
             &self.seat.current_task,
@@ -477,14 +484,7 @@ impl SeatView {
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone())
-                .or_else(|| {
-                    self.stop_error
-                        .as_ref()
-                        .filter(|(target, run, _)| {
-                            *target == self.target && Some(*run) == self.active_run()
-                        })
-                        .map(|(_, _, message)| message.clone())
-                })
+                .or_else(|| self.active_stop_error())
                 .or_else(|| model_picker.error.clone()),
             send_disabled_reason: if recovery {
                 None
