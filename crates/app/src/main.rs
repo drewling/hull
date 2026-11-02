@@ -49,9 +49,6 @@ use theme::TITLEBAR_LIGHT_POSITION;
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
-    if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
-        eprintln!("hull: {error}");
-    }
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
@@ -63,6 +60,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let skip_capture_dotenv = launch.data_dir.is_some()
+        && std::env::var_os("HULL_CAPTURE_SKIP_DOTENV").is_some_and(|value| value == "1");
+    if !skip_capture_dotenv
+        && let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() }
+    {
+        eprintln!("hull: {error}");
+    }
     let panic_data_dir = launch
         .data_dir
         .clone()
