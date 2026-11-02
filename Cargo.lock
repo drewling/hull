@@ -7300,10 +7300,10 @@ dependencies = [
 [[package]]
 name = "sherpa-onnx-sys"
 version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3e8ed33aa539ebfe102a65afe5dcff8e63d8180881973f052d6098badfdd8de"
 dependencies = [
  "bzip2 0.4.4",
+ "fs4",
+ "sha2 0.11.1",
  "tar",
  "ureq",
  "zip",
