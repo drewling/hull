@@ -4,7 +4,8 @@ use hull_core::{
     TaskId, Timestamp,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, ProjectMutationAfterImage, ProjectMutationSnapshotState, Store,
+    CURRENT_SCHEMA_VERSION, ProjectMutationAfterImage, ProjectMutationSnapshotState, RecoveryStart,
+    Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -282,6 +283,49 @@ fn installed_before_images_survive_store_reopen() {
     assert_eq!(snapshots[0].before_bytes.as_deref(), Some(&b"before"[..]));
     assert_eq!(snapshots[0].after_hash, Some(ContentHash::sha256(b"after")));
     assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
+}
+
+#[test]
+fn pending_patch_snapshot_prevents_recovery_completion() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("pending.txt"), b"before image").unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+
+    store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &ProjectRelativePath::new("pending.txt").unwrap(),
+            fence,
+        )
+        .unwrap();
+    complete_test_run(&store, &run, fence, operation);
+    assert!(
+        store
+            .startup_recovery_snapshot(project, 10, 10)
+            .unwrap()
+            .pending_project_mutation_snapshots
+    );
+    drop(store);
+
+    let reopened = Store::open(database).unwrap();
+    let RecoveryStart::Lease(lease) = reopened.begin_project_recovery(project).unwrap() else {
+        panic!("new Store must require project recovery");
+    };
+
+    assert!(matches!(
+        lease.finish(&reopened),
+        Err(StoreError::RecoveryBlocked)
+    ));
 }
 
 #[test]
