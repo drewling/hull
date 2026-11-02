@@ -427,22 +427,20 @@ impl SeatView {
             self.composer_notice = None;
         }
         self.data = data;
-        if !target_changed {
-            if let ViewAvailability::Available(current_run) = &seat.current_run {
-                if self.stop_requested_for.is_some_and(|(stop_target, run)| {
-                    stop_target != target || Some(run) != *current_run
-                }) {
-                    self.stop_requested_for = None;
-                }
-                if self
-                    .stop_error
-                    .as_ref()
-                    .is_some_and(|(error_target, run, _)| {
-                        *error_target != target || Some(*run) != *current_run
-                    })
-                {
-                    self.stop_error = None;
-                }
+        if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
+            if self.stop_requested_for.is_some_and(|(stop_target, run)| {
+                stop_target != target || Some(run) != *current_run
+            }) {
+                self.stop_requested_for = None;
+            }
+            if self
+                .stop_error
+                .as_ref()
+                .is_some_and(|(error_target, run, _)| {
+                    *error_target != target || Some(*run) != *current_run
+                })
+            {
+                self.stop_error = None;
             }
         }
         self.seat = seat;
