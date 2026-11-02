@@ -95,6 +95,9 @@ pub(super) fn project_list_rows(
         let project_name = project.name.clone();
         let active = project.archived_at.is_none();
         let is_current_project = active && selected_project == Some(project_id);
+        let project_needs_you_count = project_home
+            .filter(|home| home.project == project_id)
+            .and_then(crate::project_home::ProjectHomeModel::exact_visible_needs_you_count);
         let selected = is_current_project
             && (selection.destination == super::AppDestination::ProjectHome
                 || matches!(
@@ -153,6 +156,10 @@ pub(super) fn project_list_rows(
                                         })
                                         .child(project.name.clone())
                                         .when(!active, |this| this.text_color(theme.text_muted)),
+                                )
+                                .when_some(
+                                    project_needs_you_count.filter(|count| *count > 0),
+                                    |this, count| this.child(sidebar_tree_count(count, &theme)),
                                 ),
                         )
                         .on_click(move |_, _, cx| {
@@ -181,6 +188,7 @@ pub(super) fn project_list_rows(
             selected,
             row_group: &row_group,
             reorder_position,
+            root: project.root.as_deref(),
         };
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
             super::sidebar_project_menu::project_actions_button(menu, shell),
@@ -198,9 +206,6 @@ pub(super) fn project_list_rows(
                 selection,
                 shell,
             ));
-        }
-        if is_current_project {
-            rows = rows.child(project_navigation_rows(&theme, shell, selection));
         }
     }
     if let Some(notice) = notice {
@@ -250,6 +255,7 @@ pub(super) fn project_navigation_rows(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     selection: &SidebarSelection,
+    has_project: bool,
 ) -> impl IntoElement {
     let weak_routines = shell.clone();
     let routines = crate::hull_row::HullRow::new("project-routines", theme)
@@ -281,7 +287,7 @@ pub(super) fn project_navigation_rows(
         });
     let weak_user_model = shell.clone();
     let user_model = crate::hull_row::HullRow::new("project-user-model", theme)
-        .selected(selection.destination == super::AppDestination::UserModel)
+        .selected(has_project && selection.destination == super::AppDestination::UserModel)
         .h(px(SEAT_ROW_HEIGHT))
         .w_full()
         .items_center()
@@ -304,8 +310,14 @@ pub(super) fn project_navigation_rows(
                 )
                 .child(div().min_w_0().truncate().child("What Hull has learned")),
         )
+        .when(!has_project, |row| {
+            row.opacity(0.5)
+                .tooltip("Select a project to view what Hull has learned")
+        })
         .on_click(move |_, window, cx| {
-            let _ = weak_user_model.update(cx, |shell, cx| shell.open_user_model(window, cx));
+            if has_project {
+                let _ = weak_user_model.update(cx, |shell, cx| shell.open_user_model(window, cx));
+            }
         });
     div()
         .w_full()
@@ -485,11 +497,7 @@ fn mission_sidebar_section(
             section = section.child(sidebar_tree_status("Missions unavailable", theme));
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading(
-                "Missions",
-                Some(snapshot.missions.len()),
-                theme,
-            ));
+            section = section.child(sidebar_tree_group_heading("Missions", None, theme));
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window

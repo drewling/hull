@@ -24,6 +24,8 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const TOOL_CALL_ID: &str = "qa-process-call";
+const TEST_MAX_FIXED_ARGS_BYTES: usize = 64 * 1024;
+const TEST_MAX_FIXED_ARGS_COUNT: usize = 64;
 
 #[derive(Clone)]
 struct ProcessPlan {
@@ -320,6 +322,8 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -359,6 +363,52 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
 }
 
 #[tokio::test]
+async fn public_runtime_process_executes_fixed_argument_above_previous_ceiling() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let argument = "x".repeat(8 * 1024 + 1);
+    let registration = process_registration(
+        project,
+        &project_root,
+        "qa.process",
+        "/usr/bin/printf",
+        vec!["<%.1s>".into(), argument],
+        ProcessLimits {
+            timeout: Duration::from_secs(3),
+            max_input_bytes: 1024,
+            max_output_bytes: 16 * 1024,
+            max_fixed_args_bytes: 16 * 1024,
+            max_fixed_args_count: 2,
+        },
+    );
+    let h = Box::pin(harness(
+        root,
+        project,
+        "qa.process",
+        serde_json::json!({"input":""}),
+        registration,
+        None,
+    ))
+    .await;
+
+    h.runtime
+        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Success { content }) if content.iter().any(|block| matches!(
+            block,
+            hull_core::ContentBlock::Text { text } if text.contains("<x>")
+        ))
+    ));
+}
+
+#[tokio::test]
 async fn public_runtime_process_output_limit_is_a_recorded_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -373,6 +423,8 @@ async fn public_runtime_process_output_limit_is_a_recorded_error() {
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,
             max_output_bytes: 8,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -426,6 +478,8 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
             timeout: Duration::from_secs(3),
             max_input_bytes: 1,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -478,6 +532,8 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
             timeout: Duration::from_millis(150),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -537,6 +593,8 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown
             timeout: Duration::from_millis(700),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -630,6 +688,8 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
             timeout: Duration::from_secs(2),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -700,6 +760,8 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
             timeout: Duration::from_secs(10),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let h = Box::pin(harness(
@@ -814,6 +876,8 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
+            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
         },
     );
     let gate = Arc::new(ProviderGate::new());

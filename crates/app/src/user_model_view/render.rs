@@ -463,6 +463,8 @@ impl UserModelView {
     /// notice fades out when it is replaced by the next interaction.
     fn render_notice(&self, theme: &Theme) -> AnyElement {
         let line = div()
+            .id("user-model-notice")
+            .role(gpui::Role::Status)
             .w_full()
             .min_h(px(META_SIZE + spacing::XS))
             .text_size(px(META_SIZE))
