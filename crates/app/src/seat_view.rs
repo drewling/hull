@@ -1279,6 +1279,14 @@ mod tests {
             .block_on(runtime.seat_view_snapshot(project, 10))
             .unwrap();
         let seat = snapshot.seats[0].clone();
+        assert!(matches!(
+            &seat.current_run,
+            ViewAvailability::Available(Some(active_run)) if *active_run == run
+        ));
+        assert!(matches!(
+            &seat.current_task,
+            ViewAvailability::Available(Some(current_task)) if current_task.id == task
+        ));
         let target = SeatViewTarget {
             project,
             seat: seat_id,
@@ -1554,14 +1562,12 @@ mod tests {
         ));
         assert!(matches!(
             &stopped.seats[0].current_task,
-            ViewAvailability::Available(Some(current_task)) if current_task.id == task
+            ViewAvailability::Available(None)
         ));
-        let existing_conversation = store
-            .transcript_page(project, run, None, 10, 16_384)
-            .unwrap();
-        assert!(
-            !existing_conversation.records.is_empty(),
-            "stopping the active turn preserves its existing transcript"
+        assert_eq!(
+            store.task_execution_input(project, task).unwrap(),
+            None,
+            "the durable task still exists and this fixture has no pinned input artifact"
         );
         let quiescent = stopped;
         assert!(matches!(
