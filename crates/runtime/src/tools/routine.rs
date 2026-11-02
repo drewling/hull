@@ -179,7 +179,10 @@ fn next_run_label(due: &NextDue) -> String {
     let Some(resolved_at) = due.resolved_at else {
         return match &due.nominal {
             NominalScheduledOccurrenceKey::OneOff { at, .. } => {
-                format!("unresolved one-time instant {at}")
+                format!(
+                    "unresolved one-time instant {} UTC",
+                    at.as_utc().to_rfc3339()
+                )
             }
             NominalScheduledOccurrenceKey::Recurring {
                 local, zone_name, ..
@@ -345,6 +348,26 @@ mod tests {
             unresolved.contains("unresolved local time 2026-11-06T09:30:00 in America/Chicago")
         );
         assert!(!unresolved.contains(" UTC)"));
+
+        let mut one_off_definition = definition.clone();
+        let at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
+        one_off_definition.recurrence = Recurrence::OneOff { at };
+        let one_off_due = NextDue {
+            nominal: NominalScheduledOccurrenceKey::OneOff {
+                routine: definition.id,
+                revision: definition.revision,
+                at,
+            },
+            resolved_at: None,
+        };
+        one_off_definition.next_due = Some(one_off_due.clone());
+        let one_off_preview = RoutineNextRunPreview::Stored {
+            routine: definition.id,
+            revision: definition.revision,
+            due: one_off_due,
+        };
+        let one_off = persisted_confirmation(project, &one_off_definition, Some(&one_off_preview));
+        assert!(one_off.contains("unresolved one-time instant 2026-11-06T15:30:00Z UTC"));
 
         let unavailable = persisted_confirmation(project, &definition, None);
         assert!(unavailable.contains("Persisted next run: unavailable"));
