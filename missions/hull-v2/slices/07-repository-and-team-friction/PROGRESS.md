@@ -1,13 +1,15 @@
 # Slice 07 progress
 
-Planned, owned by design-architect, and queued after current quality/features with the existing final documentation pass. No inventory, reorganization, deletion, workflow change or acceptance is claimed.
+## Current state
+
+On 2026-11-02, the assigned permanent path `.worktrees/lint-and-panics` was absent from Git's registered worktrees, with no matching local or remote branch. Restored that exact path from `origin/staging` and added a recovery instruction to `AGENTS.md`. `git worktree list --porcelain` confirms the path is registered. This fixes one observed worktree friction only; no other worktrees were changed and no broad inventory or slice acceptance is claimed.
 
 ## Next, in order
 
-1. Gather actual discoverability/build/test/worktree friction and identify affected owners and authoritative sources.
-2. Propose the smallest evidence-backed change. Coordinate it without interrupting active work.
-3. Verify consumers, links, scripts and mission registrations before changes, then demonstrate the improved navigation/workflow and report remaining gaps.
+1. Check for additional actual discoverability, build, test, or worktree friction and identify affected owners and authoritative sources.
+2. Propose only further evidence-backed corrections and coordinate them without interrupting active work.
+3. Verify consumers, links, scripts, and mission registrations for any further changes, then demonstrate the workflow and report remaining gaps.
 
 ## Open gaps
 
-All SPEC proof boxes remain open. Do not reorganize speculatively or create a parallel documentation checklist.
+All SPEC proof boxes remain open. The broader inventory and acceptance are incomplete. Do not reorganize speculatively or create a parallel documentation checklist.
