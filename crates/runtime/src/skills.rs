@@ -107,11 +107,19 @@ impl SkillRegistry {
     /// user `.agents`, then user `.claude`. A missing root or skills directory is valid.
     #[must_use]
     pub fn discover(project_root: Option<&Path>, user_root: Option<&Path>) -> Self {
+        Self::discover_with_directory_limit(project_root, user_root, MAX_DISCOVERED_DIRECTORIES)
+    }
+
+    fn discover_with_directory_limit(
+        project_root: Option<&Path>,
+        user_root: Option<&Path>,
+        directory_limit: usize,
+    ) -> Self {
         let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
         let mut priority = 0;
 
-        for (scope, root) in [
+        'roots: for (scope, root) in [
             (SkillScope::Project, project_root),
             (SkillScope::User, user_root),
         ] {
@@ -120,13 +128,25 @@ impl SkillRegistry {
             };
             for folder in [".agents/skills", ".claude/skills"] {
                 let skills_root = root.join(folder);
+                let candidate_start = candidates.len();
+                let diagnostic_start = diagnostics.len();
                 discover_from_root(
                     &skills_root,
                     scope,
                     priority,
+                    directory_limit,
                     &mut candidates,
                     &mut diagnostics,
                 );
+                if diagnostics[diagnostic_start..]
+                    .iter()
+                    .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+                {
+                    // An unseen definition in this source could shadow any lower-priority skill.
+                    // Discard this incomplete source and stop before admitting those candidates.
+                    candidates.truncate(candidate_start);
+                    break 'roots;
+                }
                 priority += 1;
             }
         }
@@ -310,6 +330,7 @@ fn discover_from_root(
     skills_root: &Path,
     scope: SkillScope,
     priority: usize,
+    directory_limit: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<SkillDiagnostic>,
 ) {
@@ -340,7 +361,7 @@ fn discover_from_root(
     };
     let mut directories = Vec::new();
     let mut entries = entries;
-    for entry in entries.by_ref().take(MAX_DISCOVERED_DIRECTORIES) {
+    for entry in entries.by_ref().take(directory_limit) {
         match entry {
             Ok(entry) => match entry.file_type() {
                 Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
@@ -662,6 +683,43 @@ mod tests {
             diagnostic
                 .source
                 .ends_with("project/.agents/skills/incomplete/SKILL.md")
+        }));
+    }
+
+    #[test]
+    fn truncated_project_skill_root_does_not_admit_colliding_user_skill() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        let project_skills = project.join(".agents/skills");
+        fs::create_dir_all(&project_skills).unwrap();
+
+        let omitted_directory = project_skills.join("unseen-project-skill");
+        fs::create_dir(&omitted_directory).unwrap();
+        fs::write(
+            omitted_directory.join("SKILL.md"),
+            "---\nname: truncated-collision\ndescription: Project skill.\n---\nproject body",
+        )
+        .unwrap();
+        write_skill(
+            &user,
+            ".agents/skills/truncated-collision/SKILL.md",
+            "truncated-collision",
+            "Lower-priority user skill.",
+            "user body",
+        );
+
+        let registry = SkillRegistry::discover_with_directory_limit(Some(&project), Some(&user), 0);
+
+        assert!(
+            registry
+                .entries()
+                .iter()
+                .all(|entry| entry.name != "truncated-collision")
+        );
+        assert!(registry.diagnostics().iter().any(|diagnostic| {
+            diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery
+                && diagnostic.source == project_skills
         }));
     }
 
