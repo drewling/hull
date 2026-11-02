@@ -1319,6 +1319,48 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
 }
 
 #[test]
+fn routine_run_admissions_reject_missing_task_or_obligation_identity() {
+    let fixture = fixture();
+
+    let mut missing_task = fixture.input.clone();
+    missing_task.occurrence.task = None;
+    assert!(matches!(
+        fixture.run_now(missing_task),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let mut missing_obligation = fixture.input.clone();
+    missing_obligation.occurrence.obligation = None;
+    assert!(matches!(
+        fixture.run_now(missing_obligation),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let due = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .1
+        .definition
+        .next_due
+        .unwrap();
+    let mut missing_scheduled_task = scheduled_input(&fixture, due.clone(), Timestamp::now());
+    missing_scheduled_task.occurrence.task = None;
+    assert!(matches!(
+        fixture.admit_scheduled(missing_scheduled_task),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let mut missing_scheduled_obligation = scheduled_input(&fixture, due, Timestamp::now());
+    missing_scheduled_obligation.occurrence.obligation = None;
+    assert!(matches!(
+        fixture.admit_scheduled(missing_scheduled_obligation),
+        Err(StoreError::InvalidRoutine)
+    ));
+}
+
+#[test]
 fn run_now_rolls_back_every_write_when_receipt_insert_fails() {
     let fixture = fixture();
     fixture
