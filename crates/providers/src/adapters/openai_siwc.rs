@@ -212,6 +212,8 @@ struct ManagerInner {
     endpoints: Endpoints,
     host_id_lock: AsyncMutex<()>,
     lock_root: PathBuf,
+    #[cfg(test)]
+    _test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 type ProfileLock = AsyncMutex<u64>;
@@ -283,6 +285,8 @@ impl OpenAiSiwcSessionManager {
                 endpoints: Endpoints::production(),
                 host_id_lock: AsyncMutex::new(()),
                 lock_root: lock_root.into(),
+                #[cfg(test)]
+                _test_lock_root: None,
             }),
         })
     }

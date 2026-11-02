@@ -64,20 +64,21 @@ fn manager_with_jwks(
     discovery_endpoint: Url,
     jwks_endpoint: Url,
 ) -> OpenAiSiwcSessionManager {
-    manager_with_jwks_at_lock_root(
+    let temp_dir = tempfile::Builder::new()
+        .prefix("hull-openai-siwc-test-locks-")
+        .tempdir()
+        .expect("isolated OpenAI SIWC lock root");
+    let mut manager = manager_with_jwks_at_lock_root(
         store,
         token_endpoint,
         discovery_endpoint,
         jwks_endpoint,
-        test_lock_root(),
-    )
-}
-
-fn test_lock_root() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "hull-openai-siwc-test-locks-{}",
-        std::process::id()
-    ))
+        temp_dir.path().to_path_buf(),
+    );
+    Arc::get_mut(&mut manager.inner)
+        .expect("manager is uniquely owned during test construction")
+        ._test_lock_root = Some(Arc::new(temp_dir));
+    manager
 }
 
 fn manager_with_jwks_at_lock_root(
@@ -104,8 +105,32 @@ fn manager_with_jwks_at_lock_root(
             },
             host_id_lock: AsyncMutex::new(()),
             lock_root,
+            _test_lock_root: None,
         }),
     }
+}
+
+#[tokio::test]
+async fn manager_removes_scoped_lock_root_when_dropped() {
+    let sessions = manager(
+        memory_store(),
+        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
+    );
+    let lock_root = sessions.inner.lock_root.clone();
+    let lock = OAuthFileLock::acquire(&lock_root, "openai", "cleanup-proof")
+        .await
+        .expect("create test lock");
+    drop(lock);
+    assert!(
+        std::fs::read_dir(&lock_root)
+            .expect("scoped lock root exists")
+            .next()
+            .is_some()
+    );
+
+    drop(sessions);
+
+    assert!(!lock_root.exists(), "scoped lock root is removed on drop");
 }
 
 #[tokio::test]
@@ -890,8 +915,25 @@ async fn managers_sharing_the_keychain_serialize_refresh_for_one_registration() 
     store
         .save_profile(&reference, &stored_profile(&required_scopes(), 1))
         .expect("save expired profile");
-    let first_manager = manager(store.clone(), endpoint.clone());
-    let second_manager = manager(store.clone(), endpoint);
+    let lock_root = tempfile::tempdir().expect("shared temporary lock root");
+    let discovery_endpoint = Url::parse("https://auth.openai.com/.well-known/openid-configuration")
+        .expect("discovery endpoint");
+    let jwks_endpoint =
+        Url::parse("https://auth.openai.com/.well-known/jwks.json").expect("JWKS endpoint");
+    let first_manager = manager_with_jwks_at_lock_root(
+        store.clone(),
+        endpoint.clone(),
+        discovery_endpoint.clone(),
+        jwks_endpoint.clone(),
+        lock_root.path().to_path_buf(),
+    );
+    let second_manager = manager_with_jwks_at_lock_root(
+        store.clone(),
+        endpoint,
+        discovery_endpoint,
+        jwks_endpoint,
+        lock_root.path().to_path_buf(),
+    );
 
     let (first, second) = tokio::join!(
         first_manager.valid_access_token(&reference),

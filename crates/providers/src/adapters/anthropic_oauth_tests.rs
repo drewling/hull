@@ -59,14 +59,36 @@ impl OAuthStore for MemoryStore {
 }
 
 fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager {
-    manager_with_lock_root(
-        store,
-        token,
-        std::env::temp_dir().join(format!(
-            "hull-anthropic-oauth-test-locks-{}",
-            std::process::id()
-        )),
-    )
+    let temp_dir = tempfile::Builder::new()
+        .prefix("hull-anthropic-oauth-test-locks-")
+        .tempdir()
+        .expect("isolated Anthropic OAuth lock root");
+    let mut manager = manager_with_lock_root(store, token, temp_dir.path().to_path_buf());
+    manager._test_lock_root = Some(Arc::new(temp_dir));
+    manager
+}
+
+#[tokio::test]
+async fn manager_removes_scoped_lock_root_when_dropped() {
+    let sessions = manager(
+        Arc::new(MemoryStore::default()),
+        Url::parse("https://example.invalid/token").expect("token URL"),
+    );
+    let lock_root = sessions.lock_root.clone();
+    let lock = OAuthFileLock::acquire(&lock_root, "anthropic", "cleanup-proof")
+        .await
+        .expect("create test lock");
+    drop(lock);
+    assert!(
+        std::fs::read_dir(&lock_root)
+            .expect("scoped lock root exists")
+            .next()
+            .is_some()
+    );
+
+    drop(sessions);
+
+    assert!(!lock_root.exists(), "scoped lock root is removed on drop");
 }
 
 fn manager_with_lock_root(

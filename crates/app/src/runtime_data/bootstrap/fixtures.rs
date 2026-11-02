@@ -14,7 +14,6 @@ use hull_runtime::{
 };
 use hull_runtime::{CreateWorkInput, Store};
 use std::{
-    fs,
     future::Future,
     pin::pin,
     sync::Arc,
@@ -23,7 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 use super::super::{RuntimeProjectData, WorkStartPlan};
 
@@ -83,12 +81,16 @@ pub(super) struct ComposerStartFixture {
     pub(super) requested: Arc<std::sync::Mutex<Option<String>>>,
     pub(super) provider_started: Arc<tokio::sync::Notify>,
     pub(super) provider_release: Arc<tokio::sync::Notify>,
+    _temp_dir: tempfile::TempDir,
 }
 
 impl ComposerStartFixture {
     pub(super) fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("hull-start-proof-{}", Uuid::now_v7()));
-        fs::create_dir_all(&root).unwrap();
+        let temp_dir = tempfile::Builder::new()
+            .prefix("hull-start-proof-")
+            .tempdir()
+            .expect("isolated start proof directory");
+        let root = temp_dir.path().to_path_buf();
         let project = ProjectId::new();
         let owner = SeatId::new();
         let task = TaskId::new();
@@ -176,6 +178,7 @@ impl ComposerStartFixture {
             requested,
             provider_started,
             provider_release,
+            _temp_dir: temp_dir,
         }
     }
 
