@@ -1,16 +1,18 @@
 use std::collections::HashMap;
 
-use gpui::{Context, FocusHandle, Focusable, InteractiveElement, ParentElement, Styled, div, px};
+use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::spinner::Spinner;
+use gpui_component::{Sizable, tooltip::Tooltip};
 
 use super::ShortcutsView;
 use crate::{
     shell::runtime_data::RuntimeHostData,
-    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, Theme, spacing},
+    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
 use hull_runtime::{
     ProviderConnectionOption, ProviderReconnectOutcome,
-    auth::{OAuthCredentialObservationState, OAuthProfileCredentialObservation},
+    auth::{AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
 
 #[derive(Default)]
@@ -26,12 +28,9 @@ struct ProviderProfileRow {
     label: String,
     status: ProfileStatus,
     action_focus: FocusHandle,
-    sign_out_focus: FocusHandle,
-    retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<(&'static str, bool)>,
     observation_revision: u64,
-    last_observation: Option<OAuthCredentialObservationState>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,9 +88,15 @@ impl ProviderProfiles {
                 .unwrap_or_default()
                 > 1
             {
-                format!("{} profile {ordinal}", option.provider_name)
+                if option.selected {
+                    "Default route".to_owned()
+                } else {
+                    format!("Route {ordinal}")
+                }
+            } else if option.selected {
+                "Default route".to_owned()
             } else {
-                option.provider_name.to_owned()
+                "Route 1".to_owned()
             };
             let previous = previous_rows
                 .iter()
@@ -104,18 +109,9 @@ impl ProviderProfiles {
                     || cx.focus_handle().tab_stop(true),
                     |row| row.action_focus.clone(),
                 ),
-                sign_out_focus: previous.map_or_else(
-                    || cx.focus_handle().tab_stop(true),
-                    |row| row.sign_out_focus.clone(),
-                ),
-                retry_focus: previous.map_or_else(
-                    || cx.focus_handle().tab_stop(true),
-                    |row| row.retry_focus.clone(),
-                ),
                 busy: false,
                 feedback: None,
                 observation_revision: 0,
-                last_observation: None,
             });
         }
 
@@ -189,122 +185,36 @@ impl ProviderProfiles {
                     .child("No supported OAuth provider profiles are configured."),
             );
         } else {
-            section = section.children(self.rows.iter().enumerate().map(|(index, row)| {
-                let sign_in_focus = row.action_focus.clone();
-                let sign_out_focus = row.sign_out_focus.clone();
-                let retry_focus = row.retry_focus.clone();
-                let has_saved_session = matches!(
-                    row.last_observation,
-                    Some(OAuthCredentialObservationState::SavedSession { .. })
-                );
-                let action_label = match row.last_observation {
-                    Some(OAuthCredentialObservationState::SavedSession { .. }) => "Reconnect",
-                    Some(OAuthCredentialObservationState::NoSavedSession) => "Sign in",
-                    _ => "Sign in or reconnect",
-                };
-                let status_text = status_text(row.status);
-                let status_color = status_color(row.status, theme);
-                let row_id = format!("settings-provider-profile-{index}");
-                let sign_in = Button::new(format!("{row_id}-sign-in"))
-                    .label(if row.busy { "Working…" } else { action_label })
-                    .small()
-                    .outline()
-                    .disabled(row.busy)
-                    .track_focus(&sign_in_focus)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.provider_profiles.start_action(
-                            index,
-                            ProfileAction::SignIn,
-                            sign_in_focus.clone(),
-                            cx,
-                        );
-                    }));
-                let controls = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(sign_in)
-                    .when(has_saved_session, |controls| {
-                        controls.child(
-                            Button::new(format!("{row_id}-sign-out"))
-                                .label("Sign out")
-                                .small()
-                                .ghost()
-                                .disabled(row.busy)
-                                .track_focus(&sign_out_focus)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.provider_profiles.start_action(
-                                        index,
-                                        ProfileAction::SignOut,
-                                        sign_out_focus.clone(),
-                                        cx,
-                                    );
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new(format!("{row_id}-retry-status"))
-                            .label(if matches!(row.status, ProfileStatus::Checking) {
-                                "Check again"
-                            } else {
-                                "Retry status"
-                            })
-                            .small()
-                            .ghost()
-                            .disabled(row.busy)
-                            .track_focus(&retry_focus)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.provider_profiles.observe_row_from_action(index, cx);
-                            })),
-                    );
-
-                div()
-                    .w_full()
-                    .py(px(spacing::SM))
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
+            let mut groups = Vec::new();
+            for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
+                let rows = self
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.option.provider == provider)
+                    .map(|(index, row)| render_profile_row(index, row, theme, cx))
+                    .collect::<Vec<_>>();
+                if !rows.is_empty() {
+                    groups.push(
                         div()
+                            .w_full()
                             .flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
+                            .flex_col()
+                            .gap(px(spacing::XS))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .text_size(px(BODY_SIZE))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(row.label.clone()),
+                                    .pt(px(spacing::SM))
+                                    .text_size(px(LABEL_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(provider_label(provider)),
                             )
-                            .when(row.option.selected, |line| {
-                                line.child(
-                                    div()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.accent)
-                                        .child("Default for new work"),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(status_color)
-                            .child(status_text),
-                    )
-                    .children(row.feedback.map(|(message, is_error)| {
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(if is_error {
-                                theme.status_error
-                            } else {
-                                theme.status_running
-                            })
-                            .child(message)
-                    }))
-                    .child(controls)
-            }));
+                            .children(rows)
+                            .into_any_element(),
+                    );
+                }
+            }
+            section = section.children(groups);
         }
         section
     }
@@ -367,10 +277,7 @@ impl ProviderProfiles {
             return;
         }
         row.status = match result {
-            Ok(observation) => {
-                row.last_observation = Some(observation.state);
-                ProfileStatus::Observed(observation.state)
-            }
+            Ok(observation) => ProfileStatus::Observed(observation.state),
             Err(_) => ProfileStatus::Unavailable,
         };
         cx.notify();
@@ -395,7 +302,7 @@ impl ProviderProfiles {
         row.busy = true;
         row.feedback = None;
         let route_id = row.option.route_id.clone();
-        let sign_in_focus = row.action_focus.clone();
+        let action_focus = row.action_focus.clone();
         let generation = self.generation;
         let parent_focus = cx.entity().read(cx).focus.clone();
         let window_handle = cx.entity().read(cx).window_handle;
@@ -407,7 +314,7 @@ impl ProviderProfiles {
                     .reconnect_provider(route_id.clone())
                     .await
                     .map(reconnect_message)
-                    .map_err(|_| "Could not complete sign-in. Check provider setup and retry."),
+                    .map_err(|_| "Sign-in failed. Check provider setup and try again."),
                 ProfileAction::SignOut => data
                     .logout_provider(route_id.clone())
                     .await
@@ -438,10 +345,10 @@ impl ProviderProfiles {
                 true
             });
             if updated.unwrap_or(false) {
-                let focus = if matches!(action, ProfileAction::SignOut) && !is_error {
-                    &sign_in_focus
-                } else {
+                let focus = if is_error {
                     &restore_focus
+                } else {
+                    &action_focus
                 };
                 let _ = window_handle.update(cx, |_, window, cx| {
                     if parent_focus.contains_focused(window, cx) {
@@ -451,6 +358,196 @@ impl ProviderProfiles {
             }
         })
         .detach();
+    }
+}
+
+fn render_profile_row(
+    index: usize,
+    row: &ProviderProfileRow,
+    theme: &Theme,
+    cx: &mut Context<ShortcutsView>,
+) -> impl gpui::IntoElement {
+    let row_id = format!("settings-provider-profile-{index}");
+    let action_focus = row.action_focus.clone();
+    let is_saved = matches!(
+        row.status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
+    );
+    let is_signed_out = matches!(
+        row.status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
+    );
+    let can_retry = matches!(
+        row.status,
+        ProfileStatus::Unavailable
+            | ProfileStatus::Observed(
+                OAuthCredentialObservationState::LookupUnavailable { .. }
+                    | OAuthCredentialObservationState::Uninspectable { .. }
+            )
+    );
+    let now = chrono::Utc::now().timestamp();
+    let (status_label, status_tip) = status_presentation(row.status, now);
+    let status_label = if row.busy {
+        if is_saved {
+            "Signing out…".to_owned()
+        } else {
+            "Waiting for browser…".to_owned()
+        }
+    } else {
+        status_label
+    };
+
+    let action = if row.busy || matches!(row.status, ProfileStatus::Checking) {
+        Button::new(format!("{row_id}-action"))
+            .label(if row.busy {
+                if is_saved {
+                    "Signing out…"
+                } else {
+                    "Waiting…"
+                }
+            } else {
+                "Checking…"
+            })
+            .small()
+            .outline()
+            .disabled(true)
+            .track_focus(&action_focus)
+    } else if is_saved {
+        let restore_focus = action_focus.clone();
+        Button::new(format!("{row_id}-action"))
+            .label("Sign out")
+            .small()
+            .ghost()
+            .tooltip("Removes saved credentials for this route from this Mac")
+            .track_focus(&action_focus)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.provider_profiles.start_action(
+                    index,
+                    ProfileAction::SignOut,
+                    restore_focus.clone(),
+                    cx,
+                );
+            }))
+    } else if is_signed_out {
+        let restore_focus = action_focus.clone();
+        Button::new(format!("{row_id}-action"))
+            .label("Sign in")
+            .small()
+            .primary()
+            .track_focus(&action_focus)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.provider_profiles.start_action(
+                    index,
+                    ProfileAction::SignIn,
+                    restore_focus.clone(),
+                    cx,
+                );
+            }))
+    } else if can_retry {
+        Button::new(format!("{row_id}-action"))
+            .label("Retry")
+            .small()
+            .ghost()
+            .track_focus(&action_focus)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.provider_profiles.observe_row_from_action(index, cx);
+            }))
+    } else {
+        Button::new(format!("{row_id}-action"))
+            .label("Sign in")
+            .small()
+            .outline()
+            .disabled(true)
+            .track_focus(&action_focus)
+    };
+
+    let status_line = if matches!(row.status, ProfileStatus::Checking) && !row.busy {
+        div().h(px(META_SIZE)).w(px(112.0)).bg(theme.hover)
+    } else {
+        let label = div()
+            .id(format!("{row_id}-status"))
+            .min_w_0()
+            .flex_1()
+            .truncate()
+            .text_size(px(META_SIZE))
+            .text_color(if is_saved && !row.busy {
+                theme.text
+            } else {
+                theme.text_muted
+            })
+            .child(status_label);
+        let label = if let Some(tooltip) = status_tip {
+            label
+                .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+                .into_any_element()
+        } else {
+            label.into_any_element()
+        };
+        let mut line = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS));
+        if is_saved && !row.busy {
+            line = line.child(
+                div()
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(theme.status_running),
+            );
+        }
+        if row.busy {
+            line = line.child(Spinner::new().small().color(theme.status_waiting.into()));
+        }
+        line.child(label)
+    };
+
+    let content = div()
+        .w_full()
+        .min_h(px(SHORTCUT_ROW_HEIGHT))
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(row.label.clone()),
+                )
+                .child(status_line)
+                .children(row.feedback.map(|(message, is_error)| {
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(if is_error {
+                            theme.status_error
+                        } else {
+                            theme.status_running
+                        })
+                        .child(message)
+                })),
+        )
+        .child(action);
+
+    theme.list_row(content.id(row_id), false)
+}
+
+fn provider_label(provider: AuthProvider) -> &'static str {
+    match provider {
+        AuthProvider::OpenAi => "OpenAI / ChatGPT",
+        AuthProvider::Anthropic => "Anthropic",
     }
 }
 
@@ -469,47 +566,79 @@ fn reconnect_message(outcome: ProviderReconnectOutcome) -> &'static str {
     }
 }
 
-fn status_text(status: ProfileStatus) -> &'static str {
+fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String, Option<String>) {
     match status {
-        ProfileStatus::Checking => "Checking saved credentials…",
-        ProfileStatus::Unavailable => "Could not check saved credentials.",
+        ProfileStatus::Checking => ("Checking saved credentials…".to_owned(), None),
+        ProfileStatus::Unavailable => ("Couldn't check sign-in status".to_owned(), None),
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
-            "No local credentials found."
+            ("Not signed in".to_owned(), None)
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
-            access_token_expired: true,
-            ..
+            access_token_expires_at_unix_seconds,
+            access_token_expired,
         }) => {
-            "Local credentials found. The access token was expired at last check; refresh state is unknown."
-        }
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
-            access_token_expired: false,
-            ..
-        }) => {
-            "Local credentials found. The access token was unexpired at last check; provider access is unverified."
+            let now = u64::try_from(now_unix_seconds).unwrap_or_default();
+            if access_token_expired || access_token_expires_at_unix_seconds <= now {
+                return ("Signed in · renews automatically".to_owned(), None);
+            }
+            let seconds_until_expiry = access_token_expires_at_unix_seconds - now;
+            let relative = if seconds_until_expiry < 60 {
+                "<1m".to_owned()
+            } else {
+                crate::format::relative_age(i64::try_from(seconds_until_expiry).unwrap_or(i64::MAX))
+            };
+            let tooltip = i64::try_from(access_token_expires_at_unix_seconds)
+                .ok()
+                .and_then(|timestamp| chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0))
+                .map(|expiry| {
+                    format!(
+                        "Access token expires at {}.",
+                        expiry
+                            .with_timezone(&chrono::Local)
+                            .format("%b %-d, %-I:%M %p")
+                    )
+                });
+            (
+                format!("Signed in · access token expires in {relative}"),
+                tooltip,
+            )
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable { .. }) => {
-            "Could not check system credential storage."
+            ("Couldn't check sign-in status".to_owned(), None)
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable { .. }) => {
-            "Could not inspect saved credentials."
+            ("Couldn't check sign-in status".to_owned(), None)
         }
     }
 }
 
 fn status_color(status: ProfileStatus, theme: &Theme) -> gpui::Rgba {
     match status {
-        ProfileStatus::Checking => theme.text_muted,
-        ProfileStatus::Unavailable
+        ProfileStatus::Checking
+        | ProfileStatus::Unavailable
         | ProfileStatus::Observed(
-            OAuthCredentialObservationState::LookupUnavailable { .. }
+            OAuthCredentialObservationState::NoSavedSession
+            | OAuthCredentialObservationState::LookupUnavailable { .. }
             | OAuthCredentialObservationState::Uninspectable { .. },
-        ) => theme.status_error,
-        ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
-            theme.text_muted
-        }
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
-            theme.text_muted
-        }
+        ) => theme.text_muted,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => theme.text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_access_token_remains_signed_in_without_claiming_refresh_failure() {
+        let status = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
+            access_token_expires_at_unix_seconds: 1_000,
+            access_token_expired: true,
+        });
+
+        assert_eq!(
+            status_presentation(status, 1_000).0,
+            "Signed in · renews automatically"
+        );
     }
 }
