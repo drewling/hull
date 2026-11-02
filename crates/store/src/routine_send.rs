@@ -1079,6 +1079,18 @@ mod tests {
     use std::sync::{Arc, Barrier};
     use tempfile::TempDir;
 
+    fn remove_delivery_control(store: &Store, project: ProjectId, seat: SeatId) {
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
     fn intent(store: &Store, operation: &ProjectOperationRef, id: CommandId, text: &str) {
         store
             .begin_routine_send(
@@ -1461,34 +1473,21 @@ mod tests {
     }
 
     fn active_task_routine_fixture() -> ActiveTaskRoutineFixture {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("routine-held-admission.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let task = super::super::TaskId::new();
-        store
-            .create_project(CommandId::new(), project, "routine project")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "lead", "lead")
-            .unwrap();
-        store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "held user request",
-                super::super::QueueItemId::new(),
-                seat,
-            )
-            .unwrap();
-        let permit = store.begin_project_operation(project).unwrap();
+        let RoutineTaskProjectFixture {
+            _directory: directory,
+            store,
+            project,
+            seat,
+            task,
+            permit,
+            scope,
+        } = routine_task_project_fixture("routine-held-admission.sqlite3");
+        let permit = permit.expect("fixture permit");
         let operation = permit.as_ref();
         let command_id = CommandId::new();
         let delivery = HeldDeliveryId::new();
         let run = super::super::RunId::new();
         let attempt = super::super::AttemptId::new();
-        let scope = super::super::Scope::new(project, None, None).unwrap();
         let message = SeatMessageAdmissionInput {
             delivery,
             expected_generation: None,
@@ -1707,6 +1706,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, seat, "lead", "lead")
             .unwrap();
+        remove_delivery_control(&store, project, seat);
         store
             .create_task(
                 CommandId::new(),
