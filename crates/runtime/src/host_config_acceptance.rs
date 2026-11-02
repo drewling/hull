@@ -185,6 +185,7 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
     let credentials: Arc<dyn CredentialSource> = Arc::new(FixtureOpenrouterCredentials);
     let routes = crate::host_config::load_host_provider_routes_with_sources(
         &data_dir,
+        true,
         |_| unreachable!("OpenRouter API-key configuration must not initialize SIWC"),
         &credentials,
     )

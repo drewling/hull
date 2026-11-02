@@ -16,8 +16,10 @@ crate=
 out_dir=
 extra=
 linked=false
+test_harness=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --test) test_harness=true ;;
         --crate-name) crate=$2; shift ;;
         --out-dir) out_dir=$2; shift ;;
         --target)
@@ -37,5 +39,7 @@ done
 
 # Check/clippy/query invocations must never re-sign an earlier build output.
 [ "$linked" = true ] && [ -n "$out_dir" ] || exit 0
+# Test harnesses must not inherit Hull's installed Apple Development identity.
+[ "$test_harness" = false ] || exit 0
 case "$crate" in hull|hull_app) ;; *) exit 0 ;; esac
 exec "$(dirname "$0")/sign-dev" auto "$out_dir/$crate$extra"

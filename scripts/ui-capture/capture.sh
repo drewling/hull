@@ -38,10 +38,32 @@ done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
 
+if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
+  for arg in "${ENV_ARGS[@]}"; do
+    case "$arg" in
+      HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=*)
+        echo "capture.sh: HULL_DISABLE_OPENAI_SIWC_KEYCHAIN is fixed for capture runs" >&2
+        exit 2
+        ;;
+    esac
+  done
+fi
+
+if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" >/dev/null 2>&1; then
+  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
+  exit 7
+fi
+SIGNATURE_DETAILS=$(codesign -dv --verbose=4 "$BIN" 2>&1 || true)
+if ! grep -Fq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
+   ! grep -Fq 'Authority=Apple Development:' <<<"$SIGNATURE_DETAILS"; then
+  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
+  exit 7
+fi
+
 if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   mkdir -p "$OUT"
   LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
-    "HULL_OFFSCREEN_SIZE=$SIZE")
+    "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
   if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
     LAUNCH_ARGS+=("${ENV_ARGS[@]}")
   fi
@@ -80,7 +102,7 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
   echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
-LAUNCH_ARGS=("HULL_APPEARANCE=$THEME")
+LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
   LAUNCH_ARGS+=("${ENV_ARGS[@]}")
 fi
