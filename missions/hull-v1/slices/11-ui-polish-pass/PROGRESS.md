@@ -2,7 +2,7 @@
 
 ## Current state
 
-Shared row, focus and theme components and several Inbox, Learned, Settings and sidebar improvements are in place. Slice 11 is not accepted. Earlier captures and simulated states do not prove the whole running app.
+Shared row, focus and theme components and several Inbox, Learned, Settings and sidebar improvements are in place. Project Home mission usage now puts cost and tokens on one muted line, with explicit unknown, partial and estimated labels; focused formatter tests pass. This scoped implementation does not close the Project Home comparison or whole-app acceptance below. Slice 11 is not accepted. Earlier captures and simulated states do not prove the whole running app.
 
 The project menu offers Open in Finder for a persisted project root and disables it for legacy projects without one. Opening the correct folder, keyboard access and visual states still need a signed running-app check.
 

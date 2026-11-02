@@ -93,6 +93,12 @@ pub(crate) struct MissionUsageSummary {
     pub token_line: String,
 }
 
+impl MissionUsageSummary {
+    pub(crate) fn compact_line(&self) -> String {
+        format!("{} · {}", self.cost_line, self.token_line)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MissionUsageRefresh {
     in_flight: bool,
@@ -122,7 +128,7 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
     let estimated = usage.status == UsageStatus::Estimated;
     let status_unknown = usage.status == UsageStatus::Unknown;
     let cost_line = if usage.costs.is_empty() {
-        "Cost —".to_owned()
+        "Cost unknown".to_owned()
     } else {
         let amounts = usage
             .costs
@@ -141,7 +147,7 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
     };
 
     let token_line = match (usage.token_coverage, usage.tokens) {
-        (UsageCoverage::Unknown, _) | (_, None) => "Tokens —".to_owned(),
+        (UsageCoverage::Unknown, _) | (_, None) => "Tokens unknown".to_owned(),
         (coverage, Some(tokens)) => match tokens.input.checked_add(tokens.output) {
             Some(total) => {
                 let prefix = match (coverage, estimated) {
@@ -153,7 +159,7 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
                 let suffix = mission_usage_coverage_suffix(coverage, status_unknown);
                 format!("Tokens {prefix}{total}{suffix}")
             }
-            None => "Tokens —".to_owned(),
+            None => "Tokens unknown".to_owned(),
         },
     };
 
@@ -1388,12 +1394,17 @@ mod tests {
             Vec::new(),
             None,
         );
+        let unknown_summary = mission_usage_summary(&unknown);
         assert_eq!(
-            mission_usage_summary(&unknown),
+            unknown_summary,
             MissionUsageSummary {
-                cost_line: "Cost —".to_owned(),
-                token_line: "Tokens —".to_owned(),
+                cost_line: "Cost unknown".to_owned(),
+                token_line: "Tokens unknown".to_owned(),
             }
+        );
+        assert_eq!(
+            unknown_summary.compact_line(),
+            "Cost unknown · Tokens unknown"
         );
 
         let zero = mission_usage(
@@ -1421,7 +1432,7 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&tokens_only_partial),
             MissionUsageSummary {
-                cost_line: "Cost —".to_owned(),
+                cost_line: "Cost unknown".to_owned(),
                 token_line: "Tokens 0".to_owned(),
             }
         );
@@ -1550,12 +1561,17 @@ mod tests {
             }),
         );
 
+        let summary = mission_usage_summary(&usage);
         assert_eq!(
-            mission_usage_summary(&usage),
+            summary,
             MissionUsageSummary {
                 cost_line: "Cost Recorded est. $1.23 USD · €0.50 EUR (partial)".to_owned(),
                 token_line: "Tokens Recorded est. 5 (partial)".to_owned(),
             }
+        );
+        assert_eq!(
+            summary.compact_line(),
+            "Cost Recorded est. $1.23 USD · €0.50 EUR (partial) · Tokens Recorded est. 5 (partial)"
         );
     }
 
