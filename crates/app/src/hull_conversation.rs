@@ -24,14 +24,17 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
     spinner::Spinner,
+    tooltip::Tooltip,
 };
 use hull_core::CommandId;
 use hull_runtime::{
     HostConversationStreamEvent, HostConversationSubmission, HostConversationTurn,
     HostConversationTurnRecovery, HostConversationTurnState,
+    commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::shell::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
     shell::runtime_data::HullConversationController,
@@ -68,10 +71,25 @@ enum StreamDisposition {
     Timer,
 }
 
+enum CommandSuggestionState {
+    Idle,
+    Loading,
+    Ready {
+        entries: Vec<CommandEntry>,
+        warning: Option<String>,
+        diagnostics: Vec<CommandDiagnostic>,
+    },
+    Failed(String),
+}
+
 pub(crate) struct HullConversationView {
     controller: HullConversationController,
     editor: Entity<TextareaState>,
     _editor_subscription: Subscription,
+    command_source: Option<RuntimeProjectData>,
+    command_suggestion_state: CommandSuggestionState,
+    command_discovery_generation: u64,
+    command_suggestions_dismissed: bool,
     focus: FocusHandle,
     turns: Vec<HostConversationTurn>,
     list: ListState,
@@ -123,6 +141,8 @@ impl HullConversationView {
                 this.composer_edit_generation = this.composer_edit_generation.wrapping_add(1);
                 this.submission_notice = None;
                 this.save_draft(cx);
+                this.command_suggestions_dismissed = false;
+                this.update_command_suggestions(cx);
                 cx.notify();
             }
             InputEvent::PressEnter {
@@ -134,6 +154,10 @@ impl HullConversationView {
             controller,
             editor,
             _editor_subscription: editor_subscription,
+            command_source: None,
+            command_suggestion_state: CommandSuggestionState::Idle,
+            command_discovery_generation: 0,
+            command_suggestions_dismissed: false,
             focus,
             turns: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(180.)),
@@ -178,6 +202,109 @@ impl HullConversationView {
 
     pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn set_command_source(
+        &mut self,
+        source: Option<RuntimeProjectData>,
+        cx: &mut Context<Self>,
+    ) {
+        let current_project = self
+            .command_source
+            .as_ref()
+            .map(RuntimeProjectData::project);
+        let next_project = source.as_ref().map(RuntimeProjectData::project);
+        if current_project == next_project {
+            self.command_source = source;
+            return;
+        }
+
+        self.command_source = source;
+        self.command_discovery_generation = self.command_discovery_generation.wrapping_add(1);
+        self.command_suggestion_state = CommandSuggestionState::Idle;
+        if self.editor.read(cx).value().starts_with('/') {
+            self.update_command_suggestions(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_command_suggestions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.command_suggestions_visible(cx) {
+            return false;
+        }
+        self.command_suggestions_dismissed = true;
+        self.focus_composer(window, cx);
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn command_suggestions_visible(&self, cx: &Context<Self>) -> bool {
+        let editor_text = self.editor.read(cx).value();
+        !self.command_suggestions_dismissed && slash_command_query(editor_text.as_ref()).is_some()
+    }
+
+    fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
+        let editor_text = self.editor.read(cx).value();
+        if slash_command_query(editor_text.as_ref()).is_none() {
+            return;
+        }
+        match &self.command_suggestion_state {
+            CommandSuggestionState::Idle => self.load_command_suggestions(cx),
+            CommandSuggestionState::Loading
+            | CommandSuggestionState::Ready { .. }
+            | CommandSuggestionState::Failed(_) => {}
+        }
+    }
+
+    pub(crate) fn retry_command_suggestions(&mut self, cx: &mut Context<Self>) {
+        let editor_text = self.editor.read(cx).value();
+        if slash_command_query(editor_text.as_ref()).is_some() {
+            self.command_suggestion_state = CommandSuggestionState::Idle;
+            self.load_command_suggestions(cx);
+            cx.notify();
+        }
+    }
+
+    fn load_command_suggestions(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = self.command_source.clone() else {
+            self.command_suggestion_state = CommandSuggestionState::Failed(
+                "Select a project to discover its commands and skills.".to_owned(),
+            );
+            return;
+        };
+
+        self.command_discovery_generation = self.command_discovery_generation.wrapping_add(1);
+        let generation = self.command_discovery_generation;
+        self.command_suggestion_state = CommandSuggestionState::Loading;
+        cx.spawn(async move |this, cx| {
+            let result = source.discover_commands().await;
+            let _ = this.update(cx, |this, cx| {
+                if this.command_discovery_generation != generation {
+                    return;
+                }
+                this.command_suggestion_state = match result {
+                    Ok(registry) => CommandSuggestionState::Ready {
+                        entries: registry
+                            .entries()
+                            .iter()
+                            .filter(|entry| {
+                                matches!(entry.kind, CommandKind::Custom | CommandKind::Skill)
+                            })
+                            .cloned()
+                            .collect(),
+                        warning: registry.incomplete_discovery_warning(),
+                        diagnostics: registry.diagnostics().to_vec(),
+                    },
+                    Err(error) => CommandSuggestionState::Failed(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -909,6 +1036,14 @@ impl Render for HullConversationView {
         let messages = self.render_messages(&theme, cx);
         div()
             .id("hull-conversation")
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    if this.command_suggestions_visible(cx) {
+                        this.dismiss_command_suggestions(window, cx);
+                        cx.stop_propagation();
+                    }
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -989,6 +1124,28 @@ enum ReconcileResult {
     Pending,
     Settled,
     Unavailable,
+}
+
+fn slash_command_query(text: &str) -> Option<&str> {
+    let command_text = text.strip_prefix('/')?;
+    Some(command_text.split_whitespace().next().unwrap_or_default())
+}
+
+#[cfg(test)]
+mod command_suggestion_tests {
+    use super::slash_command_query;
+
+    #[test]
+    fn suggestions_require_a_leading_slash() {
+        assert_eq!(slash_command_query("ordinary message /help"), None);
+        assert_eq!(slash_command_query("/help"), Some("help"));
+    }
+
+    #[test]
+    fn suggestions_match_only_the_command_name_before_arguments() {
+        assert_eq!(slash_command_query("/help now"), Some("help"));
+        assert_eq!(slash_command_query("/"), Some(""));
+    }
 }
 
 fn stream_is_relevant(
