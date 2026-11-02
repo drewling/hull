@@ -561,6 +561,7 @@ impl UserModelView {
             .child(self.render_import_page_navigation(total_files, theme, cx))
             .child(
                 Button::new("user-model-import-retry-page")
+                    .debug_selector(|| "user-model-import-retry-page".to_owned())
                     .label("Try again")
                     .small()
                     .ghost()
@@ -593,6 +594,7 @@ impl UserModelView {
             .gap(px(spacing::XS))
             .child(
                 Button::new("user-model-import-previous-page")
+                    .debug_selector(|| "user-model-import-previous-page".to_owned())
                     .label("Previous")
                     .small()
                     .ghost()
@@ -613,6 +615,7 @@ impl UserModelView {
             )
             .child(
                 Button::new("user-model-import-next-page")
+                    .debug_selector(|| "user-model-import-next-page".to_owned())
                     .label("Next")
                     .small()
                     .ghost()

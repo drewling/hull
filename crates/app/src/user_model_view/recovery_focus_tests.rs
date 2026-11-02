@@ -998,10 +998,15 @@ fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::Test
             && view.import_panel.page_index == 0
     });
 
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| view.preview_import_page(1, cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
     });
+    let next_page = window
+        .debug_bounds("user-model-import-next-page")
+        .expect("first page shows navigation to the next page");
+    window.simulate_click(next_page.center(), gpui::Modifiers::default());
     wait_until(&host, window, |view| {
         !view.import_panel.loading
             && view.import_panel.preview.is_some()
@@ -1016,7 +1021,17 @@ fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::Test
             cx.notify();
         });
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window
+        .debug_bounds("user-model-import-previous-page")
+        .expect("navigation remains available after a page error");
+    let retry_page = window
+        .debug_bounds("user-model-import-retry-page")
+        .expect("failed page has a retry action");
     window.update(|_, cx| {
         let view = host.read(cx).view.read(cx);
         assert_eq!(view.import_panel.paths, paths);
@@ -1024,10 +1039,7 @@ fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::Test
         assert!(view.import_panel.preview.is_none());
         assert!(view.import_panel.error.is_some());
     });
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| view.preview_import_page(1, cx));
-    });
+    window.simulate_click(retry_page.center(), gpui::Modifiers::default());
     wait_until(&host, window, |view| {
         !view.import_panel.loading
             && view.import_panel.preview.is_some()
