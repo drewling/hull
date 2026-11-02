@@ -6,6 +6,7 @@ State: in progress.
 
 - Runtime prompt composition and `hull seat ID context` expose ordered instruction layers, source diagnostics and truncation. App Context preview is read-only and preserves the draft.
 - Runtime hosts `project.edit`, `project.apply_patch`, `project.grep`, `project.glob` and `project.list_dir`. Edits require an exact read receipt; patches validate and stage all changes before writing. Project-root, symlink and output limits apply.
+- Anthropic Messages requests opt into default ephemeral prompt caching. A local request-body test checks the cache control while preserving system and user content. The one-hour idle TTL and OpenAI cache-key/retention behaviors are not included in this change.
 - Runtime/CLI Undo restores only unchanged Runtime-managed project files from retained before-images; conflicting paths remain untouched. Shell side effects are not undoable.
 - Loop protection warns after repeated identical failures and blocks only the repeated call. Explicitly limited unattended runs receive one tools-off landing call, then stop resumably with a reason and Inbox item; ordinary interactive work remains unlimited.
 - Automatic and manual compaction preserve durable transcript/tool-call lineage and use admitted checkpoints. Each checkpoint is checked against its source snapshot and owner fence before use; invalid artifacts are fenced and invalidated, with full retained history available for recompaction. Only a typed context-window rejection allows one safe retry before provider activity is published. Caller retry reuses the persisted command binding and reports uncertain provider-call outcomes honestly.
@@ -23,7 +24,7 @@ State: in progress.
 - Prove native Retry interaction and real-provider continuation for a loop-interrupted run. Inbox acknowledgement alone does not resume work; the explicit Retry action must preserve the answer draft and exact command binding.
 - Complete prompt preview acceptance for slash typing, Copy/Retry, small windows and light/dark states. Exact local per-layer token counts and separate tool/MCP schema counts are unavailable; overrides currently affect preview, not generation.
 - Saved-CWD dispatch and invalid-path focused tests pass on the separate dev target; the broader Runtime projection, root-containment, and generation/preview parity suite remains pending serialized QA.
-- Complete system-prompt/context and prompt-cache requirements. Cache visibility must reflect reported per-turn/per-seat reads and writes only; absent provider or legacy values are not zero.
+- Complete system-prompt/context and prompt-cache requirements. Anthropic default ephemeral caching is wired, but the one-hour idle TTL, OpenAI cache key/retention, and complete app/CLI acceptance remain open. Cache visibility must reflect reported per-turn/per-seat reads and writes only; absent provider or legacy values are not zero.
 
 ## Next
 

@@ -657,6 +657,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         "messages":messages,
         "stream":true,
     });
+    body["cache_control"] = json!({ "type": "ephemeral" });
     if let Some(effort) = request.effort() {
         body["output_config"] = json!({ "effort": effort.as_str() });
     }
