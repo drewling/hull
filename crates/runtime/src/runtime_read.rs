@@ -239,11 +239,37 @@ impl Runtime {
                 .await
             }
             hull_core::ReviewLink::Artifact { target, .. } => {
+                if let Some(run) = snapshot.source_run {
+                    let records = self
+                        .store_call(move |store| store.transcripts_for_run(run))
+                        .await?;
+                    let messages = self.load_transcript_records(records).await?;
+                    let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
+                        .iter()
+                        .any(|artifact| {
+                            artifact.path == target.path
+                                && artifact.content_hash == target.content_hash
+                        });
+                    if !is_run_artifact {
+                        return Ok(None);
+                    }
+                } else if target
+                    .path
+                    .as_str()
+                    .split_once('/')
+                    .is_none_or(|(namespace, _)| namespace != project.to_string())
+                {
+                    // Preserve the established project-scoped evidence path for legacy and
+                    // non-run-bound decisions. The selected link must still match the persisted
+                    // decision, remain inside this project's artifact namespace, and hash-match
+                    // the safely opened bytes below.
+                    return Ok(None);
+                }
                 let root = self.inner.artifact_root.clone();
                 let artifact = target.clone();
                 let label = selected.display_label();
                 self.blocking_call(move || {
-                    Ok(read_review_artifact(&root, project, &artifact, label)
+                    Ok(read_review_artifact(&root, &artifact, label)
                         .map(ReviewLinkActivation::from))
                 })
                 .await
@@ -423,18 +449,9 @@ fn read_review_project_file(
 
 fn read_review_artifact(
     root: &std::path::Path,
-    project: ProjectId,
     artifact: &hull_core::ArtifactRef,
     label: String,
 ) -> Option<ReviewFilePreview> {
-    if artifact
-        .path
-        .as_str()
-        .split_once('/')
-        .is_none_or(|(namespace, _)| namespace != project.to_string())
-    {
-        return None;
-    }
     let file = crate::project_file_read::open_project_file(root, &artifact.path).ok()?;
     let file_name = std::path::Path::new(artifact.path.as_str())
         .file_name()?
