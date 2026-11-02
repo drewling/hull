@@ -1026,9 +1026,50 @@ fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::Test
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window
+    let previous_page = window
         .debug_bounds("user-model-import-previous-page")
         .expect("navigation remains available after a page error");
+    window
+        .debug_bounds("user-model-import-retry-page")
+        .expect("failed page has a retry action");
+    window.simulate_click(previous_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 0
+    });
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let next_page = window
+        .debug_bounds("user-model-import-next-page")
+        .expect("the previous-page control returns to the first page");
+    window.simulate_click(next_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+
+    // Runtime file-read and parse failures are per-source preview results. Inject the
+    // view's whole-page error state here so the same live Runtime can still verify retry.
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.preview = None;
+            view.import_panel.error = Some("Could not preview this page. Try again.".into());
+            cx.notify();
+        });
+    });
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let retry_page = window
         .debug_bounds("user-model-import-retry-page")
         .expect("failed page has a retry action");
