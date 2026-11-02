@@ -359,6 +359,50 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
 }
 
 #[tokio::test]
+async fn public_runtime_process_executes_fixed_argument_above_previous_ceiling() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let argument = "x".repeat(8 * 1024 + 1);
+    let registration = process_registration(
+        project,
+        &project_root,
+        "qa.process",
+        "/usr/bin/printf",
+        vec!["<%.1s>".into(), argument],
+        ProcessLimits {
+            timeout: Duration::from_secs(3),
+            max_input_bytes: 1024,
+            max_output_bytes: 16 * 1024,
+        },
+    );
+    let h = Box::pin(harness(
+        root,
+        project,
+        "qa.process",
+        serde_json::json!({"input":""}),
+        registration,
+        None,
+    ))
+    .await;
+
+    h.runtime
+        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Success { content }) if content.iter().any(|block| matches!(
+            block,
+            hull_core::ContentBlock::Text { text } if text.contains("<x>")
+        ))
+    ));
+}
+
+#[tokio::test]
 async fn public_runtime_process_output_limit_is_a_recorded_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
