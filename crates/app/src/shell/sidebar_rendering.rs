@@ -182,8 +182,8 @@ pub(super) fn project_list_rows(
             row_group: &row_group,
             reorder_position,
         };
-        let row = row.child(super::sidebar_project_menu::project_actions_button(
-            menu, shell,
+        let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
+            super::sidebar_project_menu::project_actions_button(menu, shell),
         ));
         rows = rows.child(row);
         if is_current_project {
