@@ -444,11 +444,12 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
         )
         .unwrap();
 
-    let outcome = fixture.executor.block_on(
-        fixture
-            .data
-            .start_work_with_outcome(fixture.plan("Do not dispatch while paused"), None),
-    );
+    let authored = "Do not dispatch while paused";
+    let plan = fixture.plan(authored);
+    let task = plan.create.task;
+    let outcome = fixture
+        .executor
+        .block_on(fixture.data.start_work_with_outcome(plan, None));
 
     assert!(matches!(
         outcome,
@@ -456,6 +457,43 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
             if project == fixture.project && owner == fixture.owner
     ));
     assert!(fixture.requested.lock().unwrap().is_none());
+
+    let snapshot = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .project_active_work_snapshot(fixture.project),
+        )
+        .unwrap();
+    let saved_work = snapshot
+        .items
+        .iter()
+        .find(|item| item.task == task)
+        .expect("queued New Work remains visible in Project Home Active Work");
+    assert!(matches!(
+        &saved_work.pending_obligations,
+        ViewAvailability::Available(pending)
+            if pending.count == 1 && pending.owner_seat_ids == vec![fixture.owner]
+    ));
+
+    let input = fixture
+        .executor
+        .block_on(fixture.runtime.task_execution_input(fixture.project, task))
+        .unwrap();
+    assert_eq!(
+        input.messages[0].content(),
+        &[ContentBlock::Text {
+            text: authored.to_owned(),
+        }]
+    );
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.runtime.latest_run_for_task(fixture.project, task))
+            .unwrap()
+            .is_none()
+    );
 
     fixture
         .executor
