@@ -65,6 +65,7 @@ fn scoped_attempt_for_provider(
     (run, attempt, operation)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_provider_tokens(
     store: &Store,
     scope: Scope,

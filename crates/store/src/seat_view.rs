@@ -909,25 +909,7 @@ impl UsageAccumulator {
             .insert((record.run, record.attempt));
         self.status = less_certain_usage_status(self.status, record.status);
         if let Some(tokens) = record.tokens {
-            let total_input = match record.route.provider.as_str() {
-                "anthropic" => match (tokens.cache_read, tokens.cache_write) {
-                    (Some(cache_read), Some(cache_write)) => Some(
-                        tokens
-                            .input
-                            .checked_add(cache_read)
-                            .and_then(|input| input.checked_add(cache_write))
-                            .ok_or(StoreError::MalformedRecord)?,
-                    ),
-                    _ => None,
-                },
-                "openai" => Some(tokens.input),
-                _ if tokens.cache_read.is_some_and(|count| count > 0)
-                    || tokens.cache_write.is_some_and(|count| count > 0) =>
-                {
-                    None
-                }
-                _ => Some(tokens.input),
-            };
+            let total_input = total_input_tokens_for_record(record, tokens)?;
             if let Some(input) = total_input {
                 let total = input
                     .checked_add(tokens.output)
@@ -1113,6 +1095,31 @@ pub(crate) fn aggregate_usage(
         has_records = true;
     }
     Ok((usage.finish(attempt_count, has_records)?, latest_completed))
+}
+
+fn total_input_tokens_for_record(
+    record: &UsageRecord,
+    tokens: TokenUsage,
+) -> Result<Option<u64>, StoreError> {
+    match record.route.provider.as_str() {
+        "anthropic" => match (tokens.cache_read, tokens.cache_write) {
+            (Some(cache_read), Some(cache_write)) => Ok(Some(
+                tokens
+                    .input
+                    .checked_add(cache_read)
+                    .and_then(|input| input.checked_add(cache_write))
+                    .ok_or(StoreError::MalformedRecord)?,
+            )),
+            _ => Ok(None),
+        },
+        "openai" => Ok(Some(tokens.input)),
+        _ if tokens.cache_read.is_some_and(|count| count > 0)
+            || tokens.cache_write.is_some_and(|count| count > 0) =>
+        {
+            Ok(None)
+        }
+        _ => Ok(Some(tokens.input)),
+    }
 }
 
 fn less_certain_usage_status(current: UsageStatus, next: UsageStatus) -> UsageStatus {
