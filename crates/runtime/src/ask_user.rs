@@ -35,9 +35,18 @@ struct AskUserArguments {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum ReviewReferenceInput {
-    Url { target: String, label: String },
-    ProjectFile { target: String, label: String },
-    Artifact { artifact: StrictArtifactRef },
+    Url {
+        target: String,
+        label: String,
+    },
+    ProjectFile {
+        target: String,
+        label: String,
+    },
+    Artifact {
+        label: String,
+        artifact: StrictArtifactRef,
+    },
 }
 
 #[derive(Deserialize)]
@@ -45,8 +54,6 @@ enum ReviewReferenceInput {
 struct StrictArtifactRef {
     path: ProjectRelativePath,
     content_hash: ContentHash,
-    #[serde(default)]
-    media_type: Option<String>,
 }
 
 struct AskUserTool {
@@ -108,18 +115,18 @@ pub(super) fn tool_registration(
                             "type": "object",
                             "properties": {
                                 "kind": {"type": "string", "enum": ["artifact"]},
+                                "label": {"type": "string", "maxLength": 128},
                                 "artifact": {
                                     "type": "object",
                                     "properties": {
                                         "path": {"type": "string", "maxLength": 2048},
-                                        "content_hash": {"type": "string"},
-                                        "media_type": {"type": ["string", "null"], "maxLength": 256}
+                                        "content_hash": {"type": "string"}
                                     },
                                     "required": ["path", "content_hash"],
                                     "additionalProperties": false
                                 }
                             },
-                            "required": ["kind", "artifact"],
+                            "required": ["kind", "label", "artifact"],
                             "additionalProperties": false
                         }
                     ]
@@ -284,8 +291,8 @@ fn build_decision_request(
     let mut review_links = Vec::new();
     let mut evidence = Vec::new();
     let mut referenced_paths = HashSet::new();
-    // Reference admission is structural only. Existence and byte integrity are checked later
-    // by the explicit activation path, never by this asking-seat tool.
+    // URL and project-file references stay inert until explicit activation. Artifact selectors
+    // must match a source pinned by this run, so model-supplied metadata never becomes evidence.
     for reference in arguments.references {
         match reference {
             ReviewReferenceInput::Url { target, label } => {
@@ -298,20 +305,28 @@ fn build_decision_request(
                 }
                 review_links.push(ReviewLink::ProjectFile { target, label });
             }
-            ReviewReferenceInput::Artifact { artifact } => {
+            ReviewReferenceInput::Artifact { label, artifact } => {
                 if !referenced_paths.insert(artifact.path.as_str().to_owned()) {
                     return Err(());
                 }
-                if artifact.media_type.as_ref().is_some_and(|media_type| {
-                    media_type.len() > 256 || media_type.chars().any(char::is_control)
-                }) {
-                    return Err(());
-                }
-                evidence.push(ArtifactRef {
-                    path: artifact.path,
-                    content_hash: artifact.content_hash,
-                    media_type: artifact.media_type,
+                let source = context
+                    .run
+                    .sources
+                    .iter()
+                    .find(|source| {
+                        source.path == artifact.path && source.content_hash == artifact.content_hash
+                    })
+                    .ok_or(())?;
+                let trusted = ArtifactRef {
+                    path: source.path.clone(),
+                    content_hash: source.content_hash.clone(),
+                    media_type: None,
+                };
+                review_links.push(ReviewLink::Artifact {
+                    label,
+                    target: trusted.clone(),
                 });
+                evidence.push(trusted);
             }
         }
     }
@@ -442,7 +457,10 @@ mod tests {
                 TaskId::new(),
                 Scope::new(ProjectId::new(), None, None).unwrap(),
                 OwnerFence::new(seat, Generation::new(1).unwrap()),
-                Vec::new(),
+                vec![SourceRevision::new(
+                    ProjectRelativePath::new("instructions.md").unwrap(),
+                    ContentHash::sha256(b"pinned instructions"),
+                )],
             ),
             attempt: AttemptId::new(),
             effect: EffectId::new(),
@@ -629,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn ask_user_request_is_stable_for_replay_and_keeps_artifacts_as_evidence() {
+    fn ask_user_request_is_stable_and_keeps_artifact_links_ordered_and_pinned() {
         let call_id = ToolCallId::new();
         let context = context(call_id);
         let arguments = serde_json::from_value::<AskUserArguments>(json!({
@@ -637,11 +655,11 @@ mod tests {
             "options": ["Apply the patch", "Leave files unchanged"],
             "references": [
                 {"kind": "url", "target": "https://example.test/review", "label": "Review"},
-                {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"},
-                {"kind": "artifact", "artifact": {
-                    "path": "evidence/output.txt",
-                    "content_hash": ContentHash::sha256(b"recorded metadata").to_string()
-                }}
+                {"kind": "artifact", "label": "Pinned instructions", "artifact": {
+                    "path": "instructions.md",
+                    "content_hash": ContentHash::sha256(b"pinned instructions").to_string()
+                }},
+                {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"}
             ]
         }))
         .unwrap();
@@ -651,18 +669,32 @@ mod tests {
             "options": ["Apply the patch", "Leave files unchanged"],
             "references": [
                 {"kind": "url", "target": "https://example.test/review", "label": "Review"},
-                {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"},
-                {"kind": "artifact", "artifact": {
-                    "path": "evidence/output.txt",
-                    "content_hash": ContentHash::sha256(b"recorded metadata").to_string()
-                }}
+                {"kind": "artifact", "label": "Pinned instructions", "artifact": {
+                    "path": "instructions.md",
+                    "content_hash": ContentHash::sha256(b"pinned instructions").to_string()
+                }},
+                {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"}
             ]
         }))
         .unwrap();
         let replay = build_decision_request(&context, call_id, replay_arguments).unwrap();
         assert_eq!(first, replay);
-        assert_eq!(first.evidence.len(), 1);
-        assert_eq!(first.review_links.len(), 2);
+        let trusted_artifact = ArtifactRef {
+            path: ProjectRelativePath::new("instructions.md").unwrap(),
+            content_hash: ContentHash::sha256(b"pinned instructions"),
+            media_type: None,
+        };
+        assert_eq!(first.evidence, vec![trusted_artifact.clone()]);
+        assert_eq!(first.review_links.len(), 3);
+        assert!(matches!(
+            &first.review_links[1],
+            ReviewLink::Artifact { label, target }
+                if label == "Pinned instructions" && target == &trusted_artifact
+        ));
+        assert!(matches!(
+            first.review_links[2],
+            ReviewLink::ProjectFile { .. }
+        ));
         assert_eq!(first.id, DecisionId::from_uuid(call_id.as_uuid()));
 
         let changed = serde_json::from_value::<AskUserArguments>(json!({
@@ -685,10 +717,11 @@ mod tests {
             "options": ["A", "B"],
             "references": [{
                 "kind": "artifact",
+                "label": "Untrusted metadata",
                 "artifact": {
                     "path": "a.txt",
                     "content_hash": ContentHash::sha256(b"a").to_string(),
-                    "extra": true
+                    "media_type": "text/plain"
                 }
             }]
         });
@@ -699,7 +732,7 @@ mod tests {
             "options": ["A", "B"],
             "references": [
                 {"kind": "project_file", "target": "docs/a.md", "label": "One"},
-                {"kind": "artifact", "artifact": {
+                {"kind": "artifact", "label": "Duplicate", "artifact": {
                     "path": "docs/a.md",
                     "content_hash": ContentHash::sha256(b"a").to_string()
                 }}
@@ -709,6 +742,24 @@ mod tests {
         assert!(
             build_decision_request(&context(ToolCallId::new()), ToolCallId::new(), duplicate)
                 .is_err()
+        );
+
+        let unpinned_artifact = serde_json::from_value::<AskUserArguments>(json!({
+            "question": "Choose?",
+            "options": ["A", "B"],
+            "references": [{"kind": "artifact", "label": "Unpinned", "artifact": {
+                "path": "instructions.md",
+                "content_hash": ContentHash::sha256(b"model supplied hash").to_string()
+            }}]
+        }))
+        .unwrap();
+        assert!(
+            build_decision_request(
+                &context(ToolCallId::new()),
+                ToolCallId::new(),
+                unpinned_artifact
+            )
+            .is_err()
         );
 
         let invalid_url = serde_json::from_value::<AskUserArguments>(json!({
@@ -743,12 +794,23 @@ mod tests {
                 "references": [{"kind": "project_file", "target": "docs/a.md", "label": "Plan"}]
             })
         ));
+        assert!(crate::tool_schema::tool_arguments_match(
+            schema,
+            &json!({
+                "question": "Choose?",
+                "options": ["A", "B"],
+                "references": [{"kind": "artifact", "label": "Instructions", "artifact": {
+                    "path": "instructions.md",
+                    "content_hash": ContentHash::sha256(b"pinned instructions").to_string()
+                }}]
+            })
+        ));
         assert!(!crate::tool_schema::tool_arguments_match(
             schema,
             &json!({
                 "question": "Choose?",
                 "options": ["A", "B"],
-                "references": [{"kind": "artifact", "artifact": {
+                "references": [{"kind": "artifact", "label": "Invalid", "artifact": {
                     "path": "a.txt",
                     "content_hash": ContentHash::sha256(b"a").to_string(),
                     "unexpected": true
