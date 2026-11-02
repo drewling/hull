@@ -29,7 +29,7 @@ Preparation fetches pinned metadata, verifies each ID, speaker and reference, do
 Install the Parakeet model separately and pass its directory containing `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`, and `tokens.txt`:
 
 ```sh
-scripts/cargo-gate cargo run --release -p hull-voice --example fixed_corpus_benchmark -- \
+cargo run --release -p hull-voice --example fixed_corpus_benchmark -- \
   --manifest crates/voice/benchmark/librispeech-test-clean-100.tsv \
   --audio-dir "$HOME/voice-benchmark/audio" \
   --model-dir "$HOME/Library/Application Support/Hull/models/parakeet" \
