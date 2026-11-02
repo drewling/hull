@@ -1,9 +1,11 @@
 use crate::{
-    CommandId, ContentBlock, CreateRoutineInput, Runtime, ToolExecutionContext, ToolOutcome,
+    CommandId, ContentBlock, CreateRoutineInput, RoutineNextRunPreview, Runtime,
+    ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
-    MessageId, MissedRunPolicy, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
-    RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
+    PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId,
+    Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -84,15 +86,129 @@ pub(crate) async fn create_routine(
         .create_routine_for_lead(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(_) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("Created routine {routine} for project {project}."),
-            }],
-        },
+        Ok(_) => {
+            let item = runtime.routine(project, routine).await;
+            let Ok(Some(item)) = item else {
+                return created_without_readback(routine, project);
+            };
+            if item.deleted_at.is_some()
+                || item.definition.id != routine
+                || item.definition.scope.project() != project
+            {
+                return created_without_readback(routine, project);
+            }
+            let preview = runtime.preview_routine_next(project, routine).await.ok();
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: persisted_confirmation(project, &item.definition, preview.as_ref()),
+                }],
+            }
+        }
         Err(_) => ToolOutcome::Unknown {
             reason: "routine creation was not confirmed; read project routines before retrying"
                 .into(),
         },
+    }
+}
+
+fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: format!(
+                "Routine creation succeeded (routine ID {routine}, project {project}), but its saved details could not be reloaded. Do not create another routine. Tell the user the routine was created and ask them to verify its target, schedule, and next run in Routines."
+            ),
+        }],
+    }
+}
+
+fn persisted_confirmation(
+    project: hull_core::ProjectId,
+    definition: &RoutineDefinition,
+    preview: Option<&RoutineNextRunPreview>,
+) -> String {
+    let schedule = recurrence_label(&definition.recurrence);
+    let next_run = preview
+        .and_then(|preview| match preview {
+            RoutineNextRunPreview::Stored {
+                routine,
+                revision,
+                due,
+            } if *routine == definition.id
+                && *revision == definition.revision
+                && definition.next_due.as_ref() == Some(due) =>
+            {
+                Some(next_run_label(due))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            "unavailable; do not retry creation, and ask the user to check Routines".to_owned()
+        });
+
+    format!(
+        "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target seat ID: {}. Persisted schedule: {schedule}. Persisted next run: {next_run}. Use these saved values in the reply. Do not create another routine to complete this confirmation.",
+        definition.id, definition.target
+    )
+}
+
+fn recurrence_label(recurrence: &Recurrence) -> String {
+    match recurrence {
+        Recurrence::OneOff { at } => format!(
+            "one-time at {} UTC (an absolute instant, with no recurring time zone)",
+            at.as_utc().to_rfc3339()
+        ),
+        Recurrence::Daily { at_local, zone } => {
+            format!("daily at {at_local} in {}", zone.name())
+        }
+        Recurrence::Weekly {
+            weekdays,
+            at_local,
+            zone,
+        } => {
+            let weekdays = weekdays
+                .iter()
+                .map(|weekday| weekday_name(*weekday))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("weekly on {weekdays} at {at_local} in {}", zone.name())
+        }
+    }
+}
+
+fn next_run_label(due: &NextDue) -> String {
+    let Some(resolved_at) = due.resolved_at else {
+        return match &due.nominal {
+            NominalScheduledOccurrenceKey::OneOff { at, .. } => {
+                format!("unresolved one-time instant {at}")
+            }
+            NominalScheduledOccurrenceKey::Recurring {
+                local, zone_name, ..
+            } => format!("unresolved local time {local} in {zone_name}"),
+        };
+    };
+    match &due.nominal {
+        NominalScheduledOccurrenceKey::OneOff { .. } => {
+            format!("{} UTC", resolved_at.as_utc().to_rfc3339())
+        }
+        NominalScheduledOccurrenceKey::Recurring {
+            local, zone_name, ..
+        } => format!(
+            "{local} in {zone_name} ({} UTC)",
+            resolved_at.as_utc().to_rfc3339()
+        ),
+    }
+}
+
+fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {
+    match weekday.to_monday_one_offset() {
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        6 => "Saturday",
+        7 => "Sunday",
+        _ => "unknown weekday",
     }
 }
 
@@ -142,7 +258,17 @@ fn invalid_arguments() -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{CreateRoutineArguments, recurrence};
+    use super::{
+        CreateRoutineArguments, RoutineNextRunPreview, created_without_readback,
+        persisted_confirmation, recurrence,
+    };
+    use crate::{ContentBlock, ToolOutcome};
+    use hull_core::{
+        ArtifactRef, ContentHash, IANA_TZDATA_REVISION, MissedRunPolicy, NextDue,
+        NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectId, ProjectRelativePath,
+        Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, SourceRevision,
+        Timestamp, ValidatedZone,
+    };
 
     #[test]
     fn weekly_recurrence_requires_distinct_weekdays() {
@@ -163,5 +289,102 @@ mod tests {
 
         arguments.weekdays = Some(vec![1, 5]);
         assert!(recurrence(&arguments).is_some());
+    }
+
+    #[test]
+    fn persisted_confirmation_reports_saved_schedule_and_next_run() {
+        let project = ProjectId::new();
+        let target = SeatId::new();
+        let mut definition = routine_definition(project, target);
+        let zone = ValidatedZone::parse("America/Chicago").unwrap();
+        let local: jiff::civil::DateTime = "2026-11-06T09:30:00".parse().unwrap();
+        let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
+        let due = hull_core::NextDue {
+            nominal: NominalScheduledOccurrenceKey::Recurring {
+                routine: definition.id,
+                revision: definition.revision,
+                local,
+                zone_name: zone.name().to_owned(),
+                tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
+            },
+            resolved_at: Some(resolved_at),
+        };
+        definition.recurrence = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Friday],
+            at_local: "09:30".parse().unwrap(),
+            zone,
+        };
+        definition.next_due = Some(due.clone());
+        let preview = RoutineNextRunPreview::Stored {
+            routine: definition.id,
+            revision: definition.revision,
+            due,
+        };
+
+        let confirmation = persisted_confirmation(project, &definition, Some(&preview));
+
+        assert!(confirmation.contains(&format!("Persisted target seat ID: {target}.")));
+        assert!(confirmation.contains("weekly on Monday, Friday at 09:30:00 in America/Chicago"));
+        assert!(confirmation.contains("2026-11-06T09:30:00 in America/Chicago"));
+        assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc().to_rfc3339())));
+
+        let mut unresolved_definition = definition.clone();
+        let unresolved_due = NextDue {
+            nominal: definition.next_due.as_ref().unwrap().nominal.clone(),
+            resolved_at: None,
+        };
+        unresolved_definition.next_due = Some(unresolved_due.clone());
+        let unresolved_preview = RoutineNextRunPreview::Stored {
+            routine: definition.id,
+            revision: definition.revision,
+            due: unresolved_due,
+        };
+        let unresolved =
+            persisted_confirmation(project, &unresolved_definition, Some(&unresolved_preview));
+        assert!(
+            unresolved.contains("unresolved local time 2026-11-06T09:30:00 in America/Chicago")
+        );
+        assert!(!unresolved.contains(" UTC)"));
+
+        let unavailable = persisted_confirmation(project, &definition, None);
+        assert!(unavailable.contains("Persisted next run: unavailable"));
+        assert!(unavailable.contains("Do not create another routine"));
+
+        let ToolOutcome::Success { content } = created_without_readback(definition.id, project)
+        else {
+            panic!("a confirmed create must remain a success when readback fails");
+        };
+        assert!(matches!(
+            content.as_slice(),
+            [ContentBlock::Text { text }] if text.contains("Do not create another routine")
+        ));
+    }
+
+    fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
+        let path = ProjectRelativePath::new("project/routine.json").unwrap();
+        RoutineDefinition {
+            id: RoutineId::new(),
+            revision: RoutineRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            target,
+            work: PinnedRoutineWork {
+                outcome: "Review support tickets".into(),
+                done_condition: "The requested review is complete".into(),
+                payload: ArtifactRef {
+                    path: path.clone(),
+                    content_hash: ContentHash::sha256(b"routine payload"),
+                    media_type: Some("application/json".into()),
+                },
+                source_revision: SourceRevision::new(path, ContentHash::sha256(b"source")),
+            },
+            recurrence: Recurrence::Daily {
+                at_local: "09:30".parse().unwrap(),
+                zone: ValidatedZone::parse("America/Chicago").unwrap(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        }
     }
 }
