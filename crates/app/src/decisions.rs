@@ -833,6 +833,15 @@ pub(crate) mod tests {
         assert!(state.answer_confirmation.is_none());
         assert!(state.answer_status.is_none());
         assert!(state.pending_answer.is_none());
+
+        let project_a_reload = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(project_a_reload, Ok(page(vec![snapshot])), false));
+        assert_eq!(state.selected, Some(input.answer.decision));
+        assert_eq!(
+            state.answer_status.as_deref(),
+            Some("Answer recorded · not delivered yet"),
+            "suppressing the cross-scope toast must not discard A's answer outcome"
+        );
     }
 
     #[test]

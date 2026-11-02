@@ -182,7 +182,7 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
 
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            let (mut stale_snapshot, _) = crate::decisions::tests::fixture();
+            let (mut stale_snapshot, answer) = crate::decisions::tests::fixture();
             stale_snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
             let stale_decision = stale_snapshot.request.id;
@@ -192,12 +192,41 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
                 view.state
                     .finish_direct_detail(stale_decision, Some(stale_snapshot))
             );
+            assert!(view.state.begin_answer(answer.clone()));
+            view.notices
+                .confirm_action("A's answer recorded", std::time::Instant::now());
             view.state.change_filter(DecisionInboxFilter::Answered);
             view.set_project_scope(Some(other_project), cx);
             assert_eq!(view.state.filter, DecisionInboxFilter::WaitingOnYou);
             assert_eq!(view.state.rows.as_slice(), &[]);
             assert_eq!(view.state.direct_detail_id(), None);
             assert!(view.state.selected().is_none());
+            assert!(
+                view.notices.toast.is_none(),
+                "scope change clears A's toast"
+            );
+            assert_eq!(
+                view.state
+                    .pending_answer
+                    .as_ref()
+                    .map(|pending| pending.answer.command),
+                Some(answer.answer.command),
+                "scope change keeps the submitted A answer for reconciliation"
+            );
+
+            view.finish_successful_answer(
+                answer.answer.command,
+                ManualAnswerLearningStatus::NotApplicable,
+                cx,
+            );
+            assert!(
+                view.notices.toast.is_none(),
+                "late A success must not toast in B"
+            );
+            assert!(view.state.pending_answer.is_none());
+            assert!(!view.state.answer_in_flight);
+            assert!(view.state.answer_status.is_none());
+            assert!(view.state.answer_confirmation.is_none());
 
             view.state.change_filter(DecisionInboxFilter::Answered);
             view.set_project_scope(None, cx);

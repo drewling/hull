@@ -220,6 +220,7 @@ impl DecisionsView {
         self.history.clear();
         self.history_for = None;
         self.notices.error = None;
+        self.notices.toast = None;
         self.snoozed_toast = None;
         self.reload(false, cx);
     }
@@ -1334,6 +1335,31 @@ impl DecisionsView {
         }
     }
 
+    fn finish_successful_answer(
+        &mut self,
+        command: CommandId,
+        learning: ManualAnswerLearningStatus,
+        cx: &mut Context<Self>,
+    ) {
+        let finished = self.state.finish_answer(command, Ok(()));
+        let scope_changed = self.take_pending_scope_reload();
+        if finished && !scope_changed {
+            let confirmation = match learning {
+                ManualAnswerLearningStatus::Unavailable => {
+                    "Answer recorded; learning could not be updated."
+                }
+                ManualAnswerLearningStatus::NotApplicable
+                | ManualAnswerLearningStatus::Disabled
+                | ManualAnswerLearningStatus::Drained => "Answer recorded",
+            };
+            self.notices.confirm_action(confirmation, Instant::now());
+        }
+        cx.emit(InboxCountInvalidated {
+            snoozed_decisions: self.state.snoozed.clone(),
+        });
+        self.reload_after_answer(cx);
+    }
+
     fn submit(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         let command = input.answer.command;
         let data = self.data.clone();
@@ -1342,21 +1368,7 @@ impl DecisionsView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(submission) => {
-                        this.state.finish_answer(command, Ok(()));
-                        this.take_pending_scope_reload();
-                        let confirmation = match submission.learning {
-                            ManualAnswerLearningStatus::Unavailable => {
-                                "Answer recorded; learning could not be updated."
-                            }
-                            ManualAnswerLearningStatus::NotApplicable
-                            | ManualAnswerLearningStatus::Disabled
-                            | ManualAnswerLearningStatus::Drained => "Answer recorded",
-                        };
-                        this.notices.confirm_action(confirmation, Instant::now());
-                        cx.emit(InboxCountInvalidated {
-                            snoozed_decisions: this.state.snoozed.clone(),
-                        });
-                        this.reload_after_answer(cx);
+                        this.finish_successful_answer(command, submission.learning, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         let finished = this.state.finish_rejected_answer(command, reason);
