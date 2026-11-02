@@ -607,6 +607,12 @@ impl Store {
             return Ok(());
         }
         let root = canonical_project_root(project_root.as_ref())?;
+        if rows
+            .iter()
+            .any(|row| row.run != run || row.root_identity != root.to_string_lossy())
+        {
+            return Err(StoreError::MalformedRecord);
+        }
         if rows.iter().any(|row| {
             checked_target_path(&root, &row.path, false)
                 .and_then(|target| hash_file_if_present(&target))
@@ -651,37 +657,21 @@ impl Store {
             return Err(StoreError::LimitExceeded);
         }
         let root = canonical_project_root(project_root.as_ref())?;
-        let mut batches = self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT DISTINCT recovery_batch_id FROM staged_writes
-                 WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL
-                 ORDER BY recovery_batch_id LIMIT ?2",
-            )?;
-            let rows = statement.query_map(
-                params![
-                    project.to_string(),
-                    i64::try_from(max_records + 1)
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
-                ],
-                |row| row.get::<_, String>(0),
-            )?;
-            let mut ids = Vec::new();
-            for row in rows {
-                if ids.len() == max_records {
-                    return Err(StoreError::LimitExceeded);
-                }
-                ids.push(parse_id::<CommandId>(&row?)?);
-            }
-            Ok(ids)
-        })?;
+        let batches = self.pending_patch_batch_ids(project, max_records)?;
         let mut recovered = 0;
-        for batch_id in batches.drain(..) {
+        for batch_id in batches {
             let rows = self.patch_batch_rows(batch_id, project)?;
             if rows.is_empty() {
                 return Err(StoreError::MalformedRecord);
             }
             let first = &rows[0];
             if rows.len() != first.batch_size
+                || rows
+                    .iter()
+                    .map(|row| row.path.as_str())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != rows.len()
                 || rows.iter().any(|row| {
                     row.batch_size != first.batch_size
                         || row.run != first.run
@@ -731,6 +721,47 @@ impl Store {
             recovered += 1;
         }
         Ok(recovered)
+    }
+
+    fn pending_patch_batch_ids(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<Vec<CommandId>, StoreError> {
+        let max_pending = i64::try_from(max_records)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        self.with_connection(|connection| {
+            let pending_count: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM staged_writes
+                 WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if pending_count > max_pending {
+                return Err(StoreError::LimitExceeded);
+            }
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT recovery_batch_id FROM staged_writes
+                 WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL
+                 ORDER BY recovery_batch_id LIMIT ?2",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    project.to_string(),
+                    i64::try_from(max_records + 1)
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
+                ],
+                |row| row.get::<_, String>(0),
+            )?;
+            let mut ids = Vec::new();
+            for row in rows {
+                if ids.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                ids.push(parse_id::<CommandId>(&row?)?);
+            }
+            Ok(ids)
+        })
     }
 
     fn patch_batch_rows(
