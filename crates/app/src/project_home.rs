@@ -148,19 +148,24 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
 
     let token_line = match (usage.token_coverage, usage.tokens) {
         (UsageCoverage::Unknown, _) | (_, None) => "Tokens unknown".to_owned(),
-        (coverage, Some(tokens)) => match tokens.input.checked_add(tokens.output) {
-            Some(total) => {
-                let prefix = match (coverage, estimated) {
-                    (UsageCoverage::Complete, true) => "est. ",
-                    (UsageCoverage::Complete, false) => "",
-                    (_, true) => "Recorded est. ",
-                    (_, false) => "Recorded ",
-                };
-                let suffix = mission_usage_coverage_suffix(coverage, status_unknown);
-                format!("Tokens {prefix}{total}{suffix}")
+        (coverage, Some(tokens)) => {
+            let prefix = match (coverage, estimated) {
+                (UsageCoverage::Complete, true) => "est. ",
+                (UsageCoverage::Complete, false) => "",
+                (_, true) => "Recorded est. ",
+                (_, false) => "Recorded ",
+            };
+            let suffix = mission_usage_coverage_suffix(coverage, status_unknown);
+            match usage.total_tokens {
+                Some(total) => format!("Tokens {prefix}{total}{suffix}"),
+                None => match tokens.input.checked_add(tokens.output) {
+                    Some(subtotal) => format!(
+                        "Input/output tokens {prefix}{subtotal} (total including cache unknown){suffix}"
+                    ),
+                    None => "Tokens unknown".to_owned(),
+                },
             }
-            None => "Tokens unknown".to_owned(),
-        },
+        }
     };
 
     MissionUsageSummary {
@@ -1366,6 +1371,7 @@ mod tests {
             status: UsageStatus::ProviderReported,
             token_coverage: UsageCoverage::Unknown,
             tokens: None,
+            total_tokens: None,
             cost_coverage: coverage,
             costs,
             catalog_revisions: Vec::new(),
@@ -1389,6 +1395,9 @@ mod tests {
         SeatUsage {
             status,
             token_coverage,
+            total_tokens: tokens
+                .as_ref()
+                .and_then(|tokens| tokens.input.checked_add(tokens.output)),
             tokens,
             cost_coverage,
             costs,
@@ -1488,6 +1497,32 @@ mod tests {
                 cost_line: "Cost $0.015 USD (status unknown)".to_owned(),
                 token_line: "Tokens 3 (status unknown)".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn mission_usage_summary_uses_provider_total_and_labels_cache_ambiguity() {
+        let mut usage = mission_usage(
+            UsageStatus::ProviderReported,
+            UsageCoverage::Complete,
+            UsageCoverage::Complete,
+            Vec::new(),
+            Some(hull_core::TokenUsage {
+                input: 12,
+                output: 3,
+                cache_read: Some(50),
+                cache_write: Some(10),
+                ..Default::default()
+            }),
+        );
+        usage.total_tokens = Some(75);
+
+        assert_eq!(mission_usage_summary(&usage).token_line, "Tokens 75");
+
+        usage.total_tokens = None;
+        assert_eq!(
+            mission_usage_summary(&usage).token_line,
+            "Input/output tokens 15 (total including cache unknown)"
         );
     }
 

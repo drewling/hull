@@ -1813,6 +1813,7 @@ mod tests {
             status: hull_core::UsageStatus::ProviderReported,
             token_coverage: UsageCoverage::Unknown,
             tokens: None,
+            total_tokens: None,
             cost_coverage: coverage,
             costs: vec![hull_core::CostAmount {
                 micros: 1_250_000,

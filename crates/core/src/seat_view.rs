@@ -65,6 +65,9 @@ pub enum UsageCoverage {
 
 /// Seat-level usage aggregate. `tokens` and `costs` are known subtotals, not assumed-complete
 /// totals. Their coverage fields describe whether any included attempt lacks that dimension.
+/// `total_tokens` is the provider-aware total for the token subtotal when cache-token semantics
+/// are known: Anthropic cache read/write buckets are added to its uncached input, while OpenAI
+/// cache buckets remain included in its reported input.
 /// Cache read/write totals are present only when every included token report provides that field;
 /// `Some(0)` is a reported zero and `None` means not reported or incomplete. The optional
 /// cache-write bucket detail is aggregated only when every token record has compatible
@@ -76,6 +79,9 @@ pub struct SeatUsage {
     pub status: UsageStatus,
     pub token_coverage: UsageCoverage,
     pub tokens: Option<TokenUsage>,
+    /// Provider-aware input-plus-output total, or `None` when the total is ambiguous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
     pub cost_coverage: UsageCoverage,
     pub costs: Vec<CostAmount>,
     pub catalog_revisions: Vec<String>,
