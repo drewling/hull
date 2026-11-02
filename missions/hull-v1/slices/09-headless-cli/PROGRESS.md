@@ -10,7 +10,7 @@ State: in progress.
 
 ## Acceptance gaps
 
-- Complete the required acceptance-head journey for `hull run`, `seats --json` and `seat send`, including restart without redispatch. Reconcile SIGKILL and fake-provider coverage with the current SPEC proof.
+- Focused no-provider coverage now checks foreground startup reconciliation of a persisted run with an expired owner. The acceptance-head journey for `hull run`, `seats --json` and `seat send` remains open, including actual kill and restart without redispatch and reconciliation of SIGKILL/fake-provider coverage with the current SPEC proof.
 - Verify Slice 10's opt-in per-seat loop limit and single tools-off landing call through the CLI; one-shot start does not prove this behavior.
 - Finish formatting, strict Clippy, tests, independent review and merge evidence for the slice. No current-head acceptance is implied by historical command runs.
 - Headless Keychain behavior remains to be checked on the next macOS acceptance run without modifying saved credentials.
