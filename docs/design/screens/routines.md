@@ -18,6 +18,7 @@ Shipped and correct, keep: the shared empty state with the Calendar icon, "No ro
 
 - **Loading.** Skeleton rows, "Loading routines…" as accessible label.
 - **Error.** "Couldn't load routines." with ghost small Retry. Paging failure: "Couldn't load more routines." inline with Retry at the list end.
+- **Next-run preview failure.** Keep the routine row and show a small icon-only Retry beside the unavailable preview. Give it the accessible name and tooltip "Retry next-run preview". Keep the safe failure reason in the preview tooltip. A schedule that has no determinable future occurrence remains "Next run pending" and does not offer Retry.
 - **Form.** Editing opens the existing dialog. Name required ("Add a name for this routine."), frequency, time, timezone, seat. Primary Save, ghost Cancel, Discard draft confirm.
 
 ## Keyboard
