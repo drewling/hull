@@ -1991,6 +1991,136 @@ async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
         .unwrap();
 }
 
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This Runtime and SQLite crash-window regression verifies owner-only startup recovery end to end."
+)]
+async fn runtime_startup_reclaims_preparing_patch_backup_without_pending_journal() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let target = project_root.join("pending.txt");
+    fs::write(&target, b"before image").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        vec![ToolRegistration::project_file_write(project, &project_root)],
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "orphaned-patch-backup".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Reclaim an orphaned patch backup".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            format!("hull-runtime:{run}"),
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(2)),
+        )
+        .await
+        .unwrap();
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"fixture instructions"),
+        )],
+    );
+    runtime
+        .store_call(move |store| {
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let ownership_command = CommandId::new();
+    let backup_id = CommandId::new();
+    let batch_id = CommandId::new();
+    let expected_hash = ContentHash::sha256(b"before image");
+    let staging = project_root.join(".hull/staging");
+    fs::create_dir_all(&staging).unwrap();
+    let backup = staging.join(format!("{backup_id}.backup"));
+    fs::write(&backup, b"before image").unwrap();
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    database
+        .execute(
+            "INSERT INTO patch_batch_backup_ownership
+             (command_id,backup_id,project_id,root_identity,run_id,batch_id,path,
+              expected_hash,batch_size,state)
+             VALUES(?1,?2,?3,?4,?5,?6,'pending.txt',?7,1,'preparing')",
+            params![
+                ownership_command.to_string(),
+                backup_id.to_string(),
+                project.to_string(),
+                fs::canonicalize(&project_root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .as_ref(),
+                run.to_string(),
+                batch_id.to_string(),
+                expected_hash.as_str(),
+            ],
+        )
+        .unwrap();
+    drop(database);
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+
+    let recovered_runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        vec![ToolRegistration::project_file_write(project, &project_root)],
+    );
+    let before = recovered_runtime
+        .store_call(move |store| store.startup_recovery_snapshot(project, 32, 32))
+        .await
+        .unwrap();
+    assert!(!before.pending_patch_batches);
+    assert!(before.pending_patch_backup_ownership);
+    recovered_runtime
+        .reconcile_startup(project, 32)
+        .await
+        .unwrap();
+    let after = recovered_runtime
+        .store_call(move |store| store.startup_recovery_snapshot(project, 32, 32))
+        .await
+        .unwrap();
+    assert!(!after.pending_patch_backup_ownership);
+    assert!(!backup.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"before image");
+    recovered_runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
 fn assert_pending_patch_snapshot_keeps_run_active(
     snapshot: &hull_store::RecoverySnapshot,
     run: RunId,
