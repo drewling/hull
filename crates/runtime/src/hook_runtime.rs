@@ -513,6 +513,9 @@ impl Runtime {
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
         self.record_hook_invocation(context, attempt, sequence, &invocation, operation.clone())
             .await?;
+        // This host-built payload is already serialized in memory. Do not add a
+        // separate fixed stdin ceiling to otherwise supported hook event input.
+        let max_input_bytes = invocation.stdin.len();
         let outcome = run_bounded_process(
             ProcessRunConfig {
                 project: context.scope.project(),
@@ -522,7 +525,7 @@ impl Runtime {
                 stdin_data: Some(invocation.stdin),
                 timeout: Some(handler.timeout),
                 environment: project_shell_environment(std::env::vars_os()),
-                max_input_bytes: 64 * 1024,
+                max_input_bytes,
                 max_output_bytes: 64 * 1024,
                 capture_error_output: true,
             },
