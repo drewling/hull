@@ -1747,6 +1747,7 @@ async fn runtime_holds_exclusive_store_coordinator_while_open() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
