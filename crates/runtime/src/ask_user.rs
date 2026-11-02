@@ -2,12 +2,13 @@ use hull_core::{
     Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
-    OwnerFence, ProjectRelativePath, ReviewLink, ReviewLinkKind, Timestamp, ToolCall, ToolCallId,
-    ToolOutcome, ToolSchema,
+    OwnerFence, ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome,
+    ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, ProjectOperationRef, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -188,24 +189,19 @@ impl RuntimeTool for AskUserTool {
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Cancelled);
             }
-            let arguments =
-                match serde_json::from_value::<AskUserArguments>(call.arguments().clone()) {
-                    Ok(arguments) => arguments,
-                    Err(_) => {
-                        return Ok(tool_error(
-                            "invalid_arguments",
-                            "The question or its supported references are invalid.",
-                        ));
-                    }
-                };
-            let request = match build_decision_request(&context, call.id(), arguments) {
-                Ok(request) => request,
-                Err(()) => {
-                    return Ok(tool_error(
-                        "invalid_arguments",
-                        "The question or its supported references are invalid.",
-                    ));
-                }
+            let Ok(arguments) =
+                serde_json::from_value::<AskUserArguments>(call.arguments().clone())
+            else {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "The question or its supported references are invalid.",
+                ));
+            };
+            let Ok(request) = build_decision_request(&context, call.id(), arguments) else {
+                return Ok(tool_error(
+                    "invalid_arguments",
+                    "The question or its supported references are invalid.",
+                ));
             };
             let call_id = CommandId::from_uuid(call.id().as_uuid());
             let decision_id = request.id;
@@ -218,6 +214,7 @@ impl RuntimeTool for AskUserTool {
                 request,
             };
             let run = context.run.run;
+            let attempt = context.attempt;
             let operation_for_store = operation.clone();
             let result = tokio::select! {
                 () = cancellation.cancelled() => {
@@ -228,8 +225,13 @@ impl RuntimeTool for AskUserTool {
                     operation.clone(),
                     run,
                     move |store: Store| {
+                        let source_obligation = store
+                            .run_source_obligation(run, attempt, input.fence)
+                            .map_err(RuntimeError::Store)?;
+                        let mut input = input;
+                        input.request.origin.obligation = Some(source_obligation);
                         store
-                            .create_decision_for_run(input, &operation_for_store.as_ref())
+                            .create_decision_for_run(input, &operation_for_store)
                             .map_err(RuntimeError::Store)
                     },
                 ) => result,
@@ -256,6 +258,10 @@ impl RuntimeTool for AskUserTool {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Argument normalization and request construction stay together so malformed asks are rejected before Store admission."
+)]
 fn build_decision_request(
     context: &ToolExecutionContext,
     call_id: ToolCallId,
@@ -277,21 +283,25 @@ fn build_decision_request(
 
     let mut review_links = Vec::new();
     let mut evidence = Vec::new();
+    let mut referenced_paths = HashSet::new();
     // Reference admission is structural only. Existence and byte integrity are checked later
     // by the explicit activation path, never by this asking-seat tool.
     for reference in arguments.references {
         match reference {
-            ReviewReferenceInput::Url { target, label } => review_links.push(ReviewLink {
-                kind: ReviewLinkKind::Url,
-                target,
-                label,
-            }),
-            ReviewReferenceInput::ProjectFile { target, label } => review_links.push(ReviewLink {
-                kind: ReviewLinkKind::ProjectFile,
-                target,
-                label,
-            }),
+            ReviewReferenceInput::Url { target, label } => {
+                review_links.push(ReviewLink::Url { target, label });
+            }
+            ReviewReferenceInput::ProjectFile { target, label } => {
+                let target = ProjectRelativePath::new(target).map_err(|_| ())?;
+                if !referenced_paths.insert(target.as_str().to_owned()) {
+                    return Err(());
+                }
+                review_links.push(ReviewLink::ProjectFile { target, label });
+            }
             ReviewReferenceInput::Artifact { artifact } => {
+                if !referenced_paths.insert(artifact.path.as_str().to_owned()) {
+                    return Err(());
+                }
                 if artifact.media_type.as_ref().is_some_and(|media_type| {
                     media_type.len() > 256 || media_type.chars().any(char::is_control)
                 }) {
@@ -335,7 +345,7 @@ fn build_decision_request(
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
-        scope: context.run.scope.clone(),
+        scope: context.run.scope,
         created_at,
         origin: DecisionOrigin {
             task: Some(context.run.task),
@@ -364,7 +374,6 @@ fn build_decision_request(
         review_links,
     };
     request.validate().map_err(|_| ())?;
-    request.validate_review_links().map_err(|_| ())?;
     Ok(request)
 }
 
@@ -417,9 +426,11 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 mod tests {
     use super::*;
     use hull_core::{
-        AttemptId, AttemptRouteSnapshot, EffectId, Generation, ProjectId, QueueItemId, RunContext,
-        RunId, Scope, SeatId, SourceRevision, TaskId,
+        ArtifactRef, AttemptId, AttemptRouteSnapshot, EffectId, Generation, ProjectId,
+        ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+        Timestamp, WakeId,
     };
+    use hull_store::{CreateProjectLeadWorkInput, CreateWorkInput};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -438,6 +449,10 @@ mod tests {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The fixture establishes lead-authored work, its real worker obligation, and a fenced active attempt required by Store."
+    )]
     fn authorized_run_fixture(
         directory: &TempDir,
     ) -> (
@@ -452,27 +467,129 @@ mod tests {
         store
             .create_project(CommandId::new(), project, "Ask-user replay")
             .unwrap();
+        let lead = SeatId::new();
         let seat = SeatId::new();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
             .unwrap();
-        let task = TaskId::new();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        let lead_task = TaskId::new();
         store
             .create_task(
                 CommandId::new(),
                 project,
-                task,
-                "Ask-user replay task",
+                lead_task,
+                "Ask-user replay lead task",
                 QueueItemId::new(),
-                seat,
+                lead,
             )
             .unwrap();
+        let lead_operation = store.begin_project_operation(project).unwrap();
+        let lead_operation_ref = lead_operation.as_ref();
+        let lead_fence = store
+            .acquire_owner(
+                lead,
+                "ask-user-replay-lead-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &lead_operation_ref,
+            )
+            .unwrap()
+            .fence;
+        let lead_run = RunId::new();
+        let lead_revision = SourceRevision::new(
+            ProjectRelativePath::new("lead-instructions.md").unwrap(),
+            ContentHash::sha256(b"lead instructions"),
+        );
+        store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    lead_run,
+                    lead_task,
+                    Scope::new(project, None, None).unwrap(),
+                    lead_fence,
+                    vec![lead_revision.clone()],
+                ),
+                &lead_operation_ref,
+            )
+            .unwrap();
+        let lead_attempt = AttemptId::new();
+        store
+            .start_attempt(
+                CommandId::new(),
+                lead_run,
+                lead_attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision: lead_revision,
+                    credential_ref: None,
+                },
+                lead_fence,
+                &lead_operation_ref,
+            )
+            .unwrap();
+
+        let task = TaskId::new();
+        let obligation = QueueItemId::new();
+        let work_input = CreateProjectLeadWorkInput {
+            work: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Ask-user replay task".into(),
+                outcome: "Record the requested decision".into(),
+                done_condition: "The decision is in the Inbox".into(),
+                first_obligation: obligation,
+                owner: seat,
+                source_revision: None,
+            },
+            execution_input: ArtifactRef {
+                path: ProjectRelativePath::new(format!(
+                    "{project}/work-execution-inputs/{task}/input.json"
+                ))
+                .unwrap(),
+                content_hash: ContentHash::sha256(b"fixture input"),
+                media_type: Some("application/json".into()),
+            },
+            run: lead_run,
+            fence: lead_fence,
+            wake: WakeId::new(),
+        };
+        store.create_project_lead_work(&work_input).unwrap();
+        lead_operation
+            .bind_generation(lead_run, lead_attempt)
+            .unwrap();
+        store
+            .transition_attempt(
+                CommandId::new(),
+                lead_run,
+                lead_attempt,
+                hull_core::AttemptState::Completed,
+                lead_fence,
+                &lead_operation_ref,
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                lead_run,
+                hull_core::RunState::Completed,
+                lead_fence,
+                &lead_operation_ref,
+            )
+            .unwrap();
+        lead_operation.complete_generation(&store).unwrap();
+
         let operation = store.begin_project_operation(project).unwrap();
         let fence = store
             .acquire_owner(
                 seat,
                 "ask-user-replay-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
                 &operation.as_ref(),
             )
             .unwrap()
@@ -666,6 +783,8 @@ mod tests {
             json!({"question":"Which change?", "options":["Apply", "Decline"]}),
         )
         .unwrap();
+        let run_id = run.run;
+        let owner = run.owner;
         let context = ToolExecutionContext {
             run,
             attempt,
@@ -712,5 +831,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
+        let source_obligation = store.run_source_obligation(run_id, attempt, owner).unwrap();
+        assert_eq!(
+            inbox.decisions[0].request.origin.obligation,
+            Some(source_obligation),
+            "the Inbox decision must retain the source obligation verified for this attempt"
+        );
+        assert!(matches!(
+            store.run_source_obligation(run_id, AttemptId::new(), owner),
+            Err(error) if error.is_kind(&StoreError::AttemptNotFound)
+        ));
     }
 }

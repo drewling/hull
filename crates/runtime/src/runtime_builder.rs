@@ -1,6 +1,6 @@
 use super::{
     ContentHash, McpServerRegistration, McpSession, McpTransportConfig, ProviderRegistration,
-    Route, Runtime, RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration,
+    Route, Runtime, RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user,
     close_mcp_sessions, hooks, project_edit, shell, store_workers::StoreWorkerPool, terminal, todo,
 };
 use std::{
@@ -173,6 +173,10 @@ impl Runtime {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Runtime construction validates and installs one cohesive set of registries and shared services."
+    )]
     fn build_with_sessions(
         store: Store,
         artifact_root: impl Into<PathBuf>,
