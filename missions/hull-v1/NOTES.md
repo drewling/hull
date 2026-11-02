@@ -22,6 +22,8 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Sherpa archive cache: make corrupt cached archives recover safely without repeated manual removal, and clean crash-left per-build extraction stages without disturbing active builds. #1154, core-impl-3, not UI.
+
 - Away briefing activity: each page rescans event history twice and looks up effects per event, so memory is bounded but work scales with project history; successful-work attribution remains an open product gap. Follow-up to `fda6e034`, core-store-split, not UI.
 
 - Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
