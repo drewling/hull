@@ -115,9 +115,6 @@ impl Runtime {
                 store.startup_recovery_snapshot(project, max_records, max_records)
             })
             .await?;
-        if snapshot.pending_project_mutation_snapshots {
-            return Err(RuntimeError::StartupReconciliationRequired);
-        }
         ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
         if snapshot.pending_patch_batches {
             let Some(root) = self.project_write_root(project)? else {

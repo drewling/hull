@@ -778,6 +778,7 @@ impl Store {
         let root = canonical_project_root(project_root.as_ref())?;
         let batches = self.pending_patch_batch_ids(project, max_records)?;
         let mut preflight = Vec::with_capacity(batches.len());
+        let mut batch_snapshot_keys = std::collections::HashSet::new();
         for batch_id in batches {
             let rows = self.patch_batch_rows(batch_id, project)?;
             if rows.is_empty() {
@@ -800,6 +801,20 @@ impl Store {
                 || first.root_identity != root.to_string_lossy()
             {
                 return Err(StoreError::MalformedRecord);
+            }
+            for row in &rows {
+                let key = (
+                    row.run.to_string(),
+                    row.tool_round,
+                    row.root_identity.clone(),
+                    row.path.as_str().to_owned(),
+                    row.before_hash
+                        .as_ref()
+                        .map(|hash| hash.as_str().to_owned()),
+                );
+                if !batch_snapshot_keys.insert(key) {
+                    return Err(StoreError::MalformedRecord);
+                }
             }
             let mut targets = Vec::with_capacity(rows.len());
             for row in &rows {
@@ -827,6 +842,7 @@ impl Store {
             }
             preflight.push((batch_id, first.run, rows, targets));
         }
+        self.preflight_pending_patch_snapshots(project, max_records, &batch_snapshot_keys)?;
 
         let mut recovered = 0;
         for (batch_id, run, rows, targets) in preflight {
@@ -847,6 +863,63 @@ impl Store {
             recovered += 1;
         }
         Ok(recovered)
+    }
+
+    fn preflight_pending_patch_snapshots(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+        batch_snapshot_keys: &std::collections::HashSet<(
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+        )>,
+    ) -> Result<(), StoreError> {
+        let query_limit = i64::try_from(max_records.saturating_add(1))
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        self.with_connection(|connection| {
+            let project_text = project.to_string();
+            let mut statement = connection.prepare(
+                "SELECT r.run_id,r.seat_id,r.tool_round,r.root_identity,s.path,
+                        s.before_hash,s.after_hash,run.owner_seat
+                   FROM project_mutation_snapshots s
+                   JOIN project_mutation_rounds r ON r.id=s.round_id
+                   JOIN runs run ON run.project_id=r.project_id AND run.id=r.run_id
+                  WHERE r.project_id=?1 AND s.state='pending'
+                  ORDER BY s.id LIMIT ?2",
+            )?;
+            let rows = statement.query_map(params![project_text, query_limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            })?;
+            let mut snapshots = Vec::new();
+            for row in rows {
+                if snapshots.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                snapshots.push(row?);
+            }
+
+            for (run, seat, tool_round, root, path, before_hash, after_hash, run_owner) in snapshots
+            {
+                let key = (run, tool_round, root, path, before_hash);
+                if seat != run_owner || after_hash.is_some() || !batch_snapshot_keys.contains(&key)
+                {
+                    return Err(StoreError::RecoveryRequired);
+                }
+            }
+            Ok(())
+        })
     }
 
     fn pending_patch_batch_ids(
@@ -2752,6 +2825,76 @@ mod tests {
         assert_eq!(
             std::fs::read(&second_target).expect("second target remains installed"),
             b"second after"
+        );
+    }
+
+    #[test]
+    fn unmatched_pending_patch_snapshot_blocks_all_batch_restoration() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let target = root.join("matched.txt");
+        let orphan = root.join("orphan.txt");
+        std::fs::write(&target, b"before image").expect("target before-image");
+        std::fs::write(&orphan, b"orphan before-image").expect("orphan before-image");
+        let path = ProjectRelativePath::new("matched.txt").expect("matched path");
+        let orphan_path = ProjectRelativePath::new("orphan.txt").expect("orphan path");
+        let command = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                CommandId::new(),
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path: path.clone(),
+                    before_hash: Some(ContentHash::sha256(b"before image")),
+                    after_hash: Some(ContentHash::sha256(b"after image")),
+                }],
+                fence,
+                &operation,
+            )
+            .expect("batch is prepared");
+        store
+            .capture_project_mutation_before(&root, project, run, fence.seat, 1, &path, fence)
+            .expect("matching before-image is captured");
+        store
+            .capture_project_mutation_before(
+                &root,
+                project,
+                run,
+                fence.seat,
+                2,
+                &orphan_path,
+                fence,
+            )
+            .expect("unmatched pending before-image is captured");
+        std::fs::write(&target, b"after image").expect("simulate installed patch");
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batch requires recovery");
+        };
+
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert_eq!(
+            std::fs::read(&target).expect("unmatched snapshot blocks restoration"),
+            b"after image"
         );
     }
 

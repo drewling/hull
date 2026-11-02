@@ -1747,7 +1747,7 @@ async fn runtime_holds_exclusive_store_coordinator_while_open() {
 }
 
 #[tokio::test]
-async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
+async fn orphan_pending_mutation_snapshot_stops_startup_after_owner_expiry() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -1831,6 +1831,7 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
         .await
         .unwrap();
 
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
     assert!(matches!(
         runtime.reconcile_startup(project, 32).await,
         Err(RuntimeError::StartupReconciliationRequired)
@@ -1917,6 +1918,8 @@ async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
         after_hash: Some(ContentHash::sha256(b"after image")),
     };
     let journal_root = project_root.clone();
+    let capture_root = project_root.clone();
+    let pending_path = write.path.clone();
     runtime
         .store_call(move |store| {
             let operation = store.begin_project_operation(project)?;
@@ -1938,7 +1941,17 @@ async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
                 &[write],
                 lease.fence,
                 &operation.as_ref(),
-            )
+            )?;
+            store.capture_project_mutation_before(
+                capture_root,
+                project,
+                run,
+                seat,
+                1,
+                &pending_path,
+                lease.fence,
+            )?;
+            Ok(())
         })
         .await
         .unwrap();
@@ -1948,10 +1961,34 @@ async fn runtime_startup_blocks_patch_recovery_while_owner_lease_is_live() {
         Err(RuntimeError::StartupReconciliationRequired)
     ));
     assert_eq!(fs::read(&target).unwrap(), b"after image");
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    runtime.reconcile_startup(project, 32).await.unwrap();
-    assert_eq!(fs::read(&target).unwrap(), b"before image");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+    let recovered_runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        vec![ToolRegistration::project_file_write(project, &project_root)],
+    );
+    recovered_runtime
+        .reconcile_startup(project, 32)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"before image");
+    let snapshot = recovered_runtime
+        .store_call(move |store| store.startup_recovery_snapshot(project, 32, 32))
+        .await
+        .unwrap();
+    assert!(!snapshot.pending_patch_batches);
+    assert!(!snapshot.pending_project_mutation_snapshots);
+    let recovered_run = recovered_runtime
+        .run_record(project, run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered_run.state, RunState::Interrupted);
+    recovered_runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
 }
 
 fn assert_pending_patch_snapshot_keeps_run_active(
