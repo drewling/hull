@@ -659,6 +659,16 @@ impl Runtime {
             team_composition::list_project_seats(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
+        } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
+            team_composition::create_mission(
+                self,
+                *project,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
             team_composition::read_project_seat_plan(
                 self,
@@ -672,6 +682,18 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
             crate::tools::routine::create_routine(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+            )
+            .await
+        } else if let ToolBackend::ProjectCreateOwnRoutine { .. } = &registration.backend {
+            crate::tools::routine::create_own_routine(
                 self,
                 ToolExecutionContext {
                     run: context.clone(),
@@ -1153,6 +1175,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectListMissions { project }
+    | ToolBackend::ProjectCreateMission { project }
     | ToolBackend::ProjectReadSeatPlan { project }
     | ToolBackend::ProjectCreateRoutine { project }
     | ToolBackend::ProjectListOwnRoutines { project }
@@ -1208,8 +1231,10 @@ fn validate_tool_backend(
         | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectListMissions { .. }
+        | ToolBackend::ProjectCreateMission { .. }
         | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
+        | ToolBackend::ProjectCreateOwnRoutine { .. }
         | ToolBackend::ProjectListOwnRoutines { .. }
         | ToolBackend::ProjectCancelOwnRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {

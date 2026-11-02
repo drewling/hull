@@ -4,6 +4,14 @@ use crate::{
 };
 use gpui::{AppContext as _, Entity, IntoElement, ParentElement, Render, Styled};
 
+static SHARED_RUNTIME_HOST_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_shared_runtime_host_test() -> std::sync::MutexGuard<'static, ()> {
+    SHARED_RUNTIME_HOST_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 struct RuntimeStartupHarness {
     shell: Entity<super::AppShell>,
     render_shell: bool,
@@ -152,6 +160,7 @@ fn has_accessible_button(window: &mut gpui::VisualTestContext, label: &str) -> b
 fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    let _runtime_host_test_lock = lock_shared_runtime_host_test();
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
 
@@ -247,6 +256,7 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
 fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runtime(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    let _runtime_host_test_lock = lock_shared_runtime_host_test();
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
 

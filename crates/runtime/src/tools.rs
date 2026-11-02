@@ -295,10 +295,16 @@ pub(crate) enum ToolBackend {
     ProjectListMissions {
         project: ProjectId,
     },
+    ProjectCreateMission {
+        project: ProjectId,
+    },
     ProjectReadSeatPlan {
         project: ProjectId,
     },
     ProjectCreateRoutine {
+        project: ProjectId,
+    },
+    ProjectCreateOwnRoutine {
         project: ProjectId,
     },
     ProjectListOwnRoutines {
@@ -337,6 +343,7 @@ impl ToolBackend {
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
             | Self::ProjectListMissions { project }
+            | Self::ProjectCreateMission { project }
             | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
@@ -382,8 +389,10 @@ impl ToolRegistration {
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListMissions { project }
+            | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
+            | ToolBackend::ProjectCreateOwnRoutine { project }
             | ToolBackend::ProjectListOwnRoutines { project }
             | ToolBackend::ProjectCancelOwnRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
@@ -791,6 +800,31 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers creation of a one-off routine targeted only to the calling seat.
+    #[must_use]
+    pub fn project_create_own_routine(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_own_routine",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "instruction": {"type": "string"},
+                    "at": {
+                        "type": "string",
+                        "description": "Required RFC 3339 datetime with an explicit UTC offset, for example 2026-11-02T09:00:00-06:00. The routine will target your seat only."
+                    }
+                },
+                "required": ["title", "instruction", "at"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateOwnRoutine { project },
+            schema,
+        }
+    }
+
     /// Registers a bounded read-only listing of routines targeted to the calling seat.
     #[must_use]
     pub fn project_list_own_routines(project: ProjectId) -> Self {
@@ -869,6 +903,26 @@ impl ToolRegistration {
                     "additionalProperties": false
                 }),
             ),
+        }
+    }
+
+    /// Registers the project-scoped mission creation command for its trusted lead.
+    #[must_use]
+    pub fn project_create_mission(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_mission",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateMission { project },
+            schema,
         }
     }
 

@@ -1,9 +1,9 @@
 use crate::{ProjectId, SeatId, TodoItemId};
 use serde::{Deserialize, Serialize};
 
-const MAX_TODO_ITEMS: usize = 100;
 const MAX_TODO_TITLE_CHARS: usize = 256;
 const MAX_BLOCKED_REASON_CHARS: usize = 1_024;
+pub const MAX_TODO_PLAN_SERIALIZED_BYTES: usize = 1_000_000;
 
 /// Lifecycle state for one item in a seat's durable work plan.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -42,8 +42,10 @@ pub struct TodoPlanContent {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TodoPlanError {
-    #[error("todo plan contains more than 100 items")]
-    TooManyItems,
+    #[error("todo plan exceeds the saved-plan byte limit")]
+    SerializedPlanTooLarge,
+    #[error("todo item serialization failed")]
+    SerializationFailed,
     #[error("todo item IDs must be unique")]
     DuplicateItemId,
     #[error("todo item title must be non-empty and at most 256 characters")]
@@ -57,17 +59,46 @@ pub enum TodoPlanError {
 }
 
 impl TodoPlanContent {
+    /// Checks the serialized size before persistence or command hashing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TodoPlanError`] if a string exceeds its maximum representable byte length,
+    /// serialization fails, or the complete plan exceeds the saved-plan byte limit.
+    pub fn validate_serialized_size(&self) -> Result<(), TodoPlanError> {
+        let mut serialized_bytes = 2usize;
+        for (index, item) in self.items.iter().enumerate() {
+            if item.title.len() > MAX_TODO_TITLE_CHARS.saturating_mul(4) {
+                return Err(TodoPlanError::InvalidTitle);
+            }
+            if item
+                .blocked_reason
+                .as_ref()
+                .is_some_and(|reason| reason.len() > MAX_BLOCKED_REASON_CHARS.saturating_mul(4))
+            {
+                return Err(TodoPlanError::InvalidBlockedReason);
+            }
+            let item_bytes = serde_json::to_vec(item)
+                .map_err(|_| TodoPlanError::SerializationFailed)?
+                .len();
+            serialized_bytes = serialized_bytes
+                .saturating_add(item_bytes)
+                .saturating_add(usize::from(index > 0));
+            if serialized_bytes > MAX_TODO_PLAN_SERIALIZED_BYTES {
+                return Err(TodoPlanError::SerializedPlanTooLarge);
+            }
+        }
+        Ok(())
+    }
+
     /// Validates the whole replacement before it can be persisted.
     ///
     /// # Errors
     ///
     /// Returns a [`TodoPlanError`] if item data or the active-item invariant is invalid.
     pub fn validate(&self) -> Result<(), TodoPlanError> {
-        if self.items.len() > MAX_TODO_ITEMS {
-            return Err(TodoPlanError::TooManyItems);
-        }
-
-        let mut ids = std::collections::HashSet::with_capacity(self.items.len());
+        self.validate_serialized_size()?;
+        let mut ids = std::collections::HashSet::new();
         let mut active_count = 0;
         let mut unfinished = false;
         for item in &self.items {
@@ -109,7 +140,9 @@ impl TodoPlanContent {
 
 #[cfg(test)]
 mod tests {
-    use super::{TodoItem, TodoPlanContent, TodoPlanError, TodoStatus};
+    use super::{
+        MAX_TODO_PLAN_SERIALIZED_BYTES, TodoItem, TodoPlanContent, TodoPlanError, TodoStatus,
+    };
     use crate::TodoItemId;
 
     fn item(status: TodoStatus) -> TodoItem {
@@ -172,6 +205,26 @@ mod tests {
             }
             .validate()
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn saved_plan_accepts_more_than_one_hundred_items() {
+        let mut items = vec![item(TodoStatus::InProgress)];
+        items.extend((0..100).map(|_| item(TodoStatus::Pending)));
+
+        assert!(TodoPlanContent { items }.validate().is_ok());
+    }
+
+    #[test]
+    fn saved_plan_rejects_serialized_payloads_over_the_event_safety_bound() {
+        let mut items = vec![item(TodoStatus::InProgress)];
+        items.extend((0..12_000).map(|_| item(TodoStatus::Pending)));
+
+        assert!(serde_json::to_vec(&items).unwrap().len() > MAX_TODO_PLAN_SERIALIZED_BYTES);
+        assert_eq!(
+            TodoPlanContent { items }.validate(),
+            Err(TodoPlanError::SerializedPlanTooLarge)
         );
     }
 }

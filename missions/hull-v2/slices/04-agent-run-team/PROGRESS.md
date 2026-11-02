@@ -4,7 +4,7 @@
 
 Lead designation and trusted Runtime authority are implemented. A lead-only delegation path durably creates owned work, authored input and wake intent. App host delivery discovers persisted secondary projects and resumes eligible wakes after restart. Scripted-provider tests cover secondary-root isolation and archived-wake recovery, but not real-model team behavior. Leads can update an existing portable lead-seat instruction file after reading its current revision; the replacement is staged, source-revision checked, and invalidates undo for that tool round.
 
-The trusted lead can read the current project's mission and slice tree through `project.list_missions`. This is read-only and does not author definitions or establish real-model acceptance.
+The trusted lead can read the current project's mission and slice tree through `project.list_missions`, and create a mission through `project.create_mission`. The tool uses stable IDs derived from the tool-call ID and a Store transaction that checks the live run fence and active project-lead identity with the mission write. Its event is attributed to `Actor::Seat(lead)`. The user-facing `RuntimeCommand::CreateMission` path remains attributed to `Actor::User`. Focused tests cover lead creation, worker denial, project isolation, attribution, exact replay after Store reopen, and changed-payload rejection. This first cut does not establish real-model or full Slice 04 acceptance.
 
 ## Open gaps
 
