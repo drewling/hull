@@ -1,6 +1,7 @@
 use crate::{
-    CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, RoutineNextRunPreview, Runtime, ToolExecutionContext, ToolOutcome,
+    AuthoredRoutineInput, CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineNextRunPreview, Runtime, RuntimeError,
+    ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
     MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
@@ -8,6 +9,7 @@ use hull_core::{
     Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
+use std::future::Future;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
@@ -21,6 +23,14 @@ struct CreateRoutineArguments {
     time: Option<String>,
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateOwnRoutineArguments {
+    title: String,
+    instruction: String,
+    at: String,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -308,6 +318,120 @@ pub(crate) async fn create_routine(
     }
 }
 
+pub(crate) async fn create_own_routine(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine creation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    if arguments.title.trim().is_empty() || arguments.instruction.trim().is_empty() {
+        return invalid_arguments();
+    }
+    let Ok(at) = serde_json::from_value::<Timestamp>(serde_json::Value::String(arguments.at))
+    else {
+        return invalid_arguments();
+    };
+    let project = context.run.scope.project();
+    let seat = context.run.owner.seat;
+    let Ok(scope) = Scope::new(project, None, None) else {
+        return invalid_arguments();
+    };
+    let call_uuid = call.id().as_uuid();
+    let routine = RoutineId::from_uuid(call_uuid);
+    let message_id = MessageId::from_uuid(call_uuid);
+    let pin = runtime.author_routine_input_for_tool(project, arguments.instruction, message_id);
+    let submit_cancellation = cancellation.clone();
+    pin_then_submit_own_routine(&cancellation, pin, |authored| async move {
+        let definition = RoutineDefinition {
+            id: routine,
+            revision: RoutineRevision::FIRST,
+            scope,
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: arguments.title,
+                done_condition: "The routine's requested work is complete and verified.".into(),
+                payload: authored.payload,
+                source_revision: authored.source_revision,
+            },
+            recurrence: Recurrence::OneOff { at },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::<PausedRange>::new(),
+            next_due: None,
+        };
+        let input = CreateRoutineInput {
+            command_id: CommandId::from_uuid(call_uuid),
+            scheduled_at: Timestamp::now(),
+            definition,
+        };
+        if submit_cancellation.is_cancelled() {
+            return ToolOutcome::Unknown {
+                reason: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+            };
+        }
+        match runtime
+            .create_routine_for_seat(input, context.run.run, context.run.owner)
+            .await
+        {
+            Ok(_) => {
+                let Ok(Some(item)) = runtime.routine(project, routine).await else {
+                    return created_without_readback(routine, project);
+                };
+                if item.deleted_at.is_some()
+                    || item.definition.id != routine
+                    || item.definition.scope.project() != project
+                    || item.definition.target != seat
+                {
+                    return created_without_readback(routine, project);
+                }
+                let preview = runtime.preview_routine_next(project, routine).await.ok();
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: persisted_confirmation(project, &item.definition, preview.as_ref()),
+                    }],
+                }
+            }
+            Err(_) => ToolOutcome::Unknown {
+                reason: "routine creation was not confirmed; list your routines before retrying".into(),
+            },
+        }
+    })
+    .await
+}
+
+async fn pin_then_submit_own_routine<F, Fut>(
+    cancellation: &CancellationToken,
+    pin: impl Future<Output = Result<AuthoredRoutineInput, RuntimeError>>,
+    submit: F,
+) -> ToolOutcome
+where
+    F: FnOnce(AuthoredRoutineInput) -> Fut,
+    Fut: Future<Output = ToolOutcome>,
+{
+    let Ok(authored) = pin.await else {
+        return ToolOutcome::Unknown {
+            reason: "routine input could not be pinned; check your routine list before retrying"
+                .into(),
+        };
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+        };
+    }
+    submit(authored).await
+}
+
 fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {
@@ -460,15 +584,70 @@ fn invalid_arguments() -> ToolOutcome {
 mod tests {
     use super::{
         CreateRoutineArguments, RoutineNextRunPreview, created_without_readback,
-        format_own_routines, persisted_confirmation, recurrence,
+        format_own_routines, persisted_confirmation, pin_then_submit_own_routine, recurrence,
     };
-    use crate::{ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome};
+    use crate::{
+        AuthoredRoutineInput, ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome,
+    };
     use hull_core::{
         ArtifactRef, ContentHash, IANA_TZDATA_REVISION, MissedRunPolicy, NextDue,
         NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectId, ProjectRelativePath,
         Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, SourceRevision,
         Timestamp, ValidatedZone,
     };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn stop_during_own_routine_input_pinning_prevents_submission() {
+        let authored = AuthoredRoutineInput {
+            payload: ArtifactRef {
+                path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
+                content_hash: ContentHash::sha256(b"pinned instruction"),
+                media_type: Some("application/json".into()),
+            },
+            source_revision: SourceRevision::new(
+                ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
+                ContentHash::sha256(b"pinned instruction"),
+            ),
+        };
+        let cancellation = CancellationToken::new();
+        let (pin_started_tx, pin_started_rx) = oneshot::channel();
+        let (resume_pin_tx, resume_pin_rx) = oneshot::channel();
+        let pin = async move {
+            let _ = pin_started_tx.send(());
+            resume_pin_rx.await.unwrap();
+            Ok(authored)
+        };
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let submit_count = Arc::clone(&submissions);
+        let submit = move |_| {
+            submit_count.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(ToolOutcome::Unknown {
+                reason: "submission reached".into(),
+            })
+        };
+        let mut outcome = Box::pin(pin_then_submit_own_routine(&cancellation, pin, submit));
+
+        tokio::select! {
+            started = pin_started_rx => assert!(started.is_ok()),
+            _ = &mut outcome => panic!("routine submission should remain behind input pinning"),
+        }
+        cancellation.cancel();
+        resume_pin_tx.send(()).unwrap();
+
+        let outcome = outcome.await;
+        assert!(matches!(
+            outcome,
+            ToolOutcome::Unknown { reason }
+                if reason.contains("stopped after input pinning")
+        ));
+        assert_eq!(submissions.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn weekly_recurrence_requires_distinct_weekdays() {

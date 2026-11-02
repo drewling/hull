@@ -181,11 +181,7 @@ struct Candidate {
     priority: usize,
 }
 
-fn append_skill_diagnostics(
-    project_root: Option<&Path>,
-    skills: &SkillRegistry,
-    diagnostics: &mut Vec<CommandDiagnostic>,
-) {
+fn append_skill_diagnostics(skills: &SkillRegistry, diagnostics: &mut Vec<CommandDiagnostic>) {
     for diagnostic in skills.diagnostics() {
         push_diagnostic(
             diagnostics,
@@ -198,19 +194,6 @@ fn append_skill_diagnostics(
                         CommandDiagnosticKind::IncompleteDiscovery
                     }
                 },
-            },
-        );
-    }
-    if skills.omitted() > 0 {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: project_root.unwrap_or_else(|| Path::new(".")).to_path_buf(),
-                message: format!(
-                    "{} skill shortcuts exceeded the skill registry limit",
-                    skills.omitted()
-                ),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
             },
         );
     }
@@ -248,7 +231,7 @@ impl CommandRegistry {
         let mut diagnostics = Vec::new();
         let (mut candidates, discovery_truncated) =
             discover_candidates(project_root, user_root, limits, &mut diagnostics);
-        append_skill_diagnostics(project_root, skills, &mut diagnostics);
+        append_skill_diagnostics(skills, &mut diagnostics);
 
         candidates.sort_by(|left, right| {
             left.priority
@@ -1367,6 +1350,37 @@ mod tests {
             diagnostic.kind == CommandDiagnosticKind::Definition
                 && diagnostic.message.contains("invalid name")
         }));
+    }
+
+    #[test]
+    fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        for index in 0..66 {
+            let name = format!("skill-{index}");
+            write(
+                &project,
+                &format!(".agents/skills/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: A small skill.\n---\nbody"),
+            );
+        }
+
+        let skills = SkillRegistry::discover(Some(&project), None);
+        let commands = CommandRegistry::discover(Some(&project), None, &skills);
+
+        assert!(
+            commands
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "skill-65")
+        );
+        assert_eq!(commands.incomplete_discovery_warning(), None);
+        assert!(
+            !commands
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("skill registry limit"))
+        );
     }
 
     #[test]

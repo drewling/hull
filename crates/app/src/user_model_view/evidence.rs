@@ -12,15 +12,49 @@ use gpui_component::{Disableable, Sizable, h_flex};
 use hull_core::{
     ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelSourceId,
 };
+use hull_runtime::{EvidenceEpisodePage, EvidencePageCursor};
 
 use super::beliefs::trust_label;
 use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
-use super::{EvidenceRenderContext, UserModelView};
+use super::{EvidencePageState, EvidenceRenderContext, UserModelView};
+use crate::components::{error_state, loading_state};
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing};
 
 /// Evidence lines shown before "Show all".
 const EVIDENCE_PREVIEW: usize = 3;
+
+pub(super) fn append_evidence_page<E>(
+    current: &mut EvidenceEpisodePage,
+    requested: &EvidencePageCursor,
+    result: Result<EvidenceEpisodePage, E>,
+) -> bool {
+    if current.next.as_ref() != Some(requested) {
+        return false;
+    }
+    let Ok(page) = result else {
+        return false;
+    };
+    if page.high_water != requested.high_water {
+        return false;
+    }
+    if let Some(next) = page.next.as_ref() {
+        let advances = next
+            .after
+            .is_some_and(|after| requested.after.is_none_or(|previous| after > previous));
+        if next.model != requested.model
+            || next.scope != requested.scope
+            || next.high_water != requested.high_water
+            || !advances
+        {
+            return false;
+        }
+    }
+    current.episodes.extend(page.episodes);
+    current.event_cursor = page.event_cursor;
+    current.next = page.next;
+    true
+}
 
 /// One evidence line under an expanded belief.
 struct EvidenceLine {
@@ -99,13 +133,16 @@ impl UserModelView {
                         .into_any_element(),
                 );
             }
+            if let Some(pagination) = self.render_evidence_pagination(theme, cx) {
+                items.push(pagination);
+            }
             return items;
         }
         let superseded = episodes
             .iter()
             .filter_map(EvidenceEpisode::supersedes)
             .collect::<HashSet<_>>();
-        let mut items = Vec::with_capacity(episodes.len() + 1);
+        let mut items = Vec::with_capacity(episodes.len() + 2);
         items.push(
             div()
                 .pt(px(spacing::SM))
@@ -123,7 +160,55 @@ impl UserModelView {
                 cx,
             ));
         }
+        if let Some(pagination) = self.render_evidence_pagination(theme, cx) {
+            items.push(pagination);
+        }
         items
+    }
+
+    fn render_evidence_pagination(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let has_more = self
+            .bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.evidence.next.is_some());
+        if !has_more {
+            return None;
+        }
+        let control = if self.evidence_page == EvidencePageState::Loading {
+            loading_state("Loading more evidence…", theme).into_any_element()
+        } else if self.evidence_page == EvidencePageState::Failed {
+            error_state(
+                "user-model-evidence-page-retry",
+                "Couldn't load more evidence.",
+                self.loading,
+                cx.listener(|view, _, _, cx| view.load_more_evidence(cx)),
+                theme,
+            )
+            .into_any_element()
+        } else {
+            Button::new("user-model-evidence-next-button")
+                .debug_selector(|| "user-model-evidence-next-button".to_owned())
+                .label("Load more evidence")
+                .small()
+                .outline()
+                .disabled(self.loading || self.activity.is_busy())
+                .on_click(cx.listener(|view, _, _, cx| view.load_more_evidence(cx)))
+                .into_any_element()
+        };
+        Some(
+            h_flex()
+                .id("user-model-evidence-next-anchor")
+                .debug_selector(|| "user-model-evidence-next-anchor".to_owned())
+                .w_full()
+                .justify_start()
+                .mt(px(spacing::XS))
+                .child(control)
+                .into_any_element(),
+        )
     }
 
     fn render_evidence_row(

@@ -1,3 +1,4 @@
+use super::evidence::append_evidence_page;
 use super::interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
@@ -10,7 +11,8 @@ use super::interaction::{
     update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
-use hull_core::{ModelDimension, ModelScope};
+use hull_core::{EventCursor, EvidenceCursor, ModelDimension, ModelScope, ProjectId, UserModelId};
+use hull_runtime::{EvidenceEpisodePage, EvidencePageCursor};
 use std::collections::HashSet;
 
 struct UpdateKeyHarness {
@@ -627,4 +629,49 @@ fn keyboard_action_targets_the_second_selected_belief_identity() {
         selected.and_then(BeliefRowId::primary_evidence),
         rows[1].primary_evidence()
     );
+}
+
+#[test]
+fn evidence_page_failure_and_stale_cursor_preserve_the_retry_position() {
+    let cursor = EvidencePageCursor {
+        model: UserModelId::new(),
+        scope: ModelScope::Project(ProjectId::new()),
+        high_water: EvidenceCursor::new(2),
+        after: Some(EvidenceCursor::new(1)),
+    };
+    let mut current = EvidenceEpisodePage {
+        episodes: Vec::new(),
+        high_water: cursor.high_water,
+        next: Some(cursor.clone()),
+        event_cursor: EventCursor::new(1),
+    };
+    let original = current.clone();
+
+    assert!(!append_evidence_page(&mut current, &cursor, Err(())));
+    assert_eq!(current, original);
+
+    let stale_cursor = EvidencePageCursor {
+        after: Some(EvidenceCursor::new(0)),
+        ..cursor.clone()
+    };
+    let exhausted_page = EvidenceEpisodePage {
+        episodes: Vec::new(),
+        high_water: cursor.high_water,
+        next: None,
+        event_cursor: EventCursor::new(2),
+    };
+    assert!(!append_evidence_page(
+        &mut current,
+        &stale_cursor,
+        Ok::<_, ()>(exhausted_page.clone())
+    ));
+    assert_eq!(current, original);
+
+    assert!(append_evidence_page(
+        &mut current,
+        &cursor,
+        Ok::<_, ()>(exhausted_page)
+    ));
+    assert!(current.next.is_none());
+    assert_eq!(current.event_cursor, EventCursor::new(2));
 }
