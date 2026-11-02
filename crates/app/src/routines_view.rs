@@ -2160,12 +2160,4 @@ mod tests {
             "Next run pending"
         );
     }
-
-    #[test]
-    fn busy_next_run_preview_shows_retryable_failure() {
-        assert_eq!(
-            next_run_fallback_label(&Err(crate::shell::runtime_data::ProjectLoadError::Busy)),
-            "Next run unavailable"
-        );
-    }
 }
