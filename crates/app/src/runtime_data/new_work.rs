@@ -47,7 +47,7 @@ use crate::{
     keymap::KeymapState,
     shell::{
         AppShell,
-        runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
+        runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
     },
     theme::{COMPOSER_MAX_WIDTH, Theme},
 };
@@ -105,6 +105,12 @@ pub(crate) struct QueuedRoutineIntent {
     pub project_name: String,
 }
 
+pub(crate) struct QueuedWork {
+    pub project: ProjectId,
+    pub owner: SeatId,
+    pub project_name: String,
+}
+
 #[derive(Default)]
 struct ComposerStatus {
     projects: Vec<ProjectListItem>,
@@ -116,6 +122,7 @@ struct ComposerStatus {
     error: Option<String>,
     pending: Option<WorkStartPlan>,
     started_work: Option<StartedWork>,
+    queued_work: Option<QueuedWork>,
     queued_routine: Option<QueuedRoutineIntent>,
     routine_notice: Option<String>,
     submitting: bool,
@@ -569,6 +576,10 @@ impl NewWorkComposer {
 
     pub(crate) fn take_queued_routine(&mut self) -> Option<QueuedRoutineIntent> {
         self.status.queued_routine.take()
+    }
+
+    pub(crate) fn take_queued_work(&mut self) -> Option<QueuedWork> {
+        self.status.queued_work.take()
     }
 
     pub(crate) fn take_routine_notice(&mut self) -> Option<String> {
@@ -1242,7 +1253,7 @@ mod tests {
                 drop(provisional_tx);
                 let (_completion_tx, completion) = tokio::sync::oneshot::channel();
                 composer.complete_start(
-                    Ok(StartedRun {
+                    Ok(WorkStartOutcome::Started(StartedRun {
                         project: ProjectId::new(),
                         task,
                         owner: SeatId::new(),
@@ -1251,7 +1262,7 @@ mod tests {
                         tool_activity: None,
                         provisional,
                         completion,
-                    }),
+                    })),
                     ProjectId::new(),
                     task,
                     "Focus test".to_owned(),
