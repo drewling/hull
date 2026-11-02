@@ -74,6 +74,7 @@ enum StreamDisposition {
 enum CommandSuggestionState {
     Idle,
     Loading,
+    Unavailable(String),
     Ready {
         entries: Vec<CommandEntry>,
         warning: Option<String>,
@@ -255,6 +256,7 @@ impl HullConversationView {
         match &self.command_suggestion_state {
             CommandSuggestionState::Idle => self.load_command_suggestions(cx),
             CommandSuggestionState::Loading
+            | CommandSuggestionState::Unavailable(_)
             | CommandSuggestionState::Ready { .. }
             | CommandSuggestionState::Failed(_) => {}
         }
@@ -271,7 +273,7 @@ impl HullConversationView {
 
     fn load_command_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.command_source.clone() else {
-            self.command_suggestion_state = CommandSuggestionState::Failed(
+            self.command_suggestion_state = CommandSuggestionState::Unavailable(
                 "Select a project to discover its commands and skills.".to_owned(),
             );
             return;
@@ -1037,8 +1039,11 @@ impl Render for HullConversationView {
         div()
             .id("hull-conversation")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && this.command_suggestions_visible(cx) {
-                    this.dismiss_command_suggestions(window, cx);
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && !event.is_held
+                    && this.dismiss_command_suggestions(window, cx)
+                {
+                    window.prevent_default();
                     cx.stop_propagation();
                 }
             }))
