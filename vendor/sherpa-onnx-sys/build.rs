@@ -8,6 +8,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::{collections::HashSet, ffi::OsString};
 
+#[path = "src/cache_staging.rs"]
+mod cache_staging;
+
 use bzip2::read::BzDecoder;
 use sha2::{Digest, Sha256};
 use tar::Archive;
@@ -173,11 +176,43 @@ fn download_prebuilt_libs(
         .open(cache_root.join(".cache.lock"))?;
     fs4::FileExt::lock(&cache_lock)?;
 
+    if let Err(error) = cache_staging::prune_stale_staging_dirs(&extracted_root, &archive_stem) {
+        eprintln!(
+            "Could not prune stale sherpa-onnx staging directories in {}: {error}",
+            extracted_root.display()
+        );
+    }
+
     let archive_path = cache_root.join(&archive_name);
     println!("cargo:rerun-if-changed={}", archive_path.display());
-    if archive_path.is_file() {
-        verify_archive(&archive_path, expected_sha256)?;
-    } else {
+    let cached_archive_is_valid = match fs::symlink_metadata(&archive_path) {
+        Ok(metadata) if metadata.file_type().is_file() => {
+            let actual_sha256 = archive_sha256(&archive_path)?;
+            if actual_sha256 == expected_sha256 {
+                true
+            } else {
+                eprintln!(
+                    "Cached sherpa-onnx archive SHA-256 mismatch for {}: expected {}, got {}; replacing this generated cache entry",
+                    archive_path.display(),
+                    expected_sha256,
+                    actual_sha256
+                );
+                fs::remove_file(&archive_path)?;
+                false
+            }
+        }
+        Ok(_) => {
+            return Err(format!(
+                "Cached sherpa-onnx archive is not a regular file: {}",
+                archive_path.display()
+            )
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+
+    if !cached_archive_is_valid {
         if let Some(local_archive_dir) = env::var_os("SHERPA_ONNX_ARCHIVE_DIR") {
             let local_archive_path = PathBuf::from(local_archive_dir).join(&archive_name);
             if !local_archive_path.is_file() {
@@ -224,8 +259,17 @@ fn download_prebuilt_libs(
 
     let staging_root =
         extracted_root.join(format!(".{archive_stem}.staging-{}", std::process::id()));
-    if staging_root.exists() {
-        fs::remove_dir_all(&staging_root)?;
+    match fs::symlink_metadata(&staging_root) {
+        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(&staging_root)?,
+        Ok(_) => {
+            return Err(format!(
+                "Sherpa-onnx extraction staging path is not a directory: {}",
+                staging_root.display()
+            )
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     fs::create_dir_all(&staging_root)?;
     let staged_dir = staging_root.join(archive_stem);
@@ -340,6 +384,21 @@ fn expected_archive_sha256(
 }
 
 fn verify_archive(path: &Path, expected_sha256: &str) -> Result<(), DynError> {
+    let actual_sha256 = archive_sha256(path)?;
+    if actual_sha256 != expected_sha256 {
+        return Err(format!(
+            "sherpa-onnx archive SHA-256 mismatch for {}: expected {}, got {}",
+            path.display(),
+            expected_sha256,
+            actual_sha256
+        )
+        .into());
+    }
+
+    Ok(())
+}
+
+fn archive_sha256(path: &Path) -> Result<String, DynError> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
@@ -358,17 +417,7 @@ fn verify_archive(path: &Path, expected_sha256: &str) -> Result<(), DynError> {
         actual_sha256.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
         actual_sha256.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
     }
-    if actual_sha256 != expected_sha256 {
-        return Err(format!(
-            "sherpa-onnx archive SHA-256 mismatch for {}: expected {}, got {}",
-            path.display(),
-            expected_sha256,
-            actual_sha256
-        )
-        .into());
-    }
-
-    Ok(())
+    Ok(actual_sha256)
 }
 
 fn emit_shared_link_directives(target_os: &str) {
