@@ -2,6 +2,7 @@ use crate::{
     fixtures::{AppScreen, fixture_snapshot},
     launch::AppLaunch,
 };
+use futures_util::{FutureExt as _, StreamExt as _};
 use gpui::{AppContext as _, Entity, IntoElement, ParentElement, Render, Styled};
 
 static SHARED_RUNTIME_HOST_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -54,26 +55,37 @@ fn wait_for_runtime_bootstrap(
     phase: &str,
     predicate: impl Fn(&super::AppShell) -> bool,
 ) {
-    // This bounds repeated parked waits; an individual scheduler drain is synchronous.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        window.run_until_parked();
-        let reached = window.update(|_, cx| {
-            let shell = shell.read(cx);
-            shell
-                .runtime_bootstrap_task
-                .as_ref()
-                .map_or(true, |task| task.is_ready())
-                && predicate(shell)
-        });
-        if reached {
-            break;
+    let background_executor = window.executor();
+    let mut notifications = window.notifications(shell);
+    let foreground_executor = window.foreground_executor().clone();
+    let completed = foreground_executor.block_test(async {
+        let timeout = background_executor
+            .timer(std::time::Duration::from_secs(60))
+            .fuse();
+        futures_util::pin_mut!(timeout);
+
+        loop {
+            let reached = window.update(|_, cx| {
+                let shell = shell.read(cx);
+                shell
+                    .runtime_bootstrap_task
+                    .as_ref()
+                    .map_or(true, |task| task.is_ready())
+                    && predicate(shell)
+            });
+            if reached {
+                return true;
+            }
+
+            let notification = notifications.next().fuse();
+            futures_util::pin_mut!(notification);
+            futures_util::select! {
+                _ = notification => {},
+                _ = timeout => return false,
+            }
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for runtime startup {phase}"
-        );
-    }
+    });
+    assert!(completed, "timed out waiting for runtime startup {phase}");
     assert!(
         window.update(|_, cx| predicate(shell.read(cx))),
         "runtime startup {phase} did not reach the expected state"
