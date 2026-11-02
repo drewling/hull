@@ -117,6 +117,31 @@ impl InboxState {
         self.answer_confirmation = None;
     }
 
+    pub fn clear_for_project_scope_change(&mut self) {
+        if let Some(id) = self.selected {
+            self.drafts.insert(id, std::mem::take(&mut self.draft));
+            if let Some(status) = self.answer_status.take() {
+                self.answer_statuses.insert(id, status);
+            }
+        }
+        self.rows.clear();
+        self.selected = None;
+        self.direct_detail_id = None;
+        self.direct_detail = None;
+        self.next = None;
+        self.status = InboxStatus::Loading;
+        self.error = None;
+        self.answer_status = None;
+        self.answer_confirmation = None;
+        self.inbox_count = InboxCountState::Loading;
+        self.project_names.clear();
+        self.seat_names.clear();
+        self.reconciling = None;
+        self.preserve_selected_load = None;
+        self.reconciliation_unknown.clear();
+        self.selection_after_removal = None;
+    }
+
     pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
@@ -571,20 +596,21 @@ impl InboxState {
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
     /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
     pub fn finish_rejected_answer(&mut self, command: CommandId, reason: AnswerRejection) -> bool {
-        if self
+        let Some(decision) = self
             .pending_answer
             .as_ref()
-            .is_none_or(|input| input.answer.command != command)
-        {
+            .filter(|input| input.answer.command == command)
+            .map(|input| input.answer.decision)
+        else {
             return false;
-        }
+        };
         self.pending_answer = None;
         self.pending_answer_receipt = None;
         self.answer_in_flight = false;
         self.answer_retry_in_flight = false;
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
-        self.answer_status = Some(format!(
+        self.set_answer_status(decision, format!(
             "Answer rejected: {}. Refresh the question before trying again. Your draft is kept.",
             reason.message()
         ));
@@ -606,33 +632,62 @@ impl InboxState {
                     .ordered_visible_ids()
                     .iter()
                     .position(|candidate| *candidate == id);
-                self.answer_confirmation = Some(
-                    self.pending_answer_receipt
-                        .take()
-                        .unwrap_or_else(|| "Answer recorded".to_owned()),
-                );
+                let confirmation = self
+                    .pending_answer_receipt
+                    .take()
+                    .unwrap_or_else(|| "Answer recorded".to_owned());
+                if self.selected == Some(id) {
+                    self.answer_confirmation = Some(confirmation);
+                } else {
+                    self.answer_confirmation = None;
+                }
                 self.drafts.remove(&id);
                 if self.selected == Some(id) {
                     self.draft.clear();
                 }
                 self.status = InboxStatus::Loading;
-                self.answer_status = Some("Answer recorded · not delivered yet".into());
+                self.set_answer_status(id, "Answer recorded · not delivered yet".into());
             }
             Err(error) => {
-                self.answer_status = Some(format!(
-                    "Couldn't save your answer: {error}. Your draft is kept."
-                ));
+                let Some(decision) = self
+                    .pending_answer
+                    .as_ref()
+                    .filter(|input| input.answer.command == command)
+                    .map(|input| input.answer.decision)
+                else {
+                    return false;
+                };
+                self.set_answer_status(
+                    decision,
+                    format!("Couldn't save your answer: {error}. Your draft is kept."),
+                );
             }
         }
         true
     }
 
     pub fn finish_answer_with_status(&mut self, command: CommandId, status: String) -> bool {
+        let Some(decision) = self
+            .pending_answer
+            .as_ref()
+            .filter(|pending| pending.answer.command == command)
+            .map(|pending| pending.answer.decision)
+        else {
+            return false;
+        };
         if !self.finish_answer_attempt(command) {
             return false;
         }
-        self.answer_status = Some(status);
+        self.set_answer_status(decision, status);
         true
+    }
+
+    fn set_answer_status(&mut self, decision: DecisionId, status: String) {
+        if self.selected == Some(decision) {
+            self.answer_status = Some(status);
+        } else {
+            self.answer_statuses.insert(decision, status);
+        }
     }
 
     fn finish_answer_attempt(&mut self, command: CommandId) -> bool {
@@ -695,6 +750,91 @@ fn choose_value_is_listed(option: &DecisionOption, value: &DecisionValue) -> boo
 pub(crate) mod tests {
     use super::*;
     use hull_core::*;
+
+    #[test]
+    fn failed_scope_refresh_hides_old_decision_and_preserves_its_answer_retry() {
+        let (snapshot, input) = fixture();
+        let decision = snapshot.request.id;
+        let mut state = InboxState {
+            status: InboxStatus::Ready,
+            ..InboxState::default()
+        };
+        assert!(state.begin_direct_detail(decision));
+        assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
+        state.draft = "A's draft".into();
+        assert!(state.begin_answer(input.clone()));
+
+        state.clear_for_project_scope_change();
+        assert_eq!(state.rows.as_slice(), &[]);
+        assert_eq!(state.direct_detail_id(), None);
+        assert!(state.selected().is_none());
+        assert!(!state.can_answer());
+        assert!(!state.can_retry_answer());
+        assert_eq!(
+            state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command),
+            Some(input.answer.command),
+            "switching scope must not cancel the submitted answer"
+        );
+
+        let project_b_load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(project_b_load, Err("Project B unavailable".into()), false));
+        assert_eq!(state.status, InboxStatus::Failed);
+        assert_eq!(state.rows.as_slice(), &[]);
+        assert!(state.selected().is_none());
+        assert!(!state.can_answer());
+        assert!(!state.can_retry_answer());
+
+        assert!(state.finish_answer(input.answer.command, Err("unknown outcome".into())));
+        assert!(state.answer_status.is_none());
+        assert_eq!(
+            state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command),
+            Some(input.answer.command)
+        );
+
+        let project_a_reload = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(project_a_reload, Ok(page(vec![snapshot])), false));
+        assert_eq!(state.selected, Some(decision));
+        assert!(state.can_retry_answer());
+        assert_eq!(state.draft, "A's draft");
+        assert!(
+            state
+                .answer_status
+                .as_deref()
+                .is_some_and(|status| status.contains("unknown outcome"))
+        );
+        assert_eq!(
+            state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command),
+            Some(input.answer.command)
+        );
+    }
+
+    #[test]
+    fn successful_old_scope_answer_does_not_show_confirmation_in_the_new_scope() {
+        let (snapshot, input) = fixture();
+        let mut state = InboxState {
+            rows: vec![snapshot.clone()],
+            selected: Some(snapshot.request.id),
+            status: InboxStatus::Ready,
+            ..InboxState::default()
+        };
+        assert!(state.begin_answer(input.clone()));
+        state.clear_for_project_scope_change();
+
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+        assert!(state.answer_confirmation.is_none());
+        assert!(state.answer_status.is_none());
+        assert!(state.pending_answer.is_none());
+    }
+
     #[test]
     fn switching_questions_clears_the_previous_answer_status() {
         let (first, _) = fixture();
