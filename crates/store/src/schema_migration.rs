@@ -924,5 +924,28 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 54)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 54 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS patch_batch_backup_ownership(
+                 command_id TEXT PRIMARY KEY,
+                 backup_id TEXT NOT NULL UNIQUE,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 root_identity TEXT NOT NULL,
+                 run_id TEXT NOT NULL,
+                 batch_id TEXT NOT NULL,
+                 path TEXT NOT NULL,
+                 expected_hash TEXT,
+                 batch_size INTEGER NOT NULL CHECK(batch_size > 0),
+                 state TEXT NOT NULL CHECK(state IN ('preparing','pending','cleanup_pending')),
+                 FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
+             );
+             CREATE INDEX IF NOT EXISTS patch_batch_backup_ownership_by_project
+                 ON patch_batch_backup_ownership(project_id,root_identity,state);
+             PRAGMA user_version=55;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }

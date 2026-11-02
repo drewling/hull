@@ -116,7 +116,7 @@ impl Runtime {
             })
             .await?;
         ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
-        if snapshot.pending_patch_batches {
+        if snapshot.pending_patch_batches || snapshot.pending_patch_backup_ownership {
             let Some(root) = self.project_write_root(project)? else {
                 return Err(RuntimeError::StartupReconciliationRequired);
             };

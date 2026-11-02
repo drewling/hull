@@ -253,6 +253,11 @@ impl Store {
                 [&project_text],
                 |row| row.get(0),
             )?;
+            let pending_patch_backup_ownership: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM patch_batch_backup_ownership WHERE project_id=?1)",
+                [&project_text],
+                |row| row.get(0),
+            )?;
             let pending_project_mutation_snapshots: bool = transaction.query_row(
                 "SELECT EXISTS(
                      SELECT 1 FROM project_mutation_snapshots s
@@ -272,6 +277,7 @@ impl Store {
                 staged_writes,
                 pending_project_mutation_snapshots,
                 pending_patch_batches,
+                pending_patch_backup_ownership,
             })
         })
     }

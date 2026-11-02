@@ -227,7 +227,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 54;
+pub const CURRENT_SCHEMA_VERSION: i64 = 55;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -739,6 +739,7 @@ pub struct StartupRecoverySnapshot {
     pub staged_writes: Vec<PendingStagedWrite>,
     pub pending_project_mutation_snapshots: bool,
     pub pending_patch_batches: bool,
+    pub pending_patch_backup_ownership: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

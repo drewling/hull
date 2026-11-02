@@ -8,7 +8,7 @@ use super::{
     payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner,
     validate_unblocked_pending_obligation,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -27,8 +27,10 @@ pub struct PatchRecoveryWrite {
     pub after_hash: Option<ContentHash>,
 }
 
+#[derive(Clone)]
 struct PatchBatchRow {
     command_id: CommandId,
+    backup_id: Option<CommandId>,
     run: RunId,
     root_identity: String,
     path: ProjectRelativePath,
@@ -37,6 +39,147 @@ struct PatchBatchRow {
     after_exists: bool,
     batch_size: usize,
     tool_round: i64,
+}
+
+struct PatchBackupOwnership {
+    command_id: CommandId,
+    backup_id: CommandId,
+    batch_id: CommandId,
+    run: RunId,
+    root_identity: String,
+    path: ProjectRelativePath,
+    expected_hash: Option<ContentHash>,
+    batch_size: usize,
+    state: String,
+}
+
+fn remove_owned_file(path: &Path) -> Result<bool, StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            Err(StoreError::InvalidStagedWritePath)
+        }
+        Ok(_) => {
+            fs::remove_file(path)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn validate_owned_file_for_removal(path: &Path) -> Result<(), StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            Err(StoreError::InvalidStagedWritePath)
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn validate_owned_backup_for_cleanup(
+    root: &Path,
+    backup_id: CommandId,
+    expected_hash: Option<&ContentHash>,
+) -> Result<(), StoreError> {
+    let actual = hash_file_if_present(&backup_path(root, backup_id))?;
+    match (expected_hash, actual.as_ref()) {
+        (Some(expected), Some(actual)) if expected == actual => Ok(()),
+        (Some(_) | None, None) => Ok(()),
+        _ => Err(StoreError::RecoveryRequired),
+    }
+}
+
+fn mark_patch_batch_cleanup_pending(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    batch_id: CommandId,
+    rows: &[PatchBatchRow],
+) -> Result<(), StoreError> {
+    let batch_size = i64::try_from(rows.len())
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    for row in rows {
+        let existing = transaction
+            .query_row(
+                "SELECT state,backup_id,root_identity,run_id,path,expected_hash,batch_size,batch_id,project_id
+                   FROM patch_batch_backup_ownership WHERE command_id=?1",
+                [row.command_id.to_string()],
+                |record| {
+                    Ok((
+                        record.get::<_, String>(0)?,
+                        record.get::<_, String>(1)?,
+                        record.get::<_, String>(2)?,
+                        record.get::<_, String>(3)?,
+                        record.get::<_, String>(4)?,
+                        record.get::<_, Option<String>>(5)?,
+                        record.get::<_, i64>(6)?,
+                        record.get::<_, String>(7)?,
+                        record.get::<_, String>(8)?,
+                    ))
+                },
+            )
+            .optional()?;
+        match existing {
+            Some((
+                state,
+                backup_id,
+                root_identity,
+                run_id,
+                path,
+                expected_hash,
+                size,
+                existing_batch,
+                existing_project,
+            )) if state == "pending" => {
+                let expected_backup = row.backup_id.unwrap_or(row.command_id).to_string();
+                let expected_backup_hash = row.before_hash.as_ref().map(|hash| hash.as_str());
+                if backup_id != expected_backup
+                    || root_identity != row.root_identity
+                    || run_id != row.run.to_string()
+                    || path != row.path.as_str()
+                    || expected_hash.as_deref() != expected_backup_hash
+                    || usize::try_from(size).ok() != Some(row.batch_size)
+                    || existing_batch != batch_id.to_string()
+                    || existing_project != project.to_string()
+                {
+                    return Err(StoreError::RecoveryRequired);
+                }
+                let changed = transaction.execute(
+                    "UPDATE patch_batch_backup_ownership SET state='cleanup_pending'
+                     WHERE command_id=?1 AND project_id=?2 AND batch_id=?3 AND state='pending'",
+                    params![
+                        row.command_id.to_string(),
+                        project.to_string(),
+                        batch_id.to_string()
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::RecoveryRequired);
+                }
+            }
+            None => {
+                transaction.execute(
+                    "INSERT INTO patch_batch_backup_ownership
+                     (command_id,backup_id,project_id,root_identity,run_id,batch_id,path,
+                      expected_hash,batch_size,state)
+                     VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,'cleanup_pending')",
+                    params![
+                        row.command_id.to_string(),
+                        project.to_string(),
+                        row.root_identity,
+                        row.run.to_string(),
+                        batch_id.to_string(),
+                        row.path.as_str(),
+                        row.before_hash.as_ref().map(ContentHash::as_str),
+                        batch_size,
+                    ],
+                )?;
+            }
+            Some(_) => return Err(StoreError::RecoveryRequired),
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
@@ -93,6 +236,22 @@ pub(super) fn stage_directory(root: &Path, create: bool) -> Result<PathBuf, Stor
         }
     }
     Ok(staging)
+}
+
+fn existing_stage_directory(root: &Path) -> Result<Option<PathBuf>, StoreError> {
+    let hull = root.join(".hull");
+    let staging = hull.join("staging");
+    for directory in [&hull, &staging] {
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(StoreError::InvalidStagedWritePath);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(Some(staging))
 }
 
 pub(super) fn stage_path(root: &Path, command_id: CommandId) -> PathBuf {
@@ -207,6 +366,15 @@ pub(super) fn preserve_original(
     target: &Path,
     expected_hash: &ContentHash,
 ) -> Result<bool, StoreError> {
+    preserve_original_with_backup_id(root, command_id, target, expected_hash)
+}
+
+fn preserve_original_with_backup_id(
+    root: &Path,
+    backup_id: CommandId,
+    target: &Path,
+    expected_hash: &ContentHash,
+) -> Result<bool, StoreError> {
     let Some(target_hash) = hash_file_if_present(target)? else {
         return Ok(false);
     };
@@ -214,7 +382,7 @@ pub(super) fn preserve_original(
         return Ok(false);
     }
     let directory = stage_directory(root, true)?;
-    let backup = backup_path(root, command_id);
+    let backup = backup_path(root, backup_id);
     if let Some(backup_hash) = hash_file_if_present(&backup)? {
         return Ok(&backup_hash == expected_hash);
     }
@@ -291,15 +459,32 @@ fn copy_and_hash(
     content_hash(digest.finalize())
 }
 
+#[cfg(test)]
 fn restore_patch_backup(
     root: &Path,
     command_id: CommandId,
     target: &Path,
     expected_hash: &ContentHash,
 ) -> Result<(), StoreError> {
-    restore_patch_backup_with_temp_id(root, command_id, target, expected_hash, CommandId::new())
+    restore_patch_backup_for_id(root, command_id, target, expected_hash)
 }
 
+fn restore_patch_backup_for_id(
+    root: &Path,
+    backup_id: CommandId,
+    target: &Path,
+    expected_hash: &ContentHash,
+) -> Result<(), StoreError> {
+    restore_patch_backup_with_backup_and_temp_id(
+        root,
+        backup_id,
+        target,
+        expected_hash,
+        CommandId::new(),
+    )
+}
+
+#[cfg(test)]
 fn restore_patch_backup_with_temp_id(
     root: &Path,
     command_id: CommandId,
@@ -307,7 +492,17 @@ fn restore_patch_backup_with_temp_id(
     expected_hash: &ContentHash,
     temp_id: CommandId,
 ) -> Result<(), StoreError> {
-    let backup = backup_path(root, command_id);
+    restore_patch_backup_with_backup_and_temp_id(root, command_id, target, expected_hash, temp_id)
+}
+
+fn restore_patch_backup_with_backup_and_temp_id(
+    root: &Path,
+    backup_id: CommandId,
+    target: &Path,
+    expected_hash: &ContentHash,
+    temp_id: CommandId,
+) -> Result<(), StoreError> {
+    let backup = backup_path(root, backup_id);
     if hash_file_if_present(&backup)?.as_ref() != Some(expected_hash) {
         return Err(StoreError::RecoveryRequired);
     }
@@ -511,13 +706,21 @@ impl Store {
         let batch_size = i64::try_from(writes.len())
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let empty_hash = ContentHash::sha256(b"");
+        let backup_ids = writes.iter().map(|_| CommandId::new()).collect::<Vec<_>>();
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_fence(&transaction, fence)?;
             validate_run_owner(&transaction, run, project, fence)?;
             ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
             let has_pending_batch: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL)",
+                "SELECT EXISTS(
+                     SELECT 1 FROM staged_writes
+                      WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL
+                     UNION ALL
+                     SELECT 1 FROM patch_batch_backup_ownership
+                      WHERE project_id=?1 AND state IN ('preparing','pending')
+                 )",
                 [project.to_string()],
                 |row| row.get(0),
             )?;
@@ -526,7 +729,7 @@ impl Store {
             }
             let stage = stage_directory(&root, true)?;
             let mut seen = std::collections::HashSet::with_capacity(writes.len());
-            for write in writes {
+            for (write, backup_id) in writes.iter().zip(&backup_ids) {
                 if !seen.insert(write.path.as_str()) {
                     return Err(StoreError::InvalidProjectMutation);
                 }
@@ -537,16 +740,69 @@ impl Store {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error.into()),
                 }
-                if hash_file_if_present(&target)? != write.before_hash {
-                    return Err(StoreError::RecoveryRequired);
+                match fs::symlink_metadata(backup_path(&root, *backup_id)) {
+                    Ok(_) => return Err(StoreError::RecoveryRequired),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
                 }
-                if let Some(expected) = &write.before_hash
-                    && !preserve_original(&root, write.command_id, &target, expected)?
-                {
+                if hash_file_if_present(&target)? != write.before_hash {
                     return Err(StoreError::RecoveryRequired);
                 }
             }
             File::open(stage)?.sync_all()?;
+            for (write, backup_id) in writes.iter().zip(&backup_ids) {
+                transaction.execute(
+                    "INSERT INTO patch_batch_backup_ownership
+                     (command_id,backup_id,project_id,root_identity,run_id,batch_id,path,
+                      expected_hash,batch_size,state)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'preparing')",
+                    params![
+                        write.command_id.to_string(),
+                        backup_id.to_string(),
+                        project.to_string(),
+                        root_identity,
+                        run.to_string(),
+                        batch_id.to_string(),
+                        write.path.as_str(),
+                        write.before_hash.as_ref().map(ContentHash::as_str),
+                        batch_size,
+                    ],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })?;
+
+        for (write, backup_id) in writes.iter().zip(&backup_ids) {
+            if let Some(expected) = &write.before_hash
+                && !preserve_original_with_backup_id(
+                    &root,
+                    *backup_id,
+                    &checked_target_path(&root, &write.path, false)?,
+                    expected,
+                )?
+            {
+                return Err(StoreError::RecoveryRequired);
+            }
+        }
+        let stage = stage_directory(&root, false)?;
+        File::open(stage)?.sync_all()?;
+
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_fence(&transaction, fence)?;
+            validate_run_owner(&transaction, run, project, fence)?;
+            ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
+            let reservation_count: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM patch_batch_backup_ownership
+                 WHERE project_id=?1 AND run_id=?2 AND batch_id=?3
+                   AND root_identity=?4 AND state='preparing'",
+                params![project.to_string(), run.to_string(), batch_id.to_string(), root_identity],
+                |row| row.get(0),
+            )?;
+            if usize::try_from(reservation_count).ok() != Some(writes.len()) {
+                return Err(StoreError::RecoveryRequired);
+            }
             for write in writes {
                 let after_exists = write.after_hash.is_some();
                 let new_hash = write
@@ -565,6 +821,15 @@ impl Store {
                         batch_id.to_string(), batch_size, after_exists, round,
                     ],
                 )?;
+            }
+            let activated = transaction.execute(
+                "UPDATE patch_batch_backup_ownership SET state='pending'
+                 WHERE project_id=?1 AND run_id=?2 AND batch_id=?3
+                   AND root_identity=?4 AND state='preparing'",
+                params![project.to_string(), run.to_string(), batch_id.to_string(), root_identity],
+            )?;
+            if activated != writes.len() {
+                return Err(StoreError::RecoveryRequired);
             }
             transaction.commit()?;
             Ok(())
@@ -637,15 +902,13 @@ impl Store {
                     return Err(StoreError::InvalidProjectMutation);
                 }
             }
+            mark_patch_batch_cleanup_pending(&transaction, project, batch_id, &rows)?;
             transaction.execute(
                 "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending'",
                 params![project.to_string(), run.to_string(), batch_id.to_string()],
             )?;
             transaction.commit()?;
-            // The operation guard and connection coordinator remain held through cleanup, but
-            // cleanup starts only after the durable settlement has committed.
-            let _ = Self::cleanup_patch_stage_files(&rows, &root);
-            let _ = Self::cleanup_patch_batch_files(&rows, &root);
+            let _ = Self::cleanup_settled_patch_batch(connection, &rows, &root, project, batch_id);
             Ok(())
         })?;
         Ok(())
@@ -747,13 +1010,13 @@ impl Store {
                     params![row.path.as_str(), project.to_string(), run.to_string(), row.tool_round],
                 )?;
             }
+            mark_patch_batch_cleanup_pending(&transaction, project, batch_id, &rows)?;
             transaction.execute(
                 "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3",
                 params![project.to_string(), run.to_string(), batch_id.to_string()],
             )?;
             transaction.commit()?;
-            let _ = Self::cleanup_patch_stage_files(&rows, &root);
-            let _ = Self::cleanup_patch_batch_files(&rows, &root);
+            let _ = Self::cleanup_settled_patch_batch(connection, &rows, &root, project, batch_id);
             Ok(())
         })?;
         Ok(())
@@ -764,6 +1027,9 @@ impl Store {
     /// # Errors
     /// Returns an error for malformed or oversized journals, targets outside the recorded before
     /// and after states, missing/corrupt backups, filesystem failures, or invalid recovery leases.
+    // Keep validation, restoration, and retirement ordered together: no restore may precede any
+    // journal, snapshot, or durable backup-owner preflight.
+    #[allow(clippy::too_many_lines)]
     pub fn recover_project_patch_batches(
         &self,
         project_root: impl AsRef<Path>,
@@ -820,6 +1086,9 @@ impl Store {
             for row in &rows {
                 let target = checked_target_path(&root, &row.path, false)?;
                 let current = hash_file_if_present(&target)?;
+                let backup_id = row.backup_id.unwrap_or(row.command_id);
+                validate_owned_backup_for_cleanup(&root, backup_id, row.before_hash.as_ref())?;
+                validate_owned_file_for_removal(&patch_stage_temp_path(&target, row.command_id))?;
                 let before = current == row.before_hash;
                 let after = if row.after_exists {
                     current.as_ref() == Some(&row.after_hash)
@@ -833,7 +1102,7 @@ impl Store {
                     && !before
                     && let Some(expected) = &row.before_hash
                 {
-                    let backup = backup_path(&root, row.command_id);
+                    let backup = backup_path(&root, row.backup_id.unwrap_or(row.command_id));
                     if hash_file_if_present(&backup)?.as_ref() != Some(expected) {
                         return Err(StoreError::RecoveryRequired);
                     }
@@ -843,6 +1112,12 @@ impl Store {
             preflight.push((batch_id, first.run, rows, targets));
         }
         self.preflight_pending_patch_snapshots(project, max_records, &batch_snapshot_keys)?;
+        let pending_rows = preflight
+            .iter()
+            .flat_map(|(batch_id, _, rows, _)| rows.iter().map(|row| (*batch_id, row.clone())))
+            .collect::<Vec<_>>();
+        let backup_ownership =
+            self.preflight_owned_patch_backups(&root, project, max_records, &pending_rows)?;
 
         let mut recovered = 0;
         for (batch_id, run, rows, targets) in preflight {
@@ -851,7 +1126,12 @@ impl Store {
                     continue;
                 }
                 if let Some(expected) = &row.before_hash {
-                    restore_patch_backup(&root, row.command_id, target, expected)?;
+                    restore_patch_backup_for_id(
+                        &root,
+                        row.backup_id.unwrap_or(row.command_id),
+                        target,
+                        expected,
+                    )?;
                 } else {
                     fs::remove_file(target)?;
                     sync_parent_directory(target)?;
@@ -862,6 +1142,7 @@ impl Store {
             )?;
             recovered += 1;
         }
+        self.cleanup_preflighted_patch_backups(&root, project, &backup_ownership)?;
         Ok(recovered)
     }
 
@@ -970,10 +1251,17 @@ impl Store {
     ) -> Result<Vec<PatchBatchRow>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT command_id,run_id,root_identity,path,expected_hash,new_hash,
-                        recovery_after_exists,recovery_batch_size,recovery_tool_round
-                 FROM staged_writes WHERE project_id=?1 AND recovery_batch_id=?2 AND state='pending'
-                 ORDER BY rowid",
+                "SELECT staged_writes.command_id,staged_writes.run_id,staged_writes.root_identity,
+                        staged_writes.path,staged_writes.expected_hash,staged_writes.new_hash,
+                        staged_writes.recovery_after_exists,staged_writes.recovery_batch_size,
+                        staged_writes.recovery_tool_round,
+                        backup.backup_id
+                 FROM staged_writes
+                 LEFT JOIN patch_batch_backup_ownership backup
+                   ON backup.command_id=staged_writes.command_id AND backup.state='pending'
+                 WHERE staged_writes.project_id=?1
+                   AND staged_writes.recovery_batch_id=?2 AND staged_writes.state='pending'
+                 ORDER BY staged_writes.rowid",
             )?;
             let raw = statement
                 .query_map(params![project.to_string(), batch_id.to_string()], |row| {
@@ -987,6 +1275,7 @@ impl Store {
                         row.get::<_, bool>(6)?,
                         row.get::<_, Option<i64>>(7)?,
                         row.get::<_, Option<i64>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1002,9 +1291,11 @@ impl Store {
                         after_exists,
                         size,
                         round,
+                        backup_id,
                     )| {
                         Ok(PatchBatchRow {
                             command_id: parse_id(&command)?,
+                            backup_id: backup_id.map(|id| parse_id(&id)).transpose()?,
                             run: parse_id(&run)?,
                             root_identity,
                             path: ProjectRelativePath::new(path).map_err(|source| {
@@ -1030,17 +1321,14 @@ impl Store {
     }
 
     fn cleanup_patch_batch_files(rows: &[PatchBatchRow], root: &Path) -> Result<(), StoreError> {
+        let Some(directory) = existing_stage_directory(root)? else {
+            return Ok(());
+        };
         for row in rows {
-            let path = backup_path(root, row.command_id);
-            if let Err(error) = fs::remove_file(path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(error.into());
-            }
+            let path = backup_path(root, row.backup_id.unwrap_or(row.command_id));
+            remove_owned_file(&path)?;
         }
-        if let Ok(directory) = stage_directory(root, false) {
-            File::open(directory)?.sync_all()?;
-        }
+        File::open(directory)?.sync_all()?;
         Ok(())
     }
 
@@ -1048,14 +1336,260 @@ impl Store {
         for row in rows {
             let target = checked_target_path(root, &row.path, false)?;
             let path = patch_stage_temp_path(&target, row.command_id);
-            if let Err(error) = fs::remove_file(&path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(error.into());
+            remove_owned_file(&path)?;
+            if path.parent().is_some_and(Path::is_dir) {
+                sync_parent_directory(&path)?;
             }
-            sync_parent_directory(&path)?;
         }
         Ok(())
+    }
+
+    fn cleanup_settled_patch_batch(
+        connection: &mut Connection,
+        rows: &[PatchBatchRow],
+        root: &Path,
+        project: ProjectId,
+        batch_id: CommandId,
+    ) -> Result<(), StoreError> {
+        for row in rows {
+            validate_owned_backup_for_cleanup(
+                root,
+                row.backup_id.unwrap_or(row.command_id),
+                row.before_hash.as_ref(),
+            )?;
+        }
+        Self::cleanup_patch_stage_files(rows, root)?;
+        Self::cleanup_patch_batch_files(rows, root)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let removed = transaction.execute(
+            "DELETE FROM patch_batch_backup_ownership
+             WHERE project_id=?1 AND batch_id=?2 AND root_identity=?3
+               AND state='cleanup_pending'",
+            params![
+                project.to_string(),
+                batch_id.to_string(),
+                root.to_string_lossy()
+            ],
+        )?;
+        if removed != rows.len() {
+            return Err(StoreError::RecoveryRequired);
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    // This validator deliberately completes every ownership and filesystem check before recovery
+    // mutates a target, so keep the complete preflight visible as one phase.
+    #[allow(clippy::too_many_lines)]
+    fn preflight_owned_patch_backups(
+        &self,
+        root: &Path,
+        project: ProjectId,
+        max_records: usize,
+        pending_rows: &[(CommandId, PatchBatchRow)],
+    ) -> Result<Vec<PatchBackupOwnership>, StoreError> {
+        let limit = i64::try_from(max_records.saturating_add(1))
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let ownership = self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT command_id,backup_id,batch_id,run_id,root_identity,path,expected_hash,batch_size,state
+                 FROM patch_batch_backup_ownership WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            let rows = statement.query_map(params![project.to_string(), limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, String>(8)?,
+                ))
+            })?;
+            let mut ownership = Vec::new();
+            for row in rows {
+                if ownership.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                let (command, backup, batch, run, root, path, expected, size, state) = row?;
+                ownership.push(PatchBackupOwnership {
+                    command_id: parse_id(&command)?,
+                    backup_id: parse_id(&backup)?,
+                    batch_id: parse_id(&batch)?,
+                    run: parse_id(&run)?,
+                    root_identity: root,
+                    path: ProjectRelativePath::new(path)
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    expected_hash: expected
+                        .map(ContentHash::new)
+                        .transpose()
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    batch_size: usize::try_from(size)
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    state,
+                });
+            }
+            Ok(ownership)
+        })?;
+        if ownership.is_empty() {
+            return Ok(ownership);
+        }
+
+        let root_identity = root.to_string_lossy();
+        let mut groups = std::collections::HashMap::<CommandId, Vec<&PatchBackupOwnership>>::new();
+        let _stage_directory = existing_stage_directory(root)?;
+        for record in &ownership {
+            if record.root_identity != root_identity {
+                return Err(StoreError::RecoveryRequired);
+            }
+            groups.entry(record.batch_id).or_default().push(record);
+        }
+        for records in groups.values() {
+            let first = records.first().ok_or(StoreError::MalformedRecord)?;
+            if records.len() != first.batch_size
+                || records
+                    .iter()
+                    .map(|record| record.path.as_str())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != records.len()
+                || records.iter().any(|record| {
+                    record.batch_size != first.batch_size
+                        || record.state != first.state
+                        || record.root_identity != first.root_identity
+                })
+            {
+                return Err(StoreError::MalformedRecord);
+            }
+        }
+        for record in &ownership {
+            validate_owned_backup_for_cleanup(
+                root,
+                record.backup_id,
+                record.expected_hash.as_ref(),
+            )?;
+            match record.state.as_str() {
+                "preparing" => {
+                    if self.has_staged_write(record.command_id)? {
+                        return Err(StoreError::RecoveryRequired);
+                    }
+                    let target = checked_target_path(root, &record.path, false)?;
+                    if hash_file_if_present(&target)? != record.expected_hash {
+                        return Err(StoreError::RecoveryRequired);
+                    }
+                }
+                "cleanup_pending" => {
+                    if self.has_staged_write(record.command_id)? {
+                        return Err(StoreError::RecoveryRequired);
+                    }
+                    let target = checked_target_path(root, &record.path, false)?;
+                    validate_owned_file_for_removal(&patch_stage_temp_path(
+                        &target,
+                        record.command_id,
+                    ))?;
+                }
+                "pending" => {
+                    let Some((batch_id, row)) = pending_rows
+                        .iter()
+                        .find(|(_, row)| row.command_id == record.command_id)
+                    else {
+                        return Err(StoreError::RecoveryRequired);
+                    };
+                    if record.batch_id != *batch_id
+                        || record.backup_id != row.backup_id.unwrap_or(row.command_id)
+                        || record.run != row.run
+                        || record.root_identity != row.root_identity
+                        || record.path != row.path
+                        || record.expected_hash != row.before_hash
+                        || record.batch_size != row.batch_size
+                    {
+                        return Err(StoreError::RecoveryRequired);
+                    }
+                    let target = checked_target_path(root, &record.path, false)?;
+                    validate_owned_file_for_removal(&patch_stage_temp_path(
+                        &target,
+                        record.command_id,
+                    ))?;
+                }
+                _ => return Err(StoreError::MalformedRecord),
+            }
+        }
+
+        Ok(ownership)
+    }
+
+    fn has_staged_write(&self, command_id: CommandId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE command_id=?1)",
+                [command_id.to_string()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    fn cleanup_preflighted_patch_backups(
+        &self,
+        root: &Path,
+        project: ProjectId,
+        ownership: &[PatchBackupOwnership],
+    ) -> Result<(), StoreError> {
+        if ownership.is_empty() {
+            return Ok(());
+        }
+        let root_identity = root.to_string_lossy();
+        for record in ownership {
+            if record.state == "cleanup_pending" || record.state == "pending" {
+                let target = checked_target_path(root, &record.path, false)?;
+                let stage_temp = patch_stage_temp_path(&target, record.command_id);
+                remove_owned_file(&stage_temp)?;
+                if stage_temp.parent().is_some_and(Path::is_dir) {
+                    sync_parent_directory(&stage_temp)?;
+                }
+            }
+            remove_owned_file(&backup_path(root, record.backup_id))?;
+        }
+        if let Some(staging) = existing_stage_directory(root)? {
+            File::open(staging)?.sync_all()?;
+        }
+
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for record in ownership {
+                let state = match record.state.as_str() {
+                    "preparing" => "preparing",
+                    "cleanup_pending" | "pending" => "cleanup_pending",
+                    _ => return Err(StoreError::MalformedRecord),
+                };
+                let removed = transaction.execute(
+                    "DELETE FROM patch_batch_backup_ownership
+                     WHERE command_id=?1 AND project_id=?2 AND root_identity=?3 AND state=?4",
+                    params![
+                        record.command_id.to_string(),
+                        project.to_string(),
+                        root_identity.as_ref(),
+                        state,
+                    ],
+                )?;
+                if removed > 1 || (record.state != "pending" && removed != 1) {
+                    return Err(StoreError::RecoveryRequired);
+                }
+            }
+            let remaining: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM patch_batch_backup_ownership
+                 WHERE project_id=?1 AND root_identity=?2",
+                params![project.to_string(), root_identity.as_ref()],
+                |row| row.get(0),
+            )?;
+            if remaining != 0 {
+                return Err(StoreError::RecoveryRequired);
+            }
+            transaction.commit()?;
+            Ok(())
+        })
     }
 
     /// Persists a write intent and its command receipt before creating the stage file.
@@ -2016,6 +2550,19 @@ mod tests {
         }
     }
 
+    fn patch_backup_id(store: &Store, command: CommandId) -> CommandId {
+        store
+            .with_connection(|connection| {
+                let backup_id: String = connection.query_row(
+                    "SELECT backup_id FROM patch_batch_backup_ownership WHERE command_id=?1",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?;
+                parse_id(&backup_id)
+            })
+            .expect("patch backup ownership exists")
+    }
+
     #[cfg(unix)]
     #[test]
     fn recovery_temp_is_private_when_created_and_preserves_colliding_symlinks() {
@@ -2805,7 +3352,8 @@ mod tests {
             .expect("both backups are journaled");
         std::fs::write(&first_target, b"first after").expect("simulate first install");
         std::fs::write(&second_target, b"second after").expect("simulate second install");
-        std::fs::remove_file(backup_path(&root, second_command)).expect("remove one backup");
+        let backup_id = patch_backup_id(&store, second_command);
+        std::fs::remove_file(backup_path(&root, backup_id)).expect("remove one backup");
         drop((operation, permit));
         let RecoveryStart::Lease(recovery) = store
             .begin_project_recovery(project)
@@ -2957,6 +3505,10 @@ mod tests {
                     params![second_batch.to_string(), second_command.to_string()],
                 )?;
                 connection.execute(
+                    "UPDATE patch_batch_backup_ownership SET batch_id=?1 WHERE command_id=?2",
+                    params![second_batch.to_string(), second_command.to_string()],
+                )?;
+                connection.execute(
                     "UPDATE staged_writes SET recovery_batch_size=1 WHERE command_id=?1",
                     [first_command.to_string()],
                 )?;
@@ -2965,7 +3517,8 @@ mod tests {
             .expect("model two pending batches in the recovery journal");
         std::fs::write(&first_target, b"first after").expect("simulate first install");
         std::fs::write(&second_target, b"second after").expect("simulate second install");
-        std::fs::remove_file(backup_path(&root, second_command)).expect("remove later backup");
+        let backup_id = patch_backup_id(&store, second_command);
+        std::fs::remove_file(backup_path(&root, backup_id)).expect("remove later backup");
         drop((operation, permit));
         let RecoveryStart::Lease(recovery) = store
             .begin_project_recovery(project)
@@ -2985,6 +3538,90 @@ mod tests {
         assert_eq!(
             std::fs::read(&second_target).expect("second target remains installed"),
             b"second after"
+        );
+    }
+
+    #[test]
+    fn orphaned_backup_ownership_is_preflighted_before_any_batch_restore() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let target = root.join("pending.txt");
+        let orphan_target = root.join("interrupted.txt");
+        std::fs::write(&target, b"before").expect("pending target before-image");
+        std::fs::write(&orphan_target, b"orphan before").expect("orphan target before-image");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path: ProjectRelativePath::new("pending.txt").expect("pending path"),
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+                &operation,
+            )
+            .expect("pending batch is journaled with an owned backup");
+        std::fs::write(&target, b"after").expect("simulate installed patch");
+
+        let orphan_command = CommandId::new();
+        let orphan_batch = CommandId::new();
+        let orphan_backup = CommandId::new();
+        stage_directory(&root, true).expect("backup directory exists");
+        std::fs::write(backup_path(&root, orphan_backup), b"corrupt backup")
+            .expect("write corrupt owned backup");
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO patch_batch_backup_ownership
+                     (command_id,backup_id,project_id,root_identity,run_id,batch_id,path,
+                      expected_hash,batch_size,state)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,'preparing')",
+                    params![
+                        orphan_command.to_string(),
+                        orphan_backup.to_string(),
+                        project.to_string(),
+                        root.to_string_lossy().as_ref(),
+                        run.to_string(),
+                        orphan_batch.to_string(),
+                        "interrupted.txt",
+                        ContentHash::sha256(b"orphan before").as_str(),
+                    ],
+                )?;
+                Ok(())
+            })
+            .expect("simulate an interrupted backup reservation");
+
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batch requires recovery");
+        };
+
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert_eq!(
+            std::fs::read(&target).expect("malformed ownership blocks restoration"),
+            b"after"
         );
     }
 
@@ -3094,6 +3731,257 @@ mod tests {
         assert_eq!(
             std::fs::read(root.join("result.txt")).expect("installed file remains"),
             b"staged bytes"
+        );
+    }
+
+    #[test]
+    fn startup_reclaims_preparing_backup_without_sweeping_unowned_files() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("before.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path,
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+                &operation,
+            )
+            .expect("backup reservation and journal are durable");
+        let backup_id = store
+            .with_connection(|connection| {
+                let value: String = connection.query_row(
+                    "SELECT backup_id FROM patch_batch_backup_ownership WHERE command_id=?1",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?;
+                parse_id(&value)
+            })
+            .expect("backup token is readable");
+        let owned_backup = backup_path(&root, backup_id);
+        let unrelated_backup = root.join(".hull/staging/unowned.backup");
+        std::fs::write(&unrelated_backup, b"unowned file").expect("unowned backup-like file");
+
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "DELETE FROM staged_writes WHERE recovery_batch_id=?1",
+                    [batch.to_string()],
+                )?;
+                connection.execute(
+                    "UPDATE patch_batch_backup_ownership SET state='preparing' WHERE batch_id=?1",
+                    [batch.to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("simulate a crash after backup creation but before journal activation");
+        assert!(
+            store
+                .startup_recovery_snapshot(project, 10, 10)
+                .expect("startup snapshot includes ownership")
+                .pending_patch_backup_ownership
+        );
+
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("startup recovery lease starts")
+        else {
+            panic!("owned backup requires startup recovery");
+        };
+        assert_eq!(
+            store
+                .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+                .expect("only durably owned backup is reclaimed"),
+            0
+        );
+        assert!(!owned_backup.exists(), "preparing backup is removed");
+        assert_eq!(
+            std::fs::read(&unrelated_backup).expect("unowned backup-like file remains"),
+            b"unowned file"
+        );
+        let remaining: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT COUNT(*) FROM patch_batch_backup_ownership WHERE project_id=?1",
+                    [project.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("ownership state is readable");
+        assert_eq!(remaining, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    // One lifecycle scenario intentionally covers settlement, blocked cleanup, and retry.
+    #[allow(clippy::too_many_lines)]
+    fn settled_cleanup_keeps_ownership_until_a_blocked_backup_can_be_removed() {
+        use std::os::unix::fs::symlink;
+
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("settled.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        store
+            .capture_project_mutation_before(&root, project, run, fence.seat, 1, &path, fence)
+            .expect("before snapshot is durable");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path: path.clone(),
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+                &operation,
+            )
+            .expect("batch and backup ownership are durable");
+        let backup_id = store
+            .with_connection(|connection| {
+                let value: String = connection.query_row(
+                    "SELECT backup_id FROM patch_batch_backup_ownership WHERE command_id=?1",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?;
+                parse_id(&value)
+            })
+            .expect("backup token is readable");
+        let backup = backup_path(&root, backup_id);
+        let sentinel = root.join("sentinel.txt");
+        std::fs::write(&sentinel, b"must not be followed").expect("symlink target");
+        std::fs::remove_file(&backup).expect("remove original backup for symlink simulation");
+        symlink(&sentinel, &backup).expect("replace backup with a symlink");
+        std::fs::write(&target, b"after").expect("simulate installed target");
+        let stage_temp = patch_stage_temp_path(&target, command);
+        std::fs::write(&stage_temp, b"payload temp").expect("staged payload temp");
+        store
+            .complete_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                fence.seat,
+                1,
+                &[ProjectMutationAfterImage {
+                    path,
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+                &operation,
+            )
+            .expect("database settlement commits even if cleanup is deferred");
+        let state: String = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT state FROM patch_batch_backup_ownership WHERE command_id=?1",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("cleanup ownership remains durable");
+        assert_eq!(state, "cleanup_pending");
+        assert!(
+            stage_temp.exists(),
+            "preflight failure preserves every cleanup payload"
+        );
+
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("startup recovery lease starts")
+        else {
+            panic!("cleanup-pending ownership requires recovery");
+        };
+        assert!(
+            store
+                .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+                .is_err()
+        );
+        assert!(
+            std::fs::symlink_metadata(&backup)
+                .expect("unowned symlink remains")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(&sentinel).expect("symlink target was not followed"),
+            b"must not be followed"
+        );
+        let still_owned: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT COUNT(*) FROM patch_batch_backup_ownership WHERE command_id=?1
+                     AND state='cleanup_pending'",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("ownership state remains readable");
+        assert_eq!(still_owned, 1);
+
+        std::fs::remove_file(&backup).expect("remove blocking symlink");
+        std::fs::write(&backup, b"before").expect("restore owned backup bytes for retry");
+        store
+            .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+            .expect("retry removes the owned backup and then its marker");
+        assert!(!backup.exists());
+        assert!(
+            !stage_temp.exists(),
+            "successful retry also removes payload temp"
+        );
+        let remaining: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT COUNT(*) FROM patch_batch_backup_ownership WHERE command_id=?1",
+                    [command.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("ownership state is readable");
+        assert_eq!(remaining, 0);
+        assert_eq!(
+            std::fs::read(&target).expect("settled target remains installed"),
+            b"after"
         );
     }
 }
