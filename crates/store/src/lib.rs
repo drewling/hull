@@ -525,6 +525,7 @@ struct StoreInner {
     connection: Mutex<Connection>,
     recovery_gate: Mutex<recovery_gate::RecoveryGate>,
     _coordinator_lock: File,
+    _database_identity_lock: Option<File>,
     path: PathBuf,
 }
 
