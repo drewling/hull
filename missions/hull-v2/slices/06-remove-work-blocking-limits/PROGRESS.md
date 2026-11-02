@@ -16,7 +16,7 @@ Batch 4 remains open: registered subprocess stdin honors its host-selected per-r
 
 ## Critical recovery boundary
 
-The recovery/admission coordinator is process-local to retained Store instances. Separate `Store::open` instances, process restarts, crash survivors and escaped subprocess descendants are not proven quiescent. Do not claim crash-safe or restart-safe exclusion, or that an owner fence alone proves workers stopped. Preserve real late receipts and uncertain send/write outcomes.
+The recovery/admission gate remains process-local to retained Store instances. `Store::open` now derives its exclusive sidecar coordinator lock from the canonical database path, including existing and dangling symlinks; subprocess regressions cover both alias forms. This closes the symlink lock-bypass case only. Hard-link WAL/SHM sidecar safety, path-replacement races, crash survivors and escaped subprocess descendants remain unproven. Do not claim complete crash-safe or restart-safe recovery, or that an owner fence alone proves workers stopped. Preserve real late receipts and uncertain send/write outcomes.
 
 ## Open gaps
 
