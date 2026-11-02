@@ -1,6 +1,6 @@
 # Slice 05 progress
 
-First shippable cut in PR #1097: startup preserves work under an unexpired persisted owner lease while the existing exclusive Store lock remains in place. This does not enable two-host shared-Store operation or claim full Slice 05 acceptance.
+The bounded startup-preservation cut is in PR #1097. Slice 05 acceptance remains open.
 
 ## Next, in order
 
