@@ -400,6 +400,40 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
     }
 }
 
+fn assert_continuation_messages(h: &Harness) {
+    let received = h.provider.received.lock().unwrap().clone();
+    let original_index = received
+        .iter()
+        .position(|message| message == &h.work_input)
+        .expect("the continuation preserves the original routine input");
+    let answer_index = received
+        .iter()
+        .position(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.contains("The user answered your earlier question for this task"))
+            })
+        })
+        .expect("the continuation includes the structured decision answer");
+    assert!(
+        original_index < answer_index,
+        "original routine input must precede the supplemental answer context"
+    );
+    assert_eq!(
+        answer_index,
+        received.len() - 1,
+        "structured answer context is appended after existing provider context"
+    );
+    let answer_context = &received[answer_index];
+    assert_eq!(answer_context.role(), Role::User);
+    assert!(answer_context.content().iter().any(|block| {
+        matches!(block, ContentBlock::Text { text }
+            if text.contains("Which routine option should the seat use?")
+                && text.contains("Use the reversible option and continue")
+                && text.contains("Continue with the reversible option"))
+    }));
+}
+
 async fn assert_dispatched_continuation(h: &Harness) {
     let pending = h
         .runtime
@@ -443,37 +477,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
         WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake
     ));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    let received = h.provider.received.lock().unwrap().clone();
-    let original_index = received
-        .iter()
-        .position(|message| message == &h.work_input)
-        .expect("the continuation preserves the original routine input");
-    let answer_index = received
-        .iter()
-        .position(|message| {
-            message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text }
-                    if text.contains("The user answered your earlier question for this task"))
-            })
-        })
-        .expect("the continuation includes the structured decision answer");
-    assert!(
-        original_index < answer_index,
-        "original routine input must precede the supplemental answer context"
-    );
-    assert_eq!(
-        answer_index,
-        received.len() - 1,
-        "structured answer context is appended after existing provider context"
-    );
-    let answer_context = &received[answer_index];
-    assert_eq!(answer_context.role(), Role::User);
-    assert!(answer_context.content().iter().any(|block| {
-        matches!(block, ContentBlock::Text { text }
-            if text.contains("Which routine option should the seat use?")
-                && text.contains("Use the reversible option and continue")
-                && text.contains("Continue with the reversible option"))
-    }));
+    assert_continuation_messages(h);
     let startup = h.runtime.startup_snapshot(h.project, 16).await.unwrap();
     let run = startup
         .runs
