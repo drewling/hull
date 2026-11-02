@@ -168,9 +168,50 @@ impl RoutinesView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let uncertain = detail.last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
+        let body = self.render_declared_result_body(routine, detail, uncertain, theme, cx);
+        div()
+            .id(format!("routine-result-detail-{routine}"))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .bg(theme.surface)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child("Result"),
+                    )
+                    .when(uncertain, |header| {
+                        header.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_waiting)
+                                .child("Outcome uncertain"),
+                        )
+                    }),
+            )
+            .child(body)
+    }
+
+    fn render_declared_result_body(
+        &self,
+        routine: RoutineId,
+        detail: &DeclaredResultDetail,
+        uncertain: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let last_run = detail.last_run;
-        let uncertain = last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
-        let body = match &detail.load {
+        match &detail.load {
             DeclaredResultLoad::Loading => div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
@@ -251,37 +292,7 @@ impl RoutinesView {
                     }
                 }
             }
-        };
-        div()
-            .id(format!("routine-result-detail-{routine}"))
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .bg(theme.surface)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_muted)
-                            .child("Result"),
-                    )
-                    .when(uncertain, |header| {
-                        header.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_waiting)
-                                .child("Outcome uncertain"),
-                        )
-                    }),
-            )
-            .child(body)
+        }
     }
 
     fn render_routine_actions(
