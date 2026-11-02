@@ -146,6 +146,85 @@ mod tests {
         );
     }
 
+    #[test]
+    fn skill_listing_dispatch_pages_visible_precedence_and_rejects_bad_requests() {
+        let project = tempfile::tempdir().expect("temporary project root");
+        let user = tempfile::tempdir().expect("temporary user root");
+        let project = project.path();
+        let user = user.path();
+
+        assert!(
+            success_text(invoke(Some(project), Some(user), None, None))
+                .contains("No skills found after this cursor.")
+        );
+
+        for index in 0..16 {
+            write_skill(
+                project,
+                &format!("skill-{index:02}"),
+                &format!("Project skill {index}."),
+                false,
+            );
+        }
+        write_skill(project, "skill-disabled", "Disabled skill.", true);
+        write_skill(project, "skill-shadowed", "Project definition wins.", false);
+        write_skill(
+            user,
+            "skill-shadowed",
+            "User definition is shadowed.",
+            false,
+        );
+
+        let first = success_text(invoke(Some(project), Some(user), None, None));
+        assert!(first.contains("skill-00 [project]"));
+        assert!(first.contains("skill-15 [project]"));
+        assert!(!first.contains("skill-disabled"));
+        assert!(!first.contains("skill-shadowed"));
+        let cursor = first
+            .split("Continue with cursor `")
+            .nth(1)
+            .and_then(|tail| tail.split('`').next())
+            .expect("first page should provide a continuation cursor");
+        assert_eq!(cursor, "skill-15");
+
+        let second = success_text(invoke(Some(project), Some(user), None, Some(cursor)));
+        assert!(second.contains("skill-shadowed [project]: Project definition wins."));
+        assert!(!second.contains("User definition is shadowed."));
+        assert!(!second.contains("skill-disabled"));
+        assert!(!second.contains("Continue with cursor"));
+
+        assert!(matches!(
+            invoke(Some(project), Some(user), None, Some("invalid/cursor")),
+            ToolOutcome::Error { code, .. } if code == "invalid_skill_cursor"
+        ));
+        assert!(matches!(
+            invoke(Some(project), Some(user), Some("skill-00"), Some("skill-15")),
+            ToolOutcome::Error { code, .. } if code == "invalid_skill_request"
+        ));
+    }
+
+    fn success_text(outcome: ToolOutcome) -> String {
+        match outcome {
+            ToolOutcome::Success { content } => match content.as_slice() {
+                [ContentBlock::Text { text }] => text.clone(),
+                _ => panic!("skill listing should return one text block"),
+            },
+            other => panic!("expected successful skill listing, got {other:?}"),
+        }
+    }
+
+    fn write_skill(root: &std::path::Path, name: &str, description: &str, disabled: bool) {
+        let directory = root.join(".agents/skills").join(name);
+        fs::create_dir_all(&directory).expect("create skill directory");
+        fs::write(
+            directory.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: {description}\ndisable-model-invocation: {disabled}\n---\nBody for {name}."
+            ),
+        )
+        .expect("write skill definition");
+    }
+
     #[tokio::test]
     async fn cancelled_skill_dispatch_does_not_wait_for_blocking_work() {
         let cancellation = CancellationToken::new();

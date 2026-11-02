@@ -1211,6 +1211,37 @@ mod tests {
     }
 
     #[test]
+    fn skill_registration_accepts_default_list_and_optional_name_or_cursor() {
+        let registration = ToolRegistration::skill_with_optional_user_root(None);
+
+        assert_eq!(registration.schema().name, "skill");
+        assert_eq!(
+            registration.schema().schema["properties"],
+            serde_json::json!({
+                "name": {
+                    "type": "string",
+                    "description": "Load this skill by its registered name. Omit to list available skills."
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": "Continue listing after the prior page's last skill name."
+                }
+            })
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        for arguments in [
+            serde_json::json!({}),
+            serde_json::json!({"name": "project-review"}),
+            serde_json::json!({"cursor": "project-review"}),
+        ] {
+            assert!(crate::tool_schema::tool_arguments_match(
+                &registration.schema().schema,
+                &arguments
+            ));
+        }
+    }
+
+    #[test]
     fn lead_instruction_update_is_project_scoped_and_accepts_only_replacement_text() {
         let project = ProjectId::new();
         let registration = ToolRegistration::project_update_lead_seat_instructions(
