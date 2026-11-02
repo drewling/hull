@@ -101,6 +101,10 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
     drop(runtime);
     assert_child_crashed_after_checkpoint_write(root.path(), &project, &seat, &task, &run);
 
+    // The child has now exited. Expire its durable lease so startup exercises stale-run recovery
+    // rather than correctly refusing recovery while the owner is still live.
+    super::super::expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
     let (reopened, tool_calls, _count_mode) = compaction_runtime_with_tool(
