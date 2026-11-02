@@ -139,6 +139,10 @@ pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl Into
             Availability::Available => match &result.id {
                 PaletteResultId::Seat(_) => "Open".to_owned(),
                 PaletteResultId::PromptCommand(_) => "Use".to_owned(),
+                PaletteResultId::PromptCommandRetry => "Retry".to_owned(),
+                PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics => {
+                    "Unavailable".to_owned()
+                }
                 PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
                 PaletteResultId::Command(_) => "Run".to_owned(),
             },
