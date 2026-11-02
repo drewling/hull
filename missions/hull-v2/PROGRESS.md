@@ -2,7 +2,7 @@
 
 ## Current state
 
-Slice 06 Batch 1 implementation is underway. The current Runtime change removes the implicit route-set deadline and route/fallback count ceilings, retains bounded provider-route config input, route validation and explicit cancellation, and supports configurable per-route connection timeouts. Large streamed edits/writes/patches remain; this is partial progress, not slice acceptance.
+Slice 06 Batch 1 implementation is underway. Runtime removes the implicit route-set deadline and route/fallback count ceilings, retains bounded provider-route config input, route validation and explicit cancellation, and supports configurable per-route connection timeouts. Patch recovery now journals per-call before-images and performs startup rollback, with same-process symlink and hard-link alias coordination. Large streamed edits/writes/patches, complete crash-boundary and alias safety acceptance, cross-process recovery guarantees, and the broader slice remain unproven. This is partial progress, not slice acceptance.
 
 2026-10-26 15:43 authorization supersedes the blanket feature pause: assigned nonoverlapping work may proceed before B11 and the final documentation sweep. Current queue: compaction design, unlimited-default verification, then [06 Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md). Main-lead coordinates build owners and overlapping files. Publishing this contract does not prove limits removed or activate every queued feature. The [quality-pass plan](QUALITY-PASS.md) retains unfinished quality work and the final code-aligned docs sweep last. Existing branches and sessions stay intact.
 
