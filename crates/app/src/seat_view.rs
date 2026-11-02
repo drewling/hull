@@ -50,28 +50,44 @@ fn pending_control_send_message(seat_name: &str) -> String {
     format!("{seat_name} is finishing its turn. Send again once you have control.")
 }
 
+const UNKNOWN_RUN_SEND_MESSAGE: &str =
+    "Seat work status is unavailable. Sending is paused until it refreshes.";
+
 struct ControlSendFeedback {
     disabled_reason: Option<String>,
     inline_notice: Option<String>,
+    notice: Option<String>,
+}
+
+fn unknown_run_blocks_send(
+    current_run: &ViewAvailability<Option<RunId>>,
+    message: &str,
+    recovery: bool,
+) -> bool {
+    !recovery && message.trim() != "/context" && matches!(current_run, ViewAvailability::Unknown)
 }
 
 fn control_send_feedback(
     control: ControlPresentation,
     is_active_task: bool,
+    is_run_unknown: bool,
     seat_name: &str,
 ) -> ControlSendFeedback {
+    let notice = is_run_unknown.then(|| UNKNOWN_RUN_SEND_MESSAGE.to_owned());
     let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
         .then(|| pending_control_send_message(seat_name));
-    let disabled_reason =
+    let disabled_reason = notice.clone().or_else(|| {
         (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
             inline_notice.clone().unwrap_or_else(|| match control {
                 ControlPresentation::Blocked => "Control is protected".to_owned(),
                 _ => "Type a message to request control".to_owned(),
             })
-        });
+        })
+    });
     ControlSendFeedback {
         disabled_reason,
         inline_notice,
+        notice,
     }
 }
 
@@ -893,6 +909,10 @@ impl SeatView {
             return;
         }
         let recovery = compact_recovery::is_explicit_recovery(&message);
+        if unknown_run_blocks_send(&self.seat.current_run, &message, recovery) {
+            cx.notify();
+            return;
+        }
         if let Some(reason) = self
             .model_picker
             .read(cx)
@@ -1050,16 +1070,45 @@ mod tests {
     }
 
     #[test]
+    fn unknown_run_send_guard_allows_local_commands() {
+        let unknown = ViewAvailability::Unknown;
+        assert!(unknown_run_blocks_send(&unknown, "plain message", false));
+        assert!(!unknown_run_blocks_send(&unknown, "/context", false));
+        assert!(!unknown_run_blocks_send(&unknown, "/compact", true));
+
+        let known = ViewAvailability::Available(None);
+        assert!(!unknown_run_blocks_send(&known, "plain message", false));
+    }
+
+    #[test]
     fn pending_control_feedback_shows_the_same_message_inline_and_on_send() {
-        let feedback = control_send_feedback(ControlPresentation::TakingControl, true, "Builder");
+        let feedback =
+            control_send_feedback(ControlPresentation::TakingControl, true, false, "Builder");
         let expected = "Builder is finishing its turn. Send again once you have control.";
         assert_eq!(feedback.inline_notice.as_deref(), Some(expected));
         assert_eq!(feedback.disabled_reason.as_deref(), Some(expected));
 
         let in_control =
-            control_send_feedback(ControlPresentation::YouHaveControl, true, "Builder");
+            control_send_feedback(ControlPresentation::YouHaveControl, true, false, "Builder");
         assert!(in_control.inline_notice.is_none());
         assert!(in_control.disabled_reason.is_none());
+
+        let unknown_run =
+            control_send_feedback(ControlPresentation::Observing, false, true, "Builder");
+        assert!(unknown_run.inline_notice.is_none());
+        assert_eq!(
+            unknown_run.notice.as_deref(),
+            Some(UNKNOWN_RUN_SEND_MESSAGE)
+        );
+        assert_eq!(
+            unknown_run.disabled_reason.as_deref(),
+            Some(UNKNOWN_RUN_SEND_MESSAGE)
+        );
+
+        let idle = control_send_feedback(ControlPresentation::Observing, false, false, "Builder");
+        assert!(idle.inline_notice.is_none());
+        assert!(idle.notice.is_none());
+        assert!(idle.disabled_reason.is_none());
     }
 
     #[test]

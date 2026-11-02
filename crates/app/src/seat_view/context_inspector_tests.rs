@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::seat_view::SeatView;
 use gpui::{Entity, Render};
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{CommandId, ProjectId, SeatId, ViewAvailability};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 
 struct SeatHarness(Entity<SeatView>);
@@ -523,6 +523,44 @@ fn successful_send_clears_voice_draft_and_allows_dictation_again(
                 view.composer_error.as_deref(),
                 Some(crate::seat_view::voice::MODEL_MISSING_MESSAGE)
             );
+        });
+    });
+
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        SeatHarness(
+            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
+        )
+    });
+    let view = window.update(|_, cx| harness.read(cx).0.clone());
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.seat.current_run = ViewAvailability::Unknown;
+            view.editor.update(cx, |editor, editor_cx| {
+                editor.set_value("keep this draft", window, editor_cx);
+            });
+            view.send_message(cx);
+
+            assert_eq!(view.editor.read(cx).value(), "keep this draft");
+            assert!(!view.composer_sending);
+            assert!(view.message_task.is_none());
         });
     });
 
