@@ -189,6 +189,9 @@ pub struct DecisionBlockerPin {
 pub struct DecisionSnapshot {
     pub request: DecisionRequest,
     pub blocker_pin: Option<DecisionBlockerPin>,
+    /// Run that invoked this decision, when created through the run-bound tool path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_run: Option<crate::RunId>,
     /// Current model-generated suggestion, if explicitly requested for this decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_proposal: Option<UserModelProposal>,
