@@ -38,6 +38,7 @@ async fn run_hooked_project_write(
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls,
             saw_tool_result: saw_result,
+            tool_name: "project.write_file",
             arguments: initial_input,
             fragment,
         }),
