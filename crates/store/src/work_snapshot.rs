@@ -350,7 +350,7 @@ fn load_completion(
     .transpose()
 }
 
-fn load_cancellation(
+pub(super) fn load_cancellation(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Option<WorkCancellationRecord>, StoreError> {

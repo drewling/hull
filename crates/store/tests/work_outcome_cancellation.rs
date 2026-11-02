@@ -165,6 +165,21 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
     assert!(after.completion.is_none());
     assert!(after.acceptance.is_none());
 
+    let active_work = store.project_active_work(project).unwrap();
+    let active_item = active_work
+        .items
+        .iter()
+        .find(|item| item.task == task)
+        .expect("cancelled work with a pending obligation should remain in Active work");
+    assert_eq!(active_item.cancellation.as_ref(), Some(cancellation));
+    assert_eq!(
+        active_item.pending_obligations,
+        hull_core::ViewAvailability::Available(hull_store::PendingWorkObligations {
+            count: 1,
+            owner_seat_ids: vec![owner],
+        })
+    );
+
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new("evidence/not-attached.txt").unwrap(),
         content_hash: ContentHash::sha256(b"evidence"),
