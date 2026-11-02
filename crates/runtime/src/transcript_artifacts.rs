@@ -124,10 +124,6 @@ fn read_transcript(path: &Path, expected_hash: &ContentHash) -> Result<Message, 
     serde_json::from_slice(&bytes).map_err(transcript_read_cause)
 }
 
-pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
-    write_artifact_unrestricted(final_path, bytes)
-}
-
 /// Publish an immutable private artifact below an artifact root without resolving any
 /// user-replaceable path component after it has been opened.
 pub(crate) fn write_private_artifact_beneath(
@@ -807,7 +803,7 @@ mod checkpoint_artifact {
     }
 }
 
-fn write_artifact_unrestricted(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
     let parent = final_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
     fs::create_dir_all(parent).map_err(artifact_write_cause)?;
     if final_path.exists() {
