@@ -87,6 +87,24 @@ fn anthropic_request_maps_effort_and_output_cap() {
 }
 
 #[test]
+fn anthropic_requests_enable_ephemeral_prompt_caching() {
+    let input = request(
+        "https://api.anthropic.com".into(),
+        vec![
+            text_message(Role::System, "stable instructions"),
+            text_message(Role::User, "hi"),
+        ],
+        Vec::new(),
+    );
+
+    let body = super::anthropic::request_body(&input).expect("valid Anthropic request");
+
+    assert_eq!(body["cache_control"], json!({ "type": "ephemeral" }));
+    assert_eq!(body["system"][0]["text"], "stable instructions");
+    assert_eq!(body["messages"][0]["content"][0]["text"], "hi");
+}
+
+#[test]
 fn anthropic_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
     assert_eq!(
         super::anthropic::map_anthropic_session_expiry_error(
