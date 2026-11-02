@@ -240,7 +240,11 @@ fn profile_key(route_profile: &str) -> Result<&str, AuthError> {
     Ok(route_profile)
 }
 
-fn credential_for(
+/// Resolve only the opaque Hull profile reference for a configured OAuth route.
+///
+/// This is crate-private so host route loading can select the provider adapter without exposing
+/// credential material or inventing a second credential resolver.
+pub(crate) fn route_credential_reference(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
@@ -294,19 +298,7 @@ async fn credential_for_async(
 ) -> Result<Option<CredentialRef>, AuthError> {
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
-    metadata_worker(move || credential_for(&data_dir, provider, &route_profile)).await
-}
-
-/// Resolve only the opaque Hull profile reference for a configured OAuth route.
-///
-/// This is crate-private so host route loading can select the provider adapter without exposing
-/// credential material or inventing a second credential resolver.
-pub(crate) fn route_credential_reference(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-) -> Result<Option<CredentialRef>, AuthError> {
-    credential_for(data_dir, provider, route_profile)
+    metadata_worker(move || route_credential_reference(&data_dir, provider, &route_profile)).await
 }
 
 #[cfg(test)]
@@ -856,10 +848,10 @@ mod tests {
     use super::{
         AuthCommand, AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
         OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
-        classify_lookup_error, credential_for, credential_for_async, metadata_worker,
+        classify_lookup_error, credential_for_async, metadata_worker,
         observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
-        remove_credential_async, session_state, set_credential, set_credential_async,
-        set_credential_if_unchanged, spawn_logout_operation,
+        remove_credential_async, route_credential_reference, session_state, set_credential,
+        set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
     };
     use hull_providers::CredentialRef;
 
@@ -961,7 +953,8 @@ mod tests {
 
         assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
         assert_eq!(
-            credential_for(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
+            route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-a")
+                .unwrap(),
             Some(reference)
         );
     }
@@ -989,7 +982,7 @@ mod tests {
 
         assert!(matches!(result, Err(AuthError::RevocationUnconfirmed)));
         assert!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+            route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
                 .unwrap()
                 .is_none()
         );
@@ -1098,15 +1091,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+            route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
                 .unwrap()
                 .unwrap()
                 .as_str(),
             "opaque-client-ref"
         );
-        assert!(credential_for(directory.path(), AuthProvider::Anthropic, "route-a").is_err());
         assert!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-b")
+            route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-a")
+                .is_err()
+        );
+        assert!(
+            route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-b")
                 .unwrap()
                 .is_none()
         );
@@ -1145,13 +1141,13 @@ mod tests {
 
         assert!(matches!(result, Err(AuthError::CredentialChanged)));
         assert_eq!(
-            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+            route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
                 .unwrap()
                 .as_ref(),
             Some(&first)
         );
         assert_eq!(
-            credential_for(directory.path(), AuthProvider::Anthropic, "route-b")
+            route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-b")
                 .unwrap()
                 .as_ref(),
             Some(&other_profile)
