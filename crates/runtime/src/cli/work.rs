@@ -1,8 +1,9 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use crate::{Runtime, RuntimeCommand, eligible_seat_ids};
 use hull_core::{
-    Actor, AttemptId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
-    RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
+    Actor, AttemptId, ContentBlock, DeliveryPolicy, Message, MessageId, ProjectId, QueueItemId,
+    Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
+    ViewAvailability,
 };
 use hull_providers::ProviderEffort;
 use hull_store::CreateWorkInput;
@@ -24,6 +25,13 @@ pub(super) async fn work_create(
     let project = selected_project(runtime, default_project, project).await?;
     let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let mut seat = select_work_seat(&roster, seat)?;
+    let seat_delivery_paused = roster.seats.iter().any(|candidate| {
+        candidate.seat == seat
+            && matches!(
+                &candidate.delivery.desired_policy,
+                ViewAvailability::Available(DeliveryPolicy::Paused)
+            )
+    });
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let prompt = prompt.trim();
     if prompt.is_empty() {
@@ -45,6 +53,7 @@ pub(super) async fn work_create(
             .seat;
     }
     let title = task_title(prompt);
+    let route_configured = start_route.is_some();
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
@@ -62,7 +71,7 @@ pub(super) async fn work_create(
             },
         })
         .await?;
-    let start_result = if let Some(route) = start_route {
+    let start_result = if let Some(route) = start_route.filter(|_| !seat_delivery_paused) {
         Some(
             Box::pin(start_created_work(
                 runtime, project, task, seat, scope, prompt, route,
@@ -81,7 +90,11 @@ pub(super) async fn work_create(
         "status": "queued",
         "run": start_result.map(|(run, _)| run),
         "run_status": start_result.map_or("not_started", |(_, state)| state),
-        "start_reason": start_result.is_none().then_some("no configured provider route; work remains queued")
+        "start_reason": start_result.is_none().then_some(if seat_delivery_paused && route_configured {
+            "seat delivery is paused; work remains queued"
+        } else {
+            "no configured provider route; work remains queued"
+        })
     }))
 }
 
