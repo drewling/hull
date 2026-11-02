@@ -10,7 +10,7 @@ use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus, StoreError,
+    RetireHeldDeliveryInput, SeatControlStatus,
 };
 
 use crate::{CommandReceipt, Runtime, RuntimeError, write_artifact};
@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read};
 
 const MAX_HELD_DELIVERY_ARTIFACT_BYTES: usize = 1_048_576;
-const MAX_START_SEAT_ROSTER: usize = 500;
 
 /// Request to reuse or provision the seat for one Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -507,7 +506,8 @@ impl Runtime {
     ///
     /// Callers must preflight the configured route and sign-in state before invoking this method.
     /// The Store records the chosen seat in the request receipt, so replay with the same request
-    /// ID returns the same seat. A changed roster is reread and re-evaluated before any write.
+    /// ID returns the same seat. Seat eligibility and project state are read atomically by Store
+    /// in the same transaction that selects or provisions the seat.
     ///
     /// # Errors
     /// Returns an error when the authoritative roster is unavailable, no seat is safely eligible,
@@ -517,27 +517,14 @@ impl Runtime {
         input: EnsureNativeSeatForStart,
     ) -> Result<EnsureNativeSeatReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        for _ in 0..4 {
-            let project = input.project;
-            let snapshot = self
-                .store_call(move |store| store.seat_view_snapshot(project, MAX_START_SEAT_ROSTER))
-                .await?;
-            let store_input = StoreEnsureNativeSeatInput {
-                command_id: input.request_id,
-                project,
-                candidate: input.candidate_seat,
-                explicitly_selected: input.explicitly_selected_seat,
-                expected_cursor: snapshot.cursor,
-            };
-            match self
-                .store_call(move |store| store.ensure_native_seat_for_start(store_input))
-                .await
-            {
-                Err(RuntimeError::Store(StoreError::RevisionConflict)) => {}
-                result => return result,
-            }
-        }
-        Err(RuntimeError::Store(StoreError::RevisionConflict))
+        let store_input = StoreEnsureNativeSeatInput {
+            command_id: input.request_id,
+            project: input.project,
+            candidate: input.candidate_seat,
+            explicitly_selected: input.explicitly_selected_seat,
+        };
+        self.store_call(move |store| store.ensure_native_seat_for_start(store_input))
+            .await
     }
 
     /// Reads a bounded page of committed transcript artifact references without waking the run.

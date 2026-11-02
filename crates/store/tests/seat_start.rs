@@ -4,7 +4,86 @@ use hull_core::{
     ViewAvailability,
 };
 use hull_store::{CreateWorkInput, EnsureNativeSeatInput, Store};
+use rusqlite::{Connection, params};
+use std::path::Path;
 use tempfile::TempDir;
+
+fn make_policy_unknown(database: &Path, project: ProjectId, seat: SeatId, null_policy: bool) {
+    let connection = Connection::open(database).unwrap();
+    let affected = if null_policy {
+        connection
+            .execute(
+                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
+                params![project.to_string(), seat.to_string()],
+            )
+            .unwrap()
+    } else {
+        connection
+            .execute(
+                "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+                params![project.to_string(), seat.to_string()],
+            )
+            .unwrap()
+    };
+    assert_eq!(affected, 1);
+}
+
+fn set_automatic_policy(store: &Store, project: ProjectId, seat: SeatId) {
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+}
+
+fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Active work".to_owned(),
+            outcome: "The active run remains durable".to_owned(),
+            done_condition: "The run is admitted".to_owned(),
+            first_obligation: QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
+        })
+        .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let operation_ref = operation.as_ref();
+    let lease = store
+        .acquire_owner(
+            seat,
+            "seat-start-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation_ref,
+        )
+        .unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"pinned instructions"),
+    );
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                RunId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                lease.fence,
+                vec![source],
+            ),
+            &operation_ref,
+        )
+        .unwrap();
+}
 
 #[test]
 fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
@@ -16,13 +95,11 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
         .unwrap();
     let request = CommandId::new();
     let candidate = SeatId::new();
-    let cursor = store.seat_view_snapshot(project, 500).unwrap().cursor;
     let input = EnsureNativeSeatInput {
         command_id: request,
         project,
         candidate,
         explicitly_selected: None,
-        expected_cursor: cursor,
     };
 
     let created = store.ensure_native_seat_for_start(input).unwrap();
@@ -45,10 +122,7 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
     assert_eq!(lifecycle.seats[0].state, SeatLifecycleState::Awake);
 
     let replayed = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            expected_cursor: snapshot.cursor,
-            ..input
-        })
+        .ensure_native_seat_for_start(EnsureNativeSeatInput { ..input })
         .unwrap();
     assert_eq!(replayed, created);
     assert_eq!(
@@ -72,17 +146,14 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
         })
         .unwrap();
-    let snapshot = store.seat_view_snapshot(project, 500).unwrap();
     let second = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
             command_id: CommandId::new(),
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            expected_cursor: snapshot.cursor,
         })
         .unwrap();
 
@@ -108,7 +179,6 @@ fn explicit_selection_never_provisions_another_seat() {
         project,
         candidate: SeatId::new(),
         explicitly_selected: Some(SeatId::new()),
-        expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
     });
 
     assert!(matches!(
@@ -142,7 +212,6 @@ fn auto_start_provisions_separate_seats_for_separate_projects() {
             project: first_project,
             candidate: first_candidate,
             explicitly_selected: None,
-            expected_cursor: store.seat_view_snapshot(first_project, 500).unwrap().cursor,
         })
         .unwrap();
     let second = store
@@ -151,10 +220,6 @@ fn auto_start_provisions_separate_seats_for_separate_projects() {
             project: second_project,
             candidate: second_candidate,
             explicitly_selected: None,
-            expected_cursor: store
-                .seat_view_snapshot(second_project, 500)
-                .unwrap()
-                .cursor,
         })
         .unwrap();
 
@@ -201,6 +266,7 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
             "assistant",
         )
         .unwrap();
+    set_automatic_policy(&store, project, automatic);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -211,15 +277,12 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
             DeliveryPolicy::Paused,
         )
         .unwrap();
-    let cursor = store.seat_view_snapshot(project, 500).unwrap().cursor;
-
     let selected = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
             command_id: CommandId::new(),
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            expected_cursor: cursor,
         })
         .unwrap();
     assert_eq!(selected.seat, automatic);
@@ -230,7 +293,6 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
         project,
         candidate: SeatId::new(),
         explicitly_selected: Some(paused),
-        expected_cursor: cursor,
     });
     assert!(matches!(
         explicit,
@@ -239,7 +301,83 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
 }
 
 #[test]
-fn all_known_running_seats_allow_native_seat_provisioning() {
+fn missing_or_null_policy_is_not_eligible_for_start() {
+    for null_policy in [false, true] {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Unknown policy")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Unknown", "assistant")
+            .unwrap();
+        set_automatic_policy(&store, project, seat);
+        make_policy_unknown(&database, project, seat, null_policy);
+
+        let snapshot = store.seat_view_snapshot(project, 500).unwrap();
+        assert_eq!(
+            snapshot.seats[0].delivery.desired_policy,
+            ViewAvailability::Unknown
+        );
+        for explicitly_selected in [None, Some(seat)] {
+            let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
+                command_id: CommandId::new(),
+                project,
+                candidate: SeatId::new(),
+                explicitly_selected,
+            });
+            assert!(matches!(
+                result,
+                Err(hull_store::StoreError::LifecycleBlocked)
+            ));
+        }
+        assert_eq!(
+            store.seat_view_snapshot(project, 500).unwrap().seats.len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn unknown_policy_does_not_allow_provisioning_for_running_seat() {
+    for null_policy in [false, true] {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Running unknown policy")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Running", "assistant")
+            .unwrap();
+        set_automatic_policy(&store, project, seat);
+        begin_test_run(&store, project, seat);
+        make_policy_unknown(&database, project, seat, null_policy);
+
+        let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project,
+            candidate: SeatId::new(),
+            explicitly_selected: None,
+        });
+        assert!(matches!(
+            result,
+            Err(hull_store::StoreError::LifecycleBlocked)
+        ));
+        assert_eq!(
+            store.seat_view_snapshot(project, 500).unwrap().seats.len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn all_known_running_seats_allow_provisioning_after_run_events() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -256,47 +394,12 @@ fn all_known_running_seats_allow_native_seat_provisioning() {
             "assistant",
         )
         .unwrap();
-    let task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Active work".to_owned(),
-            outcome: "The active run remains durable".to_owned(),
-            done_condition: "The run is admitted".to_owned(),
-            first_obligation: QueueItemId::new(),
-            owner: active_seat,
-            source_revision: None,
-        })
-        .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_ref = operation.as_ref();
-    let lease = store
-        .acquire_owner(
-            active_seat,
-            "seat-start-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation_ref,
-        )
-        .unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"pinned instructions"),
-    );
-    store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                RunId::new(),
-                task,
-                Scope::new(project, None, None).unwrap(),
-                lease.fence,
-                vec![source],
-            ),
-            &operation_ref,
-        )
-        .unwrap();
+    set_automatic_policy(&store, project, active_seat);
+    let before_run_events = store.seat_view_snapshot(project, 500).unwrap();
+    assert_eq!(before_run_events.seats.len(), 1);
+    begin_test_run(&store, project, active_seat);
+    let after_run_events = store.seat_view_snapshot(project, 500).unwrap();
+    assert!(after_run_events.cursor > before_run_events.cursor);
 
     let receipt = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
@@ -304,7 +407,6 @@ fn all_known_running_seats_allow_native_seat_provisioning() {
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
         })
         .unwrap();
 
@@ -333,7 +435,6 @@ fn archived_project_start_does_not_provision_a_seat() {
         project,
         candidate: SeatId::new(),
         explicitly_selected: None,
-        expected_cursor: store.seat_view_snapshot(project, 500).unwrap().cursor,
     });
 
     assert!(matches!(
