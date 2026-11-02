@@ -30,6 +30,8 @@ Status: active. Per owner direction on 2026-11-01, items 4 and 5 remain active. 
 
 - #1085 removed 2,191 lines of live-provider Cargo tests, examples and OAuth/Keychain test support, with fake-provider continuation coverage retained and no replacement harness. This is test-support removal, not a production Runtime/Store size reduction or proof of live acceptance. Formatting, diff checks, Cargo metadata and repository scans passed; Cargo tests and examples were intentionally not run because the deleted paths could access real credentials or Keychain. The broader item 4 audit remains open.
 
+- Runtime no longer declares the never-constructed `RuntimeError::SubscriberLagged` variant. Host-conversation subscribers receive Tokio's `broadcast::RecvError::Lagged` directly; the existing `lagged_host_stream_reconciles_the_lost_terminal_from_history` test proves consumers can recover the persisted turn even after its terminal event is overwritten. No send or persistence path changed. Net 2 Rust lines removed.
+
 ## Item 5: Footprint baseline
 
 - A five-sample 1/5/20-seat run exists, but idle production CLI and active Runtime paths were measured separately. It is scoped evidence, not an accepted GOAL 13 baseline.
