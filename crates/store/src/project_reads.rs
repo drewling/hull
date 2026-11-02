@@ -75,7 +75,9 @@ impl Store {
     /// When fewer than `limit` events remain, `next_cursor` advances to the fixed boundary.
     ///
     /// # Errors
-    /// Returns an error for an invalid limit/cursor, a database failure, or malformed event data.
+    /// Returns `RevisionConflict` if `through` precedes `cursor` or exceeds the
+    /// current project head. Also returns an error for an invalid limit/cursor,
+    /// a database failure, or malformed event data.
     pub fn events_after_through(
         &self,
         project: ProjectId,
@@ -95,6 +97,14 @@ impl Store {
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let through_value = i64::try_from(through.get())
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let head: i64 = transaction.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if through_value > head {
+                return Err(StoreError::RevisionConflict);
+            }
             let limit_usize = limit;
             let limit = i64::try_from(limit_usize)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;

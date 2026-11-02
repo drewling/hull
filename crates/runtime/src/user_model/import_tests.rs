@@ -1,5 +1,5 @@
 use super::{
-    ImportCandidateState, ImportParseError, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES,
+    IMPORT_FILE_WINDOW_SIZE, ImportCandidateState, ImportParseError, MAX_IMPORT_FILE_BYTES,
     MAX_IMPORT_ITEMS, parse_import_bytes, preview_selected_files, read_selected_file,
 };
 use std::fs;
@@ -203,7 +203,7 @@ fn selected_file_batch_preview_keeps_per_file_errors_inspectable() {
 #[test]
 fn selected_file_batch_preview_rejects_empty_and_oversized_selections() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = (0..=MAX_IMPORT_FILES)
+    let paths = (0..=IMPORT_FILE_WINDOW_SIZE)
         .map(|index| directory.path().join(format!("{index}.txt")))
         .collect::<Vec<_>>();
 

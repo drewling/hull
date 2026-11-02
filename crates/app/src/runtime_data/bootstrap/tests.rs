@@ -31,6 +31,20 @@ mod model_selection_tests;
 pub(crate) use self::fixtures::block_on_without_tokio;
 
 #[test]
+fn composer_start_fixture_removes_root_on_drop() {
+    let fixture = ComposerStartFixture::new();
+    let root = fixture.root.clone();
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .expect("fixture Runtime shuts down cleanly");
+
+    drop(fixture);
+
+    assert!(!root.exists(), "fixture-owned directory is removed on drop");
+}
+
+#[test]
 fn project_home_selection_identity_includes_mission_and_slice_scope() {
     let project = ProjectId::new();
     let mission = hull_core::MissionId::new();
@@ -402,7 +416,6 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).unwrap();
 }
 
 #[test]
@@ -436,7 +449,6 @@ fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).expect("fixture directory is removed");
 }
 
 #[test]
@@ -489,7 +501,6 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).expect("fixture directory is removed");
 }
 
 #[test]
@@ -641,7 +652,6 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).unwrap();
 }
 
 #[test]
@@ -744,7 +754,6 @@ fn configured_route_update_creates_exactly_one_rebuild_task() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).unwrap();
 }
 
 #[test]
@@ -833,7 +842,6 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-    fs::remove_dir_all(fixture.root).unwrap();
 }
 
 #[test]

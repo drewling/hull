@@ -1,8 +1,8 @@
 use super::{
     Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
-    CommitReceipt, CreatePodInput, ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId,
-    RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError,
-    TaskId, workflows,
+    CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
+    ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId, RenamePodInput, RunId, Runtime,
+    RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
@@ -12,6 +12,26 @@ const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
 impl Runtime {
+    pub(super) async fn create_mission_for_lead(
+        &self,
+        input: CreateMissionInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.create_mission_for_lead(input, run, fence))
+            .await
+    }
+
+    pub(super) async fn create_slice_for_lead(
+        &self,
+        input: CreateSliceInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.create_slice_for_lead(input, run, fence))
+            .await
+    }
+
     /// Commits a decision answer and performs best-effort learning from its durable journal.
     ///
     /// Eligible manual text answers register their journal source before the answer command, then

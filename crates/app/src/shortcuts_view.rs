@@ -20,6 +20,7 @@ use crate::{
 use std::{collections::HashMap, process::Command};
 
 mod navigation;
+mod provider_profiles;
 
 pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
@@ -35,6 +36,8 @@ pub(crate) struct ShortcutsView {
     notice: Option<(ActionId, String)>,
     undo_state: Option<KeymapState>,
     undo_action: Option<ActionId>,
+    provider_profiles: provider_profiles::ProviderProfiles,
+    window_handle: gpui::AnyWindowHandle,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +61,7 @@ impl ShortcutEdit {
 
 impl ShortcutsView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
         cx.subscribe(&filter, |this, _, event, cx| {
@@ -94,7 +98,17 @@ impl ShortcutsView {
             notice: None,
             undo_state: None,
             undo_action: None,
+            provider_profiles: provider_profiles::ProviderProfiles::default(),
+            window_handle,
         }
+    }
+
+    pub(crate) fn set_provider_data(
+        &mut self,
+        data: Option<crate::shell::runtime_data::RuntimeHostData>,
+        cx: &mut Context<Self>,
+    ) {
+        self.provider_profiles.set_data(data, cx);
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -547,7 +561,9 @@ impl Render for ShortcutsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
-                    .child(render_shortcut_header(
+                    .child(render_settings_title(&theme))
+                    .child(self.provider_profiles.render(&theme, cx))
+                    .child(render_shortcuts_section_header(
                         keymap.file_error_line.is_none(),
                         &theme,
                         cx,
@@ -737,54 +753,49 @@ fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>
 
 /// `show_open_file` is false while the keymap file is malformed, because the
 /// error banner below already offers the same action next to the problem.
-fn render_shortcut_header(
+fn render_settings_title(theme: &Theme) -> impl IntoElement {
+    div()
+        .text_size(px(PAGE_TITLE_SIZE))
+        .line_height(px(PAGE_TITLE_LINE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child("Settings")
+}
+
+fn render_shortcuts_section_header(
     show_open_file: bool,
     theme: &Theme,
     cx: &mut Context<ShortcutsView>,
 ) -> impl IntoElement {
     div()
         .flex()
-        .flex_col()
-        .gap(px(spacing::LG))
-        .child(
-            div()
-                .text_size(px(PAGE_TITLE_SIZE))
-                .line_height(px(PAGE_TITLE_LINE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text)
-                .child("Settings"),
-        )
+        .items_start()
+        .justify_between()
+        .gap(px(spacing::MD))
         .child(
             div()
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(spacing::MD))
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(spacing::XXS))
                 .child(
                     div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .gap(px(spacing::XXS))
-                        .child(
-                            div()
-                                .text_size(px(TITLE_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child("Shortcuts"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Select a shortcut, then press the new keys."),
-                        ),
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child("Shortcuts"),
                 )
-                .when(show_open_file, |header| {
-                    header.child(open_keymap_file_button(cx, "open-keymap-file"))
-                }),
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Select a shortcut, then press the new keys."),
+                ),
         )
+        .when(show_open_file, |header| {
+            header.child(open_keymap_file_button(cx, "open-keymap-file"))
+        })
 }
 
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {

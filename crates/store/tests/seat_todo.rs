@@ -255,6 +255,44 @@ fn store_rejects_unfinished_todo_plan_without_exactly_one_active_item() {
 }
 
 #[test]
+fn store_rejects_oversized_todo_plan_without_changing_the_saved_revision() {
+    let fixture = fixture();
+    let initial = fixture
+        .store
+        .get_seat_todo_plan(
+            Actor::Seat(fixture.seat),
+            &[],
+            fixture.project,
+            fixture.seat,
+        )
+        .unwrap();
+    let mut items = vec![item("Current item", TodoStatus::InProgress)];
+    items.extend((0..12_000).map(|_| item("Saved step", TodoStatus::Pending)));
+
+    assert!(matches!(
+        replace(
+            &fixture,
+            CommandId::new(),
+            initial.revision,
+            TodoPlanContent { items }
+        ),
+        Err(StoreError::TodoPlanTooLarge)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_seat_todo_plan(
+                Actor::Seat(fixture.seat),
+                &[],
+                fixture.project,
+                fixture.seat
+            )
+            .unwrap(),
+        initial
+    );
+}
+
+#[test]
 fn bulk_user_todo_read_preserves_order_defaults_and_project_isolation() {
     let fixture = fixture();
     let second_seat = SeatId::new();
@@ -407,6 +445,48 @@ fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
         )
         .unwrap();
     assert_eq!(restored, later.plan);
+}
+
+#[test]
+fn large_seat_todo_plan_survives_reopen_and_rejects_a_stale_replacement() {
+    let fixture = fixture();
+    let mut items = vec![item("Active work", TodoStatus::InProgress)];
+    items.extend((0..100).map(|index| item(&format!("Saved step {index}"), TodoStatus::Pending)));
+    let content = TodoPlanContent { items };
+    let saved = replace(&fixture, CommandId::new(), 0, content.clone())
+        .unwrap()
+        .plan;
+    assert_eq!(saved.items.len(), 101);
+
+    assert!(matches!(
+        replace(&fixture, CommandId::new(), 0, content),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .get_seat_todo_plan(
+                Actor::Seat(fixture.seat),
+                &[],
+                fixture.project,
+                fixture.seat,
+            )
+            .unwrap(),
+        saved
+    );
+
+    drop(fixture.operation);
+    drop(fixture.store);
+    let reopened = Store::open(&fixture.database).unwrap();
+    let restored = reopened
+        .get_seat_todo_plan(
+            Actor::Seat(fixture.seat),
+            &[],
+            fixture.project,
+            fixture.seat,
+        )
+        .unwrap();
+    assert_eq!(restored, saved);
 }
 
 #[test]

@@ -170,11 +170,12 @@ pub use tool_activity::{
 };
 pub use user_model::{
     AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
-    GenerateDecisionProposalInput, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
-    ImportParseError, ImportPreview, ImportSourcePreview, ManualAnswerLearningRegistration,
-    ManualAnswerLearningStatus, MessageRole, RewriteUserModelInput, RewriteUserModelOutcome,
-    TransitionDecisionProposalInput, extract_behavior_pairs, is_decision_proposal,
-    parse_import_bytes, preview_selected_files, read_selected_file,
+    GenerateDecisionProposalInput, IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection,
+    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
+    ManualAnswerLearningRegistration, ManualAnswerLearningStatus, MessageRole,
+    RewriteUserModelInput, RewriteUserModelOutcome, TransitionDecisionProposalInput,
+    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
+    read_selected_file,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -203,7 +204,7 @@ pub use hull_store::{
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
     RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
     SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -668,6 +669,9 @@ struct RuntimeInner {
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
+    project_context_registration_gates: AsyncMutex<
+        HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
+    >,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
@@ -1001,13 +1005,18 @@ impl Runtime {
         user_root: Option<&Path>,
     ) -> Result<commands::CommandRegistry, RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
-        let project_root = roster.project.root.as_deref();
-        let skills = SkillRegistry::discover(project_root, user_root);
-        Ok(commands::CommandRegistry::discover(
-            project_root,
-            user_root,
-            &skills,
-        ))
+        let project_root = roster.project.root;
+        let user_root = user_root.map(Path::to_path_buf);
+        tokio::task::spawn_blocking(move || {
+            let skills = SkillRegistry::discover(project_root.as_deref(), user_root.as_deref());
+            commands::CommandRegistry::discover(
+                project_root.as_deref(),
+                user_root.as_deref(),
+                &skills,
+            )
+        })
+        .await
+        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)
     }
 
     #[allow(

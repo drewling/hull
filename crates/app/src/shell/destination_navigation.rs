@@ -129,6 +129,7 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let provider_data = self.runtime_data.clone().map(|data| data.host_data());
         if self.shortcuts_view.is_none() {
             self.shortcuts_view =
                 Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(window, cx)));
@@ -137,7 +138,10 @@ impl AppShell {
         self.selected_index = None;
         self.seat_view_target = None;
         if let Some(view) = &self.shortcuts_view {
-            view.update(cx, |view, cx| view.focus_filter(window, cx));
+            view.update(cx, |view, cx| {
+                view.set_provider_data(provider_data, cx);
+                view.focus_filter(window, cx);
+            });
         }
         cx.notify();
     }

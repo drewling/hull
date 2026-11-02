@@ -3,7 +3,7 @@
 use hull_core::{ContentBlock, Message, MessageId, Role, TodoPlan, TodoStatus};
 use std::fmt::Write as _;
 
-const NUDGE_ITEM_LIMIT: usize = 12;
+pub(super) const SAVED_PLAN_ITEM_WINDOW: usize = 12;
 
 pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
     let unfinished = plan
@@ -29,7 +29,7 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
                 .copied()
                 .filter(|item| matches!(item.status, TodoStatus::Pending)),
         );
-    for item in prioritized.take(NUDGE_ITEM_LIMIT) {
+    for item in prioritized.take(SAVED_PLAN_ITEM_WINDOW) {
         let status = match item.status {
             TodoStatus::InProgress => "active",
             TodoStatus::Pending => "pending",
@@ -45,11 +45,11 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
             let _ = writeln!(text, "- {status} [id={}]: {:?}", item.id, item.title);
         }
     }
-    if unfinished.len() > NUDGE_ITEM_LIMIT {
+    if unfinished.len() > SAVED_PLAN_ITEM_WINDOW {
         let _ = writeln!(
             text,
-            "- {} more unfinished items are saved in the plan.",
-            unfinished.len() - NUDGE_ITEM_LIMIT
+            "- {} more unfinished items are saved. Use the todo action `read_page` to inspect the plan in bounded pages, and continue with `next_cursor` to stay on this revision.",
+            unfinished.len() - SAVED_PLAN_ITEM_WINDOW
         );
     }
 
@@ -166,7 +166,9 @@ mod tests {
                 .count(),
             12
         );
-        assert!(text.contains("- 2 more unfinished items are saved in the plan."));
+        assert!(text.contains("- 2 more unfinished items are saved."));
+        assert!(text.contains("todo action `read_page`"));
+        assert!(text.contains("`next_cursor`"));
         let mut previous_position = 0;
         for id in &pending_ids[..11] {
             let position = text

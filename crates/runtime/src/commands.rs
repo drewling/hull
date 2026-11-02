@@ -11,10 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::skills::{SkillMetadata, SkillRegistry, SkillScope};
+use crate::skills::{SkillDiagnosticKind, SkillMetadata, SkillRegistry, SkillScope};
 use thiserror::Error;
 
-const MAX_COMMANDS: usize = 384;
 const MAX_COMMAND_BYTES: u64 = 128 * 1024;
 const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
 // Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
@@ -23,6 +22,44 @@ const MAX_CONTEXT_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
+const DEFAULT_MAX_CUSTOM_COMMANDS: usize = 4_096;
+const MAX_CUSTOM_COMMANDS: usize = 8_192;
+const DEFAULT_MAX_DIRECTORY_ENTRIES: usize = 4_096;
+const MAX_DIRECTORY_ENTRIES: usize = 8_192;
+const MAX_COMMAND_DIAGNOSTICS: usize = 256;
+
+/// Bounds command file scanning and retained custom entries for one discovery call.
+///
+/// Values are clamped to hard ceilings so callers can tune the resource budget without making
+/// discovery unbounded. Truncated discovery is reported through
+/// [`CommandRegistry::incomplete_discovery_warning`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CommandDiscoveryLimits {
+    /// Maximum custom command definitions retained across project and user sources.
+    pub max_custom_commands: usize,
+    /// Maximum directory entries inspected in each command source directory.
+    pub max_entries_per_directory: usize,
+}
+
+impl Default for CommandDiscoveryLimits {
+    fn default() -> Self {
+        Self {
+            max_custom_commands: DEFAULT_MAX_CUSTOM_COMMANDS,
+            max_entries_per_directory: DEFAULT_MAX_DIRECTORY_ENTRIES,
+        }
+    }
+}
+
+impl CommandDiscoveryLimits {
+    fn bounded(self) -> Self {
+        Self {
+            max_custom_commands: self.max_custom_commands.clamp(1, MAX_CUSTOM_COMMANDS),
+            max_entries_per_directory: self
+                .max_entries_per_directory
+                .clamp(1, MAX_DIRECTORY_ENTRIES),
+        }
+    }
+}
 
 const BUILT_INS: &[(&str, &str)] = &[
     (
@@ -144,6 +181,24 @@ struct Candidate {
     priority: usize,
 }
 
+fn append_skill_diagnostics(skills: &SkillRegistry, diagnostics: &mut Vec<CommandDiagnostic>) {
+    for diagnostic in skills.diagnostics() {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: diagnostic.source.clone(),
+                message: format!("skill shortcut: {}", diagnostic.message),
+                kind: match diagnostic.kind {
+                    SkillDiagnosticKind::Definition => CommandDiagnosticKind::Definition,
+                    SkillDiagnosticKind::IncompleteDiscovery => {
+                        CommandDiagnosticKind::IncompleteDiscovery
+                    }
+                },
+            },
+        );
+    }
+}
+
 impl CommandRegistry {
     /// Discover prompt commands in precedence order and combine them with built-ins and skills.
     ///
@@ -156,8 +211,27 @@ impl CommandRegistry {
         user_root: Option<&Path>,
         skills: &SkillRegistry,
     ) -> Self {
+        Self::discover_with_limits(
+            project_root,
+            user_root,
+            skills,
+            CommandDiscoveryLimits::default(),
+        )
+    }
+
+    /// Discovers command definitions with an explicit, hard-capped resource budget.
+    #[must_use]
+    pub fn discover_with_limits(
+        project_root: Option<&Path>,
+        user_root: Option<&Path>,
+        skills: &SkillRegistry,
+        limits: CommandDiscoveryLimits,
+    ) -> Self {
+        let limits = limits.bounded();
         let mut diagnostics = Vec::new();
-        let mut candidates = discover_candidates(project_root, user_root, &mut diagnostics);
+        let (mut candidates, discovery_truncated) =
+            discover_candidates(project_root, user_root, limits, &mut diagnostics);
+        append_skill_diagnostics(skills, &mut diagnostics);
 
         candidates.sort_by(|left, right| {
             left.priority
@@ -189,43 +263,58 @@ impl CommandRegistry {
                 if winner.kind == CommandKind::BuiltIn {
                     if let Some(source) = candidate.entry.source {
                         winner.shadowed_sources.push(source.clone());
-                        diagnostics.push(CommandDiagnostic {
-                            source,
-                            message: format!("custom command `/{name}` is shadowed by a built-in"),
-                            kind: CommandDiagnosticKind::Definition,
-                        });
+                        push_diagnostic(
+                            &mut diagnostics,
+                            CommandDiagnostic {
+                                source,
+                                message: format!(
+                                    "custom command `/{name}` is shadowed by a built-in"
+                                ),
+                                kind: CommandDiagnosticKind::Definition,
+                            },
+                        );
                     }
                 } else if let Some(source) = candidate.entry.source {
                     winner.shadowed_sources.push(source.clone());
-                    diagnostics.push(CommandDiagnostic {
-                        source,
-                        message: format!(
-                            "duplicate command `/{name}` is shadowed by a higher-priority source"
-                        ),
-                        kind: CommandDiagnosticKind::Definition,
-                    });
+                    push_diagnostic(
+                        &mut diagnostics,
+                        CommandDiagnostic {
+                            source,
+                            message: format!(
+                                "duplicate command `/{name}` is shadowed by a higher-priority source"
+                            ),
+                            kind: CommandDiagnosticKind::Definition,
+                        },
+                    );
                 }
             } else {
                 chosen.insert(name, candidate.entry);
             }
         }
 
-        for skill in skills.entries() {
-            let name = skill.name.clone();
-            let skill_entry = skill_entry(skill);
-            if let Some(winner) = chosen.get_mut(&name) {
-                if let Some(source) = skill_entry.source {
-                    winner.shadowed_sources.push(source.clone());
-                    diagnostics.push(CommandDiagnostic {
-                        source,
-                        message: format!(
-                            "skill shortcut `/{name}` is shadowed by a higher-priority command"
-                        ),
-                        kind: CommandDiagnosticKind::Definition,
-                    });
+        // If a custom source was truncated, an unseen custom definition may shadow any skill.
+        // Omitting skill shortcuts is conservative and preserves the documented precedence.
+        if !discovery_truncated {
+            for skill in skills.entries() {
+                let name = skill.name.clone();
+                let skill_entry = skill_entry(skill);
+                if let Some(winner) = chosen.get_mut(&name) {
+                    if let Some(source) = skill_entry.source {
+                        winner.shadowed_sources.push(source.clone());
+                        push_diagnostic(
+                            &mut diagnostics,
+                            CommandDiagnostic {
+                                source,
+                                message: format!(
+                                    "skill shortcut `/{name}` is shadowed by a higher-priority command"
+                                ),
+                                kind: CommandDiagnosticKind::Definition,
+                            },
+                        );
+                    }
+                } else {
+                    chosen.insert(name, skill_entry);
                 }
-            } else {
-                chosen.insert(name, skill_entry);
             }
         }
 
@@ -514,10 +603,11 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
 fn discover_candidates(
     project_root: Option<&Path>,
     user_root: Option<&Path>,
+    limits: CommandDiscoveryLimits,
     diagnostics: &mut Vec<CommandDiagnostic>,
-) -> Vec<Candidate> {
+) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
-    let mut limit_reported = false;
+    let mut truncated = false;
     for (scope, root) in [
         (CommandScope::Project, project_root),
         (CommandScope::User, user_root),
@@ -535,18 +625,40 @@ fn discover_candidates(
                     CommandScope::User => "user",
                 }
             );
-            discover_directory(
+            if discover_directory(
                 &directory,
                 &source_label,
                 scope,
                 (usize::from(scope == CommandScope::User) * 2) + folder_priority,
                 &mut candidates,
                 diagnostics,
-                &mut limit_reported,
-            );
+                limits,
+            ) {
+                truncated = true;
+                break;
+            }
+        }
+        if truncated {
+            break;
         }
     }
-    candidates
+    (candidates, truncated)
+}
+
+fn push_diagnostic(diagnostics: &mut Vec<CommandDiagnostic>, diagnostic: CommandDiagnostic) {
+    if diagnostics.len() < MAX_COMMAND_DIAGNOSTICS - 1 {
+        diagnostics.push(diagnostic);
+    } else if diagnostics.len() == MAX_COMMAND_DIAGNOSTICS - 1 {
+        if diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery {
+            diagnostics.push(diagnostic);
+        } else {
+            diagnostics.push(CommandDiagnostic {
+                source: diagnostic.source,
+                message: "command diagnostic limit reached; additional details may include undiscovered commands".to_owned(),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            });
+        }
+    }
 }
 
 fn discover_directory(
@@ -556,93 +668,141 @@ fn discover_directory(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
-    limit_reported: &mut bool,
-) {
+    limits: CommandDiscoveryLimits,
+) -> bool {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(_) => {
-            diagnostics.push(CommandDiagnostic {
-                source: directory.to_path_buf(),
-                message: format!("{source_label} command directory could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            });
-            return;
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(error) => {
+            push_diagnostic(
+                diagnostics,
+                CommandDiagnostic {
+                    source: directory.to_path_buf(),
+                    message: format!("{source_label} command directory could not be read"),
+                    kind: CommandDiagnosticKind::IncompleteDiscovery,
+                },
+            );
+            // A path that is definitively a file cannot contain higher-priority commands, so
+            // continue to later directories. Permission and other ambiguous failures must stop
+            // lower-priority scanning to avoid letting an unseen command lose precedence.
+            return error.kind() != std::io::ErrorKind::NotADirectory;
         }
     };
     let mut files = Vec::new();
     let mut had_entry_error = false;
-    for entry in entries {
+    let mut entries = entries;
+    for entry in entries.by_ref().take(limits.max_entries_per_directory) {
         match entry {
             Ok(entry) => files.push(entry.path()),
             Err(_) => had_entry_error = true,
         }
     }
+    let reached_scan_limit = entries.next().is_some();
     if had_entry_error {
-        diagnostics.push(CommandDiagnostic {
-            source: directory.to_path_buf(),
-            message: format!("one or more entries in {source_label} could not be read"),
-            kind: CommandDiagnosticKind::IncompleteDiscovery,
-        });
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: directory.to_path_buf(),
+                message: format!("one or more entries in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
+    }
+    if reached_scan_limit {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: directory.to_path_buf(),
+                message: format!(
+                    "{source_label} command discovery reached its {}-entry scan limit; lower-priority sources were skipped",
+                    limits.max_entries_per_directory
+                ),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
     }
     files.sort();
-    for (index, path) in files.iter().enumerate() {
-        if candidates.len() >= MAX_COMMANDS {
-            let additional_command_exists = files[index..].iter().any(|candidate| {
-                candidate
-                    .extension()
-                    .is_some_and(|extension| extension == "md")
-                    && candidate
-                        .file_stem()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(valid_name)
-            });
-            if additional_command_exists && !*limit_reported {
-                diagnostics.push(CommandDiagnostic {
-                    source: directory.to_path_buf(),
-                    message: format!(
-                        "command discovery reached its {MAX_COMMANDS}-command limit; additional commands may be undiscovered in {source_label}"
-                    ),
-                    kind: CommandDiagnosticKind::IncompleteDiscovery,
-                });
-                *limit_reported = true;
-            }
-            break;
+    for path in &files {
+        if add_command_candidate(
+            path,
+            source_label,
+            scope,
+            priority,
+            candidates,
+            diagnostics,
+            limits.max_custom_commands,
+        ) {
+            return true;
         }
-        if path.extension().is_none_or(|extension| extension != "md") {
-            continue;
-        }
-        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
-            diagnostics.push(CommandDiagnostic {
-                source: path.clone(),
+    }
+    reached_scan_limit || had_entry_error
+}
+
+fn add_command_candidate(
+    path: &Path,
+    source_label: &str,
+    scope: CommandScope,
+    priority: usize,
+    candidates: &mut Vec<Candidate>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+    max_custom_commands: usize,
+) -> bool {
+    if path.extension().is_none_or(|extension| extension != "md") {
+        return false;
+    }
+    let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
                 message: "command filename is not valid UTF-8".to_owned(),
                 kind: CommandDiagnosticKind::Definition,
-            });
-            continue;
-        };
-        if !valid_name(name) {
-            diagnostics.push(CommandDiagnostic {
-                source: path.clone(),
+            },
+        );
+        return false;
+    };
+    if !valid_name(name) {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
                 message:
                     "command filename must use lowercase letters, digits, hyphens or underscores"
                         .to_owned(),
                 kind: CommandDiagnosticKind::Definition,
-            });
-            continue;
-        }
-        let description = command_description(path, source_label, diagnostics);
-        candidates.push(Candidate {
-            entry: CommandEntry {
-                name: name.to_owned(),
-                description,
-                source: Some(path.clone()),
-                kind: CommandKind::Custom,
-                scope: Some(scope),
-                shadowed_sources: Vec::new(),
             },
-            priority,
-        });
+        );
+        return false;
     }
+    if candidates.len() >= max_custom_commands {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf(),
+                message: format!(
+                    "command discovery reached its {max_custom_commands}-command limit; additional commands may be missing and lower-priority sources were skipped"
+                ),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
+        return true;
+    }
+    let description = command_description(path, source_label, diagnostics);
+    candidates.push(Candidate {
+        entry: CommandEntry {
+            name: name.to_owned(),
+            description,
+            source: Some(path.to_path_buf()),
+            kind: CommandKind::Custom,
+            scope: Some(scope),
+            shadowed_sources: Vec::new(),
+        },
+        priority,
+    });
+    false
 }
 
 fn command_description(
@@ -652,27 +812,36 @@ fn command_description(
 ) -> String {
     let fallback = String::new();
     let Ok(metadata) = fs::symlink_metadata(path) else {
-        diagnostics.push(CommandDiagnostic {
-            source: path.to_path_buf(),
-            message: format!("command metadata in {source_label} could not be read"),
-            kind: CommandDiagnosticKind::IncompleteDiscovery,
-        });
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: format!("command metadata in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
         return fallback;
     };
     if !metadata.file_type().is_file() {
-        diagnostics.push(CommandDiagnostic {
-            source: path.to_path_buf(),
-            message: "command must be a regular file".to_owned(),
-            kind: CommandDiagnosticKind::Definition,
-        });
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: "command must be a regular file".to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            },
+        );
         return fallback;
     }
     let Ok(file) = File::open(path) else {
-        diagnostics.push(CommandDiagnostic {
-            source: path.to_path_buf(),
-            message: format!("command metadata in {source_label} could not be read"),
-            kind: CommandDiagnosticKind::IncompleteDiscovery,
-        });
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: format!("command metadata in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
         return fallback;
     };
     let mut bytes = Vec::new();
@@ -681,11 +850,14 @@ fn command_description(
         .read_to_end(&mut bytes)
         .is_err()
     {
-        diagnostics.push(CommandDiagnostic {
-            source: path.to_path_buf(),
-            message: format!("command metadata in {source_label} could not be read"),
-            kind: CommandDiagnosticKind::IncompleteDiscovery,
-        });
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: format!("command metadata in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        );
         return fallback;
     }
     let prefix_bytes = &bytes[..bytes.len().min(MAX_COMMAND_METADATA_BYTES)];
@@ -699,26 +871,36 @@ fn command_description(
             if lookahead_proves_truncation {
                 error.valid_up_to()
             } else {
-                diagnostics.push(CommandDiagnostic {
-                    source: path.to_path_buf(),
-                    message: format!("command metadata in {source_label} could not be read"),
-                    kind: CommandDiagnosticKind::IncompleteDiscovery,
-                });
+                push_diagnostic(
+                    diagnostics,
+                    CommandDiagnostic {
+                        source: path.to_path_buf(),
+                        message: format!("command metadata in {source_label} could not be read"),
+                        kind: CommandDiagnosticKind::IncompleteDiscovery,
+                    },
+                );
                 return fallback;
             }
         }
         Err(_) => {
-            diagnostics.push(CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: format!("command metadata in {source_label} could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            });
+            push_diagnostic(
+                diagnostics,
+                CommandDiagnostic {
+                    source: path.to_path_buf(),
+                    message: format!("command metadata in {source_label} could not be read"),
+                    kind: CommandDiagnosticKind::IncompleteDiscovery,
+                },
+            );
             return fallback;
         }
     };
     let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
         return fallback;
     };
+    parse_command_description(prefix, fallback)
+}
+
+fn parse_command_description(prefix: &str, fallback: String) -> String {
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
         return fallback;
@@ -1072,12 +1254,12 @@ mod tests {
     }
 
     #[test]
-    fn command_discovery_reports_limit_without_claiming_an_omitted_count() {
+    fn command_discovery_includes_commands_beyond_the_previous_limit() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         let commands = project.join(".agents/commands");
         fs::create_dir_all(&commands).unwrap();
-        for index in 0..=MAX_COMMANDS {
+        for index in 0..400 {
             fs::write(commands.join(format!("command-{index:03}.md")), "command").unwrap();
         }
 
@@ -1088,11 +1270,117 @@ mod tests {
             .filter(|entry| entry.kind == CommandKind::Custom)
             .count();
 
-        assert_eq!(custom_count, MAX_COMMANDS);
-        let warning = registry.incomplete_discovery_warning().unwrap();
-        assert!(warning.contains("384-command limit"));
-        assert!(warning.contains("may be undiscovered"));
-        assert!(!warning.contains("1 command omitted"));
+        assert_eq!(custom_count, 400);
+        assert_eq!(registry.incomplete_discovery_warning(), None);
+        let invocation = registry.parse("/command-399").unwrap().unwrap();
+        assert_eq!(invocation.entry.name, "command-399");
+    }
+
+    #[test]
+    fn bounded_discovery_warns_and_skips_lower_priority_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        write(&project, ".agents/commands/alpha.md", "Project alpha.");
+        write(&project, ".agents/commands/beta.md", "Project beta.");
+        write(&user, ".agents/commands/user-only.md", "User command.");
+
+        let registry = CommandRegistry::discover_with_limits(
+            Some(&project),
+            Some(&user),
+            &SkillRegistry::default(),
+            CommandDiscoveryLimits {
+                max_custom_commands: 1,
+                max_entries_per_directory: 16,
+            },
+        );
+
+        assert!(registry.entries().iter().any(|entry| entry.name == "alpha"));
+        assert!(
+            !registry
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "user-only")
+        );
+        assert!(registry.incomplete_discovery_warning().is_some());
+        let invocation = registry.parse("/alpha").unwrap().unwrap();
+        assert_eq!(invocation.entry.name, "alpha");
+    }
+
+    #[test]
+    fn bounded_directory_scan_warns_when_entries_remain() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        write(&project, ".agents/commands/alpha.md", "Alpha.");
+        write(&project, ".agents/commands/beta.md", "Beta.");
+
+        let registry = CommandRegistry::discover_with_limits(
+            Some(&project),
+            None,
+            &SkillRegistry::default(),
+            CommandDiscoveryLimits {
+                max_custom_commands: 16,
+                max_entries_per_directory: 1,
+            },
+        );
+
+        assert!(registry.incomplete_discovery_warning().is_some());
+        assert!(registry.entries().len() <= BUILT_INS.len() + 1);
+    }
+
+    #[test]
+    fn invalid_skill_metadata_does_not_claim_discovery_was_incomplete() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        write(
+            &project,
+            ".agents/skills/bad-name/SKILL.md",
+            "---\nname: Bad Name\ndescription: Invalid shortcut.\n---\n",
+        );
+
+        let skills = SkillRegistry::discover(Some(&project), None);
+        assert_eq!(
+            skills.diagnostics()[0].kind,
+            SkillDiagnosticKind::Definition
+        );
+        let registry = CommandRegistry::discover(Some(&project), None, &skills);
+
+        assert!(registry.incomplete_discovery_warning().is_none());
+        assert!(registry.diagnostics().iter().any(|diagnostic| {
+            diagnostic.kind == CommandDiagnosticKind::Definition
+                && diagnostic.message.contains("invalid name")
+        }));
+    }
+
+    #[test]
+    fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        for index in 0..66 {
+            let name = format!("skill-{index}");
+            write(
+                &project,
+                &format!(".agents/skills/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: A small skill.\n---\nbody"),
+            );
+        }
+
+        let skills = SkillRegistry::discover(Some(&project), None);
+        let commands = CommandRegistry::discover(Some(&project), None, &skills);
+
+        assert!(
+            commands
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "skill-65")
+        );
+        assert_eq!(commands.incomplete_discovery_warning(), None);
+        assert!(
+            !commands
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("skill registry limit"))
+        );
     }
 
     #[test]

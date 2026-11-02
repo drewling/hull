@@ -972,6 +972,22 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
     );
     assert_eq!(bounded_page.next_cursor, fixed_head);
 
+    let future_high_water = fixture
+        .store
+        .project_event_head(project)
+        .unwrap()
+        .next()
+        .expect("the test journal head is below the cursor limit");
+    assert!(matches!(
+        fixture.store.events_after_through(
+            project,
+            first.receipt.last_cursor.unwrap(),
+            future_high_water,
+            1_000,
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+
     let connection =
         rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
     connection

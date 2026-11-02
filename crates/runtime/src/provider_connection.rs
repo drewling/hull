@@ -219,6 +219,19 @@ impl Runtime {
             .collect())
     }
 
+    /// Reads the saved credential state for one configured OAuth profile.
+    ///
+    /// This is a local, read-only observation. It does not refresh credentials or establish that a
+    /// future provider request will succeed.
+    pub async fn observe_provider_profile_credentials(
+        &self,
+        data_dir: &Path,
+        option: &ProviderConnectionOption,
+    ) -> auth::OAuthProfileCredentialObservation {
+        auth::observe_oauth_profile_credentials(data_dir, option.provider, option.route_id.as_str())
+            .await
+    }
+
     /// Installs host selection metadata into the same snapshot as its routes and adapters.
     pub(crate) fn set_initial_host_provider_route_settings(
         &self,
@@ -398,6 +411,34 @@ impl Runtime {
             );
         }
         Ok(ProviderReconnectOutcome::SignInCompleted { route_id })
+    }
+
+    /// Signs out only the selected configured OAuth profile without changing route selection.
+    ///
+    /// Runtime routes are refreshed whether local sign-out succeeds or reports a partial failure,
+    /// because provider authentication may already have removed the local credential reference.
+    ///
+    /// # Errors
+    /// Returns a redacted authentication, configuration, profile, or route-refresh error.
+    pub async fn logout_provider(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+    ) -> Result<(), ProviderConnectionError> {
+        let profile = profiles_for_connection(data_dir)?
+            .into_iter()
+            .find(|profile| profile.route_id == route_id.as_str())
+            .ok_or(ProviderConnectionError::ProfileUnavailable)?;
+
+        let sign_out_result = auth::logout(data_dir, profile.provider, &profile.route_id).await;
+        let refresh_result = self.refresh_host_provider_routes(data_dir);
+
+        if let Err(error) = sign_out_result {
+            return Err(error.into());
+        }
+        refresh_result
+            .map(|_| ())
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)
     }
 
     /// Explicitly selects a connected OAuth route for future generation requests.

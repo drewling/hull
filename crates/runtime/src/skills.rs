@@ -14,7 +14,6 @@ use std::{
 };
 use thiserror::Error;
 
-const MAX_SKILLS: usize = 64;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const MAX_FRONTMATTER_BYTES: usize = 16 * 1024;
 const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
@@ -40,17 +39,23 @@ pub struct SkillMetadata {
     pub shadowed_sources: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SkillDiagnosticKind {
+    Definition,
+    IncompleteDiscovery,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDiagnostic {
     pub source: PathBuf,
     pub message: String,
+    pub kind: SkillDiagnosticKind,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
     entries: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
-    omitted: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,11 +105,19 @@ impl SkillRegistry {
     /// user `.agents`, then user `.claude`. A missing root or skills directory is valid.
     #[must_use]
     pub fn discover(project_root: Option<&Path>, user_root: Option<&Path>) -> Self {
+        Self::discover_with_directory_limit(project_root, user_root, MAX_DISCOVERED_DIRECTORIES)
+    }
+
+    fn discover_with_directory_limit(
+        project_root: Option<&Path>,
+        user_root: Option<&Path>,
+        directory_limit: usize,
+    ) -> Self {
         let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
         let mut priority = 0;
 
-        for (scope, root) in [
+        'roots: for (scope, root) in [
             (SkillScope::Project, project_root),
             (SkillScope::User, user_root),
         ] {
@@ -113,13 +126,25 @@ impl SkillRegistry {
             };
             for folder in [".agents/skills", ".claude/skills"] {
                 let skills_root = root.join(folder);
+                let candidate_start = candidates.len();
+                let diagnostic_start = diagnostics.len();
                 discover_from_root(
                     &skills_root,
                     scope,
                     priority,
+                    directory_limit,
                     &mut candidates,
                     &mut diagnostics,
                 );
+                if diagnostics[diagnostic_start..]
+                    .iter()
+                    .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+                {
+                    // An unseen definition in this source could shadow any lower-priority skill.
+                    // Discard this incomplete source and stop before admitting those candidates.
+                    candidates.truncate(candidate_start);
+                    break 'roots;
+                }
                 priority += 1;
             }
         }
@@ -143,19 +168,16 @@ impl SkillRegistry {
                     message: format!(
                         "duplicate skill `{name}` is shadowed by a higher-priority source"
                     ),
+                    kind: SkillDiagnosticKind::Definition,
                 });
             } else {
                 chosen.insert(name, candidate.metadata);
             }
         }
 
-        let mut entries = chosen.into_values().collect::<Vec<_>>();
-        let omitted = entries.len().saturating_sub(MAX_SKILLS);
-        entries.truncate(MAX_SKILLS);
         Self {
-            entries,
+            entries: chosen.into_values().collect(),
             diagnostics,
-            omitted,
         }
     }
 
@@ -169,9 +191,13 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
+    /// Returns the number of skills excluded by a registry entry-count limit.
+    ///
+    /// No such limit is currently applied, so this returns zero. This does not indicate whether
+    /// filesystem discovery was complete; use [`Self::diagnostics`] for incomplete scans.
     #[must_use]
     pub const fn omitted(&self) -> usize {
-        self.omitted
+        0
     }
 
     /// Returns the bounded metadata-only index supplied to the model.
@@ -179,7 +205,7 @@ impl SkillRegistry {
     pub fn model_index(&self) -> String {
         let mut index =
             String::from("Available skills. Call skill(name) to load one explicitly:\n");
-        let mut omitted = self.omitted;
+        let mut omitted = 0;
         for entry in &self.entries {
             if entry.disable_model_invocation {
                 continue;
@@ -302,6 +328,7 @@ fn discover_from_root(
     skills_root: &Path,
     scope: SkillScope,
     priority: usize,
+    directory_limit: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<SkillDiagnostic>,
 ) {
@@ -313,6 +340,7 @@ fn discover_from_root(
             diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skills directory could not be inspected: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
@@ -324,12 +352,14 @@ fn discover_from_root(
             diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skills directory could not be read: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
     };
     let mut directories = Vec::new();
-    for entry in entries {
+    let mut entries = entries;
+    for entry in entries.by_ref().take(directory_limit) {
         match entry {
             Ok(entry) => match entry.file_type() {
                 Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
@@ -339,25 +369,25 @@ fn discover_from_root(
                 Err(error) => diagnostics.push(SkillDiagnostic {
                     source: entry.path(),
                     message: format!("skill directory could not be inspected: {error}"),
+                    kind: SkillDiagnosticKind::IncompleteDiscovery,
                 }),
             },
             Err(error) => diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skill directory entry could not be read: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             }),
         }
     }
-    directories.sort();
-    if directories.len() > MAX_DISCOVERED_DIRECTORIES {
+    if entries.next().is_some() {
         diagnostics.push(SkillDiagnostic {
             source: skills_root.to_path_buf(),
-            message: format!(
-                "{} skill directories exceeded the discovery limit",
-                directories.len() - MAX_DISCOVERED_DIRECTORIES
-            ),
+            message: "skill directory entry scan limit reached; additional skills may be missing"
+                .to_owned(),
+            kind: SkillDiagnosticKind::IncompleteDiscovery,
         });
-        directories.truncate(MAX_DISCOVERED_DIRECTORIES);
     }
+    directories.sort();
 
     for directory in directories {
         discover_skill(&directory, scope, priority, candidates, diagnostics);
@@ -380,6 +410,7 @@ fn discover_skill(
             diagnostics.push(SkillDiagnostic {
                 source,
                 message: format!("skill metadata could not be inspected: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
@@ -391,6 +422,7 @@ fn discover_skill(
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata requires non-empty `name` and `description`".into(),
+                    kind: SkillDiagnosticKind::Definition,
                 });
                 return;
             };
@@ -398,6 +430,7 @@ fn discover_skill(
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata has an invalid name or empty description".into(),
+                    kind: SkillDiagnosticKind::Definition,
                 });
                 return;
             }
@@ -413,21 +446,32 @@ fn discover_skill(
                 priority,
             });
         }
-        Err(error) => diagnostics.push(SkillDiagnostic {
-            source,
-            message: match error {
-                MetadataReadError::Io(error) => {
-                    format!("skill metadata could not be read: {error}")
+        Err(error) => {
+            let kind = match &error {
+                MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
+                    SkillDiagnosticKind::IncompleteDiscovery
                 }
-                MetadataReadError::MissingFrontmatter => {
-                    "skill must start with YAML frontmatter".into()
+                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid => {
+                    SkillDiagnosticKind::Definition
                 }
-                MetadataReadError::TooLarge => {
-                    "skill frontmatter exceeds the discovery limit".into()
-                }
-                MetadataReadError::Invalid => "skill frontmatter is invalid YAML".into(),
-            },
-        }),
+            };
+            diagnostics.push(SkillDiagnostic {
+                source,
+                message: match error {
+                    MetadataReadError::Io(error) => {
+                        format!("skill metadata could not be read: {error}")
+                    }
+                    MetadataReadError::MissingFrontmatter => {
+                        "skill must start with YAML frontmatter".into()
+                    }
+                    MetadataReadError::TooLarge => {
+                        "skill frontmatter exceeds the discovery limit".into()
+                    }
+                    MetadataReadError::Invalid => "skill frontmatter is invalid YAML".into(),
+                },
+                kind,
+            });
+        }
     }
 }
 
@@ -641,6 +685,43 @@ mod tests {
     }
 
     #[test]
+    fn truncated_project_skill_root_does_not_admit_colliding_user_skill() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let user = temp.path().join("user");
+        let project_skills = project.join(".agents/skills");
+        fs::create_dir_all(&project_skills).unwrap();
+
+        let omitted_directory = project_skills.join("unseen-project-skill");
+        fs::create_dir(&omitted_directory).unwrap();
+        fs::write(
+            omitted_directory.join("SKILL.md"),
+            "---\nname: truncated-collision\ndescription: Project skill.\n---\nproject body",
+        )
+        .unwrap();
+        write_skill(
+            &user,
+            ".agents/skills/truncated-collision/SKILL.md",
+            "truncated-collision",
+            "Lower-priority user skill.",
+            "user body",
+        );
+
+        let registry = SkillRegistry::discover_with_directory_limit(Some(&project), Some(&user), 0);
+
+        assert!(
+            registry
+                .entries()
+                .iter()
+                .all(|entry| entry.name != "truncated-collision")
+        );
+        assert!(registry.diagnostics().iter().any(|diagnostic| {
+            diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery
+                && diagnostic.source == project_skills
+        }));
+    }
+
+    #[test]
     fn project_skill_discovery_isolated_between_roots() {
         let temp = tempfile::tempdir().unwrap();
         let project_a = temp.path().join("project-a");
@@ -775,10 +856,10 @@ mod tests {
     }
 
     #[test]
-    fn model_index_reports_omissions_and_respects_its_size_bound() {
+    fn skills_beyond_the_former_registry_limit_remain_indexed_and_loadable() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
-        for index in 0..MAX_SKILLS + 2 {
+        for index in 0..66 {
             let name = format!("skill-{index}");
             write_skill(
                 &project,
@@ -789,13 +870,42 @@ mod tests {
             );
         }
         let registry = SkillRegistry::discover(Some(&project), None);
-        assert_eq!(registry.entries().len(), MAX_SKILLS);
-        assert_eq!(registry.omitted(), 2);
-        assert!(
-            registry
-                .model_index()
-                .contains("2 additional skills omitted")
-        );
-        assert!(registry.model_index().len() <= MAX_INDEX_BYTES + 128);
+        assert_eq!(registry.entries().len(), 66);
+        assert_eq!(registry.omitted(), 0);
+        let index = registry.model_index();
+        assert!(index.contains("- skill-65: A small skill."));
+        assert!(!index.contains("additional skills omitted"));
+        assert_eq!(registry.load_for_model("skill-65").unwrap().body, "body");
+    }
+
+    #[test]
+    fn model_index_reports_only_skills_excluded_by_its_byte_bound() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let skill_count = MAX_INDEX_BYTES / MAX_INDEX_DESCRIPTION_CHARS + 5;
+        let description = "x".repeat(MAX_INDEX_DESCRIPTION_CHARS);
+        for index in 0..skill_count {
+            let name = format!("skill-{index:02}");
+            write_skill(
+                &project,
+                &format!(".agents/skills/{name}/SKILL.md"),
+                &name,
+                &description,
+                "body",
+            );
+        }
+        let registry = SkillRegistry::discover(Some(&project), None);
+        let index = registry.model_index();
+        let indexed_count = index
+            .lines()
+            .filter(|line| line.starts_with("- skill-"))
+            .count();
+        let byte_omissions = skill_count - indexed_count;
+
+        assert!(byte_omissions > 0);
+        assert!(index.contains(&format!(
+            "- {byte_omissions} additional skills omitted from this index."
+        )));
+        assert!(index.len() <= MAX_INDEX_BYTES + 128);
     }
 }

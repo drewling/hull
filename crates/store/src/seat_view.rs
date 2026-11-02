@@ -864,6 +864,8 @@ fn run_projection(
 pub(crate) struct UsageAccumulator {
     attempts_with_usage: BTreeSet<(RunId, AttemptId)>,
     token_total: TokenUsage,
+    total_tokens: u64,
+    total_tokens_known: bool,
     costs_by_currency: BTreeMap<String, u64>,
     catalog_revisions: BTreeSet<String>,
     token_complete: bool,
@@ -885,6 +887,8 @@ impl UsageAccumulator {
         Self {
             attempts_with_usage: BTreeSet::new(),
             token_total: TokenUsage::default(),
+            total_tokens: 0,
+            total_tokens_known: true,
             costs_by_currency: BTreeMap::new(),
             catalog_revisions: BTreeSet::new(),
             token_complete: true,
@@ -905,6 +909,18 @@ impl UsageAccumulator {
             .insert((record.run, record.attempt));
         self.status = less_certain_usage_status(self.status, record.status);
         if let Some(tokens) = record.tokens {
+            let total_input = total_input_tokens_for_record(record, tokens)?;
+            if let Some(input) = total_input {
+                let total = input
+                    .checked_add(tokens.output)
+                    .ok_or(StoreError::MalformedRecord)?;
+                self.total_tokens = self
+                    .total_tokens
+                    .checked_add(total)
+                    .ok_or(StoreError::MalformedRecord)?;
+            } else {
+                self.total_tokens_known = false;
+            }
             self.token_total.input = self
                 .token_total
                 .input
@@ -1024,6 +1040,8 @@ impl UsageAccumulator {
             status: self.status,
             token_coverage: coverage(self.token_complete),
             tokens: (self.token_record_count > 0).then_some(self.token_total),
+            total_tokens: (self.token_record_count > 0 && self.total_tokens_known)
+                .then_some(self.total_tokens),
             cost_coverage: coverage(self.cost_complete),
             costs,
             catalog_revisions: self.catalog_revisions.into_iter().collect(),
@@ -1050,6 +1068,7 @@ pub(crate) fn aggregate_usage(
                 status: UsageStatus::Unknown,
                 token_coverage: UsageCoverage::Unknown,
                 tokens: None,
+                total_tokens: None,
                 cost_coverage: UsageCoverage::Unknown,
                 costs: Vec::new(),
                 catalog_revisions: Vec::new(),
@@ -1076,6 +1095,31 @@ pub(crate) fn aggregate_usage(
         has_records = true;
     }
     Ok((usage.finish(attempt_count, has_records)?, latest_completed))
+}
+
+fn total_input_tokens_for_record(
+    record: &UsageRecord,
+    tokens: TokenUsage,
+) -> Result<Option<u64>, StoreError> {
+    match record.route.provider.as_str() {
+        "anthropic" => match (tokens.cache_read, tokens.cache_write) {
+            (Some(cache_read), Some(cache_write)) => Ok(Some(
+                tokens
+                    .input
+                    .checked_add(cache_read)
+                    .and_then(|input| input.checked_add(cache_write))
+                    .ok_or(StoreError::MalformedRecord)?,
+            )),
+            _ => Ok(None),
+        },
+        "openai" => Ok(Some(tokens.input)),
+        _ if tokens.cache_read.is_some_and(|count| count > 0)
+            || tokens.cache_write.is_some_and(|count| count > 0) =>
+        {
+            Ok(None)
+        }
+        _ => Ok(Some(tokens.input)),
+    }
 }
 
 fn less_certain_usage_status(current: UsageStatus, next: UsageStatus) -> UsageStatus {
