@@ -109,6 +109,24 @@ fn inbox_shortcut_mapping_preserves_native_tab_handling() {
 }
 
 #[test]
+fn scoped_inbox_queries_use_only_the_authorized_project() {
+    let first = ProjectId::new();
+    let second = ProjectId::new();
+    let unauthorized = ProjectId::new();
+    let authorized = [first, second];
+
+    assert_eq!(
+        inbox_query_project_ids(&authorized, Some(second)),
+        vec![second]
+    );
+    assert!(inbox_query_project_ids(&authorized, Some(unauthorized)).is_empty());
+    assert_eq!(
+        inbox_query_project_ids(&authorized, None),
+        authorized.to_vec()
+    );
+}
+
+#[test]
 fn inbox_key_routes_respect_row_choice_and_editor_focus() {
     let row_j = inbox_key_route(InboxKeyRoutingContext {
         named_action: Some(InboxKeyAction::MoveSelection(1)),
