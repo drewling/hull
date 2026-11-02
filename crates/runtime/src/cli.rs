@@ -75,6 +75,7 @@ pub enum CliCommand {
     Seats,
     SeatTranscript {
         seat: String,
+        cursor: Option<hull_core::TranscriptCursor>,
     },
     SeatUsage {
         seat: String,
@@ -504,8 +505,8 @@ async fn execute_seat_read(
             let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
             serde_json::to_value(snapshot).map_err(json_error)
         }
-        CliCommand::SeatTranscript { seat } => {
-            transcript::transcript(runtime, project, seat, cancellation).await
+        CliCommand::SeatTranscript { seat, cursor } => {
+            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
         CliCommand::SeatUsage { seat, limit, after } => {
             seat_usage::inspect(runtime, project, seat, *limit, after.clone()).await

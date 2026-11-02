@@ -454,6 +454,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         &directory.path().join("artifacts"),
         &CliCommand::SeatTranscript {
             seat: seat_argument,
+            cursor: None,
         },
     )
     .await

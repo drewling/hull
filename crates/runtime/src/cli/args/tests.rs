@@ -199,6 +199,44 @@ fn parser_accepts_presence_transitions_and_briefing() {
 }
 
 #[test]
+fn parser_accepts_transcript_continuation_cursor() {
+    let cursor = hull_core::TranscriptCursor::new(
+        hull_core::ProjectId::new(),
+        hull_core::RunId::new(),
+        Some(4),
+        9,
+        hull_core::EventCursor::new(17),
+    );
+    let encoded = serde_json::to_string(&cursor).unwrap();
+    let request = parse_args(&[
+        "seat".into(),
+        "seat-id".into(),
+        "transcript".into(),
+        "--cursor".into(),
+        encoded,
+    ])
+    .unwrap();
+
+    assert_eq!(
+        request.command,
+        CliCommand::SeatTranscript {
+            seat: "seat-id".into(),
+            cursor: Some(cursor),
+        }
+    );
+    assert!(
+        parse_args(&[
+            "seat".into(),
+            "seat-id".into(),
+            "transcript".into(),
+            "--cursor".into(),
+            "not-json".into(),
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn parser_rejects_unknown_commands_with_usage() {
     let error = parse_args(&["unknown".into()]).unwrap_err();
     assert!(error.0.contains("Usage: hull"));
