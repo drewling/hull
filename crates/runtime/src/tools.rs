@@ -345,7 +345,6 @@ impl ToolBackend {
 }
 
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_PROCESS_ARGUMENT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessLimits {
@@ -997,7 +996,6 @@ impl ToolRegistration {
             || limits.max_output_bytes == 0
             || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
             || fixed_args.iter().any(|arg| arg.contains('\0'))
-            || fixed_args.iter().map(String::len).sum::<usize>() > MAX_PROCESS_ARGUMENT_BYTES
         {
             return Err(ToolRegistrationError);
         }
