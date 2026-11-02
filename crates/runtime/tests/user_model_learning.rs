@@ -1,10 +1,12 @@
 //! Slice 06 M6a held-out dataset mechanics only.
 //!
 //! The local owner dataset is never checked into the repository. Set
-//! `HULL_SLICE06_EVAL_DATASET` to an authorized local `holdout.jsonl` to run
-//! structural validation and emit aggregate counts. This is not a user-model
-//! evaluator: production proposal APIs and the accepted labeler call are not
-//! available yet, so no accuracy or baseline score is computed.
+//! `HULL_SLICE06_EVAL_DATASET` to an authorized local `holdout.jsonl` and
+//! `HULL_SLICE06_EVAL_HOLDOUT_START` to its frozen RFC 3339 boundary to run
+//! structural validation and emit aggregate counts. This checks rows against
+//! the declared boundary; it does not select the chronological split or prove
+//! D7 acceptance. Production proposal APIs and the accepted labeler call are
+//! not available yet, so no accuracy or baseline score is computed.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -14,7 +16,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-const HOLDOUT_START: &str = "2026-10-20T00:00:00Z";
+const HOLDOUT_START_ENV: &str = "HULL_SLICE06_EVAL_HOLDOUT_START";
 const MIN_HOLDOUT_ITEMS: usize = 50;
 
 #[derive(Debug, Deserialize)]
@@ -47,14 +49,20 @@ struct Aggregate {
     minimum_labelled_items_met: bool,
 }
 
-fn validate_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str> {
+fn parse_holdout_start(value: &str) -> Result<DateTime<Utc>, &'static str> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|timestamp| timestamp.with_timezone(&Utc))
+        .map_err(|_| "declared holdout boundary must be an RFC 3339 timestamp")
+}
+
+fn validate_records(
+    records: &[HoldoutRecord],
+    holdout_start: &DateTime<Utc>,
+) -> Result<Aggregate, &'static str> {
     if records.is_empty() {
         return Err("dataset has no records");
     }
 
-    let cutoff = DateTime::parse_from_rfc3339(HOLDOUT_START)
-        .expect("fixed cutoff is valid")
-        .with_timezone(&Utc);
     let mut record_ids = HashSet::new();
     let mut groups = HashSet::new();
     let mut items = HashSet::new();
@@ -62,7 +70,7 @@ fn validate_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str
     let mut policy_lineages = HashSet::new();
 
     for row in records {
-        if row.split != "holdout" || row.timestamp < cutoff {
+        if row.split != "holdout" || row.timestamp < *holdout_start {
             return Err("record is outside the declared temporal holdout");
         }
         if !row.scan_passed {
@@ -153,9 +161,14 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
         return;
     };
 
+    let holdout_start = std::env::var(HOLDOUT_START_ENV).unwrap_or_else(|_| {
+        panic!("{HOLDOUT_START_ENV} must declare the frozen RFC 3339 holdout boundary")
+    });
+    let holdout_start = parse_holdout_start(&holdout_start)
+        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
     let records = load_jsonl(Path::new(&path))
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
-    let aggregate = validate_records(&records)
+    let aggregate = validate_records(&records, &holdout_start)
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
     println!("{}", aggregate_summary(&aggregate));
 }
@@ -164,6 +177,14 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
 mod mechanics_tests {
     use super::*;
     use std::io::Write;
+
+    fn synthetic_holdout_start() -> DateTime<Utc> {
+        parse_holdout_start("2026-10-20T00:00:00Z").expect("synthetic boundary is valid")
+    }
+
+    fn validate_synthetic_records(records: &[HoldoutRecord]) -> Result<Aggregate, &'static str> {
+        validate_records(records, &synthetic_holdout_start())
+    }
 
     fn synthetic_record(record_id: String, group_id: String, timestamp: &str) -> HoldoutRecord {
         let item_id = format!("synthetic-item-{record_id}");
@@ -217,7 +238,7 @@ mod mechanics_tests {
         unlabelled["recorded_answer"] = serde_json::Value::Null;
         serde_json::to_writer(unlabelled_file.as_file(), &unlabelled).unwrap();
         let loaded = load_jsonl(unlabelled_file.path()).unwrap();
-        let aggregate = validate_records(&loaded).unwrap();
+        let aggregate = validate_synthetic_records(&loaded).unwrap();
         assert_eq!(aggregate.candidates, 1);
         assert_eq!(aggregate.labelled_records, 0);
         assert_eq!(aggregate.skipped_unlabelled, 1);
@@ -235,19 +256,38 @@ mod mechanics_tests {
     }
 
     #[test]
-    fn rejects_pre_cutoff_records_and_duplicate_ids() {
+    fn validates_records_against_the_declared_boundary_and_rejects_duplicate_ids() {
         let old = synthetic_record("r1".into(), "g1".into(), "2026-10-19T23:59:59Z");
         assert_eq!(
-            validate_records(&[old]).unwrap_err(),
+            validate_synthetic_records(&[old]).unwrap_err(),
             "record is outside the declared temporal holdout"
         );
+
+        let at_boundary = synthetic_record(
+            "at-boundary".into(),
+            "at-boundary-group".into(),
+            "2026-10-20T00:00:00Z",
+        );
+        assert!(validate_synthetic_records(&[at_boundary]).is_ok());
 
         let duplicate_a = synthetic_record("same".into(), "g1".into(), "2026-10-20T00:00:00Z");
         let duplicate_b = synthetic_record("same".into(), "g2".into(), "2026-10-21T00:00:00Z");
         assert_eq!(
-            validate_records(&[duplicate_a, duplicate_b]).unwrap_err(),
+            validate_synthetic_records(&[duplicate_a, duplicate_b]).unwrap_err(),
             "dataset contains duplicate record identifiers"
         );
+    }
+
+    #[test]
+    fn uses_the_supplied_boundary_instead_of_a_built_in_date() {
+        let holdout_start = parse_holdout_start("2026-10-25T12:30:00Z").unwrap();
+        let record = synthetic_record(
+            "record-at-new-boundary".into(),
+            "group-at-new-boundary".into(),
+            "2026-10-25T12:30:00Z",
+        );
+
+        assert!(validate_records(&[record], &holdout_start).is_ok());
     }
 
     #[test]
@@ -259,7 +299,7 @@ mod mechanics_tests {
         );
         unscanned.scan_passed = false;
         assert_eq!(
-            validate_records(&[unscanned]).unwrap_err(),
+            validate_synthetic_records(&[unscanned]).unwrap_err(),
             "dataset contains a record without a passing privacy scan"
         );
 
@@ -270,7 +310,7 @@ mod mechanics_tests {
         );
         calibration.split = "calibration".into();
         assert_eq!(
-            validate_records(&[calibration]).unwrap_err(),
+            validate_synthetic_records(&[calibration]).unwrap_err(),
             "record is outside the declared temporal holdout"
         );
     }
@@ -286,7 +326,7 @@ mod mechanics_tests {
                 )
             })
             .collect();
-        let below_threshold = validate_records(&too_few).unwrap();
+        let below_threshold = validate_synthetic_records(&too_few).unwrap();
         assert_eq!(below_threshold.candidates, 49);
         assert_eq!(below_threshold.labelled_records, 49);
         assert_eq!(below_threshold.labelled_items, 49);
@@ -302,7 +342,7 @@ mod mechanics_tests {
             })
             .collect();
         assert_eq!(
-            validate_records(&enough).unwrap(),
+            validate_synthetic_records(&enough).unwrap(),
             Aggregate {
                 candidates: 50,
                 labelled_records: 50,
@@ -331,7 +371,7 @@ mod mechanics_tests {
             record.recorded_answer = None;
         }
 
-        let aggregate = validate_records(&records).unwrap();
+        let aggregate = validate_synthetic_records(&records).unwrap();
         assert_eq!(aggregate.candidates, 50);
         assert_eq!(aggregate.labelled_records, 48);
         assert_eq!(aggregate.skipped_unlabelled, 2);
@@ -346,7 +386,7 @@ mod mechanics_tests {
             "SYNTHETIC_GROUP_SECRET".into(),
             "2026-10-20T00:00:00Z",
         );
-        let aggregate = validate_records(&[record]).unwrap();
+        let aggregate = validate_synthetic_records(&[record]).unwrap();
         let output = aggregate_summary(&aggregate);
         assert!(output.contains("candidates=1 labelled=1 skipped_unlabelled=0"));
         assert!(output.contains("accuracy=NOT_RUN"));
@@ -365,7 +405,7 @@ mod mechanics_tests {
         );
         record.recorded_answer = Some("  ".into());
         assert_eq!(
-            validate_records(&[record]).unwrap_err(),
+            validate_synthetic_records(&[record]).unwrap_err(),
             "dataset contains an empty label; use null while labeling is pending"
         );
     }
