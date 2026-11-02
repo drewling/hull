@@ -109,6 +109,11 @@ pub(crate) struct StartedRun {
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
 }
 
+pub(crate) enum WorkStartOutcome {
+    Started(StartedRun),
+    Queued { project: ProjectId, owner: SeatId },
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
@@ -1292,6 +1297,20 @@ impl RuntimeProjectData {
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
     ) -> Result<StartedRun, WorkStartError> {
+        match self.start_work_with_outcome(plan, seat_ready).await? {
+            WorkStartOutcome::Started(run) => Ok(run),
+            WorkStartOutcome::Queued { .. } => Err(WorkStartError::safe(
+                "start_run",
+                "The work was queued because the seat cannot receive delivery right now.",
+            )),
+        }
+    }
+
+    pub(in crate::shell::runtime_data::bootstrap) async fn start_work_with_outcome(
+        &self,
+        plan: WorkStartPlan,
+        seat_ready: Option<oneshot::Sender<()>>,
+    ) -> Result<WorkStartOutcome, WorkStartError> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
             return Err(WorkStartError::safe(
@@ -1535,7 +1554,7 @@ impl RuntimeProjectData {
         route_source: hull_core::SourceRevision,
         defaults: hull_runtime::ProviderRequestDefaults,
         guard: ReadGuard,
-    ) -> Result<StartedRun, WorkStartError> {
+    ) -> Result<WorkStartOutcome, WorkStartError> {
         let mut admitted = runtime.subscribe_run_admitted();
         let provisional = runtime.subscribe_provisional();
         let project = self.project;
@@ -1568,7 +1587,7 @@ impl RuntimeProjectData {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
@@ -1591,9 +1610,16 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
+                        return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
                     }
                     match result {
+                        Err(error) if matches!(
+                            &error,
+                            hull_runtime::RuntimeError::Store(
+                                hull_runtime::StoreError::ControlBlocked
+                                    | hull_runtime::StoreError::HumanControlActive
+                            )
+                        ) => return Ok(WorkStartOutcome::Queued { project, owner }),
                         Err(error) => return Err(WorkStartError::runtime(
                             "start_run",
                             "The work was saved, but the provider run did not start. Retry the same work.",
