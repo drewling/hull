@@ -699,6 +699,10 @@ impl Store {
                 ],
             )?;
             lifecycle::initialize_seat_lifecycle(&transaction, project, seat, created_at)?;
+            transaction.execute(
+                "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
+                params![project.to_string(), seat.to_string()],
+            )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(

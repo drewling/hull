@@ -25,7 +25,9 @@ fn make_policy_unknown(database: &Path, project: ProjectId, seat: SeatId, null_p
             )
             .unwrap()
     };
-    assert_eq!(affected, 1);
+    if null_policy {
+        assert_eq!(affected, 1);
+    }
 }
 
 fn set_automatic_policy(store: &Store, project: ProjectId, seat: SeatId) {
@@ -166,6 +168,36 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
 }
 
 #[test]
+fn ordinary_created_seat_is_startable_without_policy_repair() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Ordinary seat")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "assistant")
+        .unwrap();
+
+    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
+    assert_eq!(
+        snapshot.seats[0].delivery.desired_policy,
+        ViewAvailability::Available(DeliveryPolicy::Automatic)
+    );
+    let started = store
+        .ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project,
+            candidate: SeatId::new(),
+            explicitly_selected: Some(seat),
+        })
+        .unwrap();
+    assert_eq!(started.seat, seat);
+    assert!(!started.created);
+}
+
+#[test]
 fn explicit_selection_never_provisions_another_seat() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
@@ -266,7 +298,6 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
             "assistant",
         )
         .unwrap();
-    set_automatic_policy(&store, project, automatic);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -314,7 +345,9 @@ fn missing_or_null_policy_is_not_eligible_for_start() {
         store
             .create_seat(CommandId::new(), project, seat, "Unknown", "assistant")
             .unwrap();
-        set_automatic_policy(&store, project, seat);
+        if null_policy {
+            set_automatic_policy(&store, project, seat);
+        }
         make_policy_unknown(&database, project, seat, null_policy);
 
         let snapshot = store.seat_view_snapshot(project, 500).unwrap();
@@ -355,7 +388,9 @@ fn unknown_policy_does_not_allow_provisioning_for_running_seat() {
         store
             .create_seat(CommandId::new(), project, seat, "Running", "assistant")
             .unwrap();
-        set_automatic_policy(&store, project, seat);
+        if null_policy {
+            set_automatic_policy(&store, project, seat);
+        }
         begin_test_run(&store, project, seat);
         make_policy_unknown(&database, project, seat, null_policy);
 
@@ -394,7 +429,6 @@ fn all_known_running_seats_allow_provisioning_after_run_events() {
             "assistant",
         )
         .unwrap();
-    set_automatic_policy(&store, project, active_seat);
     let before_run_events = store.seat_view_snapshot(project, 500).unwrap();
     assert_eq!(before_run_events.seats.len(), 1);
     begin_test_run(&store, project, active_seat);
@@ -416,6 +450,77 @@ fn all_known_running_seats_allow_provisioning_after_run_events() {
         store.seat_view_snapshot(project, 500).unwrap().seats.len(),
         2
     );
+}
+
+#[test]
+fn schema_migration_backfills_only_absent_delivery_controls() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let missing = SeatId::new();
+    let null_policy = SeatId::new();
+    let paused = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Legacy delivery controls")
+        .unwrap();
+    for seat in [missing, null_policy, paused] {
+        store
+            .create_seat(CommandId::new(), project, seat, "Legacy seat", "assistant")
+            .unwrap();
+    }
+    set_automatic_policy(&store, project, null_policy);
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            paused,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+    let cursor_before_migration = store.seat_view_snapshot(project, 10).unwrap().cursor;
+    drop(store);
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+            params![project.to_string(), missing.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
+            params![project.to_string(), null_policy.to_string()],
+        )
+        .unwrap();
+    connection.execute_batch("PRAGMA user_version=51;").unwrap();
+    drop(connection);
+
+    let migrated = Store::open(&database).unwrap();
+    let snapshot = migrated.seat_view_snapshot(project, 10).unwrap();
+    let policy = |seat| {
+        snapshot
+            .seats
+            .iter()
+            .find(|view| view.seat == seat)
+            .unwrap()
+            .delivery
+            .desired_policy
+            .clone()
+    };
+    assert_eq!(
+        policy(missing),
+        ViewAvailability::Available(DeliveryPolicy::Automatic)
+    );
+    assert_eq!(policy(null_policy), ViewAvailability::Unknown);
+    assert_eq!(
+        policy(paused),
+        ViewAvailability::Available(DeliveryPolicy::Paused)
+    );
+    assert_eq!(snapshot.cursor, cursor_before_migration);
 }
 
 #[test]
