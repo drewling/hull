@@ -14,12 +14,12 @@ State: in progress. The user-model contract is in [docs/architecture/user-model.
 - Re-enabling model-level Learn advances registered source cursors to the current project journal head, so events committed while Learn was off are not backfilled. Per-source permission changes on an active source remain unsupported.
 - Forgetting removes source episodes and dependent retained revisions while marking the source removed. User-authored adoption remains distinct from imported attribution.
 - Grounded proposals flow to the existing Inbox for review. Provider output cannot answer or approve on the user's behalf; manual answer remains available.
+- M6a mechanics validation now requires the frozen RFC 3339 holdout boundary explicitly and checks supplied rows against it. The local holdout reader is opt-in after split freeze. Synthetic tests cover the boundary only; this harness does not select the chronological split or score D7.
 - PR #1099 gives Learned save and error messages a status role. The announcement is source-verified, not heard in VoiceOver.
 
 ## Acceptance gaps
 
 - D7 is parked until Hull's own journal contains at least 50 eligible, scorable decision lineages. No mixed sources or generated labels. Core QA must verify provenance, select whole-session lineages chronologically, freeze the split and score; current data is insufficient and no accuracy result is claimed.
-- Reconcile the mechanics test's fixed cutoff with the approved evaluation. It is not selector or scoring evidence.
 - Complete the signed CLI real-model proposal smoke from an approved build. Existing rewrite evidence does not prove proposal generation.
 - Regrade import and proposal Inbox states in light/dark, including long proposals, keyboard selection, answer editing and digit typing.
 - Complete independent review and DECISIONS.md acceptance proof. Per-source permission changes on an already-active source remain unsupported and deferred.
