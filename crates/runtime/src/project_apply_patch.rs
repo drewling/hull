@@ -291,15 +291,14 @@ pub(crate) async fn restore_project_mutation_snapshots(
             continue;
         }
         let current_mode = if current.is_some() {
-            match read_project_file_mode(&root, &snapshot.path) {
-                Ok(mode) => mode,
-                Err(_) => {
-                    conflicts.push(super::project_undo::ProjectUndoConflict {
-                        path: snapshot.path,
-                        reason: "file permissions cannot be safely read".to_owned(),
-                    });
-                    continue;
-                }
+            if let Ok(mode) = read_project_file_mode(&root, &snapshot.path) {
+                mode
+            } else {
+                conflicts.push(super::project_undo::ProjectUndoConflict {
+                    path: snapshot.path,
+                    reason: "file permissions cannot be safely read".to_owned(),
+                });
+                continue;
             }
         } else {
             None
