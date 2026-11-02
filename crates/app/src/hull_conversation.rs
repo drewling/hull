@@ -935,6 +935,8 @@ impl HullConversationView {
         let theme = *theme;
         let weak = cx.entity().downgrade();
         let copied_command = self.copied_command;
+        let sending = self.sending;
+        let composer_has_draft = !self.editor.read(cx).value().is_empty();
         let partial_text = self.partial_text.clone();
         let local_errors = self.local_errors.clone();
         let stream_unavailable = self.stream_unavailable.clone();
@@ -954,6 +956,8 @@ impl HullConversationView {
                             local_errors.contains(&turn.command_id),
                             local_errors.contains(&turn.command_id)
                                 || stream_unavailable.contains(&turn.command_id),
+                            sending,
+                            composer_has_draft,
                             (turn.state == HostConversationTurnState::Pending
                                 && streaming_command == Some(turn.command_id)
                                 && !stream_reconciling.contains(&turn.command_id)
@@ -1302,6 +1306,8 @@ fn render_turn(
     copied: bool,
     local_error: bool,
     retry_status: bool,
+    sending: bool,
+    composer_has_draft: bool,
     response_text: Option<(String, bool)>,
 ) -> gpui::Div {
     div()
@@ -1326,7 +1332,15 @@ fn render_turn(
             this.child(render_response(turn, theme, weak, copied, response))
         })
         .when_some(
-            render_turn_status(turn, theme, weak, local_error, retry_status),
+            render_turn_status(
+                turn,
+                theme,
+                weak,
+                local_error,
+                retry_status,
+                sending,
+                composer_has_draft,
+            ),
             gpui::ParentElement::child,
         )
 }
@@ -1397,6 +1411,8 @@ fn render_turn_status(
     weak: &gpui::WeakEntity<HullConversationView>,
     local_error: bool,
     retry_status: bool,
+    sending: bool,
+    composer_has_draft: bool,
 ) -> Option<gpui::Div> {
     let retry_selector = format!("hull-refresh-status-{}", turn.command_id);
     let has_status = turn.state == HostConversationTurnState::Pending
@@ -1481,6 +1497,14 @@ fn render_turn_status(
                 .when(is_editable_unadmitted_turn(turn), |this| {
                     let command = turn.command_id;
                     let edit_selector = format!("hull-edit-retry-{command}");
+                    let message_preview = turn.user_text.chars().take(40).collect::<String>();
+                    let disabled_reason = if sending {
+                        Some("Wait for the current message to finish sending.")
+                    } else if composer_has_draft {
+                        Some("Finish or clear your draft first.")
+                    } else {
+                        None
+                    };
                     this.child(
                         Button::new(edit_selector.clone())
                             .debug_selector({
@@ -1488,9 +1512,13 @@ fn render_turn_status(
                                 move || edit_selector.clone()
                             })
                             .label("Edit and retry")
+                            .accessibility_label(format!("Edit and retry: {message_preview}"))
                             .small()
                             .ghost()
-                            .tooltip("Load into the composer. Choose Send when ready.")
+                            .disabled(disabled_reason.is_some())
+                            .tooltip(disabled_reason.unwrap_or(
+                                "Load into the composer. Choose Send when ready.",
+                            ))
                             .on_click({
                                 let weak = weak.clone();
                                 move |_, window, cx| {
