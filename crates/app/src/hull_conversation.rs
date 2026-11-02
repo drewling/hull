@@ -222,7 +222,7 @@ impl HullConversationView {
 
         let message = turn.user_text.clone();
         self.editor.update(cx, |editor, editor_cx| {
-            editor.set_value(message, window, editor_cx)
+            editor.set_value(message, window, editor_cx);
         });
         self.focus_composer(window, cx);
     }
@@ -1299,6 +1299,7 @@ async fn reconcile_stream(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 fn render_turn(
     turn: &HostConversationTurn,
     theme: &Theme,
@@ -1405,6 +1406,7 @@ fn render_response(
         )
 }
 
+#[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
 fn render_turn_status(
     turn: &HostConversationTurn,
     theme: &Theme,
