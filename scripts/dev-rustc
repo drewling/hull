@@ -1,6 +1,12 @@
 #!/bin/sh
 # Cargo passes the actual compiler first. Preserve its arguments and status.
 set -eu
+# An explicitly configured outer wrapper may probe this executable directly.
+case "${1-}" in
+    -vV|--version|--print|--print=*) exec "${RUSTC:-rustc}" "$@" ;;
+    # A cold sccache may invoke its detected compiler without Cargo's compiler argument.
+    -*) set -- "${RUSTC:-rustc}" "$@" ;;
+esac
 "$@"
 
 [ "$(uname -s)" = Darwin ] || exit 0
