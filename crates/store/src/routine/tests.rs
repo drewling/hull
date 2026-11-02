@@ -183,6 +183,21 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
     (outcome, run, owner.fence)
 }
 
+fn advance_owner_generation(store: &Store, seat: SeatId) {
+    store
+        .with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            transaction.execute(
+                "UPDATE owner_leases SET generation=generation+1 WHERE seat_id=?1",
+                [seat.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .unwrap();
+}
+
 fn scheduled_input(
     fixture: &Fixture,
     due: NextDue,
@@ -438,6 +453,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 #[test]
 fn own_routine_deletion_is_seat_scoped_and_replayable() {
     let fixture = fixture();
+    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-test");
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -453,6 +469,8 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
             command_id: CommandId::new(),
             project,
             seat: SeatId::new(),
+            run,
+            fence,
             routine,
             expected_revision,
         }),
@@ -472,10 +490,13 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
         command_id,
         project,
         seat,
+        run,
+        fence,
         routine,
         expected_revision,
     };
     let original = fixture.store.delete_own_routine(input.clone()).unwrap();
+    advance_owner_generation(&fixture.store, fence.seat);
     let replayed = fixture.store.delete_own_routine(input).unwrap();
     assert_eq!(replayed, original);
     assert!(
@@ -502,6 +523,42 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
     assert_eq!(deletion_events.len(), 1);
     assert_eq!(deletion_events[0].actor, hull_core::Actor::Seat(seat));
     assert_eq!(deletion_events[0].correlation, command_id);
+}
+
+#[test]
+fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
+    let fixture = fixture();
+    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-stale-test");
+    let (project, item) = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap();
+    let input = DeleteOwnRoutineInput {
+        command_id: CommandId::new(),
+        project,
+        seat: item.definition.target,
+        run,
+        fence,
+        routine: item.definition.id,
+        expected_revision: item.definition.revision,
+    };
+
+    advance_owner_generation(&fixture.store, fence.seat);
+
+    assert!(matches!(
+        fixture.store.delete_own_routine(input),
+        Err(StoreError::StaleFence)
+    ));
+    assert!(
+        fixture
+            .store
+            .routine(project, item.definition.id)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
 }
 
 #[test]
