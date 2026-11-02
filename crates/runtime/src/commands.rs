@@ -14,7 +14,6 @@ use std::{
 use crate::skills::{SkillMetadata, SkillRegistry, SkillScope};
 use thiserror::Error;
 
-const MAX_COMMANDS: usize = 384;
 const MAX_COMMAND_BYTES: u64 = 128 * 1024;
 const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
 // Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
@@ -517,7 +516,6 @@ fn discover_candidates(
     diagnostics: &mut Vec<CommandDiagnostic>,
 ) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    let mut limit_reported = false;
     for (scope, root) in [
         (CommandScope::Project, project_root),
         (CommandScope::User, user_root),
@@ -542,7 +540,6 @@ fn discover_candidates(
                 (usize::from(scope == CommandScope::User) * 2) + folder_priority,
                 &mut candidates,
                 diagnostics,
-                &mut limit_reported,
             );
         }
     }
@@ -556,7 +553,6 @@ fn discover_directory(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
-    limit_reported: &mut bool,
 ) {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -586,29 +582,7 @@ fn discover_directory(
         });
     }
     files.sort();
-    for (index, path) in files.iter().enumerate() {
-        if candidates.len() >= MAX_COMMANDS {
-            let additional_command_exists = files[index..].iter().any(|candidate| {
-                candidate
-                    .extension()
-                    .is_some_and(|extension| extension == "md")
-                    && candidate
-                        .file_stem()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(valid_name)
-            });
-            if additional_command_exists && !*limit_reported {
-                diagnostics.push(CommandDiagnostic {
-                    source: directory.to_path_buf(),
-                    message: format!(
-                        "command discovery reached its {MAX_COMMANDS}-command limit; additional commands may be undiscovered in {source_label}"
-                    ),
-                    kind: CommandDiagnosticKind::IncompleteDiscovery,
-                });
-                *limit_reported = true;
-            }
-            break;
-        }
+    for path in &files {
         if path.extension().is_none_or(|extension| extension != "md") {
             continue;
         }
@@ -1072,12 +1046,12 @@ mod tests {
     }
 
     #[test]
-    fn command_discovery_reports_limit_without_claiming_an_omitted_count() {
+    fn command_discovery_includes_commands_beyond_the_previous_limit() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         let commands = project.join(".agents/commands");
         fs::create_dir_all(&commands).unwrap();
-        for index in 0..=MAX_COMMANDS {
+        for index in 0..400 {
             fs::write(commands.join(format!("command-{index:03}.md")), "command").unwrap();
         }
 
@@ -1088,11 +1062,10 @@ mod tests {
             .filter(|entry| entry.kind == CommandKind::Custom)
             .count();
 
-        assert_eq!(custom_count, MAX_COMMANDS);
-        let warning = registry.incomplete_discovery_warning().unwrap();
-        assert!(warning.contains("384-command limit"));
-        assert!(warning.contains("may be undiscovered"));
-        assert!(!warning.contains("1 command omitted"));
+        assert_eq!(custom_count, 400);
+        assert_eq!(registry.incomplete_discovery_warning(), None);
+        let invocation = registry.parse("/command-399").unwrap().unwrap();
+        assert_eq!(invocation.entry.name, "command-399");
     }
 
     #[test]
