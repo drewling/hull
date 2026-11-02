@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
-    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, QueueItemId, Scope, SeatId, Store,
-    StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt, save_receipt,
-    validate_project_exists, validate_scope_parents, validate_seat_membership,
+    CreateSliceInput, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, QueueItemId, RunId,
+    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt,
+    save_receipt, validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -144,6 +144,27 @@ impl Store {
     /// Returns an error if the replay payload conflicts, the project is missing, or persistence
     /// fails.
     pub fn create_mission(&self, input: CreateMissionInput) -> Result<CommitReceipt, StoreError> {
+        self.create_mission_inner(input, None)
+    }
+
+    /// Creates a mission only if the verified run owner is still the active project lead.
+    ///
+    /// # Errors
+    /// Returns an error if the run fence is stale, the project lead changed, or the command fails.
+    pub fn create_mission_for_lead(
+        &self,
+        input: CreateMissionInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.create_mission_inner(input, Some((run, fence)))
+    }
+
+    fn create_mission_inner(
+        &self,
+        input: CreateMissionInput,
+        lead_run: Option<(RunId, OwnerFence)>,
+    ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
             "create_mission",
             &(input.project, input.mission, &input.name),
@@ -154,6 +175,18 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
                 return Ok(receipt);
             }
+            let actor = match lead_run {
+                Some((run, fence)) => {
+                    super::team_composition::validate_lead_mutation(
+                        &transaction,
+                        input.project,
+                        Actor::Seat(fence.seat),
+                        Some((run, fence)),
+                    )?;
+                    Actor::Seat(fence.seat)
+                }
+                None => Actor::User,
+            };
             validate_project_exists(&transaction, input.project)?;
             transaction.execute(
                 "INSERT INTO missions(id,project_id,name) VALUES(?1,?2,?3)",
@@ -171,7 +204,7 @@ impl Store {
                 AggregateId::Mission(input.mission),
                 1,
                 input.command_id,
-                Actor::User,
+                actor,
                 DomainEvent::MissionCreated {
                     mission: input.mission,
                     name: input.name,
