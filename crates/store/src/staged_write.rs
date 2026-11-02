@@ -2101,6 +2101,74 @@ mod tests {
     }
 
     #[test]
+    fn missing_patch_backup_fails_closed_before_restoring_any_target() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let first_target = root.join("first.txt");
+        let second_target = root.join("second.txt");
+        std::fs::write(&first_target, b"first before").expect("first before-image");
+        std::fs::write(&second_target, b"second before").expect("second before-image");
+        let first_command = CommandId::new();
+        let second_command = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                CommandId::new(),
+                &root,
+                project,
+                run,
+                1,
+                &[
+                    PatchRecoveryWrite {
+                        command_id: first_command,
+                        path: ProjectRelativePath::new("first.txt").expect("first path"),
+                        before_hash: Some(ContentHash::sha256(b"first before")),
+                        after_hash: Some(ContentHash::sha256(b"first after")),
+                    },
+                    PatchRecoveryWrite {
+                        command_id: second_command,
+                        path: ProjectRelativePath::new("second.txt").expect("second path"),
+                        before_hash: Some(ContentHash::sha256(b"second before")),
+                        after_hash: Some(ContentHash::sha256(b"second after")),
+                    },
+                ],
+                fence,
+            )
+            .expect("both backups are journaled");
+        std::fs::write(&first_target, b"first after").expect("simulate first install");
+        std::fs::write(&second_target, b"second after").expect("simulate second install");
+        std::fs::remove_file(backup_path(&root, second_command)).expect("remove one backup");
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batch requires recovery");
+        };
+
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert_eq!(
+            std::fs::read(&first_target).expect("first target remains installed"),
+            b"first after"
+        );
+        assert_eq!(
+            std::fs::read(&second_target).expect("second target remains installed"),
+            b"second after"
+        );
+    }
+
+    #[test]
     fn concurrent_patch_batch_prepares_cannot_both_claim_the_project() {
         let PreparedInstall {
             _directory,
