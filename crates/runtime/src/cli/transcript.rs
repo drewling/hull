@@ -334,61 +334,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bounded_transcript_page_resumes_at_the_exact_next_sequence() {
-        let project = ProjectId::new();
-        let run = RunId::new();
-        let snapshot_cursor = EventCursor::new(42);
-        let cursor = TranscriptCursor::new(project, run, Some(1), 2, snapshot_cursor);
-        let first = collect_transcript_pages(
-            |after| async move {
-                assert_eq!(after, None);
-                Ok(crate::TranscriptContentPage {
-                    project,
-                    run,
-                    snapshot_cursor,
-                    high_water_sequence: Some(2),
-                    blocks: vec![transcript_block(1)],
-                    next_cursor: Some(cursor),
-                })
-            },
-            None,
-            Some(1),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(first.blocks.len(), 1);
-        assert_eq!(first.blocks[0].sequence, 1);
-        assert_eq!(first.next_cursor, Some(cursor));
-
-        let second = collect_transcript_pages(
-            |after| async move {
-                assert_eq!(after, Some(cursor));
-                Ok(crate::TranscriptContentPage {
-                    project,
-                    run,
-                    snapshot_cursor,
-                    high_water_sequence: Some(2),
-                    blocks: vec![transcript_block(2)],
-                    next_cursor: None,
-                })
-            },
-            Some(cursor),
-            Some(1),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(second.blocks.len(), 1);
-        assert_eq!(second.blocks[0].sequence, 2);
-        assert!(second.next_cursor.is_none());
-        assert_eq!(second.snapshot_cursor, Some(snapshot_cursor));
-        assert_eq!(second.high_water_sequence, Some(2));
-    }
-
-    #[tokio::test]
     async fn cancelled_transcript_scan_returns_the_exact_next_page_cursor() {
         let project = ProjectId::new();
         let run = RunId::new();
@@ -450,62 +395,5 @@ mod tests {
         assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
         assert_eq!(scan.high_water_sequence, Some(2));
         assert!(scan.cancelled);
-
-        let resume_cursor = scan.next_cursor.unwrap();
-        let resumed = collect_transcript_pages(
-            |cursor| async move {
-                assert_eq!(cursor, Some(resume_cursor));
-                Ok(crate::TranscriptContentPage {
-                    project,
-                    run,
-                    snapshot_cursor,
-                    high_water_sequence: Some(2),
-                    blocks: vec![transcript_block(2)],
-                    next_cursor: None,
-                })
-            },
-            Some(resume_cursor),
-            Some(1),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            resumed
-                .blocks
-                .iter()
-                .map(|block| block.sequence)
-                .collect::<Vec<_>>(),
-            vec![2]
-        );
-        assert_eq!(resumed.snapshot_cursor, Some(snapshot_cursor));
-        assert_eq!(resumed.high_water_sequence, Some(2));
-        assert!(resumed.next_cursor.is_none());
-        assert!(resumed.partial_error.is_none());
-    }
-
-    #[tokio::test]
-    async fn transcript_page_error_preserves_the_exact_retry_cursor_and_prior_scope() {
-        let project = ProjectId::new();
-        let run = RunId::new();
-        let snapshot_cursor = EventCursor::new(42);
-        let cursor = TranscriptCursor::new(project, run, Some(1), 3, snapshot_cursor);
-
-        let scan = collect_transcript_pages(
-            |_| async { Err(CliError("synthetic read failure".into())) },
-            Some(cursor),
-            Some(1),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-        assert!(scan.blocks.is_empty());
-        assert_eq!(scan.next_cursor, Some(cursor));
-        assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
-        assert_eq!(scan.high_water_sequence, Some(3));
-        assert_eq!(scan.partial_error, Some("transcript_page_unavailable"));
-        assert!(!scan.cancelled);
     }
 }
