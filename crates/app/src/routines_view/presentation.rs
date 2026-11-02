@@ -218,12 +218,28 @@ impl RoutinesView {
                 theme,
             ));
         } else if self.state.rows.is_empty() {
-            content = content.child(empty_state(
-                IconName::Calendar,
-                "No routines yet",
-                "Schedule work to run on its own, like a daily review.",
-                theme,
-            ));
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .child(empty_state(
+                        IconName::Calendar,
+                        "No routines yet",
+                        "Schedule work to run on its own, like a daily review.",
+                        theme,
+                    ))
+                    .child(
+                        Button::new("routines-new-empty")
+                            .label("New routine")
+                            .primary()
+                            .debug_selector(|| "routines-new-empty".to_owned())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
+                    ),
+            );
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
             if self.state.error {
