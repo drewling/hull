@@ -2,7 +2,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectId,
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage, ToolCall, ToolOutcome, ToolSchema,
+    TaskId, Timestamp, TokenUsage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -14,6 +14,7 @@ use hull_runtime::{
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
 };
 use hull_store::Store;
+use rusqlite::{Connection, params};
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -230,6 +231,20 @@ fn runtime_for_child(root: &Path, mode: ProviderMode) -> Runtime {
         }))],
     )
     .expect("build Runtime")
+}
+
+fn expire_owner_lease_after_child_exit(database_path: &Path, seat: SeatId) {
+    let database = Connection::open(database_path).expect("test Store database opens");
+    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
+        .as_utc()
+        .to_rfc3339();
+    let updated = database
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            params![expired_at, seat.to_string()],
+        )
+        .expect("test owner lease expires");
+    assert_eq!(updated, 1, "the exited child owner lease must be expired");
 }
 
 #[derive(Clone, Copy)]
@@ -496,6 +511,8 @@ fn runtime_child_kill_reopens_interrupted_run_and_explicit_retry_does_not_repeat
         !status.success(),
         "first Runtime must be killed before terminal settlement"
     );
+    // kill9_and_wait has reaped the owner process, so this persisted lease is now stale.
+    expire_owner_lease_after_child_exit(&root.path().join("store.sqlite"), ids.owner);
 
     let output = child_command("recover-and-retry", root.path(), ids)
         .output()
