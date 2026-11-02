@@ -27,6 +27,8 @@ Status: active. Per owner direction on 2026-11-01, items 4 and 5 remain active. 
 - Store `project_tree.rs` now orders mission and slice reads only by SQLite `rowid`, removing redundant `id` tie-breakers because each ordinary rowid table row has a unique rowid. The documented durable insertion order is unchanged. `CARGO_TARGET_DIR=~/.hull-target-dev cargo test -p hull-store --test store_acceptance mission_tree_counts_latest_user_decisions_and_survives_reopen` (1 passed), `cargo fmt --all -- --check`, and `git diff --check` pass. This is a bounded query cleanup; the broader audit and Slice 13 acceptance remain open.
 - Runtime `auth.rs` now exposes the existing route credential lookup as the crate-visible `route_credential_reference`, removing a forwarding wrapper while preserving opaque-reference scope, provider/profile validation and metadata lookup. `cargo fmt --all -- --check`, the 17 auth-filtered Runtime unit tests, and `git diff --check` pass. Net 4 Rust lines removed; the broader audit and Slice 13 acceptance remain open.
 
+- #1085 removed 2,191 lines of live-provider Cargo tests, examples and OAuth/Keychain test support, with fake-provider continuation coverage retained and no replacement harness. This is test-support removal, not a production Runtime/Store size reduction or proof of live acceptance. Formatting, diff checks, Cargo metadata and repository scans passed; Cargo tests and examples were intentionally not run because the deleted paths could access real credentials or Keychain. The broader item 4 audit remains open.
+
 ## Item 5: Footprint baseline
 
 - A five-sample 1/5/20-seat run exists, but idle production CLI and active Runtime paths were measured separately. It is scoped evidence, not an accepted GOAL 13 baseline.
