@@ -10,8 +10,11 @@ The project menu offers Open in Finder for a persisted project root and disables
 
 The quit warning is scoped to the active Hull chat response state. It guards Cmd-Q/menu Quit and platform close requests on both the main and About windows, without claiming partial-output persistence or resumption. A two-window GPUI regression covers main and About close requests; native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
 
+The About window now includes a manual, report-only update check against the approved GitHub Releases configuration. Version comparison is semantic and the check does not download or install anything. The configured latest-release endpoint currently returns 404, so that outcome remains unavailable rather than up to date. A live comparison and native visual, keyboard and VoiceOver proof are still pending.
+
 ## Next and acceptance gaps
 
+- **About update check:** The approved release endpoint currently returns 404, so live current/newer-version results are unverified. Keep failures unavailable, not up to date. Native visual, keyboard and VoiceOver proof remain pending.
 - **Learned:** fix and verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
 - **Inbox:** verify Answered, empty, loading, error, narrow and larger-text states, and keyboard access to Refresh.
 - **Sidebar:** The Needs-you title-row sizing fix is in PR #1008. This successor centers compact-rail controls and moves the divider below the macOS titlebar. QA and the designer must recheck narrow states on a matching artifact; native acceptance remains open until then.

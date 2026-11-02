@@ -189,7 +189,7 @@ fn install_app_commands(cx: &mut App) {
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(420.), px(220.)), cx);
+    let bounds = Bounds::centered(None, size(px(420.), px(300.)), cx);
     if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -197,7 +197,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
                 title: Some("About Hull".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(420.), px(220.))),
+            window_min_size: Some(size(px(420.), px(300.))),
             ..Default::default()
         },
         |window, cx| {
@@ -282,6 +282,7 @@ mod tests {
 
     #[gpui::test]
     fn active_hull_chat_response_guards_main_and_auxiliary_window_closes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);
