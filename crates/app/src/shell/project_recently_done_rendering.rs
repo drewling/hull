@@ -2,7 +2,7 @@ use super::*;
 use crate::format::relative_age;
 use crate::hull_row::keyboard_focus_ring;
 use gpui_component::FocusableExt;
-use hull_runtime::{ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind};
+use hull_runtime::ProjectRecentlyDoneItem;
 
 struct ProjectHomeRecentlyDoneFocus<'a> {
     rows: &'a [gpui::FocusHandle],
@@ -188,11 +188,10 @@ fn recently_done_row(
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let title = item.title.clone();
-    let outcome = match item.outcome_kind {
-        ProjectRecentlyDoneOutcomeKind::Accepted if item.accepted_outcome.trim().is_empty() => {
-            "No outcome description recorded".to_owned()
-        }
-        ProjectRecentlyDoneOutcomeKind::Accepted => item.accepted_outcome.clone(),
+    let outcome = if item.accepted_outcome.trim().is_empty() {
+        "No outcome description recorded".to_owned()
+    } else {
+        item.accepted_outcome.clone()
     };
     let age_seconds = chrono::Utc::now()
         .signed_duration_since(item.accepted_at.as_utc())
@@ -593,9 +592,7 @@ mod tests {
     fn enter_opens_recently_done_and_back_restores_row_focus(test_cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         use hull_core::{CommandId, EventCursor, ProjectId, TaskId, Timestamp};
-        use hull_runtime::{
-            ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDoneSnapshot,
-        };
+        use hull_runtime::{ProjectRecentlyDoneItem, ProjectRecentlyDoneSnapshot};
 
         test_cx.update(gpui_kit::init);
         let task = TaskId::new();
@@ -628,7 +625,6 @@ mod tests {
                         ProjectRecentlyDoneItem {
                             task,
                             title: "Accepted work".to_owned(),
-                            outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
                             accepted_outcome: "Outcome confirmed".to_owned(),
                             accepted_revision: 1,
                             accepted_at: Timestamp::now(),
@@ -637,7 +633,6 @@ mod tests {
                         ProjectRecentlyDoneItem {
                             task: other_task,
                             title: "Other accepted work".to_owned(),
-                            outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
                             accepted_outcome: "Another outcome".to_owned(),
                             accepted_revision: 1,
                             accepted_at: Timestamp::now(),
@@ -801,7 +796,6 @@ mod tests {
                 snapshot.items = vec![ProjectRecentlyDoneItem {
                     task,
                     title: "Accepted work".to_owned(),
-                    outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
                     accepted_outcome: "Outcome confirmed".to_owned(),
                     accepted_revision: 1,
                     accepted_at: Timestamp::now(),
