@@ -888,5 +888,25 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 53)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 53 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE project_mutation_snapshots ADD COLUMN patch_before_bytes BLOB;
+             ALTER TABLE project_mutation_snapshots ADD COLUMN patch_after_exists INTEGER
+                 CHECK(patch_after_exists IS NULL OR patch_after_exists IN (0,1));
+             ALTER TABLE project_mutation_snapshots ADD COLUMN patch_after_hash TEXT;
+             ALTER TABLE project_mutation_snapshots ADD COLUMN patch_new_snapshot INTEGER
+                 CHECK(patch_new_snapshot IS NULL OR patch_new_snapshot IN (0,1));
+             ALTER TABLE project_mutation_rounds ADD COLUMN patch_member_count INTEGER
+                 CHECK(patch_member_count IS NULL OR patch_member_count > 0);
+             ALTER TABLE project_mutation_rounds ADD COLUMN patch_state TEXT
+                 CHECK(patch_state IS NULL OR patch_state IN ('prepared','committed'));
+             CREATE UNIQUE INDEX one_prepared_patch_mutation_round_per_project
+                 ON project_mutation_rounds(project_id) WHERE patch_state='prepared';",
+        )?;
+        transaction.pragma_update(None, "user_version", 54)?;
+        transaction.commit()?;
+    }
     Ok(())
 }

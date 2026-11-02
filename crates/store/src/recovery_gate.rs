@@ -886,6 +886,47 @@ impl ProjectOperationRef {
         self.project
     }
 
+    /// Creates a child owned by Runtime work that may continue after this operation reference's
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] when the operation owner was abandoned or
+    /// the gate is poisoned, and [`StoreError::RecoveryTokenExhausted`] if the gate token space is
+    /// exhausted.
+    pub fn fork_worker(&self) -> Result<ProjectWorkerPermit, StoreError> {
+        let mut gate = lock_inner_gate(&self.inner)?;
+        let token = gate.next_token()?;
+        let state = gate
+            .projects
+            .get_mut(&self.project)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        let parent = state
+            .operations
+            .get_mut(&self.token)
+            .filter(|operation| operation.owner_live)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        parent.children = parent
+            .children
+            .checked_add(1)
+            .ok_or(StoreError::RecoveryTokenExhausted)?;
+        state.operations.insert(
+            token,
+            OperationState {
+                parent: Some(self.token),
+                children: 0,
+                in_flight: 0,
+                owner_live: true,
+                run: None,
+                generation: None,
+            },
+        );
+        Ok(ProjectWorkerPermit {
+            inner: Arc::clone(&self.inner),
+            project: self.project,
+            token,
+            active: true,
+        })
+    }
+
     /// Binds an admitted generation before its Store call returns to the Runtime owner.
     ///
     /// # Errors
@@ -1056,6 +1097,35 @@ impl ProjectWorkerRef {
             token: self.token,
             active: true,
         })
+    }
+
+    /// Closes the parent operation when its durable file decision cannot be settled. Existing
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] when this worker no longer belongs to a
+    /// live operation or its parent operation is unavailable, and [`StoreError::Poisoned`] if the
+    /// gate mutex is poisoned.
+    pub fn require_recovery(&self) -> Result<(), StoreError> {
+        let mut gate = lock_inner_gate(&self.inner)?;
+        let state = gate
+            .projects
+            .get_mut(&self.project)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        state.admission = AdmissionState::Closing;
+        let parent_token = state
+            .operations
+            .get(&self.token)
+            .ok_or(StoreError::InvalidOperationPermit)?
+            .parent;
+        if let Some(parent_token) = parent_token
+            && let Some(parent) = state.operations.get_mut(&parent_token)
+        {
+            parent.owner_live = false;
+            if parent.in_flight == 0 && parent.children == 0 {
+                state.operations.remove(&parent_token);
+            }
+        }
+        Ok(())
     }
 }
 

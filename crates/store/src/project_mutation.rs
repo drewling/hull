@@ -602,7 +602,7 @@ impl Store {
                 .query_row(
                     "SELECT id FROM project_mutation_rounds
                       WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4
-                        AND state='available'",
+                        AND state='available' AND patch_state IS NULL AND patch_member_count IS NULL",
                     params![
                         project.to_string(),
                         seat.to_string(),

@@ -4,8 +4,8 @@ use hull_core::{
     TaskId, Timestamp,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, ProjectMutationAfterImage, ProjectMutationSnapshotState, RecoveryStart,
-    Store, StoreError,
+    CURRENT_SCHEMA_VERSION, PatchRecoveryChange, ProjectMutationAfterImage,
+    ProjectMutationSnapshotState, RecoveryStart, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -236,6 +236,181 @@ fn multiple_file_before_images_are_retained_for_the_same_tool_round() {
         snapshots[1].before_bytes.as_deref(),
         Some(&b"two before"[..])
     );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keeps the complete commit, repeated-patch, and rollback-settlement journal sequence together."
+)]
+fn prepared_patch_journal_commits_complete_undo_and_settles_rollback_only() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("remove.txt"), b"remove before").unwrap();
+    std::fs::write(project_root.join("keep.txt"), b"keep before").unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let worker = operation.as_ref().fork_worker().unwrap();
+    let worker_ref = worker.as_ref();
+    let remove_path = ProjectRelativePath::new("remove.txt").unwrap();
+    let add_path = ProjectRelativePath::new("added.txt").unwrap();
+    let remove_capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &remove_path,
+            fence,
+        )
+        .unwrap();
+    let add_capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &add_path,
+            fence,
+        )
+        .unwrap();
+    assert!(remove_capture.newly_captured && add_capture.newly_captured);
+    let changes = vec![
+        PatchRecoveryChange {
+            path: remove_path.clone(),
+            before: Some(b"remove before".to_vec()),
+            after: None,
+            newly_captured_snapshot: true,
+        },
+        PatchRecoveryChange {
+            path: add_path.clone(),
+            before: None,
+            after: Some(b"added after".to_vec()),
+            newly_captured_snapshot: true,
+        },
+    ];
+    store
+        .prepare_patch_recovery_batch(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            fence,
+            &changes,
+            &worker_ref,
+        )
+        .unwrap();
+
+    std::fs::remove_file(project_root.join("remove.txt")).unwrap();
+    std::fs::write(project_root.join("added.txt"), b"added after").unwrap();
+    store
+        .commit_patch_recovery_batch(project, run.run, owner, 1, fence, &changes, &worker_ref)
+        .unwrap();
+
+    let repeated_capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &remove_path,
+            fence,
+        )
+        .unwrap();
+    assert!(!repeated_capture.newly_captured);
+    assert_eq!(repeated_capture.observed_hash, None);
+    let repeated_patch = [PatchRecoveryChange {
+        path: remove_path.clone(),
+        before: None,
+        after: Some(b"remove recreated".to_vec()),
+        newly_captured_snapshot: false,
+    }];
+    store
+        .prepare_patch_recovery_batch(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            fence,
+            &repeated_patch,
+            &worker_ref,
+        )
+        .unwrap();
+    store
+        .settle_rolled_back_patch_batch(project, run.run, owner, 1, fence, &worker_ref)
+        .unwrap();
+
+    let snapshots = store
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
+        .unwrap();
+    assert_eq!(snapshots.len(), 2);
+    let removed = snapshots
+        .iter()
+        .find(|snapshot| snapshot.path == remove_path)
+        .unwrap();
+    assert_eq!(removed.before_bytes.as_deref(), Some(&b"remove before"[..]));
+    assert_eq!(removed.after_hash, None);
+    assert_eq!(removed.state, ProjectMutationSnapshotState::Installed);
+    let added = snapshots
+        .iter()
+        .find(|snapshot| snapshot.path == add_path)
+        .unwrap();
+    assert_eq!(added.before_bytes, None);
+    assert_eq!(added.after_hash, Some(ContentHash::sha256(b"added after")));
+    assert_eq!(added.state, ProjectMutationSnapshotState::Installed);
+
+    let keep_path = ProjectRelativePath::new("keep.txt").unwrap();
+    store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            2,
+            &keep_path,
+            fence,
+        )
+        .unwrap();
+    store
+        .prepare_patch_recovery_batch(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            2,
+            fence,
+            &[PatchRecoveryChange {
+                path: keep_path.clone(),
+                before: Some(b"keep before".to_vec()),
+                after: Some(b"keep after".to_vec()),
+                newly_captured_snapshot: true,
+            }],
+            &worker_ref,
+        )
+        .unwrap();
+    store
+        .settle_rolled_back_patch_batch(project, run.run, owner, 2, fence, &worker_ref)
+        .unwrap();
+    assert_eq!(
+        store
+            .project_mutation_snapshots(project, run.run, owner, 1, fence)
+            .unwrap()
+            .len(),
+        2,
+        "settling a rolled-back patch must preserve completed Undo history"
+    );
+    assert_no_round_snapshots(&store, project, run.run, owner, 2, fence);
+
+    drop(worker);
+    complete_test_run(&store, &run, fence, operation);
 }
 
 #[test]
@@ -650,7 +825,8 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE work_outcomes;
              ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
              DROP TABLE host_conversation_draft;

@@ -110,6 +110,58 @@ impl Runtime {
         };
         let recovery_ref = recovery.as_ref();
 
+        // Refuse filesystem reconciliation while a durable live owner may still be writing.
+        let preflight = self
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
+            .await?;
+        ensure_no_live_owner_for_running_runs(&preflight, chrono::Utc::now())?;
+
+        let recovery_ref_for_journals = recovery_ref.clone();
+        let patch_batches = self
+            .store_call(move |store| {
+                store.load_patch_recovery_batches(project, &recovery_ref_for_journals)
+            })
+            .await?;
+        if !patch_batches.is_empty() {
+            let Some(root) = self.project_write_root(project)? else {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            };
+            for batch in patch_batches {
+                let batch_for_commit = batch.clone();
+                let recovery_ref_for_files = recovery_ref.clone();
+                let recovery_use = self
+                    .store_call(move |store| recovery_ref_for_files.enter(&store, project))
+                    .await?;
+                let installed = crate::project_apply_patch::reconcile_prepared_patch_batch(
+                    root.clone(),
+                    batch,
+                    Some(recovery_use),
+                )
+                .await
+                .map_err(|_| RuntimeError::StartupReconciliationRequired)?;
+                let recovery_ref_for_batch = recovery_ref.clone();
+                if installed {
+                    self.store_call(move |store| {
+                        store.commit_recovered_patch_batch(
+                            &batch_for_commit,
+                            &recovery_ref_for_batch,
+                        )
+                    })
+                    .await?;
+                } else {
+                    self.store_call(move |store| {
+                        store.settle_recovered_patch_batch(
+                            &batch_for_commit,
+                            &recovery_ref_for_batch,
+                        )
+                    })
+                    .await?;
+                }
+            }
+        }
+
         let snapshot = self
             .store_call(move |store| {
                 store.startup_recovery_snapshot(project, max_records, max_records)
@@ -257,6 +309,10 @@ impl Runtime {
             .values()
             .filter_map(|registration| match &registration.backend {
                 ToolBackend::ProjectFileWrite {
+                    project: tool_project,
+                    root,
+                }
+                | ToolBackend::ProjectApplyPatch {
                     project: tool_project,
                     root,
                 } if *tool_project == project => Some(root.clone()),

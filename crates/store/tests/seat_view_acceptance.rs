@@ -1186,6 +1186,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
         connection
             .execute_batch(
                 "PRAGMA foreign_keys=OFF;
+             DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
              DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;

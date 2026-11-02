@@ -43,6 +43,7 @@ mod manual_compact_caller;
 mod manual_context_compaction;
 mod migration;
 mod mission_usage;
+mod patch_recovery;
 mod persistence;
 mod project_active_work;
 mod project_definition;
@@ -50,6 +51,7 @@ mod project_lead;
 mod project_lead_work;
 mod project_list_events;
 mod project_mutation;
+pub use patch_recovery::{PatchRecoveryBatch, PatchRecoveryChange, PatchRecoveryMember};
 mod project_reads;
 mod project_recently_done;
 mod project_tree;
@@ -226,7 +228,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 53;
+pub const CURRENT_SCHEMA_VERSION: i64 = 54;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

@@ -371,6 +371,7 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
                     status,observed_hash,conflict_reason,undo_unavailable_round_id
                FROM staged_writes_v48;
              DROP TABLE staged_writes_v48;
+             DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
              CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;

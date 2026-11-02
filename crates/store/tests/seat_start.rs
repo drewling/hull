@@ -498,7 +498,8 @@ fn schema_migration_backfills_only_absent_delivery_controls() {
         .unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=51;",
         )
         .unwrap();

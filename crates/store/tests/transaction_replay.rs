@@ -55,7 +55,8 @@ fn version_52_upgrade_preserves_pending_wake_intents() {
     let legacy = rusqlite::Connection::open(&database).unwrap();
     legacy
         .execute_batch(
-            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=52;",
         )
         .unwrap();
@@ -1249,7 +1250,8 @@ fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
     let legacy = rusqlite::Connection::open(&database).unwrap();
     legacy
         .execute_batch(
-            "ALTER TABLE runs DROP COLUMN human_control_revision;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             ALTER TABLE runs DROP COLUMN human_control_revision;
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE wake_intents DROP COLUMN continuation_context;

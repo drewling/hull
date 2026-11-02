@@ -512,6 +512,7 @@ fn schema_42_migration_backfills_active_source_cursor_without_history() {
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
              DROP TABLE user_behavior_cursors;
              ALTER TABLE wake_intents DROP COLUMN continuation_context;",
         )
@@ -557,7 +558,8 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
              DROP TABLE blocked_run_resumes;
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
@@ -1670,7 +1672,8 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         .unwrap();
     connection
         .execute_batch(
-            "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+             DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
              DROP TABLE IF EXISTS blocked_run_resumes;
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
@@ -1739,6 +1742,7 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
              DROP TABLE manual_compact_caller_requests;
              DROP TABLE routine_send_command_reservations;
              DROP TABLE routine_send_operations;
+             DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
              DROP TABLE user_behavior_cursors;
              ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=37;",

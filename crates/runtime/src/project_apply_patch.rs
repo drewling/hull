@@ -10,7 +10,10 @@ use thiserror::Error;
 
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
-use hull_store::{ProjectMutationAfterImage, ProjectMutationCapture, StoreError};
+use hull_store::{
+    PatchRecoveryBatch, PatchRecoveryChange, ProjectMutationCapture, ProjectWorkerPermit,
+    ProjectWorkerRef, RecoveryUse, StoreError,
+};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -102,10 +105,88 @@ struct CapturedSnapshot {
     capture: ProjectMutationCapture,
 }
 
+struct PreparedPatchWork {
+    worker: ProjectWorkerPermit,
+    install_worker: ProjectWorkerPermit,
+    journal_changes: Vec<PatchRecoveryChange>,
+}
+
+pub(crate) enum PatchWorkGuard {
+    ProjectWorker { _permit: ProjectWorkerPermit },
+    Recovery { _permit: RecoveryUse },
+}
+
 pub(crate) struct SnapshotRestoreReport {
     pub(crate) restored_paths: Vec<ProjectRelativePath>,
     pub(crate) already_restored_paths: Vec<ProjectRelativePath>,
     pub(crate) conflicts: Vec<super::project_undo::ProjectUndoConflict>,
+}
+
+/// Returns `true` when every member is at its complete after-image and should become Undo history.
+/// Returns `false` after restoring a partial or not-yet-started install to all before-images.
+pub(crate) async fn reconcile_prepared_patch_batch(
+    project_root: PathBuf,
+    batch: PatchRecoveryBatch,
+    recovery_use: Option<RecoveryUse>,
+) -> Result<bool, String> {
+    let mut work_guard = recovery_use.map(|permit| PatchWorkGuard::Recovery { _permit: permit });
+    let root = fs::canonicalize(project_root)
+        .map_err(|_| "project root is unavailable for patch recovery".to_owned())?;
+    if !root.is_dir() || root.to_string_lossy() != batch.root_identity {
+        return Err("project folder changed since the patch journal was prepared".to_owned());
+    }
+
+    let mut all_after = true;
+    let mut rollback = Vec::new();
+    for member in &batch.members {
+        let current = read_project_file(&root, &member.path).map_err(|_| {
+            format!(
+                "{} cannot be safely read during patch recovery",
+                member.path
+            )
+        })?;
+        let current_hash = current.as_deref().map(ContentHash::sha256);
+        let before_matches =
+            current.is_some() == member.before.is_some() && current_hash == member.before_hash;
+        let after_matches =
+            current.is_some() == member.after_exists && current_hash == member.after_hash;
+        if !before_matches && !after_matches {
+            return Err(format!(
+                "{} changed outside the interrupted patch; recovery was not applied",
+                member.path
+            ));
+        }
+        all_after &= after_matches;
+        if !before_matches {
+            rollback.push(PlannedFileChange {
+                path: member.path.clone(),
+                before: current,
+                after: member.before.clone(),
+            });
+        }
+    }
+    if all_after {
+        return Ok(true);
+    }
+    if !rollback.is_empty() {
+        stage_and_install_patch(&root, rollback, CancellationToken::new(), work_guard.take())
+            .await
+            .map_err(tool_outcome_message)?;
+    }
+
+    for member in &batch.members {
+        let current = read_project_file(&root, &member.path)
+            .map_err(|_| format!("{} cannot be verified after patch recovery", member.path))?;
+        if current.is_some() != member.before.is_some()
+            || current.as_deref().map(ContentHash::sha256) != member.before_hash
+        {
+            return Err(format!(
+                "{} could not be verified at its before-image after patch recovery",
+                member.path
+            ));
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) async fn restore_project_mutation_snapshots(
@@ -162,7 +243,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        stage_and_install_patch(&root, planned, CancellationToken::new())
+        stage_and_install_patch(&root, planned, CancellationToken::new(), None)
             .await
             .map_err(tool_outcome_message)?;
         paths
@@ -213,48 +294,61 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        let captures = match self
-            .capture_patch_snapshots(project, &root, context, &planned)
+        let PreparedPatchWork {
+            worker,
+            install_worker,
+            journal_changes,
+        } = match self
+            .prepare_patch_work(project, &root, context, &planned)
             .await
         {
-            Ok(captures) => captures,
-            Err(error) => return patch_error("snapshot_failed", &error),
+            Ok(prepared) => prepared,
+            Err(outcome) => return outcome,
         };
-        let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
+        let worker_ref = worker.as_ref();
+        let staged = match stage_and_install_patch(
+            &root,
+            planned,
+            cancellation.clone(),
+            Some(PatchWorkGuard::ProjectWorker {
+                _permit: install_worker,
+            }),
+        )
+        .await
+        {
             Ok(staged) => staged,
             Err(error) => {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
+                if !is_unverified_patch_rollback(&error)
+                    && let Err(settle_error) = self
+                        .settle_rolled_back_patch(project, context, &worker_ref)
+                        .await
+                {
+                    return patch_error(
+                        "patch_rollback",
+                        &format!(
+                            "patch install failed: {}; before-image journal settlement failed: {settle_error}",
+                            tool_outcome_message(error)
+                        ),
+                    );
+                }
                 return error;
             }
         };
         if cancellation.is_cancelled() {
-            let outcome = rollback_cancelled_patch(staged).await;
-            self.discard_patch_captures(project, context, &captures)
+            return self
+                .rollback_cancelled_patch(project, context, &worker_ref, staged)
                 .await;
-            return outcome;
         }
         if let Err(error) = self
-            .complete_patch_snapshots(project, context, &staged)
+            .commit_patch_recovery(project, context, &worker_ref, journal_changes)
             .await
         {
-            let rollback_failed_paths = rollback_staged_patch_async(staged).await;
-            self.discard_patch_captures(project, context, &captures)
-                .await;
-            return match rollback_failed_paths {
-                Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
-                Ok(paths) => patch_error(
-                    "patch_rollback",
-                    &format!(
-                        "snapshot completion failed: {error}; rollback could not restore: {}",
-                        display_paths(&paths)
-                    ),
+            return patch_error(
+                "patch_rollback",
+                &format!(
+                    "patch files were installed, but Undo history could not be confirmed; the recovery journal was retained: {error}"
                 ),
-                Err(()) => patch_error(
-                    "patch_rollback",
-                    &format!("snapshot completion failed: {error}; rollback could not be verified"),
-                ),
-            };
+            );
         }
 
         ToolOutcome::Success {
@@ -264,35 +358,151 @@ impl Runtime {
         }
     }
 
-    async fn complete_patch_snapshots(
+    async fn rollback_cancelled_patch(
         &self,
         project: ProjectId,
         context: &ProjectMutationContext,
-        staged: &[StagedChange],
+        worker: &ProjectWorkerRef,
+        staged: Vec<StagedChange>,
+    ) -> ToolOutcome {
+        let rollback_worker = match context.operation.fork_worker() {
+            Ok(worker) => worker,
+            Err(error) => {
+                return patch_error(
+                    "patch_rollback",
+                    &format!(
+                        "patch was installed, but rollback could not be scheduled safely: {error}"
+                    ),
+                );
+            }
+        };
+        let outcome = rollback_cancelled_patch(
+            staged,
+            PatchWorkGuard::ProjectWorker {
+                _permit: rollback_worker,
+            },
+        )
+        .await;
+        if !is_unverified_patch_rollback(&outcome)
+            && let Err(error) = self
+                .settle_rolled_back_patch(project, context, worker)
+                .await
+        {
+            return patch_error(
+                "patch_rollback",
+                &format!("patch was restored but its journal could not be settled: {error}"),
+            );
+        }
+        outcome
+    }
+
+    async fn commit_patch_recovery(
+        &self,
+        project: ProjectId,
+        context: &ProjectMutationContext,
+        worker: &ProjectWorkerRef,
+        changes: Vec<PatchRecoveryChange>,
     ) -> Result<(), String> {
-        let after_images = staged
-            .iter()
-            .map(|item| ProjectMutationAfterImage {
-                path: item.change.path.clone(),
-                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
-            })
-            .collect::<Vec<_>>();
         let run = context.run.run;
         let seat = context.fence().seat;
         let tool_round = context.tool_round;
         let fence = context.fence();
+        let worker = worker.clone();
         self.store_call(move |store| {
-            store.complete_project_mutation_snapshots(
-                project,
-                run,
-                seat,
-                tool_round,
-                &after_images,
-                fence,
+            store.commit_patch_recovery_batch(
+                project, run, seat, tool_round, fence, &changes, &worker,
             )
         })
         .await
         .map_err(|error| error.to_string())
+    }
+
+    async fn settle_rolled_back_patch(
+        &self,
+        project: ProjectId,
+        context: &ProjectMutationContext,
+        worker: &ProjectWorkerRef,
+    ) -> Result<(), String> {
+        let run = context.run.run;
+        let seat = context.fence().seat;
+        let tool_round = context.tool_round;
+        let fence = context.fence();
+        let worker = worker.clone();
+        self.store_call(move |store| {
+            store.settle_rolled_back_patch_batch(project, run, seat, tool_round, fence, &worker)
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    async fn prepare_patch_work(
+        &self,
+        project: ProjectId,
+        root: &Path,
+        context: &ProjectMutationContext,
+        planned: &[PlannedFileChange],
+    ) -> Result<PreparedPatchWork, ToolOutcome> {
+        let captures = self
+            .capture_patch_snapshots(project, root, context, planned)
+            .await
+            .map_err(|error| patch_error("snapshot_failed", &error))?;
+        let worker = match context.operation.fork_worker() {
+            Ok(worker) => worker,
+            Err(error) => {
+                self.discard_patch_captures(project, context, &captures)
+                    .await;
+                return Err(patch_error("snapshot_failed", &error.to_string()));
+            }
+        };
+        let install_worker = match context.operation.fork_worker() {
+            Ok(worker) => worker,
+            Err(error) => {
+                self.discard_patch_captures(project, context, &captures)
+                    .await;
+                return Err(patch_error("snapshot_failed", &error.to_string()));
+            }
+        };
+        let journal_changes = planned
+            .iter()
+            .zip(&captures)
+            .map(|(change, capture)| PatchRecoveryChange {
+                path: change.path.clone(),
+                before: change.before.clone(),
+                after: change.after.clone(),
+                newly_captured_snapshot: capture.capture.newly_captured,
+            })
+            .collect::<Vec<_>>();
+        let journal_root = root.to_path_buf();
+        let run = context.run.run;
+        let seat = context.fence().seat;
+        let tool_round = context.tool_round;
+        let fence = context.fence();
+        let worker_ref = worker.as_ref();
+        let changes_for_prepare = journal_changes.clone();
+        if let Err(error) = self
+            .store_call(move |store| {
+                store.prepare_patch_recovery_batch(
+                    &journal_root,
+                    project,
+                    run,
+                    seat,
+                    tool_round,
+                    fence,
+                    &changes_for_prepare,
+                    &worker_ref,
+                )
+            })
+            .await
+        {
+            self.discard_patch_captures(project, context, &captures)
+                .await;
+            return Err(patch_error("snapshot_failed", &error.to_string()));
+        }
+        Ok(PreparedPatchWork {
+            worker,
+            install_worker,
+            journal_changes,
+        })
     }
 
     async fn capture_patch_snapshots(
@@ -412,19 +622,26 @@ async fn stage_and_install_patch(
     root: &Path,
     planned: Vec<PlannedFileChange>,
     cancellation: CancellationToken,
+    work_guard: Option<PatchWorkGuard>,
 ) -> Result<Vec<StagedChange>, ToolOutcome> {
     let root_for_stage = root.to_path_buf();
-    let staged =
-        match tokio::task::spawn_blocking(move || stage_patch(&root_for_stage, planned)).await {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return Err(patch_error("patch_failed", &error.to_string())),
-            Err(_) => {
-                return Err(patch_error(
-                    "patch_failed",
-                    "patch staging could not complete",
-                ));
-            }
-        };
+    let (staged, work_guard) = match tokio::task::spawn_blocking(move || {
+        let staged = stage_patch(&root_for_stage, planned);
+        (staged, work_guard)
+    })
+    .await
+    {
+        Ok((Ok(staged), work_guard)) => (staged, work_guard),
+        Ok((Err(error), _work_guard)) => {
+            return Err(patch_error("patch_failed", &error.to_string()));
+        }
+        Err(_) => {
+            return Err(patch_error(
+                "patch_failed",
+                "patch staging could not complete",
+            ));
+        }
+    };
     if cancellation.is_cancelled() {
         cleanup_stages(&staged);
         return Err(patch_error(
@@ -433,6 +650,7 @@ async fn stage_and_install_patch(
         ));
     }
     let (staged, result) = tokio::task::spawn_blocking(move || {
+        let _work_guard = work_guard;
         let mut staged = staged;
         let result = install_staged_patch(&mut staged, |_, _| {
             if cancellation.is_cancelled() {
@@ -444,13 +662,21 @@ async fn stage_and_install_patch(
         (staged, result)
     })
     .await
-    .map_err(|_| patch_error("patch_failed", "patch installation could not complete"))?;
+    .map_err(|_| {
+        patch_error(
+            "patch_rollback",
+            "patch installation outcome could not be verified",
+        )
+    })?;
     result.map_err(|failure| install_failure_outcome(&failure))?;
     Ok(staged)
 }
 
-async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
-    match rollback_staged_patch_async(staged).await {
+async fn rollback_cancelled_patch(
+    staged: Vec<StagedChange>,
+    work_guard: PatchWorkGuard,
+) -> ToolOutcome {
+    match rollback_staged_patch_async(staged, work_guard).await {
         Ok(paths) if paths.is_empty() => patch_error(
             "cancelled",
             "patch was cancelled and all changed files were restored",
@@ -471,10 +697,14 @@ async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
 
 async fn rollback_staged_patch_async(
     staged: Vec<StagedChange>,
+    work_guard: PatchWorkGuard,
 ) -> Result<Vec<ProjectRelativePath>, ()> {
-    tokio::task::spawn_blocking(move || rollback_staged_patch(&staged))
-        .await
-        .map_err(|_| ())
+    tokio::task::spawn_blocking(move || {
+        let _work_guard = work_guard;
+        rollback_staged_patch(&staged)
+    })
+    .await
+    .map_err(|_| ())
 }
 
 fn patch_error(code: &str, message: &str) -> ToolOutcome {
@@ -497,7 +727,15 @@ fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
             display_paths(&failure.rollback_failed_paths)
         )
     };
-    patch_error("patch_install_failed", &message)
+    if failure.rollback_failed_paths.is_empty() {
+        patch_error("patch_install_failed", &message)
+    } else {
+        patch_error("patch_rollback", &message)
+    }
+}
+
+fn is_unverified_patch_rollback(outcome: &ToolOutcome) -> bool {
+    matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
 }
 
 fn display_paths(paths: &[ProjectRelativePath]) -> String {

@@ -691,3 +691,91 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
 }
+
+#[tokio::test]
+async fn startup_patch_recovery_restores_a_partial_install_to_all_before_images() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("one.txt"), b"one after").unwrap();
+    fs::write(root.join("two.txt"), b"two before").unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("one.txt").unwrap(),
+                before: Some(b"one before".to_vec()),
+                before_hash: Some(ContentHash::sha256(b"one before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"one after")),
+                newly_captured_snapshot: true,
+            },
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("two.txt").unwrap(),
+                before: Some(b"two before".to_vec()),
+                before_hash: Some(ContentHash::sha256(b"two before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"two after")),
+                newly_captured_snapshot: true,
+            },
+        ],
+    };
+
+    let installed =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root.clone(), batch, None)
+            .await
+            .unwrap();
+
+    assert!(
+        !installed,
+        "a partial install must be rolled back, not committed"
+    );
+    assert_eq!(fs::read(root.join("one.txt")).unwrap(), b"one before");
+    assert_eq!(fs::read(root.join("two.txt")).unwrap(), b"two before");
+}
+
+#[tokio::test]
+async fn startup_patch_recovery_does_not_touch_any_file_if_one_member_has_unexpected_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("one.txt"), b"one after").unwrap();
+    fs::write(root.join("two.txt"), b"unexpected").unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("one.txt").unwrap(),
+                before: Some(b"one before".to_vec()),
+                before_hash: Some(ContentHash::sha256(b"one before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"one after")),
+                newly_captured_snapshot: true,
+            },
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("two.txt").unwrap(),
+                before: Some(b"two before".to_vec()),
+                before_hash: Some(ContentHash::sha256(b"two before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"two after")),
+                newly_captured_snapshot: true,
+            },
+        ],
+    };
+
+    let result =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root.clone(), batch, None).await;
+
+    assert!(
+        result.is_err(),
+        "unexpected bytes must keep recovery fail-closed"
+    );
+    assert_eq!(fs::read(root.join("one.txt")).unwrap(), b"one after");
+    assert_eq!(fs::read(root.join("two.txt")).unwrap(), b"unexpected");
+}
