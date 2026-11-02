@@ -35,10 +35,13 @@ pub(super) fn tool_arguments_match(
             return false;
         }
     }
-    if schema_object
-        .get("type")
-        .is_some_and(|kind| kind.as_str() != Some("object"))
-    {
+    if schema_object.get("type").is_some_and(|kind| match kind {
+        serde_json::Value::String(kind) => kind != "object",
+        serde_json::Value::Array(kinds) => {
+            !kinds.iter().any(|kind| kind.as_str() == Some("object"))
+        }
+        _ => true,
+    }) {
         return false;
     }
     if let Some(required) = schema_object.get("required") {
@@ -325,5 +328,43 @@ mod tests {
             "maxItems": -1
         });
         assert!(!supported_host_tool_schema(&malformed));
+    }
+
+    #[test]
+    fn nullable_object_properties_accept_objects_and_null_but_reject_invalid_values() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "type": ["object", "null"],
+                    "properties": {"offset": {"type": "integer"}},
+                    "required": ["offset"],
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        });
+
+        assert!(supported_host_tool_schema(&schema));
+        assert!(tool_arguments_match(
+            &schema,
+            &serde_json::json!({"cursor": null})
+        ));
+        assert!(tool_arguments_match(
+            &schema,
+            &serde_json::json!({"cursor": {"offset": 12}})
+        ));
+        assert!(!tool_arguments_match(
+            &schema,
+            &serde_json::json!({"cursor": "not a cursor"})
+        ));
+        assert!(!tool_arguments_match(
+            &schema,
+            &serde_json::json!({"cursor": {"offset": "12"}})
+        ));
+        assert!(!tool_arguments_match(
+            &schema,
+            &serde_json::json!({"cursor": {"offset": 12, "extra": true}})
+        ));
     }
 }
