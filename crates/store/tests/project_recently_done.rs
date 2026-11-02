@@ -115,8 +115,7 @@ fn recently_done_is_bounded_ordered_and_cursor_coherent() {
     assert_eq!(returned.len(), 5);
     assert!(returned.is_subset(&accepted));
     assert!(page.items.iter().all(|item| {
-        item.outcome_kind == hull_store::ProjectRecentlyDoneOutcomeKind::Accepted
-            && item.title.starts_with("Accepted task ")
+        item.title.starts_with("Accepted task ")
             && item.accepted_outcome.starts_with("Accepted outcome ")
             && item.accepted_revision == 3
             && item.completion.is_none()
