@@ -50,6 +50,15 @@ pub(super) fn replay_receipt<T: DeserializeOwned>(
     command_id: CommandId,
     payload_hash: &ContentHash,
 ) -> Result<Option<T>, StoreError> {
+    replay_receipt_with_legacy_hash(connection, command_id, payload_hash, None)
+}
+
+pub(super) fn replay_receipt_with_legacy_hash<T: DeserializeOwned>(
+    connection: &Connection,
+    command_id: CommandId,
+    payload_hash: &ContentHash,
+    legacy_payload_hash: Option<&ContentHash>,
+) -> Result<Option<T>, StoreError> {
     let stored: Option<(String, String)> = connection
         .query_row(
             "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
@@ -58,7 +67,10 @@ pub(super) fn replay_receipt<T: DeserializeOwned>(
         )
         .optional()?;
     match stored {
-        Some((hash, receipt)) if hash == payload_hash.as_str() => {
+        Some((hash, receipt))
+            if hash == payload_hash.as_str()
+                || legacy_payload_hash.is_some_and(|legacy| hash == legacy.as_str()) =>
+        {
             Ok(Some(serde_json::from_str(&receipt)?))
         }
         Some(_) => Err(StoreError::CommandPayloadConflict),

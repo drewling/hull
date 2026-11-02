@@ -812,6 +812,7 @@ mod tests {
             .execute_batch(
                 "ALTER TABLE seats DROP COLUMN working_directory_path;
                  ALTER TABLE seats DROP COLUMN working_directory_revision;
+                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
                  PRAGMA user_version=48;",
             )
             .unwrap();
