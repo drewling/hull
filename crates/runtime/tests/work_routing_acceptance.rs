@@ -455,6 +455,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         &directory.path().join("artifacts"),
         &CliCommand::SeatTranscript {
             seat: seat_text.clone(),
+            cursor: None,
         },
     )
     .await

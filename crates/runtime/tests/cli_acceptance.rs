@@ -20,7 +20,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, Message,
     MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
-    SourceRevision, TaskId, ViewAvailability,
+    SourceRevision, TaskId, TranscriptCursor, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -453,7 +453,8 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         project,
         &directory.path().join("artifacts"),
         &CliCommand::SeatTranscript {
-            seat: seat_argument,
+            seat: seat_argument.clone(),
+            cursor: None,
         },
     )
     .await
@@ -463,6 +464,180 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
             .unwrap()
             .contains("CLI e2e response")
     );
+
+    let transcript_run: RunId = serde_json::from_value(transcript["run"].clone()).unwrap();
+    let snapshot_cursor: EventCursor =
+        serde_json::from_value(transcript["snapshot_cursor"].clone()).unwrap();
+    let high_water_sequence = transcript["high_water_sequence"].as_u64().unwrap();
+    let invalid_cursor = TranscriptCursor::new(
+        project,
+        transcript_run,
+        Some(high_water_sequence + 1),
+        high_water_sequence,
+        snapshot_cursor,
+    );
+    let invalid_cursor_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "transcript".into(),
+        "--cursor".into(),
+        serde_json::to_string(&invalid_cursor).unwrap(),
+    ])
+    .unwrap();
+    let invalid_cursor_result = cli::execute(
+        &reopened,
+        project,
+        &directory.path().join("artifacts"),
+        &invalid_cursor_command.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        invalid_cursor_result["partial_error"],
+        "transcript_cursor_invalid"
+    );
+    assert!(invalid_cursor_result["restart_required"].as_bool().unwrap());
+    assert_ne!(invalid_cursor_result["has_more"], true);
+    assert!(!invalid_cursor_result["complete"].as_bool().unwrap());
+    assert_eq!(
+        invalid_cursor_result["next_cursor"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        invalid_cursor_result["messages"]
+            .as_array()
+            .unwrap()
+            .as_slice(),
+        &[] as &[serde_json::Value]
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn overflowed_transcript_cursor_requires_restart_without_losing_messages() {
+    let directory = TempDir::new().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = new_runtime(directory.path(), &calls);
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Transcript cursor overflow".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .await
+        .unwrap();
+
+    let seat_argument = serde_json::to_value(seat)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let send = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "--route".into(),
+        "cli-test-route".into(),
+        "--source".into(),
+        "Cargo.toml".into(),
+        "Say hello".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &send.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let transcript = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::SeatTranscript {
+            seat: seat_argument.clone(),
+            cursor: None,
+        },
+    )
+    .await
+    .unwrap();
+    let run: RunId = serde_json::from_value(transcript["run"].clone()).unwrap();
+    let snapshot_cursor: EventCursor =
+        serde_json::from_value(transcript["snapshot_cursor"].clone()).unwrap();
+    let overflow_cursor =
+        TranscriptCursor::new(project, run, Some(u64::MAX), u64::MAX, snapshot_cursor);
+    let overflow_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "transcript".into(),
+        "--cursor".into(),
+        serde_json::to_string(&overflow_cursor).unwrap(),
+    ])
+    .unwrap();
+    let overflow_result = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &overflow_command.command,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        overflow_result["partial_error"],
+        "transcript_cursor_invalid"
+    );
+    assert!(overflow_result["restart_required"].as_bool().unwrap());
+    assert_eq!(overflow_result["next_cursor"], serde_json::Value::Null);
+    assert_eq!(overflow_result["snapshot_cursor"], serde_json::Value::Null);
+    assert_eq!(
+        overflow_result["high_water_sequence"],
+        serde_json::Value::Null
+    );
+    assert_eq!(overflow_result["messages"], serde_json::json!([]));
+
+    let reread = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &CliCommand::SeatTranscript {
+            seat: seat_argument,
+            cursor: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reread["run"], transcript["run"]);
+    assert_eq!(reread["messages"], transcript["messages"]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

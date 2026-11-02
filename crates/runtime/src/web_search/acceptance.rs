@@ -861,6 +861,7 @@ async fn cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart() 
         &data_dir.join("artifacts"),
         &cli::CliCommand::SeatTranscript {
             seat: seat.to_string(),
+            cursor: None,
         },
     )
     .await
@@ -892,6 +893,7 @@ async fn cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart() 
         &data_dir.join("artifacts"),
         &cli::CliCommand::SeatTranscript {
             seat: seat.to_string(),
+            cursor: None,
         },
     )
     .await
