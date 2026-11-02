@@ -341,6 +341,7 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
+                    .h(px(CONTROL_HEIGHT_SM))
                     .secondary()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_now(&routine_for_run, cx);
@@ -350,6 +351,7 @@ impl RoutinesView {
                 Button::new(format!("routine-actions-{}", routine.id))
                     .icon(IconName::Ellipsis)
                     .small()
+                    .h(px(CONTROL_HEIGHT_SM))
                     .outline()
                     .tooltip("Routine actions")
                     .accessibility_label("Routine actions")
