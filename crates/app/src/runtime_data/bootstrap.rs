@@ -883,7 +883,14 @@ impl RuntimeProjectData {
             })?;
         let target_guidance = routine_target_guidance(requested_seat);
         let instruction = format!(
-            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} Ask concise follow-up questions when schedule or instruction is unclear. Do not say a routine exists until the routine creation tool confirms it."
+            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
+             Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
+             Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
+             For one-off schedules, ask for an exact date and time with an explicit UTC offset. \
+             The creation tool supports only one-off, daily, and weekly schedules; explain and clarify rather than approximating any other cadence. \
+             Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
+             After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
+             If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
         );
         let result = self
             .send_seat_message_with_instruction(seat, text, Some(instruction))

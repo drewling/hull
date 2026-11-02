@@ -85,61 +85,39 @@ pub(crate) struct HookConfigPaths {
     pub(crate) project_root: PathBuf,
 }
 
-#[derive(Clone, Debug)]
-struct HookFile {
-    source: HookSource,
-    path: PathBuf,
-}
-
 pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
-    let mut files = Vec::new();
-    files.push(HookFile {
-        source: HookSource {
-            label: "user hooks.json",
-            path: user_data_dir.join("hooks.json"),
-        },
+    let mut files = vec![HookSource {
+        label: "user hooks.json",
         path: user_data_dir.join("hooks.json"),
-    });
+    }];
     if let Some(home) = std::env::var_os("HOME") {
-        let path = PathBuf::from(home).join(".claude/settings.json");
-        files.push(HookFile {
-            source: HookSource {
-                label: "user .claude/settings.json",
-                path: path.clone(),
-            },
-            path,
+        files.push(HookSource {
+            label: "user .claude/settings.json",
+            path: PathBuf::from(home).join(".claude/settings.json"),
         });
     }
-    let project_hooks = project_root.join("hooks.json");
-    files.push(HookFile {
-        source: HookSource {
-            label: "project hooks.json",
-            path: project_hooks.clone(),
-        },
-        path: project_hooks,
+    files.push(HookSource {
+        label: "project hooks.json",
+        path: project_root.join("hooks.json"),
     });
-    let project_settings = project_root.join(".claude/settings.json");
-    files.push(HookFile {
-        source: HookSource {
-            label: "project .claude/settings.json",
-            path: project_settings.clone(),
-        },
-        path: project_settings,
+    files.push(HookSource {
+        label: "project .claude/settings.json",
+        path: project_root.join(".claude/settings.json"),
     });
 
     load_hook_files(files)
 }
 
-fn load_hook_files(files: Vec<HookFile>) -> HookConfig {
+fn load_hook_files(files: Vec<HookSource>) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashSet::new();
-    for file in files {
-        let contents = match fs::read(&file.path) {
+    for source in files {
+        let contents = match fs::read(&source.path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
                 config.diagnostics.push(HookDiagnostic {
-                    source: file.source,
+                    source,
                     message: "could not read hook configuration",
                 });
                 continue;
@@ -147,12 +125,12 @@ fn load_hook_files(files: Vec<HookFile>) -> HookConfig {
         };
         let Ok(parsed) = serde_json::from_slice::<Value>(&contents) else {
             config.diagnostics.push(HookDiagnostic {
-                source: file.source,
+                source,
                 message: "hook configuration is not valid JSON",
             });
             continue;
         };
-        append_hook_value(&mut config, &mut seen, &file.source, &parsed);
+        append_hook_value(&mut config, &mut seen, &source, &parsed);
     }
     config
 }
@@ -481,48 +459,7 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
-    let ToolOutcome::Success { content } = outcome else {
-        return Err("hook process did not exit successfully");
-    };
-    let text = content
-        .iter()
-        .find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .ok_or("hook process returned no output")?;
-    let stdout = text
-        .strip_prefix("stdout:\n")
-        .ok_or("hook process output could not be read")?
-        .split_once("\nstderr:\n")
-        .map_or_else(
-            || text.strip_prefix("stdout:\n").unwrap_or(text),
-            |(stdout, _)| stdout,
-        );
-    let value: Value = serde_json::from_str(stdout.trim())
-        .map_err(|_| "hook process output was not valid JSON")?;
-    let Some(output) = value.get("hookSpecificOutput") else {
-        return Ok(None);
-    };
-    if output
-        .get("hookEventName")
-        .and_then(Value::as_str)
-        .ok_or("hook output did not identify its event")?
-        != HookEvent::SessionStart.as_str()
-    {
-        return Err("hook output used an unsupported event contract");
-    }
-    let Some(context) = output.get("additionalContext") else {
-        return Ok(None);
-    };
-    let context = context
-        .as_str()
-        .ok_or("additionalContext must be text")?
-        .trim();
-    if context.len() > 32 * 1024 {
-        return Err("additionalContext exceeded the size limit");
-    }
-    Ok((!context.is_empty()).then(|| context.to_owned()))
+    parse_additional_context(parse_event_output(outcome, HookEvent::SessionStart)?)
 }
 
 pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
@@ -573,9 +510,9 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
-        load_hook_files, post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome,
-        redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource, load_hook_files,
+        post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
+        session_start_context, stop_decision, user_prompt_submit_decision,
     };
     use hull_core::{ContentBlock, ToolOutcome};
     use std::{fs, time::Duration};
@@ -596,18 +533,12 @@ mod tests {
         )
         .unwrap();
         let config = load_hook_files(vec![
-            HookFile {
-                source: HookSource {
-                    label: "user hooks.json",
-                    path: user_path.clone(),
-                },
+            HookSource {
+                label: "user hooks.json",
                 path: user_path,
             },
-            HookFile {
-                source: HookSource {
-                    label: "project hooks.json",
-                    path: project_path.clone(),
-                },
+            HookSource {
+                label: "project hooks.json",
                 path: project_path,
             },
         ]);
@@ -647,18 +578,12 @@ mod tests {
         )
         .unwrap();
         let config = load_hook_files(vec![
-            HookFile {
-                source: HookSource {
-                    label: "user hooks.json",
-                    path: malformed.clone(),
-                },
+            HookSource {
+                label: "user hooks.json",
                 path: malformed,
             },
-            HookFile {
-                source: HookSource {
-                    label: "project hooks.json",
-                    path: valid.clone(),
-                },
+            HookSource {
+                label: "project hooks.json",
                 path: valid,
             },
         ]);
