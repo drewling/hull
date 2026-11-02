@@ -2,7 +2,7 @@
 
 ## Current state
 
-Batch 1 is partial: the implicit route-set deadline and route/fallback-count caps are removed, shell has no implicit deadline or 24-hour rejection, and file reads can continue by version-checked pages. Per-route connection timeouts are configurable with a 10-second default. Large streamed edits/writes/patches and representative acceptance remain.
+Batch 1 is partial: the implicit route-set deadline and route/fallback-count caps are removed, shell has no implicit deadline or 24-hour rejection, and file reads can continue by version-checked pages. Per-route connection timeouts are configurable with a 10-second default. Public project writes now accept content above the former 1 MiB admission ceiling while retaining staged writes and visible undo-unavailable outcomes. Chunked write/edit handling, large patch recovery, and representative acceptance remain.
 
 Batch 2 is partial: transcript, mission, briefing, presence and startup recovery have bounded cursor/page paths. Transcript continuation rejects cursors without a last sequence so malformed resumes cannot replay from the first page. Oversized briefing events now preserve folded results and report the blocker and exact unscanned project scope without exposing an unsafe continuation cursor. This path is intentionally non-resumable until the blocking event is readable. Broader partial-scan acceptance remains open. Public full-snapshot and staged-write limits remain.
 
