@@ -49,19 +49,17 @@ fn wait_for_briefing_state(
     }
 }
 
-fn wait_for_runtime_bootstrap(
+fn runtime_bootstrap_condition(
     window: &mut gpui::VisualTestContext,
     shell: &Entity<super::AppShell>,
-    phase: &str,
-    predicate: impl Fn(&super::AppShell) -> bool,
-) {
+    timeout: std::time::Duration,
+    predicate: &dyn Fn(&super::AppShell) -> bool,
+) -> bool {
     let background_executor = window.executor();
     let mut notifications = window.notifications(shell);
     let foreground_executor = window.foreground_executor().clone();
-    let completed = foreground_executor.block_test(async {
-        let timeout = background_executor
-            .timer(std::time::Duration::from_secs(60))
-            .fuse();
+    foreground_executor.block_test(async {
+        let timeout = background_executor.timer(timeout).fuse();
         futures_util::pin_mut!(timeout);
 
         loop {
@@ -84,8 +82,24 @@ fn wait_for_runtime_bootstrap(
                 _ = timeout => return false,
             }
         }
-    });
-    assert!(completed, "timed out waiting for runtime startup {phase}");
+    })
+}
+
+fn wait_for_runtime_bootstrap(
+    window: &mut gpui::VisualTestContext,
+    shell: &Entity<super::AppShell>,
+    phase: &str,
+    predicate: impl Fn(&super::AppShell) -> bool,
+) {
+    assert!(
+        runtime_bootstrap_condition(
+            window,
+            shell,
+            std::time::Duration::from_secs(60),
+            &predicate,
+        ),
+        "timed out waiting for runtime startup {phase}"
+    );
     assert!(
         window.update(|_, cx| predicate(shell.read(cx))),
         "runtime startup {phase} did not reach the expected state"
@@ -246,6 +260,17 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
         shell.runtime_bootstrap_task.is_none()
             && shell.runtime_startup_error.as_deref() == Some("App data directory is unavailable")
     });
+    assert!(!runtime_bootstrap_condition(
+        window,
+        &shell,
+        std::time::Duration::from_millis(1),
+        &|_| false,
+    ));
+    assert!(window.update(|_, cx| {
+        let shell = shell.read(cx);
+        shell.runtime_bootstrap_task.is_none()
+            && shell.runtime_startup_error.as_deref() == Some("App data directory is unavailable")
+    }));
 
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(window.update(|_, cx| { shell.read(cx).destination == super::AppDestination::Inbox }));
