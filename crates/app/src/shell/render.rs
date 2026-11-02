@@ -678,8 +678,19 @@ impl AppShell {
                     view.update(cx, |view, cx| view.set_role(role.clone(), cx));
                     view.clone()
                 } else {
+                    let refresh_project_home = std::rc::Rc::new(cx.listener(|shell, _, _, cx| {
+                        shell.request_project_home_load(cx);
+                    }));
                     let view = cx.new(|cx| {
-                        SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
+                        SeatViewEntity::new(
+                            data,
+                            Some(refresh_project_home),
+                            target,
+                            runtime_seat.clone(),
+                            theme,
+                            window,
+                            cx,
+                        )
                     });
                     view.update(cx, |view, cx| view.set_role(role.clone(), cx));
                     let _ = self
