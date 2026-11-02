@@ -54,11 +54,19 @@ fn wait_for_runtime_bootstrap(
     phase: &str,
     predicate: impl Fn(&super::AppShell) -> bool,
 ) {
-    let task =
-        window.update(|_, cx| shell.update(cx, |shell, _| shell.runtime_bootstrap_task.take()));
-    window
-        .foreground_executor()
-        .block_test(task.expect("runtime bootstrap task is running"));
+    loop {
+        window.run_until_parked();
+        let task_ready = window.update(|_, cx| {
+            shell
+                .read(cx)
+                .runtime_bootstrap_task
+                .as_ref()
+                .map_or(true, |task| task.is_ready())
+        });
+        if task_ready {
+            break;
+        }
+    }
     assert!(
         window.update(|_, cx| predicate(shell.read(cx))),
         "runtime startup {phase} did not reach the expected state"
