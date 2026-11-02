@@ -2,7 +2,7 @@
 
 ## Current state
 
-Batch 1 is partial: the implicit route-set deadline and route/fallback-count caps are removed, shell has no implicit deadline or 24-hour rejection, and file reads can continue by version-checked pages. Large streamed edits/writes/patches and several configurable timeouts remain.
+Batch 1 is partial: the implicit route-set deadline and route/fallback-count caps are removed, shell has no implicit deadline or 24-hour rejection, and file reads can continue by version-checked pages. Per-route connection timeouts are configurable with a 10-second default. Large streamed edits/writes/patches and representative acceptance remain.
 
 Batch 2 is partial: transcript, mission, briefing, presence and startup recovery have bounded cursor/page paths. Public full-snapshot and staged-write limits remain. Project-context scans and resumable partial outcomes after resource errors are not complete.
 
