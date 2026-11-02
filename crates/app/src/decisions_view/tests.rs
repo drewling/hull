@@ -143,6 +143,7 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
 
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
+    let other_project = ProjectId::new();
     let runtime = Runtime::new(
         Store::open(root.path().join("project-inbox-entry.sqlite")).expect("test store"),
         root.path().join("artifacts"),
@@ -181,9 +182,22 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
 
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            let (mut stale_snapshot, _) = crate::decisions::tests::fixture();
+            stale_snapshot.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let stale_decision = stale_snapshot.request.id;
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            assert!(view.state.begin_direct_detail(stale_decision));
+            assert!(
+                view.state
+                    .finish_direct_detail(stale_decision, Some(stale_snapshot))
+            );
             view.state.change_filter(DecisionInboxFilter::Answered);
-            view.set_project_scope(Some(project), cx);
+            view.set_project_scope(Some(other_project), cx);
             assert_eq!(view.state.filter, DecisionInboxFilter::WaitingOnYou);
+            assert_eq!(view.state.rows.as_slice(), &[]);
+            assert_eq!(view.state.direct_detail_id(), None);
+            assert!(view.state.selected().is_none());
 
             view.state.change_filter(DecisionInboxFilter::Answered);
             view.set_project_scope(None, cx);

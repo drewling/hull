@@ -128,7 +128,7 @@ pub(crate) struct DecisionsView {
     state: InboxState,
     data: RuntimeProjectData,
     project_scope: Option<ProjectId>,
-    scope_selection_reset_pending: bool,
+    scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
     window_handle: gpui::AnyWindowHandle,
@@ -203,22 +203,24 @@ impl DecisionsView {
             return;
         }
 
+        self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
         self.close_detail();
         self.confirmation = None;
         self.confirmation_focus = ConfirmationFocusState::Idle;
-        let direct_project = self
-            .state
-            .selected()
-            .map(|snapshot| snapshot.request.scope.project());
-        let scope_excludes_direct = project_scope
-            .is_some_and(|project| direct_project != Some(project))
-            && self.state.direct_detail_id().is_some();
-        self.scope_selection_reset_pending = scope_excludes_direct && self.state.answer_in_flight;
-        if scope_excludes_direct && !self.state.answer_in_flight {
-            self.clear_direct_detail_for_scope_change(cx);
-        }
+        self.cancel_answer_recording(cx);
+        self.state.clear_for_project_scope_change();
+        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+        self.direct_decision_target = None;
+        self.direct_decision_projects.clear();
+        self.direct_decision_loading = None;
+        self.inbox_voice = voice::InboxVoice::default();
+        self.editor_decision = None;
+        self.history.clear();
+        self.history_for = None;
+        self.notices.error = None;
+        self.snoozed_toast = None;
         self.reload(false, cx);
     }
 
@@ -325,7 +327,7 @@ impl DecisionsView {
             state: InboxState::default(),
             data,
             project_scope,
-            scope_selection_reset_pending: false,
+            scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
             window_handle,
@@ -1341,7 +1343,7 @@ impl DecisionsView {
                 match result {
                     Ok(submission) => {
                         this.state.finish_answer(command, Ok(()));
-                        this.clear_pending_scope_selection_reset(cx);
+                        this.take_pending_scope_reload();
                         let confirmation = match submission.learning {
                             ManualAnswerLearningStatus::Unavailable => {
                                 "Answer recorded; learning could not be updated."
@@ -1358,7 +1360,7 @@ impl DecisionsView {
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         let finished = this.state.finish_rejected_answer(command, reason);
-                        this.clear_pending_scope_selection_reset(cx);
+                        this.take_pending_scope_reload();
                         if finished {
                             this.reload_after_answer(cx);
                         }
@@ -1368,11 +1370,11 @@ impl DecisionsView {
                             command,
                             retry_answer_status(&error).to_owned(),
                         );
-                        let scope_selection_reset = this.clear_pending_scope_selection_reset(cx);
+                        let scope_reload = this.take_pending_scope_reload();
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
                             this.state.status = InboxStatus::Disconnected;
-                        } else if scope_selection_reset {
+                        } else if scope_reload {
                             this.reload(false, cx);
                         }
                     }
@@ -1420,33 +1422,8 @@ impl DecisionsView {
 }
 
 impl DecisionsView {
-    fn clear_direct_detail_for_scope_change(&mut self, cx: &mut Context<Self>) {
-        if self.state.direct_detail_id().is_none() || !self.state.select(None) {
-            return;
-        }
-        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
-        self.direct_decision_target = None;
-        self.direct_decision_projects.clear();
-        self.direct_decision_loading = None;
-        self.cancel_answer_recording(cx);
-        self.inbox_voice = voice::InboxVoice::default();
-        self.editor_decision = None;
-        self.confirmation = None;
-        self.confirmation_focus = ConfirmationFocusState::Idle;
-        self.history.clear();
-        self.history_for = None;
-        self.notices.error = None;
-        self.invalidate_review_link_activation();
-    }
-
-    fn clear_pending_scope_selection_reset(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.scope_selection_reset_pending && !self.state.answer_in_flight {
-            self.scope_selection_reset_pending = false;
-            self.clear_direct_detail_for_scope_change(cx);
-            true
-        } else {
-            false
-        }
+    fn take_pending_scope_reload(&mut self) -> bool {
+        std::mem::take(&mut self.scope_reload_after_answer_pending)
     }
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
