@@ -441,12 +441,26 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
+    fn composer_control_feedback(
+        &self,
+        message: &str,
+        recovery: bool,
+    ) -> super::ControlSendFeedback {
+        control_send_feedback(
+            self.control,
+            matches!(
+                &self.seat.current_task,
+                ViewAvailability::Available(Some(_))
+            ),
+            super::unknown_run_blocks_send(&self.seat.current_run, message, recovery),
+            &self.seat.display_name,
+        )
+    }
+
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
-        let is_active_task = matches!(
-            &self.seat.current_task,
-            ViewAvailability::Available(Some(_))
-        );
-        let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
+        let editor_value = self.editor.read(cx).value();
+        let recovery = super::compact_recovery::is_explicit_recovery(editor_value.as_ref());
+        let feedback = self.composer_control_feedback(editor_value.as_ref(), recovery);
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         let (voice_state, voice_status) = self.voice_presentation(cx);
@@ -455,8 +469,6 @@ impl SeatView {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
-        let recovery =
-            super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -500,9 +512,9 @@ impl SeatView {
                             .map(|recovery| recovery.message.clone())
                     })
             },
-            notice: self
-                .composer_notice
-                .clone()
+            notice: feedback
+                .notice
+                .or_else(|| self.composer_notice.clone())
                 .or_else(|| model_picker.notice()),
             progress: None,
             sending: self.composer_sending,
