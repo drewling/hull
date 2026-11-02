@@ -120,6 +120,9 @@ impl KeychainOpenAiSiwcStore {
     /// Returns an error when the Keychain service cannot be opened or the target platform
     /// does not provide the macOS Keychain backend.
     pub fn new() -> Result<Self, OpenAiSiwcError> {
+        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+            return Err(OpenAiSiwcError::Other);
+        }
         #[cfg(target_os = "macos")]
         {
             let store: Arc<keyring_core::api::CredentialStore> =
@@ -263,6 +266,9 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OpenAiSiwcError> {
+        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+            return Err(OpenAiSiwcError::Other);
+        }
         let store = KeychainOpenAiSiwcStore::new()?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())

@@ -18,6 +18,7 @@ class DevelopmentSigning(unittest.TestCase):
         self.log = self.root / "signing.log"
         self.env = dict(os.environ)
         self.env.pop("HULL_DEV_SIGN_IDENTITY", None)
+        self.env.pop("CI", None)
         self.env.update(PATH=f"{self.root}:/usr/bin:/bin", SIGNING_LOG=str(self.log))
         self.command("security", 'printf \'  1) ABCDEF "Apple Development: Test"\\n\'')
         self.command("codesign", 'printf "%s\\n" "$*" >> "$SIGNING_LOG"\n'
@@ -54,8 +55,16 @@ class DevelopmentSigning(unittest.TestCase):
                 self.assertEqual(self.sign(name).returncode, 0)
                 self.assertFalse(self.log.exists())
 
-    def test_machine_without_identity_does_not_attempt_signing(self):
+    def test_local_build_without_identity_fails_clearly(self):
         self.command("security", "exit 1")
+        result = self.sign("hull")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no valid Apple Development identity", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_ci_without_identity_keeps_adhoc_fallback(self):
+        self.command("security", "exit 1")
+        self.env["CI"] = "true"
         self.assertEqual(self.sign("hull").returncode, 0)
         self.assertFalse(self.log.exists())
 
@@ -132,10 +141,17 @@ class DevelopmentSigning(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertEqual(target.read_text(), "previous executable")
 
-    @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS signing hook")
-    def test_only_a_link_invocation_signs_the_compiler_output(self):
+    def test_only_app_links_sign_and_test_harnesses_do_not(self):
         (self.root / "hull-deadbeef").touch()
         self.command("rustc", 'exit "${COMPILE_STATUS:-0}"')
+        self.command("uname", "printf 'Darwin\\n'")
+        test_args = [str(SCRIPTS / "dev-rustc"), str(self.root / "rustc"),
+                     "--crate-name", "hull", "--test", "--out-dir", str(self.root),
+                     "-C", "extra-filename=-deadbeef", "--emit=dep-info,link"]
+        result = subprocess.run(test_args, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(self.log.exists())
+
         for compiler in [["/usr/bin/true"], []]:
             with self.subTest(compiler=compiler):
                 env = dict(self.env)
@@ -155,6 +171,112 @@ class DevelopmentSigning(unittest.TestCase):
                     self.assertEqual(result.returncode, 23)
                     self.assertFalse(self.log.exists())
 
+    def test_capture_rejects_unsigned_ad_hoc_and_wrong_identifier_before_launch(self):
+        binary = self.root / "hull-app"
+        binary.write_text(
+            "#!/bin/sh\nprintf '%s' \"$HULL_DISABLE_OPENAI_SIWC_KEYCHAIN\" "
+            "> \"$CAPTURE_MARKER\"\n"
+        )
+        binary.chmod(0o755)
+        scenario = self.root / "empty.scn"
+        scenario.write_text("")
+        marker = self.root / "launched"
+        self.command(
+            "codesign",
+            r'''case "$1" in
+  --verify) [ "$SIGNATURE_MODE" != invalid ] ;;
+  -dv)
+    case "$SIGNATURE_MODE" in
+      adhoc) echo 'Identifier=com.hull.desktop.app' >&2; echo 'Signature=adhoc' >&2 ;;
+      wrong) echo 'Identifier=com.hull.desktop.dev' >&2; echo 'Authority=Apple Development: Test' >&2 ;;
+      valid) echo 'Identifier=com.hull.desktop.app' >&2; echo 'Authority=Apple Development: Test' >&2 ;;
+    esac
+    ;;
+esac''',
+        )
+
+        capture = SCRIPTS / "ui-capture" / "capture.sh"
+        for mode in ("invalid", "adhoc", "wrong"):
+            with self.subTest(signature_mode=mode):
+                marker.unlink(missing_ok=True)
+                env = dict(self.env)
+                env.update(
+                    CAPTURE_MARKER=str(marker),
+                    HULL_APP_BIN=str(binary),
+                    HULL_CAPTURE_OFFSCREEN="1",
+                    HULL_CAPTURE_TIMEOUT="1",
+                    HULL_CAPTURE_TOOLS=str(self.root / "tools"),
+                    SIGNATURE_MODE=mode,
+                )
+                output = self.root / f"capture-{mode}"
+                result = subprocess.run(
+                    [str(capture), str(output), "light", "800x600", str(scenario)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 7, result.stderr)
+                self.assertIn("refusing to launch", result.stderr)
+                self.assertFalse(marker.exists())
+
+        env = dict(self.env)
+        env.update(
+            CAPTURE_MARKER=str(marker),
+            HULL_APP_BIN=str(binary),
+            HULL_CAPTURE_TOOLS=str(self.root / "tools"),
+            SIGNATURE_MODE="invalid",
+        )
+        env.pop("HULL_CAPTURE_OFFSCREEN", None)
+        result = subprocess.run(
+            [str(capture), str(self.root / "capture-window-mode"), "light", "800x600", str(scenario)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn("refusing to launch", result.stderr)
+        self.assertFalse(marker.exists())
+
+        marker.unlink(missing_ok=True)
+        env = dict(self.env)
+        env.update(
+            CAPTURE_MARKER=str(marker),
+            HULL_APP_BIN=str(binary),
+            HULL_CAPTURE_OFFSCREEN="1",
+            HULL_CAPTURE_TIMEOUT="1",
+            HULL_CAPTURE_TOOLS=str(self.root / "tools"),
+            SIGNATURE_MODE="valid",
+        )
+        result = subprocess.run(
+            [str(capture), str(self.root / "capture-valid"), "light", "800x600", str(scenario)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(marker.read_text(), "1")
+
+        marker.unlink()
+        result = subprocess.run(
+            [
+                str(capture),
+                str(self.root / "capture-override"),
+                "light",
+                "800x600",
+                str(scenario),
+                "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=0",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("is fixed for capture runs", result.stderr)
+        self.assertFalse(marker.exists())
 
 if __name__ == "__main__":
     unittest.main()

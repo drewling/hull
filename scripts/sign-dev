@@ -18,6 +18,13 @@ select_dev_identity() {
     [ -n "$identity" ]
 }
 
+ci_adhoc_allowed() {
+    case "${CI:-}" in
+        1|true|TRUE|yes|YES) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 [ "$#" -eq 2 ] || usage
 kind=$1
 target=$2
@@ -45,9 +52,17 @@ case "$kind" in
             *) exit 0 ;;
         esac
         # Select a valid certificate fingerprint, not an ambiguous display name.
-        # Other machines and CI keep the linker's ordinary ad-hoc signature.
-        command -v codesign >/dev/null 2>&1 || exit 0
-        select_dev_identity || exit 0
+        # CI may keep rustc's ad-hoc signature, but local app builds must be signed.
+        if ! command -v codesign >/dev/null 2>&1; then
+            if ci_adhoc_allowed; then exit 0; fi
+            printf '%s\n' 'sign-dev: codesign is unavailable for a local Hull build' >&2
+            exit 127
+        fi
+        if ! select_dev_identity; then
+            if ci_adhoc_allowed; then exit 0; fi
+            printf '%s\n' 'sign-dev: no valid Apple Development identity is available for a local Hull build' >&2
+            exit 1
+        fi
         ;;
     live-proof)
         identifier=com.hull.desktop.live-proof
