@@ -8,9 +8,21 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
+REQUEST_PAUSE_ENTERED = False
 
 
 def dispatch(message):
+    global REQUEST_PAUSE_ENTERED
+    release = os.environ.get("MCP_REQUEST_RELEASE")
+    if release and not REQUEST_PAUSE_ENTERED:
+        REQUEST_PAUSE_ENTERED = True
+        waiting = os.environ.get("MCP_REQUEST_WAITING_MARKER")
+        if waiting:
+            with open(waiting, "a", encoding="utf-8") as marker:
+                marker.write(f"{os.getpid()}\n")
+        while not os.path.exists(release):
+            time.sleep(0.01)
+
     method = message.get("method", "")
     request_id = message.get("id")
     params = message.get("params") or {}
