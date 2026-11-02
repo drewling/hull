@@ -562,7 +562,6 @@ impl Store {
         {
             return Err(StoreError::InvalidProjectMutation);
         }
-        Self::cleanup_patch_stage_files(&rows, &root)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_fence(&transaction, fence)?;
@@ -592,6 +591,9 @@ impl Store {
                 "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending'",
                 params![project.to_string(), run.to_string(), batch_id.to_string()],
             )?;
+            // Keep cleanup under the same fenced transaction as settlement. A stale caller must
+            // not remove payloads belonging to the current owner before being rejected.
+            Self::cleanup_patch_stage_files(&rows, &root)?;
             transaction.commit()?;
             Ok(())
         })?;
@@ -1966,6 +1968,88 @@ mod tests {
             std::fs::read(unrelated_temp).expect("unrelated file survives"),
             b"unrelated user file"
         );
+    }
+
+    #[test]
+    fn stale_owner_cannot_clean_patch_payload_before_completion_is_rejected() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit: _permit,
+            operation: _operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("result.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        store
+            .capture_project_mutation_before(&root, project, run, fence.seat, 1, &path, fence)
+            .expect("before image is recorded");
+
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path: path.clone(),
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+            )
+            .expect("batch journal is durable");
+
+        let stage_temp = patch_stage_temp_path(&target, command);
+        std::fs::write(&stage_temp, b"active staged payload").expect("payload temp");
+        std::fs::write(&target, b"after").expect("simulate installed target");
+        let after_images = [ProjectMutationAfterImage {
+            path,
+            after_hash: Some(ContentHash::sha256(b"after")),
+        }];
+        let stale_fence = OwnerFence::new(SeatId::new(), fence.generation);
+
+        assert!(
+            store
+                .complete_project_patch_batch(
+                    batch,
+                    &root,
+                    project,
+                    run,
+                    fence.seat,
+                    1,
+                    &after_images,
+                    stale_fence,
+                )
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&stage_temp).expect("stale caller preserves payload"),
+            b"active staged payload"
+        );
+
+        store
+            .complete_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                fence.seat,
+                1,
+                &after_images,
+                fence,
+            )
+            .expect("current owner completes and cleans the payload");
+        assert!(!stage_temp.exists());
     }
 
     #[test]
