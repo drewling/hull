@@ -3655,6 +3655,7 @@ dependencies = [
  "chrono",
  "fs4",
  "hull-core",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

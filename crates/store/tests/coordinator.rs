@@ -459,6 +459,41 @@ fn coordinator_lock_resolves_dangling_database_symlink_before_creation() {
     coordinator.verify_durability().unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn coordinator_lock_cannot_be_bypassed_with_database_hard_link() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("coordinator.sqlite3");
+    let alias_directory = directory.path().join("alternate");
+    std::fs::create_dir(&alias_directory).unwrap();
+    let alias = alias_directory.join("database-hard-link.sqlite3");
+    let coordinator = Store::open(&database).unwrap();
+    std::fs::hard_link(&database, &alias).unwrap();
+
+    assert!(matches!(
+        Store::open_with_lock_wait(&alias, Duration::ZERO),
+        Err(StoreError::CoordinatorAlreadyRunning)
+    ));
+
+    let output = child_command("open-while-coordinator-live", &alias)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("launch second process through database hard link");
+    assert!(
+        output.status.success(),
+        "a hard-link alias must resolve to the active coordinator lock; stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
+    );
+    coordinator.verify_durability().unwrap();
+    drop(coordinator);
+    Store::open(&alias).expect("a hard-link alias can open after the coordinator drops");
+}
+
 #[test]
 fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let directory = TempDir::new().unwrap();
