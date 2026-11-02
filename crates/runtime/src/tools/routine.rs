@@ -380,10 +380,15 @@ pub(crate) async fn create_own_routine(
             };
         }
         match runtime
-            .create_routine_for_seat(input, context.run.run, context.run.owner)
+            .create_routine_for_seat(
+                input,
+                context.run.run,
+                context.run.owner,
+                &submit_cancellation,
+            )
             .await
         {
-            Ok(_) => {
+            Ok(Some(_)) => {
                 let Ok(Some(item)) = runtime.routine(project, routine).await else {
                     return created_without_readback(routine, project);
                 };
@@ -401,6 +406,9 @@ pub(crate) async fn create_own_routine(
                     }],
                 }
             }
+            Ok(None) => ToolOutcome::Unknown {
+                reason: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
+            },
             Err(_) => ToolOutcome::Unknown {
                 reason: "routine creation was not confirmed; list your routines before retrying".into(),
             },
