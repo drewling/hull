@@ -6,8 +6,8 @@ mod toolbar;
 mod undo;
 
 use gpui::{
-    Context, FocusHandle, FollowMode, ListAlignment, ListState, Render, Task, Window, div, list,
-    prelude::*, px,
+    ClipboardItem, Context, FocusHandle, FollowMode, ListAlignment, ListState, Render, Task,
+    Window, div, list, prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -18,6 +18,7 @@ use hull_core::{
     ViewAvailability,
 };
 use hull_runtime::{CommandReceipt, RuntimeError, TranscriptContentPage, TranscriptMessageBlock};
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::{
@@ -51,6 +52,9 @@ pub(crate) struct TranscriptView {
     request_generation: u64,
     page_load_state: TranscriptPageLoadState,
     error: Option<&'static str>,
+    copied_target: Option<TranscriptCopyTarget>,
+    copy_generation: u64,
+    copy_task: Option<Task<()>>,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -93,6 +97,12 @@ enum TranscriptPageLoadState {
     LoadingFirstPage,
     Loaded,
     LoadingNextPage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TranscriptCopyTarget {
+    Message(u64),
+    Code { sequence: u64, index: usize },
 }
 
 impl TranscriptPageLoadState {
@@ -144,6 +154,9 @@ impl TranscriptView {
             page_load_state: TranscriptPageLoadState::NotLoaded,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
+            copied_target: None,
+            copy_generation: 0,
+            copy_task: None,
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -209,6 +222,9 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.copied_target = None;
+        self.copy_task = None;
+        self.copy_generation = self.copy_generation.wrapping_add(1);
         self.data = data;
         self.target = target;
         self.seat_name = seat.display_name;
@@ -310,6 +326,9 @@ impl TranscriptView {
         self.list.reset(0);
         self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error = None;
+        self.copied_target = None;
+        self.copy_task = None;
+        self.copy_generation = self.copy_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
@@ -621,7 +640,29 @@ impl TranscriptView {
         })
     }
 
-    fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn show_copied(&mut self, target: TranscriptCopyTarget, cx: &mut Context<Self>) {
+        self.copy_generation = self.copy_generation.wrapping_add(1);
+        let generation = self.copy_generation;
+        self.copied_target = Some(target);
+        let _ = self.copy_task.replace(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copy_generation == generation {
+                    this.copied_target = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn render_content(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        weak: &gpui::WeakEntity<Self>,
+    ) -> gpui::Div {
         if self.run.is_none() {
             return self.render_no_run_content(theme);
         }
@@ -643,7 +684,7 @@ impl TranscriptView {
                 return self.render_empty_content(theme, cx);
             }
         }
-        self.render_transcript_rows(theme)
+        self.render_transcript_rows(theme, weak)
     }
 
     fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
@@ -755,10 +796,12 @@ impl TranscriptView {
         empty
     }
 
-    fn render_transcript_rows(&self, theme: &Theme) -> gpui::Div {
+    fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
         let blocks = self.blocks.clone();
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
+        let weak = weak.clone();
+        let copied_target = self.copied_target;
         let mut content = div()
             .flex_1()
             .min_h_0()
@@ -770,7 +813,9 @@ impl TranscriptView {
                     list(self.list.clone(), move |index, _, _| {
                         blocks.get(index).map_or_else(
                             || div().into_any(),
-                            |block| render_block(block, &row_theme).into_any(),
+                            |block| {
+                                render_block(block, &row_theme, &weak, copied_target).into_any()
+                            },
                         )
                     })
                     .w_full()
@@ -793,6 +838,7 @@ impl TranscriptView {
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let weak = cx.entity().downgrade();
         div()
             .id("transcript-view")
             .w_full()
@@ -803,7 +849,7 @@ impl Render for TranscriptView {
             .bg(theme.bg)
             .child(self.render_toolbar(&theme, cx))
             .children(self.render_undo_feedback(window, &theme, cx))
-            .child(self.render_content(&theme, cx))
+            .child(self.render_content(&theme, cx, &weak))
     }
 }
 
@@ -937,9 +983,96 @@ fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
     }
 }
 
-fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
+fn render_block(
+    block: &TranscriptMessageBlock,
+    theme: &Theme,
+    weak: &gpui::WeakEntity<TranscriptView>,
+    copied_target: Option<TranscriptCopyTarget>,
+) -> gpui::Div {
     let role = role_label(block.message.role());
     let body = message_text(&block.message);
+    let mut code_index = 0;
+    let mut content = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::SM));
+    for segment in transcript_segments(&body) {
+        match segment {
+            TranscriptSegment::Text(text) if !text.is_empty() => {
+                content = content.child(
+                    div()
+                        .w_full()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .text_color(theme.text)
+                        .child(text),
+                );
+            }
+            TranscriptSegment::Text(_) => {}
+            TranscriptSegment::Code(code) => {
+                let target = TranscriptCopyTarget::Code {
+                    sequence: block.sequence,
+                    index: code_index,
+                };
+                let copied = copied_target == Some(target);
+                let button = transcript_copy_button(
+                    format!("transcript-code-copy-{}-{code_index}", block.sequence),
+                    format!("Copy code {}", code_index + 1),
+                    "Copied",
+                    code.clone(),
+                    target,
+                    copied,
+                    weak,
+                );
+                code_index += 1;
+                content = content.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(crate::theme::spacing::XS))
+                        .rounded(px(crate::theme::CONTROL_RADIUS))
+                        .bg(theme.raised)
+                        .px(px(crate::theme::spacing::MD))
+                        .py(px(crate::theme::spacing::SM))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(crate::theme::META_SIZE))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_muted)
+                                        .child("Code"),
+                                )
+                                .child(button),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .overflow_x_scroll()
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .font_family("monospace")
+                                .text_color(theme.text)
+                                .child(code),
+                        ),
+                );
+            }
+        }
+    }
+    let message_target = TranscriptCopyTarget::Message(block.sequence);
+    let message_copy = transcript_copy_button(
+        format!("transcript-message-copy-{}", block.sequence),
+        "Copy".to_owned(),
+        "Copied",
+        body,
+        message_target,
+        copied_target == Some(message_target),
+        weak,
+    );
     div()
         .w_full()
         .flex()
@@ -949,18 +1082,129 @@ fn render_block(block: &TranscriptMessageBlock, theme: &Theme) -> gpui::Div {
         .py(px(crate::theme::spacing::SM))
         .child(
             div()
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child(role),
-        )
-        .child(
-            div()
                 .w_full()
-                .text_size(px(13.))
-                .text_color(theme.text)
-                .child(body),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child(role),
+                )
+                .children(message_copy),
         )
+        .child(content)
+}
+
+fn transcript_copy_button(
+    id: String,
+    action_label: String,
+    copied_label: &'static str,
+    text: String,
+    target: TranscriptCopyTarget,
+    copied: bool,
+    weak: &gpui::WeakEntity<TranscriptView>,
+) -> Button {
+    let selector = id.clone();
+    Button::new(id)
+        .debug_selector(move || selector.clone())
+        .label(if copied {
+            copied_label.to_owned()
+        } else {
+            action_label.clone()
+        })
+        .small()
+        .ghost()
+        .when(!copied, |button| button.tooltip(action_label))
+        .on_click({
+            let weak = weak.clone();
+            move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
+            }
+        })
+}
+
+#[derive(Debug)]
+enum TranscriptSegment {
+    Text(String),
+    Code(String),
+}
+
+fn transcript_segments(text: &str) -> Vec<TranscriptSegment> {
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let mut segments = Vec::new();
+    let mut plain_text = String::new();
+    let mut index = 0;
+
+    while index < lines.len() {
+        let Some((marker, fence_length)) = opening_fence(lines[index]) else {
+            plain_text.push_str(lines[index]);
+            index += 1;
+            continue;
+        };
+
+        let mut code = String::new();
+        let mut closing = index + 1;
+        while closing < lines.len() && !closing_fence(lines[closing], marker, fence_length) {
+            code.push_str(lines[closing]);
+            closing += 1;
+        }
+        if closing == lines.len() {
+            plain_text.push_str(&lines[index..].concat());
+            break;
+        }
+
+        if !plain_text.is_empty() {
+            segments.push(TranscriptSegment::Text(std::mem::take(&mut plain_text)));
+        }
+        if let Some(code_without_delimiter_newline) = code.strip_suffix("\r\n") {
+            code = code_without_delimiter_newline.to_owned();
+        } else if let Some(code_without_delimiter_newline) = code.strip_suffix('\n') {
+            code = code_without_delimiter_newline.to_owned();
+        }
+        segments.push(TranscriptSegment::Code(code));
+        index = closing + 1;
+    }
+
+    if !plain_text.is_empty() {
+        segments.push(TranscriptSegment::Text(plain_text));
+    }
+    if segments.is_empty() {
+        segments.push(TranscriptSegment::Text(text.to_owned()));
+    }
+    segments
+}
+
+fn opening_fence(line: &str) -> Option<(u8, usize)> {
+    let line = line.trim_end_matches('\n').trim_end_matches('\r');
+    let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
+    if indentation > 3 {
+        return None;
+    }
+    let remainder = &line[indentation..];
+    let marker = *remainder.as_bytes().first()?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let fence_length = remainder.bytes().take_while(|byte| *byte == marker).count();
+    if fence_length < 3 || (marker == b'`' && remainder[fence_length..].contains('`')) {
+        return None;
+    }
+    Some((marker, fence_length))
+}
+
+fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
+    let line = line.trim_end_matches('\n').trim_end_matches('\r');
+    let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
+    if indentation > 3 {
+        return false;
+    }
+    let remainder = &line[indentation..];
+    let closing_length = remainder.bytes().take_while(|byte| *byte == marker).count();
+    closing_length >= opening_length && remainder[closing_length..].trim().is_empty()
 }
 
 fn render_provisional(text: &str, theme: &Theme) -> gpui::Div {
