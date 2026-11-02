@@ -34,7 +34,7 @@ Initial source-search items were inferred gaps, not live-validated. Confirm each
 - [x] Stop a running turn from the seat view. Implemented with a Stop button and Escape targeting the active RunId; the focused integration test exercises Escape. Native visual and mouse acceptance remains open. Zed agent panel, Claude Code, ChatGPT.
 - [ ] Copy from seat view messages and copy a code block (inferred: Hull chat copies a completed reply, seat view and code blocks show no copy in source). ChatGPT, Claude Code, Zed agent panel.
 - [ ] Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
-- [ ] Find in the chat (Cmd-F). No chat search found. Zed, Claude Code transcript.
+- [ ] Find in the chat (Cmd-F). Acceptance: Cmd-F opens chat search, shows match count, moves between matches by keyboard, and Escape returns focus without changing the conversation; no-match and unloaded history are explicit. Zed, Claude Code transcript.
 - [ ] OS notification when a decision needs you while Hull is in the background. No notification path found. Slack, Linear, Conductor.
 - [ ] Project menu "Open in Finder" (ia.md lists it). The #1003 menu has Rename, Move and Archive only. Zed, Conductor.
 - [ ] Retry or edit-and-resend a failed or last user message. No resend path found. ChatGPT, Claude Code.

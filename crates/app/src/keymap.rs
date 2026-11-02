@@ -26,6 +26,7 @@ pub(crate) enum ActionId {
     OpenInbox,
     OpenAwayBriefing,
     BackToRecentlyDone,
+    FindInChat,
 }
 
 impl ActionId {
@@ -51,6 +52,7 @@ impl ActionId {
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
             Self::BackToRecentlyDone => "back_to_recently_done",
+            Self::FindInChat => "find_in_chat",
         }
     }
 }
@@ -207,6 +209,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Navigation",
         chord: "secondary-shift-o",
         context: "Anywhere except while New Work is open",
+    },
+    ActionBinding {
+        id: ActionId::FindInChat,
+        label: "Find in chat",
+        section: "Chat",
+        chord: "secondary-f",
+        context: "Hull chat",
     },
 ];
 
@@ -550,6 +559,7 @@ mod tests {
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
         assert_eq!(chord(ActionId::Dictate), Some("secondary-shift-d"));
+        assert_eq!(chord(ActionId::FindInChat), Some("secondary-f"));
         for action in [
             ActionId::NewWork,
             ActionId::StartWork,
