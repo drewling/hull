@@ -548,6 +548,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps empty, retry, and diagnostic status cases under shared priority assertions."
+    )]
     fn registry_status_rows_remain_visible_with_empty_and_typed_queries() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let base = app_palette_results(&snapshot, None, None);

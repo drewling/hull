@@ -909,7 +909,7 @@ fn append_registry_status_rows(results: &mut Vec<PaletteResult>, items: &[Palett
                 | PaletteResultId::PromptCommandDiagnostics
         )
     }) {
-        if !results.iter().any(|visible| &visible.id == &item.id) {
+        if !results.iter().any(|visible| visible.id == item.id) {
             results.push(item.clone());
         }
     }
