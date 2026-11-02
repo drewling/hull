@@ -234,7 +234,7 @@ async fn reopened_runtime_admits_a_due_routine_once_across_repeated_scans() {
     let reopened = test_runtime(root.path());
     let now = Timestamp::from_utc(due.as_utc() + chrono::Duration::seconds(1));
     let clock = Arc::new(FixedClock {
-        now: now.clone(),
+        now,
         sleeps: AtomicUsize::new(0),
     });
     reopened
@@ -249,7 +249,7 @@ async fn reopened_runtime_admits_a_due_routine_once_across_repeated_scans() {
     .await
     .unwrap();
     let wakes = reopened
-        .pending_wakes_due(project, now.clone(), 10)
+        .pending_wakes_due(project, now, 10)
         .await
         .unwrap();
     assert_eq!(wakes.len(), 1, "the first completed scan admits one wake");
