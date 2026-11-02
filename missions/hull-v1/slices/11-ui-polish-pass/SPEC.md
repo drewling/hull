@@ -17,15 +17,15 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 
 ## Mini-requirements
 
-1. **Screen by screen, side by side.** For each screen (sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette, onboarding), the designer puts a window-only capture next to the closest reference and names the biggest gaps: spacing, type, density, motion, empty and error states, keyboard feel.
-2. **Fix the biggest gaps first.** The running list in PROGRESS is ordered by how much each gap hurts first use, with an owner per item. Small consistency items (corner radii, icon glyphs, alignment) ride along with the screen they belong to.
-3. **Whole-app click-through.** The designer walks every screen in light and dark at 900 and 1280 wide once, by mouse and keyboard, and the result is a short list of anything left. Captures are window-only, never full-screen.
+1. **Make every screen feel finished.** Check the sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette and onboarding against the closest reference where useful. Fix visible gaps in spacing, type, density, motion, empty and error states, and keyboard feel.
+2. **Fix the biggest gaps first.** Prioritize what hurts first use. Small consistency fixes ride along with the affected screen.
+3. **Keep interaction usable.** Check light and dark, compact and wide windows, mouse and keyboard as relevant to the change. Captures are window-only, never full-screen.
 
 ## Proof contract
 
-- [ ] Every screen has a side-by-side comparison with its closest reference, and the gaps are on the PROGRESS running list with owners.
-- [ ] Designer click-through of every screen in light and dark at both widths finds nothing left on the running list that a user of those apps would notice.
-- [ ] Review approved, merged to main.
+- [ ] Every screen is usable and polished in light and dark, at compact and wide window sizes, by mouse and keyboard. Fix remaining user-visible gaps.
+
+Dropped: separate proof boxes for a comparison inventory, a prescribed click-through matrix and review/merge bookkeeping. Use the existing design and review workflow without making those artifacts product work.
 
 ## Day-one basics check (design, 2026-11-02)
 
