@@ -28,7 +28,7 @@ impl Render for RuntimeStartupHarness {
     }
 }
 
-fn wait_for_startup_state(
+fn wait_for_briefing_state(
     window: &mut gpui::VisualTestContext,
     shell: &Entity<super::AppShell>,
     phase: &str,
@@ -46,6 +46,23 @@ fn wait_for_startup_state(
             "timed out waiting for runtime startup {phase}"
         );
     }
+}
+
+fn wait_for_runtime_bootstrap(
+    window: &mut gpui::VisualTestContext,
+    shell: &Entity<super::AppShell>,
+    phase: &str,
+    predicate: impl Fn(&super::AppShell) -> bool,
+) {
+    let task =
+        window.update(|_, cx| shell.update(cx, |shell, _| shell.runtime_bootstrap_task.take()));
+    window
+        .foreground_executor()
+        .block_test(task.expect("runtime bootstrap task is running"));
+    assert!(
+        window.update(|_, cx| predicate(shell.read(cx))),
+        "runtime startup {phase} did not reach the expected state"
+    );
 }
 
 fn retry_button_is_disabled(window: &mut gpui::VisualTestContext) -> Option<bool> {
@@ -198,7 +215,7 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
             assert!(shell.runtime_bootstrap_task.is_some());
         });
     });
-    wait_for_startup_state(window, &shell, "failure", |shell| {
+    wait_for_runtime_bootstrap(window, &shell, "failure", |shell| {
         shell.runtime_bootstrap_task.is_none()
             && shell.runtime_startup_error.as_deref() == Some("App data directory is unavailable")
     });
@@ -237,7 +254,7 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
         });
     });
 
-    wait_for_startup_state(window, &shell, "recovery", |shell| {
+    wait_for_runtime_bootstrap(window, &shell, "recovery", |shell| {
         shell.runtime_bootstrap_task.is_none()
             && shell.runtime_startup_error.is_none()
             && shell.runtime_host.is_some()
@@ -277,7 +294,7 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
             shell.start_runtime_host(cx);
         });
     });
-    wait_for_startup_state(
+    wait_for_briefing_state(
         window,
         &shell,
         "initial returned briefing failure",
@@ -312,7 +329,7 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
         shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
     });
 
-    wait_for_startup_state(window, &shell, "manual briefing retry failure", |shell| {
+    wait_for_briefing_state(window, &shell, "manual briefing retry failure", |shell| {
         shell.destination == super::AppDestination::AwayBriefing
             && shell.away_briefing_failed()
             && shell.away_recovery_state_for_test().4 > initial_state.4
