@@ -396,6 +396,7 @@ fn timestamp_text(timestamp: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CreateMissionInput;
 
     fn create_project_with_seat(
         store: &Store,
@@ -807,9 +808,64 @@ mod tests {
                 project,
             )
             .unwrap();
+
+        let mission_input = CreateMissionInput {
+            command_id: CommandId::new(),
+            project,
+            mission: hull_core::MissionId::new(),
+            name: "Lead mission".to_owned(),
+        };
+        let mission_receipt = store
+            .create_mission_for_lead(mission_input.clone(), run, fence)
+            .unwrap();
+        assert_eq!(
+            store
+                .create_mission_for_lead(mission_input.clone(), run, fence)
+                .unwrap(),
+            mission_receipt
+        );
+        assert!(matches!(
+            store.create_mission_for_lead(
+                CreateMissionInput {
+                    name: "Changed mission".to_owned(),
+                    ..mission_input.clone()
+                },
+                run,
+                fence,
+            ),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        let mission_event = store
+            .events_after(project, hull_core::EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|event| event.aggregate == AggregateId::Mission(mission_input.mission))
+            .expect("lead mission creation must be recorded");
+        assert_eq!(mission_event.actor, Actor::Seat(lead));
+
         store
             .revoke_project_lead(CommandId::new(), project, lead)
             .unwrap();
+
+        let late_mission = CreateMissionInput {
+            command_id: CommandId::new(),
+            project,
+            mission: hull_core::MissionId::new(),
+            name: "Late mission".to_owned(),
+        };
+        assert!(matches!(
+            store.create_mission_for_lead(late_mission, run, fence),
+            Err(StoreError::ProjectLeadUnavailable)
+        ));
+        assert_eq!(
+            store
+                .project_mission_snapshot(project)
+                .unwrap()
+                .missions
+                .len(),
+            1
+        );
 
         assert!(matches!(
             store.create_pod_for_lead(

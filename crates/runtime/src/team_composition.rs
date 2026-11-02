@@ -1,7 +1,6 @@
 use crate::{
     Actor, CommandId, CreateMissionInput, CreatePodInput, OwnerFence, PodId, ProjectId,
-    RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SeatId, SetSeatPodInput,
-    ToolCall, ToolOutcome,
+    RenamePodInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{ContentBlock, MissionId};
 use serde::Deserialize;
@@ -101,6 +100,8 @@ struct CreateMissionArguments {
 pub(super) async fn create_mission(
     runtime: &Runtime,
     project: ProjectId,
+    run: RunId,
+    fence: OwnerFence,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -134,10 +135,7 @@ pub(super) async fn create_mission(
         mission,
         name: arguments.name,
     };
-    match runtime
-        .submit(RuntimeCommand::CreateMission { input })
-        .await
-    {
+    match runtime.create_mission_for_lead(input, run, fence).await {
         Ok(_) => success(format!("Created mission {mission}.")),
         Err(error) => mission_command_failure(error),
     }
