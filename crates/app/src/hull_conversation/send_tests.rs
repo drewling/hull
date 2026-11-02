@@ -124,7 +124,7 @@ fn edit_retry_prefills_only_proven_unsent_turn_without_overwriting_or_sending(
         view.update(cx, |view, cx| {
             view.turns[0].failure = Some(UNADMITTED_TURN_FAILURE.to_owned());
             view.editor.update(cx, |editor, editor_cx| {
-                editor.set_value("  ", window, editor_cx)
+                editor.set_value("  ", window, editor_cx);
             });
         });
     });
@@ -138,7 +138,7 @@ fn edit_retry_prefills_only_proven_unsent_turn_without_overwriting_or_sending(
         let view = host.read(cx).view.clone();
         view.update(cx, |view, cx| {
             view.editor.update(cx, |editor, editor_cx| {
-                editor.set_value(String::new(), window, editor_cx)
+                editor.set_value(String::new(), window, editor_cx);
             });
         });
     });
