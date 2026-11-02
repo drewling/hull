@@ -1516,9 +1516,10 @@ fn render_turn_status(
                             .small()
                             .ghost()
                             .disabled(disabled_reason.is_some())
-                            .tooltip(disabled_reason.unwrap_or(
-                                "Load into the composer. Choose Send when ready.",
-                            ))
+                            .tooltip(
+                                disabled_reason
+                                    .unwrap_or("Load into the composer. Choose Send when ready."),
+                            )
                             .on_click({
                                 let weak = weak.clone();
                                 move |_, window, cx| {
