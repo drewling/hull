@@ -16,6 +16,19 @@ pub(crate) enum AwayFooterStatus {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AwayFooterLayout {
+    Full,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AwayBriefingState {
+    Hidden,
+    Available,
+    Failed,
+}
+
 impl AwayFooterStatus {
     const fn checked(self) -> bool {
         matches!(self, Self::Away)
@@ -49,9 +62,9 @@ impl AwayFooterStatus {
 pub(crate) fn render(
     theme: &Theme,
     status: AwayFooterStatus,
-    compact: bool,
+    layout: AwayFooterLayout,
     busy: bool,
-    has_briefing: bool,
+    briefing: AwayBriefingState,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -59,6 +72,18 @@ pub(crate) fn render(
     let disabled = busy || !status.interactive();
     let label = status.accessible_label();
     let tooltip = status.tooltip();
+    let briefing_error = briefing == AwayBriefingState::Failed;
+    let briefing_label = if briefing_error { "Retry" } else { "Briefing" };
+    let briefing_accessibility_label = if briefing_error {
+        "Retry latest Away briefing"
+    } else {
+        "Open latest Away briefing"
+    };
+    let briefing_tooltip = if briefing_error {
+        "The Away briefing could not load. Click to retry."
+    } else {
+        "While you were away"
+    };
     let on_change = std::rc::Rc::new(on_change);
     let on_open = std::rc::Rc::new(on_open);
     let icon = Icon::default().path("icons/moon.svg").size(px(ICON_SIZE));
@@ -70,7 +95,7 @@ pub(crate) fn render(
         .tooltip(tooltip)
         .on_change(move |checked, window, cx| switch_on_change(checked, window, cx));
 
-    if compact {
+    if layout == AwayFooterLayout::Compact {
         let next_checked = !checked;
         let compact_on_change = on_change.clone();
         let compact_button = Button::new("away-mode-compact")
@@ -99,15 +124,15 @@ pub(crate) fn render(
             .flex_col()
             .items_center()
             .child(compact_button);
-        if has_briefing {
+        if briefing != AwayBriefingState::Hidden {
             compact_row = compact_row.child(
                 Button::new("away-briefing-reopen-compact")
                     .icon(gpui_component::IconName::FileText)
                     .ghost()
                     .w(px(crate::sidebar::RAIL_BUTTON))
                     .h(px(crate::sidebar::RAIL_BUTTON))
-                    .accessibility_label("Open latest Away briefing")
-                    .tooltip("Open latest Away briefing")
+                    .accessibility_label(briefing_accessibility_label)
+                    .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),
             );
         }
@@ -130,14 +155,15 @@ pub(crate) fn render(
                 .child(icon),
         )
         .child(div().flex_1().child("I'm away"))
-        .when(has_briefing, |row| {
+        .when(briefing != AwayBriefingState::Hidden, |row| {
             let on_open = on_open.clone();
             row.child(
                 Button::new("away-briefing-reopen")
-                    .label("Briefing")
+                    .label(briefing_label)
                     .small()
                     .ghost()
-                    .tooltip("While you were away")
+                    .accessibility_label(briefing_accessibility_label)
+                    .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),
             )
         })
