@@ -613,6 +613,10 @@ fn insert_definition_seat(
         ],
     )?;
     lifecycle::initialize_seat_lifecycle(transaction, input.project, seat.id, now)?;
+    transaction.execute(
+        "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
+        params![input.project.to_string(), seat.id.to_string()],
+    )?;
     insert_source(
         transaction,
         input.project,
