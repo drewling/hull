@@ -8,13 +8,13 @@ State: in progress.
 - Local Parakeet transcription, push-to-talk controls, missing-model discovery and install guidance are implemented. The installer stages the expected model files, validates them before promotion, preserves complete existing installs and cleans up on cancellation.
 - Offline fixed-corpus accuracy and latency measurement is available. It is benchmark evidence only, not live microphone acceptance or comparison evidence.
 - PR #1101 includes the disabled Dictate reason in its accessible name. The name is source-verified, not heard in VoiceOver.
+- The `sherpa-onnx-sys` 2.0.0 automatic static macOS archive path now pins SHA-256 for ARM64 and x86_64, verifies downloaded/local/cached archive bytes, serializes cache access and stages extraction. Unsupported automatic targets fail closed; `SHERPA_ONNX_LIB_DIR` remains an explicit caller-trusted bypass. Local ARM64 `cargo build -p hull-app --offline` and x86_64-target build-script checks passed. The upstream release is mutable and has no signed archive attestation, so the pins establish byte integrity, not publisher authentication. Architect review and integrated staging validation remain pending.
 
 ## Acceptance gaps
 
 - Current integrated-head live microphone and push-to-talk proof remains open for New Work, seat composer and Inbox answer. Verify recording, transcription, editable insertion point, repeat dictation, focus/window changes and cancellation without losing existing draft text or submitting unexpectedly.
 - Capture a window-only demo through the approved route and review current light/dark states, focus ring, Recording/Transcribing, Dictate tooltip, unavailable-model state and Inbox refresh interaction.
 - Run the required same-corpus comparison and obtain designer review. Offline metrics do not prove live App behavior or a comparison.
-- `sherpa-onnx-sys` downloads native build archives without verifying their integrity. This remains an acceptance gap; checking observed release bytes does not fix the build path.
 - Validate the final integrated source through the existing staging policy. Current-head native microphone and visual proof are not claimed; this progress record adds no per-feature validation gate.
 
 ## Safety conditions
