@@ -40,6 +40,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Your own seat folder is permanent. Never remove it, even after a merge. Only remove extra folders you made beyond it, and only when they hold no uncommitted work.
 - After a merge, delete the merged remote branch and switch to a new branch inside your seat folder.
 - Never delete another seat's folder or anything with uncommitted work.
+- If your permanent worktree is missing, inspect the exact path, `git worktree list`, and local/remote branches. Restore that path on its existing task branch, or use the authorized base when no task branch exists. Never edit the shared checkout or create a per-task worktree.
 
 ### Building
 
