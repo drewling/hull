@@ -12,6 +12,8 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub mod portable_source_write;
@@ -51,18 +53,35 @@ pub(super) fn stage_directory(root: &Path, create: bool) -> Result<PathBuf, Stor
     let staging = hull.join("staging");
     for directory in [&hull, &staging] {
         match fs::symlink_metadata(directory) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(StoreError::InvalidStagedWritePath);
-            }
-            Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-                match fs::create_dir(directory) {
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                match builder.create(directory) {
                     Ok(()) => {}
                     Err(create_error)
                         if create_error.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(create_error) => return Err(create_error.into()),
                 }
                 let metadata = fs::symlink_metadata(directory)?;
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return Err(StoreError::InvalidStagedWritePath);
+                }
+                #[cfg(unix)]
+                File::open(directory)?.set_permissions(fs::Permissions::from_mode(0o700))?;
+            }
+            Ok(metadata) => {
+                #[cfg(unix)]
+                {
+                    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                        return Err(StoreError::InvalidStagedWritePath);
+                    }
+                    File::open(directory)?.set_permissions(fs::Permissions::from_mode(0o700))?;
+                }
+                #[cfg(not(unix))]
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
                     return Err(StoreError::InvalidStagedWritePath);
                 }
@@ -172,9 +191,10 @@ pub(super) fn ensure_stage_file(
     if hash_file_if_present(&target)?.as_ref() == Some(new_hash) {
         return Ok(());
     }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    let mut file = options.open(&stage)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stage)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     File::open(directory)?.sync_all()?;
@@ -193,21 +213,19 @@ pub(super) fn preserve_original(
     if &target_hash != expected_hash {
         return Ok(false);
     }
+    let directory = stage_directory(root, true)?;
     let backup = backup_path(root, command_id);
     if let Some(backup_hash) = hash_file_if_present(&backup)? {
         return Ok(&backup_hash == expected_hash);
     }
-    let directory = stage_directory(root, false)?;
     let mut created_backup = false;
     let copy_result = (|| {
+        let target_permissions = fs::metadata(target)?.permissions();
         let mut source = File::open(target)?;
-        let mut destination = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&backup)?;
+        let mut destination = create_private_file(&backup)?;
         created_backup = true;
         let hash = copy_and_hash(&mut source, &mut destination)?;
-        fs::set_permissions(&backup, fs::metadata(target)?.permissions())?;
+        destination.set_permissions(target_permissions)?;
         destination.sync_all()?;
         Ok(hash)
     })();
@@ -230,6 +248,17 @@ pub(super) fn preserve_original(
     }
     File::open(directory)?.sync_all()?;
     Ok(true)
+}
+
+fn create_private_file(path: &Path) -> Result<File, StoreError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(options.open(path)?)
 }
 
 fn hash_reader(reader: &mut impl Read) -> Result<ContentHash, StoreError> {
@@ -301,14 +330,7 @@ fn restore_patch_backup_with_temp_id(
 
 fn create_recovery_temp(parent: &Path, id: CommandId) -> Result<(PathBuf, File), StoreError> {
     let temporary = parent.join(format!(".hull-recover-{id}.tmp"));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(&temporary)?;
+    let file = create_private_file(&temporary)?;
     Ok((temporary, file))
 }
 
@@ -1964,6 +1986,84 @@ mod tests {
                 .mode()
                 & 0o777,
             0o640
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_before_images_are_private_and_old_staging_directories_are_tightened() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let root = directory.path();
+        let target_dir = root.join("project");
+        std::fs::create_dir(&target_dir).expect("project directory");
+        let target = target_dir.join("private.txt");
+        std::fs::write(&target, b"private before image").expect("source file");
+        std::fs::set_permissions(&target, fs::Permissions::from_mode(0o600))
+            .expect("private source mode");
+
+        let staging = stage_directory(root, true).expect("private staging directory");
+        let initial_backup = staging.join("initial-mode-check");
+        let file = create_private_file(&initial_backup).expect("private file opens");
+        assert_eq!(
+            file.metadata().expect("metadata").permissions().mode() & 0o777,
+            0o600
+        );
+        drop(file);
+        std::fs::remove_file(initial_backup).expect("remove mode-check file");
+
+        let command = CommandId::new();
+        let expected = ContentHash::sha256(b"private before image");
+        assert!(preserve_original(root, command, &target, &expected).expect("backup copied"));
+        let backup = backup_path(root, command);
+        assert_eq!(
+            std::fs::read(&backup).expect("backup bytes"),
+            b"private before image"
+        );
+        assert_eq!(
+            std::fs::metadata(&backup)
+                .expect("backup metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let hull = root.join(".hull");
+        std::fs::set_permissions(&hull, fs::Permissions::from_mode(0o755))
+            .expect("simulate old hull directory mode");
+        std::fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))
+            .expect("simulate old staging directory mode");
+        std::fs::set_permissions(&backup, fs::Permissions::from_mode(0o644))
+            .expect("simulate a crash leftover backup");
+        assert!(preserve_original(root, command, &target, &expected).expect("leftover validated"));
+        for path in [&hull, &staging] {
+            assert_eq!(
+                std::fs::metadata(path)
+                    .expect("directory metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+        }
+
+        let collision_command = CommandId::new();
+        let collision = backup_path(root, collision_command);
+        let unrelated = root.join("unrelated");
+        std::fs::write(&unrelated, b"do not delete").expect("unrelated file");
+        symlink(&unrelated, &collision).expect("backup symlink collision");
+        assert!(preserve_original(root, collision_command, &target, &expected).is_err());
+        assert!(
+            std::fs::symlink_metadata(&collision)
+                .expect("collision remains")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(unrelated).expect("unrelated content remains"),
+            b"do not delete"
         );
     }
 

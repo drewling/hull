@@ -1103,17 +1103,14 @@ fn write_temporary_at(
     bytes: &[u8],
     permissions: Option<&Permissions>,
 ) -> Result<PathBuf, ApplyPatchError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    let mut file =
+        create_private_temp_file(path).map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let result = (|| {
         file.write_all(bytes)?;
-        file.sync_all()?;
         if let Some(permissions) = permissions {
-            fs::set_permissions(path, permissions.clone())?;
+            file.set_permissions(permissions.clone())?;
         }
+        file.sync_all()?;
         sync_parent(path)?;
         Ok::<_, std::io::Error>(())
     })();
@@ -1131,17 +1128,17 @@ fn write_temporary(
 ) -> Result<PathBuf, ApplyPatchError> {
     for _ in 0..3 {
         let path = parent.join(format!(".hull-apply-{}.tmp", hull_core::CommandId::new()));
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+        let mut file = match create_private_temp_file(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(ApplyPatchError::FilesystemFailure),
         };
         let result = (|| {
             file.write_all(bytes)?;
-            file.sync_all()?;
             if let Some(permissions) = permissions {
-                fs::set_permissions(&path, permissions.clone())?;
+                file.set_permissions(permissions.clone())?;
             }
+            file.sync_all()?;
             Ok::<_, std::io::Error>(())
         })();
         if result.is_err() {
@@ -1151,6 +1148,17 @@ fn write_temporary(
         return Ok(path);
     }
     Err(ApplyPatchError::FilesystemFailure)
+}
+
+fn create_private_temp_file(path: &Path) -> Result<File, std::io::Error> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 fn install_staged_patch(
@@ -1279,9 +1287,9 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, install_one,
-        install_staged_patch, read_project_file, restore_project_mutation_snapshots, stage_patch,
-        validate_patch,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
+        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
+        stage_patch, validate_patch, write_temporary_at,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1290,6 +1298,41 @@ mod tests {
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_temporary_starts_private_preserves_collisions_and_keeps_target_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temporary = TempDir::new().unwrap();
+        let initial = temporary.path().join("initial.tmp");
+        let file = create_private_temp_file(&initial).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        drop(file);
+        std::fs::remove_file(&initial).unwrap();
+
+        let target = temporary.path().join("restored.txt");
+        let permissions = std::fs::Permissions::from_mode(0o640);
+        let staged = write_temporary_at(&target, b"before image", Some(&permissions)).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"before image");
+        assert_eq!(
+            std::fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+
+        let unrelated = temporary.path().join("unrelated.txt");
+        let collision = temporary.path().join("collision.tmp");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        symlink(&unrelated, &collision).unwrap();
+        assert!(create_private_temp_file(&collision).is_err());
+        assert!(
+            std::fs::symlink_metadata(collision)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
     }
 
     #[tokio::test]
