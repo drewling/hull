@@ -5,6 +5,7 @@ use super::{
     MAX_PROJECT_FILE_BYTES, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError,
     ToolExecutionContext, ToolFailure, tool_outcome_class,
 };
+use crate::project_operation::ProjectOperationOwner;
 use crate::team_composition;
 use crate::{
     project_edit, project_list_dir,
@@ -129,9 +130,10 @@ impl Runtime {
         tool_round: u64,
         transcript_sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation_owner: ProjectOperationOwner,
         native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        let operation = operation_owner.reference();
         let project = context.scope.project();
         let project_registration =
             self.inner
@@ -498,7 +500,7 @@ impl Runtime {
             self.project_file_write(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation_owner.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -510,7 +512,7 @@ impl Runtime {
                 *project,
                 root.clone(),
                 context,
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation_owner.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -520,7 +522,7 @@ impl Runtime {
             self.apply_project_patch(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation_owner.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -589,7 +591,7 @@ impl Runtime {
                 self,
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation_owner.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),

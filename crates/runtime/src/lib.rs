@@ -2010,7 +2010,7 @@ impl Runtime {
                                     tool_round,
                                     &mut transcript_sequence,
                                     cancellation.clone(),
-                                    operation_ref.clone(),
+                                    operation_owner.clone(),
                                     native_search,
                                 )
                                 .await

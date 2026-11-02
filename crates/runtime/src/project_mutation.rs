@@ -1,4 +1,4 @@
-use crate::{Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError, project_operation::ProjectOperationOwner};
 use hull_core::{
     ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
@@ -16,6 +16,7 @@ pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
     pub(crate) tool_round: u64,
     pub(crate) operation: ProjectOperationRef,
+    pub(crate) operation_owner: ProjectOperationOwner,
 }
 
 pub(crate) struct ProjectMutationWriteResult {
@@ -45,12 +46,16 @@ impl ProjectMutationContext {
     pub(crate) fn new(
         run: RunContext,
         tool_round: u64,
-        operation: ProjectOperationRef,
+        operation_owner: ProjectOperationOwner,
     ) -> Option<Self> {
-        (tool_round > 0).then_some(Self {
-            run,
-            tool_round,
-            operation,
+        (tool_round > 0).then(|| {
+            let operation = operation_owner.reference();
+            Self {
+                run,
+                tool_round,
+                operation,
+                operation_owner,
+            }
         })
     }
 

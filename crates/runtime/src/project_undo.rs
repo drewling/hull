@@ -66,42 +66,50 @@ impl Runtime {
         fallback_root: PathBuf,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let roster = self.project_roster(project, 1).await?;
-        let root = roster.project.root.unwrap_or(fallback_root);
-        let rounds = self
-            .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
-            .await?;
-
-        for round in rounds {
-            let lookup = round.clone();
-            let snapshots = self
-                .store_call(move |store| store.project_mutation_snapshots_for_undo(&lookup))
+        let operation = self.begin_project_operation(project).await?;
+        let result: Result<ProjectUndoResult, RuntimeError> = async {
+            let roster = self.project_roster(project, 1).await?;
+            let root = roster.project.root.unwrap_or(fallback_root);
+            let rounds = self
+                .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
                 .await?;
-            let report = crate::project_apply_patch::restore_project_mutation_snapshots(
-                root.clone(),
-                snapshots,
-            )
-            .await
-            .map_err(RuntimeError::ProjectUndoFailed)?;
-            if report.restored_paths.is_empty()
-                && report.conflicts.is_empty()
-                && !report.already_restored_paths.is_empty()
-            {
-                continue;
-            }
-            return Ok(result_for_round(project, seat, &round, report));
-        }
 
-        Ok(ProjectUndoResult {
-            project,
-            seat,
-            run: None,
-            tool_round: None,
-            restored_paths: Vec::new(),
-            already_restored_paths: Vec::new(),
-            conflicts: Vec::new(),
-            message: "No retained project file changes are available to undo. Shell side effects are not undoable.".to_owned(),
-        })
+            for round in rounds {
+                let lookup = round.clone();
+                let snapshots = self
+                    .store_call(move |store| store.project_mutation_snapshots_for_undo(&lookup))
+                    .await?;
+                let report = crate::project_apply_patch::restore_project_mutation_snapshots(
+                    root.clone(),
+                    snapshots,
+                    &operation,
+                )
+                .await
+                .map_err(RuntimeError::ProjectUndoFailed)?;
+                if report.restored_paths.is_empty()
+                    && report.conflicts.is_empty()
+                    && !report.already_restored_paths.is_empty()
+                {
+                    continue;
+                }
+                return Ok(result_for_round(project, seat, &round, report));
+            }
+
+            Ok(ProjectUndoResult {
+                project,
+                seat,
+                run: None,
+                tool_round: None,
+                restored_paths: Vec::new(),
+                already_restored_paths: Vec::new(),
+                conflicts: Vec::new(),
+                message: "No retained project file changes are available to undo. Shell side effects are not undoable.".to_owned(),
+            })
+        }
+        .await;
+        let result = result?;
+        operation.complete_without_generation(self).await?;
+        Ok(result)
     }
 }
 

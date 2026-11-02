@@ -1,6 +1,6 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
-use hull_store::{ProjectOperationPermit, ProjectOperationRef};
+use hull_store::{ProjectOperationPermit, ProjectOperationRef, ProjectWorkerPermit};
 use std::sync::{Arc, Mutex};
 
 /// Shared owner for one admitted project operation. Clones retain a non-owning call reference;
@@ -36,6 +36,18 @@ impl ProjectOperationOwner {
 
     pub(super) fn reference(&self) -> ProjectOperationRef {
         self.reference.clone()
+    }
+
+    pub(super) fn fork_worker(&self) -> Result<ProjectWorkerPermit, RuntimeError> {
+        let guard = self
+            .permit
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        guard
+            .as_ref()
+            .ok_or(RuntimeError::StoreWorkerFailed)?
+            .fork_worker()
+            .map_err(RuntimeError::Store)
     }
 
     pub(super) const fn project(&self) -> ProjectId {

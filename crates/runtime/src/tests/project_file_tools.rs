@@ -381,6 +381,76 @@ async fn seed_project_mutation_conflict_run(
 }
 
 #[tokio::test]
+async fn cancelled_patch_waiter_keeps_recovery_closed_until_filesystem_worker_finishes() {
+    use hull_store::{RecoveryStart, StoreError};
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let permit = runtime
+        .store_call(move |store| {
+            store.create_project(CommandId::new(), project, "Patch worker fence")?;
+            store.begin_project_operation(project)
+        })
+        .await
+        .unwrap();
+    let operation = crate::project_operation::ProjectOperationOwner::new(permit, project);
+    let target = root.path().join("worker-finished.txt");
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+    let worker_operation = operation.clone();
+    let worker_target = target.clone();
+    let waiter = tokio::spawn(async move {
+        crate::project_apply_patch::run_patch_worker(&worker_operation, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            fs::write(&worker_target, b"filesystem worker finished").unwrap();
+            let _ = finished_tx.send(());
+        })
+        .await
+    });
+
+    started_rx.await.unwrap();
+    waiter.abort();
+    assert!(matches!(waiter.await, Err(error) if error.is_cancelled()));
+    drop(operation);
+
+    let blocked = runtime
+        .store_call(move |store| Ok(store.begin_project_recovery(project)))
+        .await
+        .unwrap();
+    assert!(matches!(blocked, Err(StoreError::RecoveryBlocked)));
+
+    release_tx.send(()).unwrap();
+    finished_rx.await.unwrap();
+    let recovery = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let attempt = runtime
+                .store_call(move |store| Ok(store.begin_project_recovery(project)))
+                .await
+                .unwrap();
+            match attempt {
+                Ok(RecoveryStart::Lease(recovery)) => break recovery,
+                Err(StoreError::RecoveryBlocked) => tokio::task::yield_now().await,
+                Ok(RecoveryStart::AlreadyReady) => {
+                    panic!("abandoned project unexpectedly reopened")
+                }
+                Err(error) => panic!("recovery failed unexpectedly: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"filesystem worker finished");
+    runtime
+        .store_call(move |store| recovery.finish(&store))
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -403,7 +473,7 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
             &super::project_mutation::ProjectMutationContext::new(
                 context.clone(),
                 1,
-                operation_ref.clone(),
+                operation.clone(),
             )
             .unwrap(),
             ProjectRelativePath::new("notes.txt").unwrap(),

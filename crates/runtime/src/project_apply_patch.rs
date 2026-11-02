@@ -8,6 +8,7 @@ use std::{
 use hull_core::ProjectRelativePath;
 use thiserror::Error;
 
+use crate::project_operation::ProjectOperationOwner;
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{CommandId, ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_store::{
@@ -65,6 +66,33 @@ pub(crate) struct PlannedFileChange {
     pub(crate) after: Option<Vec<u8>>,
 }
 
+pub(crate) enum PatchWorkerError {
+    Operation,
+    Completion,
+    Join,
+}
+
+pub(super) async fn run_patch_worker<T>(
+    operation: &ProjectOperationOwner,
+    worker: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, PatchWorkerError>
+where
+    T: Send + 'static,
+{
+    let permit = operation
+        .fork_worker()
+        .map_err(|_| PatchWorkerError::Operation)?;
+    tokio::task::spawn_blocking(move || {
+        let result = worker();
+        permit
+            .complete_after_quiescence()
+            .map_err(|_| PatchWorkerError::Completion)?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| PatchWorkerError::Join)?
+}
+
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub(crate) enum ApplyPatchError {
     #[error("invalid V4A patch: {0}")]
@@ -115,6 +143,7 @@ pub(crate) struct SnapshotRestoreReport {
 pub(crate) async fn restore_project_mutation_snapshots(
     root: PathBuf,
     snapshots: Vec<hull_store::ProjectMutationSnapshot>,
+    operation: &ProjectOperationOwner,
 ) -> Result<SnapshotRestoreReport, String> {
     let root = fs::canonicalize(root).map_err(|_| "project root is unavailable".to_owned())?;
     if !root.is_dir() {
@@ -166,7 +195,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        stage_and_install_patch(&root, planned, CancellationToken::new())
+        stage_and_install_patch(&root, planned, CancellationToken::new(), operation)
             .await
             .map_err(tool_outcome_message)?;
         paths
@@ -254,7 +283,7 @@ impl Runtime {
         {
             return patch_error("patch_failed", &error.to_string());
         }
-        let mut staged = match tokio::task::spawn_blocking({
+        let mut staged = match run_patch_worker(&context.operation_owner, {
             let root = root.clone();
             move || stage_patch_with_ids(&root, planned, command_ids)
         })
@@ -302,7 +331,7 @@ impl Runtime {
             cleanup_stages(&staged);
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
-        let Ok((installed, result)) = tokio::task::spawn_blocking({
+        let Ok((installed, result)) = run_patch_worker(&context.operation_owner, {
             let cancellation = cancellation.clone();
             move || {
                 let result = install_staged_patch(&mut staged, |_, _| {
@@ -342,7 +371,7 @@ impl Runtime {
             return install_failure_outcome(&failure);
         }
         if cancellation.is_cancelled() {
-            let rollback = rollback_staged_patch_async(staged).await;
+            let rollback = rollback_staged_patch_async(staged, &context.operation_owner).await;
             if matches!(&rollback, Ok(paths) if paths.is_empty()) {
                 let _ = self
                     .retire_patch_batch(batch_id, project, &root, context)
@@ -372,7 +401,8 @@ impl Runtime {
             .complete_patch_snapshots(batch_id, project, &root, context, &staged)
             .await
         {
-            let rollback_failed_paths = rollback_staged_patch_async(staged).await;
+            let rollback_failed_paths =
+                rollback_staged_patch_async(staged, &context.operation_owner).await;
             if matches!(&rollback_failed_paths, Ok(paths) if paths.is_empty()) {
                 let _ = self
                     .retire_patch_batch(batch_id, project, &root, context)
@@ -576,13 +606,14 @@ async fn stage_and_install_patch(
     root: &Path,
     planned: Vec<PlannedFileChange>,
     cancellation: CancellationToken,
+    operation: &ProjectOperationOwner,
 ) -> Result<Vec<StagedChange>, ToolOutcome> {
     let root = root.to_path_buf();
-    let mut staged = tokio::task::spawn_blocking(move || stage_patch(&root, planned))
+    let mut staged = run_patch_worker(operation, move || stage_patch(&root, planned))
         .await
         .map_err(|_| patch_error("patch_failed", "patch staging could not complete"))?
         .map_err(|error| patch_error("patch_failed", &error.to_string()))?;
-    let (staged, result) = tokio::task::spawn_blocking(move || {
+    let (staged, result) = run_patch_worker(operation, move || {
         let result = install_staged_patch(&mut staged, |_, _| {
             if cancellation.is_cancelled() {
                 Err(())
@@ -605,8 +636,9 @@ async fn stage_and_install_patch(
 
 async fn rollback_staged_patch_async(
     staged: Vec<StagedChange>,
+    operation: &ProjectOperationOwner,
 ) -> Result<Vec<ProjectRelativePath>, ()> {
-    tokio::task::spawn_blocking(move || rollback_staged_patch(&staged))
+    run_patch_worker(operation, move || rollback_staged_patch(&staged))
         .await
         .map_err(|_| ())
 }
@@ -1345,8 +1377,9 @@ mod tests {
         install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
         stage_patch, validate_patch, write_temporary, write_temporary_at,
     };
-    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
-    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
+    use crate::project_operation::ProjectOperationOwner;
+    use hull_core::{CommandId, ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState, Store};
     use std::collections::BTreeMap;
     use tempfile::TempDir;
 
@@ -1459,6 +1492,12 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let run = RunId::new();
+        let store = Store::open(temporary.path().join("hull.sqlite3")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Undo snapshot test")
+            .unwrap();
+        let operation =
+            ProjectOperationOwner::new(store.begin_project_operation(project).unwrap(), project);
         let snapshot =
             |name: &str, before: Option<&[u8]>, after: Option<&[u8]>| ProjectMutationSnapshot {
                 project,
@@ -1483,7 +1522,7 @@ mod tests {
             other_root,
         ];
 
-        let report = restore_project_mutation_snapshots(root.clone(), snapshots)
+        let report = restore_project_mutation_snapshots(root.clone(), snapshots, &operation)
             .await
             .unwrap();
 
