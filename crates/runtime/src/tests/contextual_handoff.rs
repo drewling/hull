@@ -43,7 +43,14 @@ impl Provider for HandoffProvider {
         let provider_call_id = ProviderCallId::new("handoff-call-1").unwrap();
         let fragment = self.fragment.clone();
         let arguments = self.arguments.clone();
-        let name = request.tools()[0].name.clone();
+        let Some(name) = request
+            .tools()
+            .iter()
+            .find(|tool| tool.name == "project.handoff_work")
+            .map(|tool| tool.name.clone())
+        else {
+            return Box::pin(async { Err(ProviderError::Transient) });
+        };
         Box::pin(async move {
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::ToolCallStarted {

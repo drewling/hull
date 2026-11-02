@@ -517,7 +517,9 @@ def prepare_bundle(source: Path, automation_root: Path, run_dir: Path, target_ro
     previous_build_hash, previous_build_path = preserve_build_artifact(build_binary, run_dir)
     build_env = dict(env)
     build_env.pop("CARGO_TARGET_DIR", None)
-    command = ["scripts/cargo-gate", "cargo", "build", "--release", "-p", "hull-app",
+    build_env["CARGO_BUILD_RUSTC_WRAPPER"] = ""
+    build_env["RUSTC_WRAPPER"] = ""
+    command = ["cargo", "build", "--release", "-p", "hull-app",
                "--features", "offscreen-capture"]
     run_logged(command, cwd=source, env=build_env, log=run_dir / "build.log")
     if not build_binary.is_file():

@@ -26,6 +26,47 @@ SPEC.loader.exec_module(RUNNER)
 PNG = b"\x89PNG\r\n\x1a\nproof-fixture"
 
 
+class ProofRunnerCargoBuildTests(unittest.TestCase):
+    def test_prepare_bundle_clears_inherited_rustc_wrappers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            run_dir = root / "run"
+            target_root = root / "target"
+            build_binary = source / "target" / "release" / "hull-app"
+            build_binary.parent.mkdir(parents=True)
+            build_binary.write_bytes(b"existing build artifact")
+            run_dir.mkdir()
+            inherited_environment = {
+                "CARGO_BUILD_RUSTC_WRAPPER": "inherited-build-wrapper",
+                "RUSTC_WRAPPER": "inherited-wrapper",
+                "CARGO_TARGET_DIR": "/ignored/target",
+            }
+
+            with patch.object(RUNNER, "cargo_target_root", return_value=source / "target"), \
+                    patch.object(RUNNER, "active_binary_users", return_value=[]), \
+                    patch.object(RUNNER, "preserve_build_artifact", return_value=("old-hash", "old-path")), \
+                    patch.object(RUNNER, "run_logged") as run_logged, \
+                    patch.object(RUNNER, "verify_signed_binary"), \
+                    patch.object(RUNNER, "verify_signed_app"), \
+                    patch.object(RUNNER, "publish_binary", return_value=("new-hash", "old-hash", "old-path")), \
+                    patch.object(RUNNER, "bundle_digest", return_value="app-hash"), \
+                    patch.object(RUNNER, "sha256_file", return_value="executable-hash"):
+                RUNNER.prepare_bundle(
+                    source,
+                    root / "automation",
+                    run_dir,
+                    target_root,
+                    inherited_environment,
+                    {},
+                )
+
+            self.assertEqual(len(run_logged.call_args_list), 2)
+            build_environment = run_logged.call_args_list[0].kwargs["env"]
+            self.assertEqual(build_environment["CARGO_BUILD_RUSTC_WRAPPER"], "")
+            self.assertEqual(build_environment["RUSTC_WRAPPER"], "")
+
+
 class ProofRunnerPrSelectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.draft = {

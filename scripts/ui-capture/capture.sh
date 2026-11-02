@@ -21,7 +21,6 @@
 # and the calling terminal needs Accessibility permission for System Events. No idle wait.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$HERE/../../.." && pwd)"
 OUT=$1 THEME=$2 SIZE=$3 SCEN=$4
 shift 4
 ENV_ARGS=()
@@ -92,7 +91,7 @@ if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   exit "$STATUS"
 fi
 
-TOOLS=${HULL_CAPTURE_TOOLS:-$ROOT/target/ui-capture}
+TOOLS=${HULL_CAPTURE_TOOLS:-$HOME/.hull-target-dev/ui-capture}
 mkdir -p "$OUT" "$TOOLS"
 for t in keys wid park; do
   [ "$TOOLS/$t" -nt "$HERE/$t.swift" ] || swiftc -O -o "$TOOLS/$t" "$HERE/$t.swift"
