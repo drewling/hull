@@ -13,12 +13,11 @@ use hull_core::{
     BlockedWorkContext, CommandId, ConditionalBelief, ConditionalBeliefInput, ContentHash,
     DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionState, DecisionUrgency, DecisionValue, DomainEvent, EventCursor, EvidenceCursor,
-    EvidenceEpisode, EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
-    ModelDimension, ModelRevision, ModelScope, ModelSource, ModelSourceId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
-    SourcePermissions, SourceRevision, SourceStatus, Timestamp, UserModelRevision,
-    UserModelRevisionId, UserModelRevisionInput,
+    DecisionState, DecisionUrgency, DecisionValue, DomainEvent, EventCursor, EvidenceEpisode,
+    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension,
+    ModelRevision, ModelScope, ModelSource, ModelSourceId, ProjectId, ProjectRelativePath,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourcePermissions, SourceRevision,
+    SourceStatus, Timestamp, UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_runtime::{ImportAdoptionSelection, Runtime, ShutdownMode};
 use hull_store::{
@@ -246,6 +245,7 @@ async fn seed(
         .state_revision;
     let mut cursor = EventCursor::new(0);
     let mut episodes = Vec::new();
+    let mut evidence_has_next_page = false;
     loop {
         let progress = runtime
             .ingest_user_behavior(
@@ -266,6 +266,7 @@ async fn seed(
         let page = runtime
             .user_model_evidence_page(model, scope.clone(), None, 100, 1024 * 1024)
             .await?;
+        evidence_has_next_page = page.next.is_some();
         episodes = page.episodes;
     }
     let minimum_episodes = if many_evidence { 100 } else { 3 };
@@ -275,6 +276,9 @@ async fn seed(
             episodes.len()
         )
         .into());
+    }
+    if many_evidence && !evidence_has_next_page {
+        return Err("expected a continuation page beyond the first 100 evidence episodes".into());
     }
 
     let import_path = root.join("capture-only/imported-decisions.jsonl");
@@ -372,7 +376,7 @@ async fn seed(
             },
             belief: text,
             supporting: if index == 0 {
-                evidence_ids.clone()
+                evidence_ids.iter().take(32).copied().collect()
             } else {
                 evidence_ids.iter().take(3).copied().collect()
             },
@@ -395,7 +399,7 @@ async fn seed(
         previous: None,
         scope: scope.clone(),
         expected_state: current.state_revision,
-        evidence_cursor: EvidenceCursor::new(episodes.len() as u64),
+        evidence_cursor: current.evidence_cursor,
         policy_revision: 1,
         beliefs,
         insufficient_dimensions: vec![ModelDimension::Communication],
