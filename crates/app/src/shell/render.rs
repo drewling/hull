@@ -260,40 +260,7 @@ impl AppShell {
             .text_size(px(BODY_SIZE))
             .font_family(".AppleSystemUIFont");
 
-        if self.snapshot.screen == AppScreen::NoProject {
-            if layout.sidebar_visible {
-                let conversation_row = super::hull_conversation_sidebar::row(
-                    window,
-                    cx,
-                    layout.narrow,
-                    theme,
-                    self.destination == AppDestination::HullConversation,
-                    self.hull_conversation_unread,
-                    &cx.entity().downgrade(),
-                );
-                body = body.child(project_switcher_only(
-                    layout.sidebar_width,
-                    &self.snapshot,
-                    theme,
-                    project_switcher_header(
-                        self.snapshot.project_name.as_deref().unwrap_or("Hull"),
-                        &self.project_items,
-                        self.runtime_data.as_ref().map(RuntimeProjectData::project),
-                        layout.sidebar_width,
-                        self.project_command_task.is_some(),
-                        self.ui.switcher_open,
-                        focus.project_switcher,
-                        self.ui.appearance_override,
-                        self.ui.increase_contrast,
-                        theme,
-                        &cx.entity().downgrade(),
-                        self.switcher_menu.clone(),
-                    ),
-                    &self.provider_usage,
-                    conversation_row,
-                ));
-            }
-        } else if layout.sidebar_visible {
+        if layout.sidebar_visible {
             body = body.child(sidebar(
                 window,
                 cx,
@@ -526,7 +493,9 @@ impl AppShell {
         if self.destination == AppDestination::AwayBriefing {
             return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
         }
-        if self.destination == AppDestination::ProjectHome {
+        if self.destination == AppDestination::ProjectHome
+            && self.snapshot.screen != AppScreen::NoProject
+        {
             return self.render_project_home_content(theme, window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
@@ -565,8 +534,14 @@ impl AppShell {
         let content = if self.selected_index.is_some() {
             self.render_selected_seat_content(theme, window, cx)
         } else {
-            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
-                .into_any_element()
+            main_region(
+                &self.snapshot,
+                theme,
+                &self.ui.loading_scroll_handle,
+                self.project_notice.as_deref(),
+                cx,
+            )
+            .into_any_element()
         };
 
         if disconnected_banner_visible(&self.snapshot) {
@@ -727,8 +702,14 @@ impl AppShell {
                     .into_any_element()
             }
         } else {
-            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
-                .into_any_element()
+            main_region(
+                &self.snapshot,
+                theme,
+                &self.ui.loading_scroll_handle,
+                self.project_notice.as_deref(),
+                cx,
+            )
+            .into_any_element()
         }
     }
 }

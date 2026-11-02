@@ -3,8 +3,8 @@ use hull_core::{
     CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
     HeldDeliverySource, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
-    UsageRoute, UsageStatus, ViewAvailability,
+    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, TranscriptCursor,
+    UsageRecord, UsageRoute, UsageStatus, ViewAvailability,
 };
 use hull_store::{
     GeneratePayloadHashV1, HeldDeliveryInput, RetireHeldDeliveryInput, SeatMessageAdmission,
@@ -864,6 +864,19 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     assert!(second.next_cursor.is_none());
     assert!(matches!(
         reopened.transcript_page(other_project, run, Some(cursor), 1, 4096),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+    let rewind_cursor = TranscriptCursor::new(
+        project,
+        run,
+        None,
+        first
+            .high_water_sequence
+            .expect("transcript has a high-water sequence"),
+        first.snapshot_cursor,
+    );
+    assert!(matches!(
+        reopened.transcript_page(project, run, Some(rewind_cursor), 1, 4096),
         Err(StoreError::InvalidTranscriptCursor)
     ));
     assert!(matches!(
