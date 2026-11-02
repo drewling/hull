@@ -911,7 +911,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         transaction.execute_batch(
             "CREATE INDEX IF NOT EXISTS staged_writes_by_recovery_batch
-                 ON staged_writes(project_id,recovery_batch_id,state);
+                 ON staged_writes(project_id,recovery_batch_id,state);",
         )?;
         transaction.pragma_update(None, "user_version", 53)?;
         transaction.commit()?;
