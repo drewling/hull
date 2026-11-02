@@ -8,7 +8,7 @@ Batch 2 is partial: transcript, mission, briefing, presence and startup recovery
 
 Batch 3 is partial: project listing and search continuation exist, with bounded per-call windows. Search continuation remains on its feature branch pending integrated review. Todos, background shell queue/output cursors, full roster and eligible-seat traversal remain open.
 
-Batch 4 remains open: registered subprocess stdin now honors its host-selected per-registration bound instead of a fixed 64 KiB ceiling. HookRuntime admits each already serialized host-built event payload instead of imposing a separate fixed 64 KiB stdin ceiling, while retaining the configured timeout and bounded output. Authored skill/command discovery and loading, user-model work, and App microphone/device proof remain incomplete. Voice caller limits must be verified before claiming the hidden stop is removed.
+Batch 4 remains open: registered subprocess stdin honors its host-selected per-registration bound instead of a fixed 64 KiB ceiling, and its explicit timer-representable timeout no longer has a global 30-second cap. Fixed arguments and bounded output remain. A focused offline test accepts a 31-second registration and rejects a timeout outside the timer range. HookRuntime admits each already serialized host-built event payload instead of imposing a separate fixed 64 KiB stdin ceiling, while retaining the configured timeout and bounded output. Authored skill/command discovery and loading, user-model work, and App microphone/device proof remain incomplete. Voice caller limits must be verified before claiming the hidden stop is removed.
 
 ## Critical recovery boundary
 
