@@ -408,7 +408,7 @@ fn schema_49_migration_adds_cancellation_storage_without_changing_work() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, 50);
+    assert_eq!(version, hull_store::CURRENT_SCHEMA_VERSION);
     assert!(has_table);
 }
 
