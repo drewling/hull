@@ -230,9 +230,37 @@ impl Store {
     /// Returns an error if the replay payload conflicts, the parent mission is invalid, or
     /// persistence fails.
     pub fn create_slice(&self, input: CreateSliceInput) -> Result<CommitReceipt, StoreError> {
+        self.create_slice_inner(input, None)
+    }
+
+    /// Creates a slice for the active project lead under an existing mission.
+    ///
+    /// The lead and run fence are checked in the same transaction as the slice write.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replay payload conflicts, the lead/run fence is stale, the parent
+    /// mission is invalid, or persistence fails.
+    pub fn create_slice_for_lead(
+        &self,
+        input: CreateSliceInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.create_slice_inner(input, Some((run, fence)))
+    }
+
+    fn create_slice_inner(
+        &self,
+        input: CreateSliceInput,
+        lead_run: Option<(RunId, OwnerFence)>,
+    ) -> Result<CommitReceipt, StoreError> {
+        let actor = lead_run
+            .as_ref()
+            .map_or(Actor::User, |(_, fence)| Actor::Seat(fence.seat));
         let payload_hash =
             payload_hash("create_slice", &(&input.parent, input.slice, &input.name))?;
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
@@ -240,6 +268,14 @@ impl Store {
             }
             if input.parent.mission().is_none() || input.parent.slice().is_some() {
                 return Err(StoreError::MissionNotFound);
+            }
+            if let Some((run, fence)) = lead_run {
+                super::team_composition::validate_lead_mutation(
+                    &transaction,
+                    input.parent.project(),
+                    Actor::Seat(fence.seat),
+                    Some((run, fence)),
+                )?;
             }
             validate_scope_parents(&transaction, &input.parent)?;
             let mission = input.parent.mission().ok_or(StoreError::MissionNotFound)?;
@@ -258,7 +294,7 @@ impl Store {
                 AggregateId::Slice(input.slice),
                 1,
                 input.command_id,
-                Actor::User,
+                actor,
                 DomainEvent::SliceCreated {
                     mission,
                     slice: input.slice,
