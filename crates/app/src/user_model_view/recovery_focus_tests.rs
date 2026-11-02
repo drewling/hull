@@ -2,7 +2,7 @@
 //! reach the control the body actually draws (Retry or Import), never a
 //! belief list that is not on screen.
 
-use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
+use super::{BeliefRowId, EvidencePageState, ImportPanelState, ModelScope, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
 use gpui::{
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
@@ -14,6 +14,7 @@ use hull_core::{
     ModelRevision, ModelSourceId, ProjectRelativePath, RunId, SourceRevision, Timestamp,
     UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
+use hull_runtime::EvidencePageCursor;
 use hull_runtime::IMPORT_FILE_WINDOW_SIZE;
 
 const SHOW_ALL_BELIEF_INDEX: usize = 12;
@@ -1111,6 +1112,69 @@ fn reload_clears_import_picker_and_preview_loading_state(test_cx: &mut gpui::Tes
         });
     });
     wait_until(&host, window, |view| !view.loading);
+}
+
+#[gpui::test]
+fn evidence_continuation_loads_an_empty_page_and_hides_when_exhausted(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    let view = window.update(|_, cx| host.read(cx).view.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            install_show_all_belief(view);
+            let scope = view.scope.clone();
+            let bundle = view.bundle.as_mut().expect("loaded user model");
+            bundle.evidence.episodes.clear();
+            bundle.evidence.next = Some(EvidencePageCursor {
+                model: bundle.snapshot.model,
+                scope,
+                high_water: bundle.evidence.high_water,
+                after: None,
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, _| {
+            let max_offset = view.scroll_handle.max_offset();
+            view.scroll_handle
+                .set_offset(gpui::point(gpui::px(0.0), -max_offset.y));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    assert!(
+        window
+            .debug_bounds("user-model-evidence-next-button")
+            .is_some()
+    );
+
+    window.update(|_, cx| {
+        view.update(cx, UserModelView::load_more_evidence);
+    });
+
+    wait_until(&host, window, |view| {
+        view.evidence_page != EvidencePageState::Loading
+            && view
+                .bundle
+                .as_ref()
+                .is_some_and(|bundle| bundle.evidence.next.is_none())
+    });
+
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_ne!(view.evidence_page, EvidencePageState::Failed);
+        let evidence = &view.bundle.as_ref().expect("loaded user model").evidence;
+        assert_eq!(evidence.episodes, Vec::new());
+        assert!(evidence.next.is_none());
+    });
+    assert!(
+        window
+            .debug_bounds("user-model-evidence-next-anchor")
+            .is_none()
+    );
 }
 
 /// Waits for the view's Runtime-backed load, which completes off the

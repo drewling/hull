@@ -14,7 +14,6 @@ use std::{
 };
 use thiserror::Error;
 
-const MAX_SKILLS: usize = 64;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const MAX_FRONTMATTER_BYTES: usize = 16 * 1024;
 const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
@@ -57,7 +56,6 @@ pub struct SkillDiagnostic {
 pub struct SkillRegistry {
     entries: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
-    omitted: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -177,13 +175,9 @@ impl SkillRegistry {
             }
         }
 
-        let mut entries = chosen.into_values().collect::<Vec<_>>();
-        let omitted = entries.len().saturating_sub(MAX_SKILLS);
-        entries.truncate(MAX_SKILLS);
         Self {
-            entries,
+            entries: chosen.into_values().collect(),
             diagnostics,
-            omitted,
         }
     }
 
@@ -197,9 +191,13 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
+    /// Returns the number of skills excluded by a registry entry-count limit.
+    ///
+    /// No such limit is currently applied, so this returns zero. This does not indicate whether
+    /// filesystem discovery was complete; use [`Self::diagnostics`] for incomplete scans.
     #[must_use]
     pub const fn omitted(&self) -> usize {
-        self.omitted
+        0
     }
 
     /// Returns the bounded metadata-only index supplied to the model.
@@ -207,7 +205,7 @@ impl SkillRegistry {
     pub fn model_index(&self) -> String {
         let mut index =
             String::from("Available skills. Call skill(name) to load one explicitly:\n");
-        let mut omitted = self.omitted;
+        let mut omitted = 0;
         for entry in &self.entries {
             if entry.disable_model_invocation {
                 continue;
@@ -858,10 +856,10 @@ mod tests {
     }
 
     #[test]
-    fn model_index_reports_omissions_and_respects_its_size_bound() {
+    fn skills_beyond_the_former_registry_limit_remain_indexed_and_loadable() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
-        for index in 0..MAX_SKILLS + 2 {
+        for index in 0..66 {
             let name = format!("skill-{index}");
             write_skill(
                 &project,
@@ -872,13 +870,42 @@ mod tests {
             );
         }
         let registry = SkillRegistry::discover(Some(&project), None);
-        assert_eq!(registry.entries().len(), MAX_SKILLS);
-        assert_eq!(registry.omitted(), 2);
-        assert!(
-            registry
-                .model_index()
-                .contains("2 additional skills omitted")
-        );
-        assert!(registry.model_index().len() <= MAX_INDEX_BYTES + 128);
+        assert_eq!(registry.entries().len(), 66);
+        assert_eq!(registry.omitted(), 0);
+        let index = registry.model_index();
+        assert!(index.contains("- skill-65: A small skill."));
+        assert!(!index.contains("additional skills omitted"));
+        assert_eq!(registry.load_for_model("skill-65").unwrap().body, "body");
+    }
+
+    #[test]
+    fn model_index_reports_only_skills_excluded_by_its_byte_bound() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let skill_count = MAX_INDEX_BYTES / MAX_INDEX_DESCRIPTION_CHARS + 5;
+        let description = "x".repeat(MAX_INDEX_DESCRIPTION_CHARS);
+        for index in 0..skill_count {
+            let name = format!("skill-{index:02}");
+            write_skill(
+                &project,
+                &format!(".agents/skills/{name}/SKILL.md"),
+                &name,
+                &description,
+                "body",
+            );
+        }
+        let registry = SkillRegistry::discover(Some(&project), None);
+        let index = registry.model_index();
+        let indexed_count = index
+            .lines()
+            .filter(|line| line.starts_with("- skill-"))
+            .count();
+        let byte_omissions = skill_count - indexed_count;
+
+        assert!(byte_omissions > 0);
+        assert!(index.contains(&format!(
+            "- {byte_omissions} additional skills omitted from this index."
+        )));
+        assert!(index.len() <= MAX_INDEX_BYTES + 128);
     }
 }

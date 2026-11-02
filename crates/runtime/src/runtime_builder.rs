@@ -247,6 +247,7 @@ impl Runtime {
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
+                project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 mcp_session_ids: Mutex::new(HashMap::new()),

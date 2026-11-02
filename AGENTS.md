@@ -48,7 +48,6 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - If a change breaks staging, revert or drop it from staging, then validate the new head.
 - Native launches and the shared dev build use the normal Hull data directory, so sign-ins and keys persist. There is no real user data to protect yet, so a scratch `--data-dir` is optional, for tests that need a clean state. Revisit this rule when Hull leaves alpha. Preserve scratch native data; close your own proof apps when capture finishes.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild.
-- If sccache fails, prefix the Cargo command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example, `CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app`). Keep the selected `CARGO_TARGET_DIR` set.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
 
 ### Tests
@@ -56,6 +55,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Name tests for the behavior they protect (`routine_wakes_dormant_seat`), never for a slice or work package (`slice05_*`, `f5a2_*`, `w2a_*`).
 - Write a test only when an architect would call it worth keeping: it guards behavior people rely on, a tricky edge, or a failure that would be costly or silent. Prefer a few meaningful tests over many shallow ones.
 - No tests for trivial getters, plumbing, one-line wrappers, or things the compiler already guarantees. No tests that mirror the implementation line by line.
+- For Runtime tool schema changes, check the supported keywords in `crates/runtime/src/tool_schema.rs` and run tool-registration tests; an unsupported keyword rejects the Runtime.
 - Slice acceptance runs are proof for the PR, not a permanent file. Keep one only if it would catch a real regression, and fold it into the feature's normal tests.
 - Any end-to-end test, acceptance test or demo that exercises a model path runs once against a real model with a tiny prompt ("hi" is enough). Use the cheapest: Claude Haiku 5.5 and GPT-6 Luna, both on low effort. Never use bigger models or long prompts. Keep fake providers for fast unit checks and failures a real model cannot reproduce. Show the real run's output in "Show it".
 

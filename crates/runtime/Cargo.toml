@@ -79,5 +79,9 @@ path = "tests/runtime_restart_acceptance.rs"
 name = "mcp_stdio_acceptance"
 path = "tests/mcp_stdio_acceptance.rs"
 
+[[test]]
+name = "user_model_learning"
+path = "tests/user_model_learning.rs"
+
 [lints]
 workspace = true

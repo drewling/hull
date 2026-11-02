@@ -8,6 +8,16 @@ fn scoped_attempt(
     seat: SeatId,
     fence: OwnerFence,
 ) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+    scoped_attempt_for_provider(store, scope, seat, fence, "anthropic")
+}
+
+fn scoped_attempt_for_provider(
+    store: &Store,
+    scope: Scope,
+    seat: SeatId,
+    fence: OwnerFence,
+    provider: &str,
+) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
     let task = TaskId::new();
     store
         .create_work(CreateWorkInput {
@@ -42,7 +52,7 @@ fn scoped_attempt(
             run,
             attempt,
             AttemptRouteSnapshot {
-                provider: "anthropic".into(),
+                provider: provider.into(),
                 route: "fixture".into(),
                 model: "fixture-model".into(),
                 source_revision: source,
@@ -53,6 +63,39 @@ fn scoped_attempt(
         )
         .unwrap();
     (run, attempt, operation)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn report_provider_tokens(
+    store: &Store,
+    scope: Scope,
+    seat: SeatId,
+    fence: OwnerFence,
+    run: RunId,
+    attempt: AttemptId,
+    operation: &hull_store::ProjectOperationPermit,
+    provider: &str,
+    tokens: TokenUsage,
+) {
+    let record = UsageRecord {
+        report_key: format!("{provider}-{attempt}"),
+        run,
+        attempt,
+        scope,
+        seat,
+        route: UsageRoute {
+            provider: provider.into(),
+            model: "fixture-model".into(),
+            price_catalog_revision: Some("catalog".into()),
+        },
+        tokens: Some(tokens),
+        cost: None,
+        status: UsageStatus::ProviderReported,
+        terminal_reason: TerminalReason::Completed,
+    };
+    store
+        .record_usage(CommandId::new(), record, fence, &operation.as_ref())
+        .unwrap();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -189,5 +232,106 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
         store.mission_usage(ProjectId::new(), mission),
         Err(StoreError::MissionNotFound)
     ));
+    drop(operations);
+}
+
+#[test]
+fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    super::create_roster(&store, project, &[seat]);
+    let fence = super::super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "mission-token-total",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
+    let mission = MissionId::new();
+    let incomplete_mission = MissionId::new();
+    for id in [mission, incomplete_mission] {
+        store
+            .create_mission(CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission: id,
+                name: "Token totals".into(),
+            })
+            .unwrap();
+    }
+
+    let mut operations = Vec::new();
+    for (provider, tokens) in [
+        (
+            "anthropic",
+            TokenUsage {
+                input: 10,
+                output: 5,
+                cache_read: Some(7),
+                cache_write: Some(3),
+                ..Default::default()
+            },
+        ),
+        (
+            "openai",
+            TokenUsage {
+                input: 100,
+                output: 20,
+                cache_read: Some(60),
+                cache_write: Some(10),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let scope = Scope::new(project, Some(mission), None).unwrap();
+        let (run, attempt, operation) =
+            scoped_attempt_for_provider(&store, scope, seat, fence, provider);
+        report_provider_tokens(
+            &store, scope, seat, fence, run, attempt, &operation, provider, tokens,
+        );
+        operations.push(operation);
+    }
+
+    let complete = store.mission_usage(project, mission).unwrap();
+    assert_eq!(
+        complete.tokens.as_ref().map(|tokens| tokens.input),
+        Some(110)
+    );
+    assert_eq!(
+        complete.tokens.as_ref().map(|tokens| tokens.output),
+        Some(25)
+    );
+    assert_eq!(complete.total_tokens, Some(145));
+
+    let incomplete_scope = Scope::new(project, Some(incomplete_mission), None).unwrap();
+    let (run, attempt, operation) =
+        scoped_attempt_for_provider(&store, incomplete_scope, seat, fence, "anthropic");
+    report_provider_tokens(
+        &store,
+        incomplete_scope,
+        seat,
+        fence,
+        run,
+        attempt,
+        &operation,
+        "anthropic",
+        TokenUsage {
+            input: 10,
+            output: 5,
+            ..Default::default()
+        },
+    );
+    operations.push(operation);
+    assert_eq!(
+        store
+            .mission_usage(project, incomplete_mission)
+            .unwrap()
+            .total_tokens,
+        None
+    );
     drop(operations);
 }

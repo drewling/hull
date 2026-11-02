@@ -48,6 +48,14 @@ struct EvidenceRenderContext<'a> {
     theme: &'a crate::theme::Theme,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum EvidencePageState {
+    #[default]
+    Idle,
+    Loading,
+    Failed,
+}
+
 /// Lets native captures show the failed Update now notice without dispatching a provider request.
 #[cfg(debug_assertions)]
 fn user_model_update_error_capture_fixture() -> bool {
@@ -76,6 +84,7 @@ pub(crate) struct UserModelView {
     bundle: Option<UserModelBundle>,
     loading: bool,
     failed: bool,
+    evidence_page: EvidencePageState,
     notice: Option<String>,
     notice_is_error: bool,
     notice_revision: u64,
@@ -135,6 +144,7 @@ impl UserModelView {
             bundle: None,
             loading: false,
             failed: false,
+            evidence_page: EvidencePageState::Idle,
             notice: None,
             notice_is_error: false,
             notice_revision: 0,
@@ -347,6 +357,7 @@ impl UserModelView {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
         self.import_panel = ImportPanelState::default();
+        self.evidence_page = EvidencePageState::Idle;
         if user_model_error_capture_fixture() {
             self.loading = false;
             self.failed = true;
@@ -373,6 +384,53 @@ impl UserModelView {
             });
         }));
         cx.notify();
+    }
+
+    fn load_more_evidence(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.evidence_page == EvidencePageState::Loading {
+            return;
+        }
+        let Some(bundle) = self.bundle.as_ref() else {
+            return;
+        };
+        let Some(cursor) = bundle.evidence.next.clone() else {
+            return;
+        };
+        let model = bundle.snapshot.model;
+        let scope = self.scope.clone();
+        let selection = self.selection;
+        let data = self.data.clone();
+        self.evidence_page = EvidencePageState::Loading;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .load_user_model_evidence_page(model, scope.clone(), cursor.clone())
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selection != selection || this.scope != scope {
+                    return;
+                }
+                this.evidence_page = EvidencePageState::Idle;
+                let Some(bundle) = this.bundle.as_mut() else {
+                    this.evidence_page = EvidencePageState::Failed;
+                    cx.notify();
+                    return;
+                };
+                if bundle.snapshot.model != model || bundle.evidence.next.as_ref() != Some(&cursor)
+                {
+                    return;
+                }
+                this.evidence_page =
+                    if evidence::append_evidence_page(&mut bundle.evidence, &cursor, result) {
+                        EvidencePageState::Idle
+                    } else {
+                        EvidencePageState::Failed
+                    };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn toggle_scope(&mut self, cx: &mut Context<Self>) {
