@@ -345,12 +345,6 @@ pub(super) fn sidebar(
                 width,
                 selection,
             ));
-        if !projects
-            .iter()
-            .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
-        {
-            sidebar = sidebar.child(loading_sidebar(theme, selection, &shell));
-        }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
             .child(inbox_row(
@@ -412,6 +406,12 @@ pub(super) fn sidebar(
             ));
     }
     sidebar = sidebar
+        .child(super::sidebar_rendering::project_navigation_rows(
+            theme,
+            &shell,
+            selection,
+            selected_project.is_some(),
+        ))
         .child(div().flex_1())
         .child(away_sidebar_row(
             theme,
@@ -993,14 +993,6 @@ pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement
                     window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
                 }),
         )
-}
-
-pub(super) fn loading_sidebar(
-    theme: &Theme,
-    selection: &SidebarSelection,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    super::sidebar_rendering::project_navigation_rows(theme, shell, selection)
 }
 
 fn loading_main(
