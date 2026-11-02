@@ -324,7 +324,30 @@ pub(crate) fn user_prompt_submit_decision(
             reason: "prompt was blocked by a configured hook".to_owned(),
         });
     }
-    let output = parse_event_output(outcome, HookEvent::UserPromptSubmit)?;
+    let document = parse_hook_document(outcome)?;
+    let output = parse_event_output_value(document.clone(), HookEvent::UserPromptSubmit)?;
+    if let Some(decision) = document.get("decision") {
+        let decision = decision
+            .as_str()
+            .ok_or("UserPromptSubmit decision must be text")?;
+        if decision == "block" {
+            let reason = document
+                .get("reason")
+                .map(|reason| {
+                    reason
+                        .as_str()
+                        .ok_or("UserPromptSubmit reason must be text")
+                        .map(str::trim)
+                })
+                .transpose()?
+                .filter(|reason| !reason.is_empty() && reason.len() <= 4 * 1024)
+                .unwrap_or("prompt was blocked by a configured hook");
+            return Ok(BeforeDispatchDecision::Veto {
+                reason: reason.to_owned(),
+            });
+        }
+        return Err("UserPromptSubmit used an unsupported decision");
+    }
     let context = parse_additional_context(output)?;
     Ok(BeforeDispatchDecision::Continue {
         additional_context: context,
@@ -347,6 +370,24 @@ pub(crate) fn pre_tool_use_decision(
             additional_context: None,
         });
     };
+    if let Some(decision) = output.get("permissionDecision") {
+        match decision.as_str() {
+            Some("allow") => {}
+            Some("deny") => {
+                let reason = output
+                    .get("permissionDecisionReason")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|reason| !reason.is_empty() && reason.len() <= 4 * 1024)
+                    .unwrap_or("tool use was blocked by a configured hook");
+                return Ok(BeforeDispatchDecision::Veto {
+                    reason: reason.to_owned(),
+                });
+            }
+            Some(_) => return Err("PreToolUse used an unsupported permission decision"),
+            None => return Err("PreToolUse permissionDecision must be text"),
+        }
+    }
     if let Some(updated_input) = output.get("updatedInput") {
         if !updated_input.is_object() {
             return Err("updatedInput must be an object");
@@ -430,6 +471,10 @@ fn parse_event_output(
     outcome: &ToolOutcome,
     expected_event: HookEvent,
 ) -> Result<Option<Value>, &'static str> {
+    parse_event_output_value(parse_hook_document(outcome)?, expected_event)
+}
+
+fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
     let ToolOutcome::Success { content } = outcome else {
         return Err("hook process did not exit successfully");
     };
@@ -441,8 +486,13 @@ fn parse_event_output(
         })
         .ok_or("hook process returned no output")?;
     let stdout = process_stdout(text)?;
-    let value: Value = serde_json::from_str(stdout.trim())
-        .map_err(|_| "hook process output was not valid JSON")?;
+    serde_json::from_str(stdout.trim()).map_err(|_| "hook process output was not valid JSON")
+}
+
+fn parse_event_output_value(
+    value: Value,
+    expected_event: HookEvent,
+) -> Result<Option<Value>, &'static str> {
     let Some(output) = value.get("hookSpecificOutput") else {
         return Ok(None);
     };
@@ -712,6 +762,19 @@ mod tests {
             }
         );
 
+        let prompt_block = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"decision\":\"block\",\"reason\":\"prompt policy\"}\nstderr:\n"
+                    .into(),
+            }],
+        };
+        assert_eq!(
+            user_prompt_submit_decision(&prompt_block).unwrap(),
+            BeforeDispatchDecision::Veto {
+                reason: "prompt policy".into()
+            }
+        );
+
         let transformed = ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"safe.txt\"}}}\nstderr:\n".into(),
@@ -720,6 +783,18 @@ mod tests {
         assert_eq!(
             pre_tool_use_decision(&transformed).unwrap(),
             BeforeDispatchDecision::Transform(serde_json::json!({"path":"safe.txt"}))
+        );
+
+        let denied = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"tool policy\",\"updatedInput\":{\"path\":\"unsafe.txt\"}}}\nstderr:\n".into(),
+            }],
+        };
+        assert_eq!(
+            pre_tool_use_decision(&denied).unwrap(),
+            BeforeDispatchDecision::Veto {
+                reason: "tool policy".into()
+            }
         );
 
         let wrong_event = ToolOutcome::Success {
