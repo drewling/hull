@@ -972,6 +972,28 @@ mod tests {
             })
             .unwrap();
         let authority = lead_run_authority(&store, project, lead);
+        let before_foreign_mission = store
+            .events_after(project, hull_core::EventCursor::ZERO, 30)
+            .unwrap();
+        assert!(matches!(
+            store.create_slice_for_lead(
+                CreateSliceInput {
+                    command_id: CommandId::new(),
+                    parent: Scope::new(project, Some(other_mission), None).unwrap(),
+                    slice: hull_core::SliceId::new(),
+                    name: "Foreign mission slice".to_owned(),
+                },
+                authority.run,
+                authority.fence,
+            ),
+            Err(StoreError::MissionNotFound)
+        ));
+        assert_eq!(
+            store
+                .events_after(project, hull_core::EventCursor::ZERO, 30)
+                .unwrap(),
+            before_foreign_mission
+        );
         assert!(
             store
                 .create_slice_for_lead(
