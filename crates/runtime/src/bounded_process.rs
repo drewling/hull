@@ -1,5 +1,5 @@
 use hull_core::{ContentBlock, ProjectId, RunContext, ToolOutcome};
-use std::{ffi::OsString, path::PathBuf, process::Stdio};
+use std::{ffi::OsString, path::PathBuf, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command as TokioCommand,
@@ -12,7 +12,7 @@ pub(super) struct ProcessRunConfig {
     pub(super) project: ProjectId,
     pub(super) root: PathBuf,
     pub(super) executable: PathBuf,
-    pub(super) fixed_args: Vec<String>,
+    pub(super) fixed_args: Arc<[String]>,
     pub(super) stdin_data: Option<String>,
     pub(super) timeout: Option<std::time::Duration>,
     pub(super) environment: Vec<(OsString, OsString)>,
@@ -116,7 +116,7 @@ pub(super) async fn run_bounded_process_with_output(
         };
         let mut command = TokioCommand::new(executable);
         command
-            .args(fixed_args)
+            .args(fixed_args.iter())
             .current_dir(root)
             .env_clear()
             .envs(environment)

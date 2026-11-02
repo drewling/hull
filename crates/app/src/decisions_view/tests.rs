@@ -1448,12 +1448,15 @@ fn only_block_resolution_creates_a_continuation_wake() {
         DecisionResponsePayload::Reject { reason: None },
         DecisionResponsePayload::Defer { until: None },
     ] {
-        assert!(continuation_wake(&payload).is_none());
+        assert!(continuation_wake(&payload, false).is_none());
     }
     assert!(
-        continuation_wake(&DecisionResponsePayload::ResolveBlock {
-            answer: "Continue".into(),
-        })
+        continuation_wake(
+            &DecisionResponsePayload::ResolveBlock {
+                answer: "Continue".into(),
+            },
+            false,
+        )
         .is_some()
     );
 }

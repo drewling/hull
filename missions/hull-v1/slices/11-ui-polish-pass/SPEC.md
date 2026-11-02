@@ -29,9 +29,9 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 
 ## Day-one basics check (design, 2026-11-02)
 
-Source search of `crates/app/src` at staging, plus the shared-dev frames viewed so far. Items are inferred source-search gaps, not live-validated. Confirm each against the running app before building. Checked in source and left off: Hull chat already has a Stop flow ("Stopping response…") and a Copy button on each completed reply. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
+Initial source-search items were inferred gaps, not live-validated. Confirm each remaining item against the running app before building. Checked in source and left off: Hull chat already has a Stop flow ("Stopping response…") and a Copy button on each completed reply. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
 
-- [ ] Stop a running turn from the seat view (inferred: no stop control found in seat view source, Hull chat has one). Zed agent panel, Claude Code, ChatGPT.
+- [x] Stop a running turn from the seat view. Implemented with a Stop button and Escape targeting the active RunId; the focused integration test exercises Escape. Native visual and mouse acceptance remains open. Zed agent panel, Claude Code, ChatGPT.
 - [ ] Copy from seat view messages and copy a code block (inferred: Hull chat copies a completed reply, seat view and code blocks show no copy in source). ChatGPT, Claude Code, Zed agent panel.
 - [ ] Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
 - [ ] Find in the chat (Cmd-F). No chat search found. Zed, Claude Code transcript.

@@ -883,6 +883,14 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == 52 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction
+            .execute_batch("ALTER TABLE wake_intents ADD COLUMN continuation_context TEXT;")?;
+        transaction.pragma_update(None, "user_version", 53)?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 53 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         for (name, definition) in [
             ("recovery_batch_id", "TEXT"),
             (
@@ -913,7 +921,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
             "CREATE INDEX IF NOT EXISTS staged_writes_by_recovery_batch
                  ON staged_writes(project_id,recovery_batch_id,state);",
         )?;
-        transaction.pragma_update(None, "user_version", 53)?;
+        transaction.pragma_update(None, "user_version", 54)?;
         transaction.commit()?;
     }
     Ok(())

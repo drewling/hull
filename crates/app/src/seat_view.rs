@@ -13,7 +13,7 @@ use std::time::Duration;
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
-    CommandId, ControlHolderId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
+    CommandId, ControlHolderId, RunId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
     ViewAvailability,
 };
 use hull_runtime::ControlLease;
@@ -116,6 +116,8 @@ pub(crate) struct SeatView {
     window_handle: gpui::AnyWindowHandle,
     model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
+    stop_requested_for: Option<(SeatViewTarget, RunId)>,
+    stop_error: Option<(SeatViewTarget, RunId, String)>,
     voice_state: voice::SeatVoiceState,
     voice_model_availability: voice::VoiceModelAvailability,
     dictate_key_phase: crate::voice_controls::DictateKeyPhase,
@@ -179,6 +181,45 @@ impl SeatView {
         }
         self.request_undo_file_changes(window, cx);
         true
+    }
+
+    fn active_run(&self) -> Option<RunId> {
+        match &self.seat.current_run {
+            ViewAvailability::Available(Some(run)) => Some(*run),
+            _ => None,
+        }
+    }
+
+    fn stop_run(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+        if self.target != target {
+            return;
+        }
+        if self.stop_requested_for == Some((target, run)) {
+            return;
+        }
+        self.stop_requested_for = Some((target, run));
+        self.stop_error = None;
+        let data = self.data.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data.cancel_run(CommandId::new(), run).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target || this.stop_requested_for != Some((target, run)) {
+                    return;
+                }
+                if let Err(error) = result {
+                    tracing::warn!(%run, %error, "failed to stop seat run");
+                    this.stop_requested_for = None;
+                    this.stop_error = Some((
+                        target,
+                        run,
+                        "Could not confirm the stop. Check the seat status and try again.".into(),
+                    ));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn control_action_state(&self) -> ControlActionState {
@@ -313,6 +354,8 @@ impl SeatView {
             window_handle,
             model_picker,
             composer_sending: false,
+            stop_requested_for: None,
+            stop_error: None,
             voice_state: voice::SeatVoiceState::Idle,
             voice_model_availability: voice::VoiceModelAvailability::Available,
             dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
@@ -373,6 +416,8 @@ impl SeatView {
             self.handback_command = None;
             self.control_task = None;
             self.message_task = None;
+            self.stop_requested_for = None;
+            self.stop_error = None;
             self.editor.update(cx, |editor, editor_cx| {
                 editor.set_value(String::new(), window, editor_cx);
             });
@@ -382,6 +427,22 @@ impl SeatView {
             self.composer_notice = None;
         }
         self.data = data;
+        if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
+            if self.stop_requested_for.is_some_and(|(stop_target, run)| {
+                stop_target != target || Some(run) != *current_run
+            }) {
+                self.stop_requested_for = None;
+            }
+            if self
+                .stop_error
+                .as_ref()
+                .is_some_and(|(error_target, run, _)| {
+                    *error_target != target || Some(*run) != *current_run
+                })
+            {
+                self.stop_error = None;
+            }
+        }
         self.seat = seat;
         if refresh_provider_recovery && !self.provider_recovery_busy {
             self.provider_recovery = provider_recovery::load(&self.data);
@@ -952,12 +1013,12 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures_util::stream;
+    use futures_util::{StreamExt, stream};
     use gpui::{Modifiers, Render, div};
     use hull_core::{
         Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
         HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
-        ProjectRelativePath, QueueItemId, Role, Scope, SourceRevision, ViewAvailability,
+        ProjectRelativePath, QueueItemId, Role, RunId, Scope, SourceRevision, ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -970,7 +1031,7 @@ mod tests {
         SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
     };
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
     use std::{cell::RefCell, rc::Rc};
@@ -1019,6 +1080,21 @@ mod tests {
         started: Arc<Notify>,
         release: Arc<Notify>,
         calls: Arc<AtomicUsize>,
+        cancelled_runs: Arc<Mutex<Vec<RunId>>>,
+    }
+
+    struct GatedStreamDrop {
+        run: RunId,
+        cancelled_runs: Arc<Mutex<Vec<RunId>>>,
+        completed: bool,
+    }
+
+    impl Drop for GatedStreamDrop {
+        fn drop(&mut self) {
+            if !self.completed {
+                self.cancelled_runs.lock().unwrap().push(self.run);
+            }
+        }
     }
 
     impl Provider for GatedSeatProvider {
@@ -1028,24 +1104,35 @@ mod tests {
 
         fn stream(
             &self,
-            _request: ProviderRequest,
+            request: ProviderRequest,
             _cancellation: CancellationToken,
         ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
             let started = self.started.clone();
             let release = self.release.clone();
             let calls = self.calls.clone();
+            let cancelled_runs = self.cancelled_runs.clone();
+            let run = request.run();
             Box::pin(async move {
-                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                    started.notify_one();
-                    Ok(Box::pin(stream::once(async move {
-                        release.notified().await;
-                        Ok(ProviderEvent::Completed)
-                    })) as ProviderStream)
-                } else {
+                if calls.fetch_add(1, Ordering::SeqCst) == 1 {
                     Ok(Box::pin(stream::iter(vec![
                         Ok(ProviderEvent::TextDelta("held input accepted".into())),
                         Ok(ProviderEvent::Completed),
                     ])) as ProviderStream)
+                } else {
+                    let in_progress =
+                        stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
+                    let completion = stream::once(async move {
+                        let mut stream_drop = GatedStreamDrop {
+                            run,
+                            cancelled_runs,
+                            completed: false,
+                        };
+                        started.notify_one();
+                        release.notified().await;
+                        stream_drop.completed = true;
+                        Ok(ProviderEvent::Completed)
+                    });
+                    Ok(Box::pin(in_progress.chain(completion)) as ProviderStream)
                 }
             })
         }
@@ -1090,6 +1177,7 @@ mod tests {
         let provider_calls = Arc::new(AtomicUsize::new(0));
         let provider_started = Arc::new(Notify::new());
         let provider_release = Arc::new(Notify::new());
+        let cancelled_runs = Arc::new(Mutex::new(Vec::new()));
         let store = Store::open(&database).unwrap();
         let runtime = Runtime::new(
             store.clone(),
@@ -1102,6 +1190,7 @@ mod tests {
                     started: provider_started.clone(),
                     release: provider_release.clone(),
                     calls: provider_calls.clone(),
+                    cancelled_runs: cancelled_runs.clone(),
                 }),
             }],
         )
@@ -1188,6 +1277,14 @@ mod tests {
             .block_on(runtime.seat_view_snapshot(project, 10))
             .unwrap();
         let seat = snapshot.seats[0].clone();
+        assert!(matches!(
+            &seat.current_run,
+            ViewAvailability::Available(Some(active_run)) if *active_run == run
+        ));
+        assert!(matches!(
+            &seat.current_task,
+            ViewAvailability::Available(Some(current_task)) if current_task.id == task
+        ));
         let target = SeatViewTarget {
             project,
             seat: seat_id,
@@ -1213,6 +1310,10 @@ mod tests {
             .clone()
             .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            test_cx.debug_bounds("seat-view-stop-run").is_some(),
+            "an active seat run exposes its Stop control"
+        );
         super::local_command_tests::assert_preview_typing_stays_read_only(test_cx, &view).await;
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         let after_preview = tokio_runtime
@@ -1437,15 +1538,35 @@ mod tests {
             DeliveryGuardState::Protected,
             "the rendered takeover request immediately protects delivery"
         );
-        provider_release.notify_one();
-        tokio_runtime.block_on(initial_generate).unwrap().unwrap();
-        let quiescent = tokio_runtime
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.simulate_keystrokes("escape");
+        test_cx
+            .condition(&view, |_, _| cancelled_runs.lock().unwrap().contains(&run))
+            .await;
+        assert_eq!(
+            *cancelled_runs.lock().unwrap(),
+            vec![run],
+            "Escape drops the provider stream for only the active RunId"
+        );
+        assert!(tokio_runtime.block_on(initial_generate).unwrap().is_err());
+        let stopped = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))
             .unwrap();
         assert!(matches!(
-            quiescent.seats[0].current_run,
+            stopped.seats[0].current_run,
             ViewAvailability::Available(None)
         ));
+        assert!(matches!(
+            &stopped.seats[0].current_task,
+            ViewAvailability::Available(None)
+        ));
+        assert_eq!(
+            store.task_execution_input(project, task).unwrap(),
+            None,
+            "the durable task still exists and this fixture has no pinned input artifact"
+        );
         test_cx
             .condition(&view, |view, _| {
                 view.control == ControlPresentation::ControlReady
@@ -1453,7 +1574,7 @@ mod tests {
             .await;
         assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
         view.update_in(test_cx, |view, window, cx| {
-            view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
+            view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
         });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = test_cx

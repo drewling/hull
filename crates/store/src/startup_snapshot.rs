@@ -500,7 +500,7 @@ fn load_pending_wakes(
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
     let mut statement = transaction.prepare(
-        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context
          FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
          AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
          ORDER BY rowid LIMIT ?3",
@@ -517,6 +517,7 @@ fn load_pending_wakes(
             row.get::<_, Option<String>>(7)?,
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
+            row.get::<_, Option<String>>(10)?,
         ))
     })?;
     let mut wakes = Vec::new();
@@ -535,6 +536,7 @@ fn load_pending_wakes(
             next_attempt_at,
             last_failure,
             stop_reason,
+            continuation_context,
         ) = row?;
         wakes.push(WakeIntent {
             id: parse_id(&id)?,
@@ -555,6 +557,7 @@ fn load_pending_wakes(
             stop_reason: stop_reason
                 .map(|value| parse_wake_stop_reason(&value))
                 .transpose()?,
+            continuation_context,
         });
     }
     Ok(wakes)

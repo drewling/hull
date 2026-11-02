@@ -23,7 +23,7 @@ fn journal_counts(database: &Path) -> (i64, i64) {
     clippy::too_many_lines,
     reason = "One public-surface test checks authorization failure, no mutation, and bounded page results together."
 )]
-fn public_briefing_rejects_empty_authorization_without_mutating_store_and_keeps_bounds() {
+fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_store() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("briefing-authorization.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -60,7 +60,11 @@ fn public_briefing_rejects_empty_authorization_without_mutating_store_and_keeps_
     assert_eq!(journal_counts(&database), before);
     assert_eq!(store.away_policy().unwrap(), policy_before);
 
-    for authorized_projects in [projects[..1].to_vec(), projects[..128].to_vec()] {
+    for authorized_projects in [
+        projects[..1].to_vec(),
+        projects[..128].to_vec(),
+        projects.clone(),
+    ] {
         let page = store
             .briefing_page(BriefingPageInput {
                 interval,
@@ -76,7 +80,7 @@ fn public_briefing_rejects_empty_authorization_without_mutating_store_and_keeps_
     let over_limit = store.briefing_page(BriefingPageInput {
         interval,
         actor: Actor::User,
-        authorized_projects: projects,
+        authorized_projects: (0..10_001).map(|_| ProjectId::new()).collect(),
         cursor: None,
         limit: 1,
     });

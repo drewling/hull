@@ -496,7 +496,12 @@ fn schema_migration_backfills_only_absent_delivery_controls() {
             params![project.to_string(), null_policy.to_string()],
         )
         .unwrap();
-    connection.execute_batch("PRAGMA user_version=51;").unwrap();
+    connection
+        .execute_batch(
+            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
+             PRAGMA user_version=51;",
+        )
+        .unwrap();
     drop(connection);
 
     let migrated = Store::open(&database).unwrap();

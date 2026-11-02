@@ -684,6 +684,7 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=36;",
         )
         .unwrap();
@@ -704,6 +705,76 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
         .unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
     assert!(has_marker);
+}
+
+#[test]
+fn schema_53_adds_patch_recovery_columns_and_keeps_v53_column() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    drop(Store::open(&database).unwrap());
+
+    // Recreate the schema-v53 shape shipped on staging by removing only the v54 recovery additions.
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP INDEX staged_writes_by_recovery_batch;
+             ALTER TABLE staged_writes DROP COLUMN recovery_tool_round;
+             ALTER TABLE staged_writes DROP COLUMN recovery_after_exists;
+             ALTER TABLE staged_writes DROP COLUMN recovery_batch_size;
+             ALTER TABLE staged_writes DROP COLUMN recovery_batch_id;
+             PRAGMA user_version=53;",
+        )
+        .unwrap();
+    let legacy_version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(legacy_version, 53);
+    let has_staging_column: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('wake_intents')
+                            WHERE name='continuation_context')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(has_staging_column);
+    drop(connection);
+
+    drop(Store::open(&database).unwrap());
+    let migrated = rusqlite::Connection::open(&database).unwrap();
+    let version: i64 = migrated
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    let recovery_columns: i64 = migrated
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('staged_writes')
+              WHERE name IN ('recovery_batch_id','recovery_batch_size',
+                             'recovery_after_exists','recovery_tool_round')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let has_recovery_index: bool = migrated
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                            WHERE type='index' AND name='staged_writes_by_recovery_batch')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let has_staging_column: bool = migrated
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('wake_intents')
+                            WHERE name='continuation_context')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(version, 54);
+    assert_eq!(recovery_columns, 4);
+    assert!(has_recovery_index);
+    assert!(has_staging_column);
 }
 
 #[test]
