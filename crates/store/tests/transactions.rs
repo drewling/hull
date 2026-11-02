@@ -1780,10 +1780,12 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
     let task = TaskId::new();
     let first_owner = SeatId::new();
     let second_owner = SeatId::new();
+    let changed_target = SeatId::new();
     let source = QueueItemId::new();
     let successor = QueueItemId::new();
     super::ensure_test_seat(&store, project, first_owner).unwrap();
     super::ensure_test_seat(&store, project, second_owner).unwrap();
+    super::ensure_test_seat(&store, project, changed_target).unwrap();
     let create_receipt = store
         .create_task(
             CommandId::new(),
@@ -1855,6 +1857,27 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
             .unwrap(),
         receipt
     );
+    assert_eq!(
+        store
+            .events_after(project, initial_cursor, 10)
+            .unwrap()
+            .events
+            .len(),
+        3
+    );
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+    assert!(matches!(
+        store.handoff(
+            command_id,
+            task,
+            source,
+            successor,
+            first_owner,
+            changed_target,
+            lease.fence,
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
     assert_eq!(
         store
             .events_after(project, initial_cursor, 10)
