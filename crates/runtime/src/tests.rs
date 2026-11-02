@@ -1842,6 +1842,118 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
     assert_pending_patch_snapshot_keeps_run_active(&snapshot, run, attempt);
 }
 
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "The persisted run, patch journal, and reopen sequence are clearest in one acceptance test."
+)]
+async fn runtime_startup_recovers_a_persisted_patch_batch_before_run_reconciliation() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let target = project_root.join("pending.txt");
+    fs::write(&target, b"before image").unwrap();
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        vec![ToolRegistration::project_file_write(project, &project_root)],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "persisted-patch-recovery".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Recover an interrupted patch".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1));
+    let lease = runtime
+        .acquire_owner(project, seat, format!("hull-runtime:{run}"), expires_at)
+        .await
+        .unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![source.clone()],
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: source,
+        credential_ref: None,
+    };
+    let batch = CommandId::new();
+    let write = PatchRecoveryWrite {
+        command_id: CommandId::new(),
+        path: ProjectRelativePath::new("pending.txt").unwrap(),
+        before_hash: Some(ContentHash::sha256(b"before image")),
+        after_hash: Some(ContentHash::sha256(b"after image")),
+    };
+    let journal_root = project_root.clone();
+    runtime
+        .store_call(move |store| {
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                lease.fence,
+                &operation.as_ref(),
+            )?;
+            store.prepare_project_patch_batch(
+                batch,
+                journal_root,
+                project,
+                run,
+                1,
+                &[write],
+                lease.fence,
+            )
+        })
+        .await
+        .unwrap();
+    fs::write(&target, b"after image").unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let reopened = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        vec![ToolRegistration::project_file_write(project, &project_root)],
+    );
+    reopened.reconcile_startup(project, 32).await.unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"before image");
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn assert_pending_patch_snapshot_keeps_run_active(
     snapshot: &hull_store::RecoverySnapshot,
     run: RunId,
