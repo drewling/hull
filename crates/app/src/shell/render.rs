@@ -527,6 +527,16 @@ impl AppShell {
             return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
         }
         if self.destination == AppDestination::ProjectHome {
+            if self.snapshot.screen == AppScreen::NoProject {
+                return main_region(
+                    &self.snapshot,
+                    theme,
+                    &self.ui.loading_scroll_handle,
+                    self.project_notice.as_deref(),
+                    cx,
+                )
+                .into_any_element();
+            }
             return self.render_project_home_content(theme, window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
@@ -565,8 +575,14 @@ impl AppShell {
         let content = if self.selected_index.is_some() {
             self.render_selected_seat_content(theme, window, cx)
         } else {
-            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
-                .into_any_element()
+            main_region(
+                &self.snapshot,
+                theme,
+                &self.ui.loading_scroll_handle,
+                self.project_notice.as_deref(),
+                cx,
+            )
+            .into_any_element()
         };
 
         if disconnected_banner_visible(&self.snapshot) {
@@ -727,8 +743,14 @@ impl AppShell {
                     .into_any_element()
             }
         } else {
-            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
-                .into_any_element()
+            main_region(
+                &self.snapshot,
+                theme,
+                &self.ui.loading_scroll_handle,
+                self.project_notice.as_deref(),
+                cx,
+            )
+            .into_any_element()
         }
     }
 }
