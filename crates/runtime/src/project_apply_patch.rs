@@ -93,6 +93,7 @@ struct StagedChange {
     target: PathBuf,
     stage: Option<PathBuf>,
     permissions: Option<Permissions>,
+    journaled: bool,
 }
 
 struct InstallFailure {
@@ -219,24 +220,16 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        let mut staged = match tokio::task::spawn_blocking({
-            let root = root.clone();
-            move || stage_patch(&root, planned)
-        })
-        .await
-        {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return patch_error("patch_failed", &error.to_string()),
-            Err(_) => return patch_error("patch_failed", "patch staging could not complete"),
-        };
         let batch_id = CommandId::new();
-        let recovery_writes = staged
+        let command_ids = planned.iter().map(|_| CommandId::new()).collect::<Vec<_>>();
+        let recovery_writes = planned
             .iter()
-            .map(|item| PatchRecoveryWrite {
-                command_id: item.command_id,
-                path: item.change.path.clone(),
-                before_hash: item.change.before.as_deref().map(ContentHash::sha256),
-                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
+            .zip(&command_ids)
+            .map(|(change, command_id)| PatchRecoveryWrite {
+                command_id: *command_id,
+                path: change.path.clone(),
+                before_hash: change.before.as_deref().map(ContentHash::sha256),
+                after_hash: change.after.as_deref().map(ContentHash::sha256),
             })
             .collect::<Vec<_>>();
         let journal_root = root.clone();
@@ -257,9 +250,28 @@ impl Runtime {
             })
             .await
         {
-            cleanup_stages(&staged);
             return patch_error("patch_failed", &error.to_string());
         }
+        let mut staged = match tokio::task::spawn_blocking({
+            let root = root.clone();
+            move || stage_patch_with_ids(&root, planned, command_ids)
+        })
+        .await
+        {
+            Ok(Ok(staged)) => staged,
+            Ok(Err(error)) => {
+                let _ = self
+                    .retire_patch_batch(batch_id, project, &root, context)
+                    .await;
+                return patch_error("patch_failed", &error.to_string());
+            }
+            Err(_) => {
+                return patch_error(
+                    "patch_rollback",
+                    "patch staging outcome could not be verified; recovery journal retained",
+                );
+            }
+        };
         let captures = match self
             .capture_patch_snapshots(
                 project,
@@ -994,8 +1006,39 @@ fn stage_patch(
     root: &Path,
     changes: Vec<PlannedFileChange>,
 ) -> Result<Vec<StagedChange>, ApplyPatchError> {
+    stage_patch_inner(root, changes, None)
+}
+
+fn stage_patch_with_ids(
+    root: &Path,
+    changes: Vec<PlannedFileChange>,
+    command_ids: Vec<CommandId>,
+) -> Result<Vec<StagedChange>, ApplyPatchError> {
+    if changes.len() != command_ids.len() {
+        return Err(ApplyPatchError::FilesystemFailure);
+    }
+    stage_patch_inner(root, changes, Some(command_ids))
+}
+
+fn stage_patch_inner(
+    root: &Path,
+    changes: Vec<PlannedFileChange>,
+    command_ids: Option<Vec<CommandId>>,
+) -> Result<Vec<StagedChange>, ApplyPatchError> {
+    let journaled = command_ids.is_some();
+    let mut command_ids = command_ids.map(Vec::into_iter);
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
+        let command_id = match command_ids.as_mut() {
+            Some(ids) => match ids.next() {
+                Some(command_id) => command_id,
+                None => {
+                    cleanup_stages(&staged);
+                    return Err(ApplyPatchError::FilesystemFailure);
+                }
+            },
+            None => CommandId::new(),
+        };
         let result = (|| {
             let target = checked_target(root, &change.path)?;
             if read_project_file(root, &change.path)? != change.before {
@@ -1011,15 +1054,28 @@ fn stage_patch(
                 .after
                 .as_ref()
                 .map(|bytes| {
-                    write_temporary(target.parent().unwrap_or(root), bytes, permissions.as_ref())
+                    if journaled {
+                        write_temporary_at(
+                            &patch_stage_path(&target, command_id),
+                            bytes,
+                            permissions.as_ref(),
+                        )
+                    } else {
+                        write_temporary(
+                            target.parent().unwrap_or(root),
+                            bytes,
+                            permissions.as_ref(),
+                        )
+                    }
                 })
                 .transpose()?;
             Ok(StagedChange {
-                command_id: CommandId::new(),
+                command_id,
                 change,
                 target,
                 stage,
                 permissions,
+                journaled,
             })
         })();
         match result {
@@ -1031,6 +1087,39 @@ fn stage_patch(
         }
     }
     Ok(staged)
+}
+
+fn patch_stage_path(target: &Path, command_id: CommandId) -> PathBuf {
+    target
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(format!(".hull-apply-{command_id}.tmp"))
+}
+
+fn write_temporary_at(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<&Permissions>,
+) -> Result<PathBuf, ApplyPatchError> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        if let Some(permissions) = permissions {
+            fs::set_permissions(path, permissions.clone())?;
+        }
+        sync_parent(path)?;
+        Ok::<_, std::io::Error>(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+        return Err(ApplyPatchError::FilesystemFailure);
+    }
+    Ok(path.to_path_buf())
 }
 
 fn write_temporary(
@@ -1114,7 +1203,16 @@ fn restore_before_if_needed(staged: &StagedChange) -> bool {
     match &staged.change.before {
         Some(bytes) => {
             let parent = staged.target.parent().unwrap_or(Path::new("."));
-            let Ok(temporary) = write_temporary(parent, bytes, staged.permissions.as_ref()) else {
+            let temporary = if staged.journaled {
+                write_temporary_at(
+                    &patch_stage_path(&staged.target, staged.command_id),
+                    bytes,
+                    staged.permissions.as_ref(),
+                )
+            } else {
+                write_temporary(parent, bytes, staged.permissions.as_ref())
+            };
+            let Ok(temporary) = temporary else {
                 return false;
             };
             if fs::rename(&temporary, &staged.target).is_err() {
