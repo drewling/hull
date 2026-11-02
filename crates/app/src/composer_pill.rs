@@ -945,6 +945,8 @@ impl ComposerPill {
                 div()
                     .min_w(px(RECOVERY_NOTICE_MIN_MESSAGE_WIDTH))
                     .flex_1()
+                    .id(format!("{id_prefix}.recovery-status"))
+                    .role(gpui::Role::Status)
                     .child(notice.message),
             )
             .children(actions)
