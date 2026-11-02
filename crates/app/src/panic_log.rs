@@ -1,11 +1,14 @@
 use std::{
     backtrace::Backtrace,
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Write},
     panic::{self, PanicHookInfo},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const LOG_FILE: &str = "hull-panic.log";
 const MAX_MESSAGE_CHARS: usize = 2_048;
@@ -63,10 +66,57 @@ fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     {
         return;
     }
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) else {
+    let Ok(mut file) = open_private_log(log_path) else {
         return;
     };
     let _ = file.write_all(record.as_bytes());
+}
+
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no pointers and has no memory-safety preconditions.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(unix)]
+fn open_private_log(log_path: &Path) -> io::Result<fs::File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(log_path)?;
+
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.uid() != effective_uid() || metadata.nlink() != 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "panic log is not an owned regular file",
+        ));
+    }
+
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.uid() != effective_uid()
+        || metadata.nlink() != 1
+        || metadata.permissions().mode() & 0o7777 != 0o600
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "panic log permissions could not be verified",
+        ));
+    }
+
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_private_log(_log_path: &Path) -> io::Result<fs::File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "owner-only panic logs are not supported on this platform",
+    ))
 }
 
 fn panic_message(info: &PanicHookInfo<'_>) -> String {
@@ -97,6 +147,16 @@ fn sanitize_message(message: &str) -> String {
 mod tests {
     use super::{MAX_MESSAGE_CHARS, sanitize_message};
 
+    #[cfg(unix)]
+    use super::open_private_log;
+
+    #[cfg(unix)]
+    use std::{
+        fs,
+        io::Write,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
     #[test]
     fn sensitive_panic_messages_are_redacted() {
         assert_eq!(
@@ -113,5 +173,66 @@ mod tests {
             sanitize_message(&message).chars().count(),
             MAX_MESSAGE_CHARS
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_panic_logs_are_owner_only_before_they_can_be_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("hull-panic.log");
+
+        let mut file = open_private_log(&log_path).unwrap();
+        assert_eq!(
+            fs::metadata(&log_path).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        file.write_all(b"private record").unwrap();
+        assert_eq!(fs::read(log_path).unwrap(), b"private record");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissive_existing_panic_logs_are_restricted_before_append() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("hull-panic.log");
+        fs::write(&log_path, b"existing record\n").unwrap();
+        fs::set_permissions(&log_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut file = open_private_log(&log_path).unwrap();
+        assert_eq!(
+            fs::metadata(&log_path).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        file.write_all(b"new record\n").unwrap();
+        assert_eq!(
+            fs::read(log_path).unwrap(),
+            b"existing record\nnew record\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panic_log_symlinks_are_rejected_without_changing_the_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let target_path = directory.path().join("target.log");
+        let log_path = directory.path().join("hull-panic.log");
+        fs::write(&target_path, b"leave unchanged").unwrap();
+        symlink(&target_path, &log_path).unwrap();
+
+        assert!(open_private_log(&log_path).is_err());
+        assert_eq!(fs::read(target_path).unwrap(), b"leave unchanged");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panic_log_hardlinks_are_rejected_before_append() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("hull-panic.log");
+        let linked_path = directory.path().join("unrelated.log");
+        fs::write(&log_path, b"leave unchanged").unwrap();
+        fs::hard_link(&log_path, &linked_path).unwrap();
+
+        assert!(open_private_log(&log_path).is_err());
+        assert_eq!(fs::read(&linked_path).unwrap(), b"leave unchanged");
     }
 }
