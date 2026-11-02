@@ -36,4 +36,5 @@ Store persists membership and command receipts, Runtime validates the project an
 - [ ] End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
 - [ ] A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler.
 - [ ] A seat schedules, lists and cancels its own one-off, interval, daily and weekly wake-ups; invalid intervals are rejected at creation, and scheduled work survives restart with durable occurrence claims and replay protection. This does not claim exactly-once external effects.
+  - [x] A seat can list a bounded page of its non-deleted routines, with schedule and next-run details, without exposing routines targeted to other seats.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.

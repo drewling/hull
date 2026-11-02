@@ -1,6 +1,6 @@
 use crate::{
-    CommandId, ContentBlock, CreateRoutineInput, RoutineNextRunPreview, Runtime,
-    ToolExecutionContext, ToolOutcome,
+    CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineNextRunPreview, Runtime, ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
     MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
@@ -21,6 +21,112 @@ struct CreateRoutineArguments {
     time: Option<String>,
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
+}
+
+const ROUTINE_LIST_PAGE_SIZE: usize = 25;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListOwnRoutinesArguments {
+    offset: Option<usize>,
+}
+
+pub(crate) async fn list_own_routines(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine listing was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<ListOwnRoutinesArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_routine_list".into(),
+            message: "routine listing accepts only a nonnegative page offset".into(),
+        };
+    };
+    let page = runtime
+        .list_routines(
+            context.run.scope.project(),
+            arguments.offset.unwrap_or(0),
+            ROUTINE_LIST_PAGE_SIZE,
+        )
+        .await;
+    match page {
+        Ok(page) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: format_own_routines(page, context.run.owner.seat),
+            }],
+        },
+        Err(_) => ToolOutcome::Unknown {
+            reason: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
+        },
+    }
+}
+
+fn format_own_routines(page: RoutineListPage, seat: SeatId) -> String {
+    let routines = page
+        .routines
+        .into_iter()
+        .filter(|item| item.deleted_at.is_none() && item.definition.target == seat)
+        .map(format_routine_item)
+        .collect::<Vec<_>>();
+    let mut response = if routines.is_empty() {
+        "No saved routines targeted to your seat appear on this page.".to_owned()
+    } else {
+        format!("Routines targeted to your seat:\n{}", routines.join("\n"))
+    };
+    if let Some(next_offset) = page.next_offset {
+        response.push_str(&format!(
+            "\nMore entries may be available. Continue with offset {next_offset}."
+        ));
+    }
+    response
+}
+
+fn format_routine_item(item: RoutineListItem) -> String {
+    let definition = item.definition;
+    let title = bounded_title(&definition.work.outcome, 160);
+    let state = if definition.enabled {
+        "enabled"
+    } else {
+        "paused"
+    };
+    let next_run = definition
+        .next_due
+        .as_ref()
+        .map(next_run_label)
+        .unwrap_or_else(|| "not scheduled".to_owned());
+    let last_run = item.last_run.map_or_else(
+        || "none".to_owned(),
+        |last_run| {
+            let state = match last_run.state {
+                RoutineLastRunState::Ok => "completed",
+                RoutineLastRunState::Failed => "failed",
+            };
+            format!("{state} at {} UTC", last_run.at.as_utc().to_rfc3339())
+        },
+    );
+    format!(
+        "- {title} (ID: {}) | {state} | {} | next run: {next_run} | last run: {last_run}",
+        definition.id,
+        recurrence_label(&definition.recurrence)
+    )
+}
+
+fn bounded_title(title: &str, max_chars: usize) -> String {
+    let mut chars = title.chars();
+    let bounded = chars.by_ref().take(max_chars).collect::<String>();
+    if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
+    }
 }
 
 pub(crate) async fn create_routine(
@@ -263,9 +369,9 @@ fn invalid_arguments() -> ToolOutcome {
 mod tests {
     use super::{
         CreateRoutineArguments, RoutineNextRunPreview, created_without_readback,
-        persisted_confirmation, recurrence,
+        format_own_routines, persisted_confirmation, recurrence,
     };
-    use crate::{ContentBlock, ToolOutcome};
+    use crate::{ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome};
     use hull_core::{
         ArtifactRef, ContentHash, IANA_TZDATA_REVISION, MissedRunPolicy, NextDue,
         NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectId, ProjectRelativePath,
@@ -292,6 +398,46 @@ mod tests {
 
         arguments.weekdays = Some(vec![1, 5]);
         assert!(recurrence(&arguments).is_some());
+    }
+
+    #[test]
+    fn own_routine_listing_excludes_other_seats_and_deleted_records() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let other_seat = SeatId::new();
+        let mut own = routine_definition(project, seat);
+        own.work.outcome = "My daily review".into();
+        let mut other = routine_definition(project, other_seat);
+        other.work.outcome = "Another seat's routine".into();
+        let mut deleted = routine_definition(project, seat);
+        deleted.work.outcome = "Deleted routine".into();
+        let page = RoutineListPage {
+            routines: vec![
+                RoutineListItem {
+                    definition: own,
+                    deleted_at: None,
+                    last_run: None,
+                },
+                RoutineListItem {
+                    definition: other,
+                    deleted_at: None,
+                    last_run: None,
+                },
+                RoutineListItem {
+                    definition: deleted,
+                    deleted_at: Some(Timestamp::now()),
+                    last_run: None,
+                },
+            ],
+            next_offset: Some(25),
+        };
+
+        let listing = format_own_routines(page, seat);
+
+        assert!(listing.contains("My daily review"));
+        assert!(!listing.contains("Another seat's routine"));
+        assert!(!listing.contains("Deleted routine"));
+        assert!(listing.contains("Continue with offset 25"));
     }
 
     #[test]
