@@ -1103,13 +1103,11 @@ fn write_temporary_at(
     bytes: &[u8],
     permissions: Option<&Permissions>,
 ) -> Result<PathBuf, ApplyPatchError> {
-    let mut file =
+    let (mut file, default_permissions) =
         create_private_temp_file(path).map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let result = (|| {
         file.write_all(bytes)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions.clone())?;
-        }
+        file.set_permissions(permissions.cloned().unwrap_or(default_permissions))?;
         file.sync_all()?;
         sync_parent(path)?;
         Ok::<_, std::io::Error>(())
@@ -1128,16 +1126,14 @@ fn write_temporary(
 ) -> Result<PathBuf, ApplyPatchError> {
     for _ in 0..3 {
         let path = parent.join(format!(".hull-apply-{}.tmp", hull_core::CommandId::new()));
-        let mut file = match create_private_temp_file(&path) {
-            Ok(file) => file,
+        let (mut file, default_permissions) = match create_private_temp_file(&path) {
+            Ok(created) => created,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(ApplyPatchError::FilesystemFailure),
         };
         let result = (|| {
             file.write_all(bytes)?;
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions.clone())?;
-            }
+            file.set_permissions(permissions.cloned().unwrap_or(default_permissions))?;
             file.sync_all()?;
             Ok::<_, std::io::Error>(())
         })();
@@ -1150,7 +1146,8 @@ fn write_temporary(
     Err(ApplyPatchError::FilesystemFailure)
 }
 
-fn create_private_temp_file(path: &Path) -> Result<File, std::io::Error> {
+fn create_private_temp_file(path: &Path) -> Result<(File, Permissions), std::io::Error> {
+    let default_permissions = default_file_permissions(path.parent().unwrap_or(Path::new(".")))?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -1158,7 +1155,59 @@ fn create_private_temp_file(path: &Path) -> Result<File, std::io::Error> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)
+    let file = options.open(path)?;
+    Ok((file, default_permissions))
+}
+
+#[cfg(unix)]
+fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for _ in 0..3 {
+        let path = parent.join(format!(".hull-mode-{}.tmp", CommandId::new()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o666);
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let permissions = match file.metadata() {
+            Ok(metadata) => metadata.permissions(),
+            Err(error) => {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        drop(file);
+        fs::remove_file(&path)?;
+        return Ok(permissions);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create permissions probe",
+    ))
+}
+
+#[cfg(not(unix))]
+fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
+    let path = parent.join(format!(".hull-mode-{}.tmp", CommandId::new()));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let permissions = file.metadata().map(|metadata| metadata.permissions());
+    drop(file);
+    let permissions = match permissions {
+        Ok(permissions) => permissions,
+        Err(error) => {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+    };
+    fs::remove_file(&path)?;
+    Ok(permissions)
 }
 
 fn install_staged_patch(
@@ -1289,7 +1338,7 @@ mod tests {
     use super::{
         ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
         install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
-        stage_patch, validate_patch, write_temporary_at,
+        stage_patch, validate_patch, write_temporary, write_temporary_at,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1307,7 +1356,7 @@ mod tests {
 
         let temporary = TempDir::new().unwrap();
         let initial = temporary.path().join("initial.tmp");
-        let file = create_private_temp_file(&initial).unwrap();
+        let (file, _) = create_private_temp_file(&initial).unwrap();
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         drop(file);
         std::fs::remove_file(&initial).unwrap();
@@ -1320,6 +1369,39 @@ mod tests {
             std::fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
             0o640
         );
+
+        let ordinary = temporary.path().join("ordinary-new-file");
+        let ordinary_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&ordinary)
+            .unwrap();
+        let expected_new_target_mode =
+            ordinary_file.metadata().unwrap().permissions().mode() & 0o777;
+        drop(ordinary_file);
+        let new_target =
+            write_temporary_at(&temporary.path().join("new-target"), b"new file", None).unwrap();
+        assert_eq!(
+            std::fs::metadata(new_target).unwrap().permissions().mode() & 0o777,
+            expected_new_target_mode
+        );
+
+        let random_target = write_temporary(temporary.path(), b"random new file", None).unwrap();
+        assert_eq!(
+            std::fs::metadata(random_target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            expected_new_target_mode
+        );
+        assert!(std::fs::read_dir(temporary.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".hull-mode-")
+        }));
 
         let unrelated = temporary.path().join("unrelated.txt");
         let collision = temporary.path().join("collision.tmp");
