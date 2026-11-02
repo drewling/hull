@@ -227,10 +227,14 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         };
     let key_handler = active_handler.clone();
     let selector = id.clone();
+    let accessibility_label = match (&props.disabled_reason, spec.suffix) {
+        (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
+        _ => spec.label.to_owned(),
+    };
     let mut control = Button::new(id.clone())
         .debug_selector(move || selector)
         .accessibility_id(id.clone())
-        .accessibility_label(spec.label)
+        .accessibility_label(accessibility_label)
         .icon(spec.icon)
         .size(px(COMPOSER_ACTION_SIZE))
         .border_1()

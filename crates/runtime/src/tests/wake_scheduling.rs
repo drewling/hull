@@ -303,6 +303,7 @@ async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
         next_attempt_at: None,
         last_failure: None,
         stop_reason: None,
+        continuation_context: None,
     };
 
     let outcome = runtime

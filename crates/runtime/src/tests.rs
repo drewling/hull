@@ -28,6 +28,20 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     .unwrap();
 }
 
+fn expire_owner_lease_for_test(database_path: &std::path::Path, seat: &SeatId) {
+    let database = Connection::open(database_path).expect("test Store database opens");
+    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
+        .as_utc()
+        .to_rfc3339();
+    let updated = database
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            params![expired_at, seat.to_string()],
+        )
+        .expect("test owner lease expires");
+    assert_eq!(updated, 1, "the original owner lease must be expired");
+}
+
 #[path = "tests/away_returned_interval.rs"]
 mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
@@ -1571,6 +1585,8 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     drop(operation);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
+    // The test seeds a stale attempt, so expire its fixture owner before restart recovery.
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
     let runtime = test_runtime(root.path());
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime
@@ -1857,6 +1873,19 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
         })
         .await
         .unwrap();
+
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
+        .as_utc()
+        .to_rfc3339();
+    database
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            params![expired_at, seat.to_string()],
+        )
+        .unwrap();
+    assert_eq!(database.changes(), 1);
+    drop(database);
 
     let reconciliation = runtime.reconcile_startup(project, 17).await;
     assert!(matches!(

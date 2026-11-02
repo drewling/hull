@@ -521,7 +521,7 @@ impl Runtime {
                 project: context.scope.project(),
                 root: paths.project_root.clone(),
                 executable: PathBuf::from("/bin/sh"),
-                fixed_args: vec!["-c".into(), handler.command.clone()],
+                fixed_args: vec!["-c".into(), handler.command.clone()].into(),
                 stdin_data: Some(invocation.stdin),
                 timeout: Some(handler.timeout),
                 environment: project_shell_environment(std::env::vars_os()),

@@ -105,6 +105,8 @@ pub struct CancelDecisionInput {
     pub actor: Actor,
     pub fence: Option<OwnerFence>,
     pub reason: String,
+    #[serde(default)]
+    pub continuation_wake: Option<hull_core::WakeId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -243,6 +243,7 @@ fn version_nine_projects_migrate_with_unknown_creation_time() {
                      PRIMARY KEY(run_id,attempt_id)
                  );
                  CREATE TABLE events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(id), payload TEXT NOT NULL);
+                 CREATE TABLE wake_intents(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), task_id TEXT NOT NULL REFERENCES tasks(id), target_seat TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','delivered')), attempts INTEGER NOT NULL DEFAULT 0);
                  INSERT INTO projects(id,name) VALUES ('PLACEHOLDER','Legacy');
                  PRAGMA user_version=9;",
             )
@@ -304,7 +305,12 @@ fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
                  DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; DROP TABLE user_behavior_cursors;",
             )
             .unwrap();
-        connection.pragma_update(None, "user_version", 31).unwrap();
+        connection
+            .execute_batch(
+                "ALTER TABLE wake_intents DROP COLUMN continuation_context;
+                 PRAGMA user_version=31;",
+            )
+            .unwrap();
     }
 
     let migrated = Store::open(&database).unwrap();

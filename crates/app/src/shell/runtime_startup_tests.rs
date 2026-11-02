@@ -283,7 +283,7 @@ fn returned_briefing_context_failure_keeps_retry_and_unseen_state_with_real_runt
         let shell = shell.read(cx);
         assert!(matches!(
             shell.destination,
-            super::AppDestination::HullConversation
+            super::AppDestination::ProjectHome
         ));
         shell.away_recovery_state_for_test()
     });

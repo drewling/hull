@@ -11,6 +11,14 @@ cargo build -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/light light 1280x800 scripts/ui-capture/workbench.scn -- --data-dir "$CAPTURE_DATA"
 ```
 
+For a scratch Runtime capture that must not read repository `.env` credentials, pass
+`HULL_CAPTURE_SKIP_DOTENV=1` before `--`. Hull honors this only when the app has accepted a
+scratch `--data-dir`; ordinary launches still load the usual development credentials.
+
+```sh
+HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/scratch light 1280x800 scripts/ui-capture/workbench.scn HULL_CAPTURE_SKIP_DOTENV=1 -- --data-dir "$CAPTURE_DATA"
+```
+
 Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y`, `click:x,y`, `press:x,y` and `release:x,y` take window points here (`press:` holds the button down so a shot shows the pressed state), `scroll:x,y,dx,dy` dispatches a pixel wheel delta at a window point (negative `dy` scrolls content down), and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
 
 Before either capture mode launches, `capture.sh` requires a valid Apple Development signature with identifier `com.hull.desktop.app`. Every capture launch also disables the OpenAI SIWC Keychain path, including scratch Runtime captures. Do not pass an override for `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN`.

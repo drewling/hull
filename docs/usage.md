@@ -42,7 +42,7 @@ The plan is a record of steps within a seat's work, not a separate task queue. T
 
 ## Provider stream liveness
 
-Each route in `provider-routes.json` has a `stream_idle_timeout_seconds` setting. If omitted, Hull uses 600 seconds. This is Hull's configurable transport policy, not a provider guarantee about how long model thinking takes. It is an idle read timeout, not a total response deadline: the clock resets after each successful network read. If a route needs to support longer quiet periods without provider keepalives, set the value to `null` to disable only that route's idle read timeout. The 10-second connection timeout and explicit run cancellation remain active.
+Each route in `provider-routes.json` has a `connect_timeout_seconds` setting, defaulting to 10 seconds, and a `stream_idle_timeout_seconds` setting, defaulting to 600 seconds. Connection timeout values must be positive. These are Hull transport policies, not provider guarantees about how long model thinking takes. The connection timeout applies only while establishing the connection. The idle timeout is not a total response deadline: it resets after each successful network read. If a route needs to support longer quiet periods without provider keepalives, set the idle timeout to `null` to disable only that route's idle read timeout. Explicit run cancellation remains active.
 
 Provider streaming behavior is not a promise of periodic activity. Anthropic documents that streams may include any number of `ping` events, while OpenAI documents the Responses SSE event flow. See the [Anthropic streaming docs](https://platform.claude.com/docs/en/build-with-claude/streaming) and [OpenAI streaming docs](https://developers.openai.com/api/docs/guides/streaming-responses), checked 2026-10-26.
 

@@ -57,7 +57,9 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
-    /// if Store rejects the cursor or interval, or cannot read the requested page.
+    /// if Store rejects the cursor or interval, or cannot read the requested page. If the scan
+    /// stops at an oversized event, the page carries the readable projection and an explicit
+    /// incomplete-scope marker without a continuation cursor.
     pub async fn briefing_page(
         &self,
         context: &DecisionReadContext,
