@@ -134,6 +134,41 @@ pub enum OpenHostRuntimeError {
     Runtime(#[source] RuntimeError),
 }
 
+pub(crate) struct ProjectContextRegistrationGate {
+    lock: AsyncMutex<()>,
+    #[cfg(test)]
+    contention_observed: std::sync::atomic::AtomicBool,
+}
+
+impl ProjectContextRegistrationGate {
+    fn new() -> Self {
+        Self {
+            lock: AsyncMutex::new(()),
+            #[cfg(test)]
+            contention_observed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    #[cfg(test)]
+    async fn lock_and_observe_contention(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        let mut lock = Box::pin(self.lock.lock());
+        let mut observed_contention = false;
+        std::future::poll_fn(
+            |context| match std::future::Future::poll(lock.as_mut(), context) {
+                std::task::Poll::Ready(guard) => std::task::Poll::Ready(guard),
+                std::task::Poll::Pending => {
+                    if !observed_contention {
+                        self.contention_observed.store(true, Ordering::Release);
+                        observed_contention = true;
+                    }
+                    std::task::Poll::Pending
+                }
+            },
+        )
+        .await
+    }
+}
+
 impl Runtime {
     fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         let mut host_project = self
@@ -186,7 +221,10 @@ impl Runtime {
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
         let registration_gate = self.project_context_registration_gate(project).await;
-        let _registration = registration_gate.lock().await;
+        #[cfg(test)]
+        let _registration = registration_gate.lock_and_observe_contention().await;
+        #[cfg(not(test))]
+        let _registration = registration_gate.lock.lock().await;
         let root = self
             .canonical_project_root(project, fallback_project_root)
             .await?;
@@ -225,13 +263,16 @@ impl Runtime {
             .await
     }
 
-    async fn project_context_registration_gate(&self, project: ProjectId) -> Arc<AsyncMutex<()>> {
+    async fn project_context_registration_gate(
+        &self,
+        project: ProjectId,
+    ) -> Arc<ProjectContextRegistrationGate> {
         let mut gates = self.inner.project_context_registration_gates.lock().await;
         gates.retain(|_, gate| gate.strong_count() > 0);
         if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
             return gate;
         }
-        let gate = Arc::new(AsyncMutex::new(()));
+        let gate = Arc::new(ProjectContextRegistrationGate::new());
         gates.insert(project, Arc::downgrade(&gate));
         gate
     }
@@ -1230,6 +1271,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::too_many_lines)]
     async fn concurrent_project_context_registration_starts_one_mcp_child() {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path().join("data");
@@ -1316,6 +1358,7 @@ mod tests {
                 first_result
             );
         }
+        let registration_gate = runtime.project_context_registration_gate(project).await;
 
         let second_runtime = runtime.clone();
         let second_data_dir = data_dir.clone();
@@ -1324,28 +1367,20 @@ mod tests {
                 .register_host_project_context(&second_data_dir, project)
                 .await
         });
-        let second_entered = tokio::time::timeout(Duration::from_secs(5), async {
-            while runtime
-                .inner
-                .active_public_operations
+        let second_reached_gate = tokio::time::timeout(Duration::from_secs(5), async {
+            while !registration_gate
+                .contention_observed
                 .load(std::sync::atomic::Ordering::Acquire)
-                < 2
             {
                 tokio::task::yield_now().await;
             }
         })
         .await
         .is_ok();
-        let _ = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                let starts = fs::read_to_string(&start_marker).unwrap_or_default();
-                if starts.lines().count() >= 2 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
+        let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
+            .unwrap_or_default()
+            .lines()
+            .count();
 
         fs::write(&request_release, "continue").unwrap();
         let first_result = tokio::time::timeout(Duration::from_secs(10), first)
@@ -1378,7 +1413,14 @@ mod tests {
             first_reached_mcp,
             "first registration should reach an MCP request"
         );
-        assert!(second_entered, "second registration should enter Runtime");
+        assert!(
+            second_reached_gate,
+            "second registration should queue on the held project gate"
+        );
+        assert_eq!(
+            starts_while_first_request_is_held, 1,
+            "only the first MCP child should start while its request is held"
+        );
         assert!(first_result.is_some(), "first registration should succeed");
         assert!(second_result.is_some(), "same-root retry should succeed");
         assert!(installed_context, "one project context should be installed");
