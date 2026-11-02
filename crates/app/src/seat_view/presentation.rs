@@ -21,6 +21,29 @@ use crate::{
 use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
 
 impl SeatView {
+    fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
+        let run = self.active_run()?;
+        let target = self.target;
+        let stopping = self.stop_requested_for == Some((self.target, run));
+        Some(
+            Button::new("seat-view-stop-run")
+                .accessibility_id("seat-view-stop-run")
+                .debug_selector(|| "seat-view-stop-run".to_owned())
+                .icon(IconName::Square)
+                .label(if stopping { "Stopping…" } else { "Stop" })
+                .accessibility_label("Stop current seat turn")
+                .tooltip(if stopping {
+                    "Waiting for the turn to stop"
+                } else {
+                    "Stop this turn (Esc)"
+                })
+                .small()
+                .ghost()
+                .disabled(stopping)
+                .on_click(cx.listener(move |this, _, _, cx| this.stop_run(target, run, cx))),
+        )
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
         let was_holding = self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding;
@@ -226,6 +249,7 @@ impl SeatView {
             ControlPresentation::HandingBack => self.control_status("Handing back"),
             ControlPresentation::Blocked => self.control_status("Control protected"),
         };
+        let stop_action = self.stop_action(cx);
         let action = self.control_action(cx);
         let overflow = self.render_seat_overflow(window, cx);
 
@@ -256,6 +280,7 @@ impl SeatView {
                             .child(title),
                     )
                     .child(status)
+                    .when_some(stop_action, gpui::ParentElement::child)
                     .when_some(action, gpui::ParentElement::child)
                     .child(overflow),
             )
@@ -409,6 +434,13 @@ impl SeatView {
         }
     }
 
+    fn active_stop_error(&self) -> Option<String> {
+        self.stop_error
+            .as_ref()
+            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.active_run())
+            .map(|(_, _, message)| message.clone())
+    }
+
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_active_task = matches!(
             &self.seat.current_task,
@@ -452,6 +484,7 @@ impl SeatView {
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone())
+                .or_else(|| self.active_stop_error())
                 .or_else(|| model_picker.error.clone()),
             send_disabled_reason: if recovery {
                 None
@@ -517,6 +550,17 @@ impl Render for SeatView {
             _ => None,
         };
         div()
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && !event.is_held
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(run) = this.active_run()
+                {
+                    let target = this.target;
+                    this.stop_run(target, run, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

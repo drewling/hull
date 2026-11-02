@@ -7,6 +7,7 @@ State: in progress.
 - Local dictation path captures speech into editable drafts in supported App inputs. Submission remains a separate user action; Stop and Cancel are explicit, and recording is bounded.
 - Local Parakeet transcription, push-to-talk controls, missing-model discovery and install guidance are implemented. The installer stages the expected model files, validates them before promotion, preserves complete existing installs and cleans up on cancellation.
 - Offline fixed-corpus accuracy and latency measurement is available. It is benchmark evidence only, not live microphone acceptance or comparison evidence.
+- PR #1101 includes the disabled Dictate reason in its accessible name. The name is source-verified, not heard in VoiceOver.
 
 ## Acceptance gaps
 

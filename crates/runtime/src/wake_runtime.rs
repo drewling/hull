@@ -9,6 +9,10 @@ use hull_store::QueueItemState;
 
 const HANDOFF_MESSAGE_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x2cc8_3fd8_80a7_4a19_b4a7_7245_41d6_a7bf);
+const ANSWER_MESSAGE_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x5e31_8bc2_2f14_44fd_b462_ba55_eb11_5df2);
+const CANCELLATION_MESSAGE_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x3d2e_0e49_8fd2_48c6_8d6f_96b0_34d6_2b13);
 
 fn handoff_messages(record: &hull_store::WorkHandoffRecord) -> [Message; 2] {
     let identity = format!("{}:{}:{}", record.task, record.source, record.successor);
@@ -53,6 +57,49 @@ fn handoff_messages(record: &hull_store::WorkHandoffRecord) -> [Message; 2] {
     [framing, data]
 }
 
+fn answer_context_message(wake: WakeId, context: &str) -> Message {
+    let id = MessageId::from_uuid(uuid::Uuid::new_v5(
+        &ANSWER_MESSAGE_NAMESPACE,
+        wake.to_string().as_bytes(),
+    ));
+    Message::new(
+        id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!(
+                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+            ),
+        }],
+    )
+}
+
+fn cancellation_context_messages(wake: WakeId, context: &str) -> [Message; 2] {
+    let identity = wake.to_string();
+    let framing_id = MessageId::from_uuid(uuid::Uuid::new_v5(
+        &CANCELLATION_MESSAGE_NAMESPACE,
+        format!("{identity}:framing").as_bytes(),
+    ));
+    let framing = Message::new(
+        framing_id,
+        Role::System,
+        vec![ContentBlock::Text {
+            text: "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.".into(),
+        }],
+    );
+    let data_id = MessageId::from_uuid(uuid::Uuid::new_v5(
+        &CANCELLATION_MESSAGE_NAMESPACE,
+        format!("{identity}:data").as_bytes(),
+    ));
+    let data = Message::new(
+        data_id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!("Ask-user cancellation metadata (no answer):\n{context}"),
+        }],
+    );
+    [framing, data]
+}
+
 #[cfg(test)]
 mod handoff_message_tests {
     use super::*;
@@ -91,6 +138,43 @@ mod handoff_message_tests {
                     && text.contains(&record.context.next_action)
                     && text.contains(&record.from_owner.to_string())
                     && text.contains(&record.to_owner.to_string()))
+        }));
+    }
+
+    #[test]
+    fn answer_context_message_identity_is_stable_for_one_wake() {
+        let wake = WakeId::new();
+        let context = r#"{"question":"Which route?","response":{"kind":"choose","value":{"kind":"text","value":"safe"}}}"#;
+
+        let first = answer_context_message(wake, context);
+        let retry = answer_context_message(wake, context);
+
+        assert_eq!(first, retry);
+        assert_eq!(first.role(), Role::User);
+        assert!(first.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("Which route?") && text.contains("safe"))
+        }));
+    }
+
+    #[test]
+    fn cancelled_decision_wake_is_stable_and_never_presented_as_an_answer() {
+        let wake = WakeId::new();
+        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
+
+        let first = cancellation_context_messages(wake, context);
+        let retry = cancellation_context_messages(wake, context);
+
+        assert_eq!(first, retry);
+        assert_eq!(first[0].role(), Role::System);
+        assert_eq!(first[1].role(), Role::User);
+        assert!(first[0].content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("not an answer") && text.contains("do not infer one"))
+        }));
+        assert!(first[1].content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
         }));
     }
 }
@@ -382,6 +466,24 @@ impl Runtime {
             let [framing, data] = handoff_messages(handoff);
             messages.insert(0, framing);
             messages.push(data);
+        }
+        if let Some(context) = input.wake.continuation_context.as_deref() {
+            let is_cancellation = serde_json::from_str::<serde_json::Value>(context)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("kind")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .is_some_and(|kind| kind == "cancelled");
+            if is_cancellation {
+                let [framing, data] = cancellation_context_messages(wake_id, context);
+                messages.insert(0, framing);
+                messages.push(data);
+            } else {
+                messages.push(answer_context_message(wake_id, context));
+            }
         }
 
         let operation = self.begin_project_operation(project).await?;

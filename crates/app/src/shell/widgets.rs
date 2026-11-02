@@ -559,7 +559,7 @@ pub(super) fn sidebar_seat_roster(
                     sidebar_width,
                     &theme,
                     RowState {
-                        selected: selection.destination != AppDestination::Inbox
+                        selected: !selection.destination.is_inbox()
                             && selection.selected_index == Some(seat_index),
                         keyboard_focused: keyboard_row_is_focused(
                             selection.keyboard_navigation_active,
@@ -850,8 +850,7 @@ fn narrow_rail_seat_list(
         range
             .map(|index| {
                 let (status, name) = statuses[index].clone();
-                let selected =
-                    destination != AppDestination::Inbox && selected_index == Some(index);
+                let selected = !destination.is_inbox() && selected_index == Some(index);
                 let rail_focus = keyboard_row_is_focused(
                     keyboard_navigation_active && destination == AppDestination::Seats,
                     rail_index,
@@ -1129,12 +1128,31 @@ pub(super) fn main_region(
     snapshot: &AppSnapshot,
     theme: &Theme,
     loading_scroll_handle: &gpui::ScrollHandle,
+    project_notice: Option<&str>,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
-        AppScreen::NoProject => {
-            empty_state("No project open", "Open a folder to see its seats.", theme)
-        }
+        AppScreen::NoProject => empty_state(
+            "No project open",
+            "Choose a folder to add a project.",
+            theme,
+        )
+        .child(
+            Button::new("empty-open-folder")
+                .label("Open folder")
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.create_project_from_picker(cx);
+                })),
+        )
+        .when_some(project_notice, |state, notice| {
+            state.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(notice.to_owned()),
+            )
+        }),
         AppScreen::Loading => {
             div()
                 .flex_1()

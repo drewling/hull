@@ -311,7 +311,7 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
         executable: PathBuf,
-        fixed_args: Vec<String>,
+        fixed_args: Arc<[String]>,
         timeout: Duration,
         max_input_bytes: usize,
         max_output_bytes: usize,
@@ -345,7 +345,6 @@ impl ToolBackend {
 }
 
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_PROCESS_ARGUMENT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessLimits {
@@ -353,6 +352,10 @@ pub struct ProcessLimits {
     /// Maximum stdin bytes accepted for this registered process.
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
+    /// Maximum aggregate UTF-8 content bytes retained across the fixed arguments.
+    pub max_fixed_args_bytes: usize,
+    /// Maximum number of fixed arguments retained for this process, including empty arguments.
+    pub max_fixed_args_count: usize,
 }
 
 impl ToolRegistration {
@@ -986,6 +989,9 @@ impl ToolRegistration {
         fixed_args: Vec<String>,
         limits: ProcessLimits,
     ) -> Result<Self, ToolRegistrationError> {
+        let fixed_args_bytes = fixed_args
+            .iter()
+            .try_fold(0usize, |total, arg| total.checked_add(arg.len()));
         let root = std::fs::canonicalize(root.into()).map_err(|_| ToolRegistrationError)?;
         if !root.is_dir()
             || !valid_tool_name(tool_name)
@@ -996,8 +1002,9 @@ impl ToolRegistration {
             || limits.max_input_bytes == 0
             || limits.max_output_bytes == 0
             || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
+            || fixed_args.len() > limits.max_fixed_args_count
+            || fixed_args_bytes.is_none_or(|bytes| bytes > limits.max_fixed_args_bytes)
             || fixed_args.iter().any(|arg| arg.contains('\0'))
-            || fixed_args.iter().map(String::len).sum::<usize>() > MAX_PROCESS_ARGUMENT_BYTES
         {
             return Err(ToolRegistrationError);
         }
@@ -1033,7 +1040,11 @@ impl ToolRegistration {
                 project,
                 root,
                 executable,
-                fixed_args,
+                fixed_args: fixed_args
+                    .into_iter()
+                    .map(|arg| String::from(arg.into_boxed_str()))
+                    .collect::<Vec<_>>()
+                    .into(),
                 timeout: limits.timeout,
                 max_input_bytes: limits.max_input_bytes,
                 max_output_bytes: limits.max_output_bytes,

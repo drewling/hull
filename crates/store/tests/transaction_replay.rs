@@ -5,18 +5,74 @@ use hull_core::{
     DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, FileWriteConflictReason,
     FileWriteStatus, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId,
     RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId,
-    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
-    DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store,
-    StoreError,
+    CURRENT_SCHEMA_VERSION, CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput,
+    CreateWorkInput, DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease,
+    StopRunWithDecisionInput, Store, StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
+}
+
+#[test]
+fn version_52_upgrade_preserves_pending_wake_intents() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Migration task".into(),
+            outcome: "Preserve the pending wake".into(),
+            done_condition: "The wake survives upgrade".into(),
+            first_obligation: QueueItemId::new(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let wake = WakeId::new();
+    drop(store);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES (?1,?2,?3,?4,'pending')",
+            rusqlite::params![wake.to_string(), project.to_string(), task.to_string(), owner.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    let legacy = rusqlite::Connection::open(&database).unwrap();
+    legacy
+        .execute_batch(
+            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
+             PRAGMA user_version=52;",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let migrated = Store::open(&database).unwrap();
+    let pending = migrated.pending_wakes(project).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, wake);
+    assert_eq!(pending[0].task, task);
+    assert_eq!(pending[0].target, owner);
+    assert_eq!(pending[0].continuation_context, None);
+    let verification = rusqlite::Connection::open(&database).unwrap();
+    let version = verification
+        .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn create_project(store: &Store) -> ProjectId {
@@ -856,6 +912,97 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
 }
 
 #[test]
+fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, task, source_item, operation) =
+        start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, fence, task, source_item);
+    let decision = request.id;
+    store
+        .create_decision_for_run(
+            CreateDecisionForRunInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                actor: Actor::Seat(owner),
+                fence,
+                request,
+            },
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let blocked = store.work_snapshot(project, task, 10).unwrap();
+    let source = blocked
+        .obligations
+        .iter()
+        .find(|item| item.id == source_item)
+        .unwrap();
+    assert!(
+        source
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains(&decision.to_string()))
+    );
+
+    let cancel = CancelDecisionInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: hull_core::DecisionRevision::FIRST,
+        actor: Actor::User,
+        fence: None,
+        reason: "Question withdrawn".to_owned(),
+        continuation_wake: Some(WakeId::new()),
+    };
+    let receipt = store.cancel_decision(cancel.clone()).unwrap();
+    assert_eq!(store.cancel_decision(cancel.clone()).unwrap(), receipt);
+
+    let cancelled = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    assert_eq!(cancelled.snapshot.request.state, DecisionState::Cancelled);
+    let settled = store.work_snapshot(project, task, 10).unwrap();
+    let source = settled
+        .obligations
+        .iter()
+        .find(|item| item.id == source_item)
+        .unwrap();
+    assert_eq!(source.blocked_reason, None);
+
+    let wakes = store.pending_wakes(project).unwrap();
+    assert_eq!(
+        wakes
+            .iter()
+            .filter(|wake| Some(wake.id) == cancel.continuation_wake)
+            .count(),
+        1
+    );
+    let wake = wakes
+        .iter()
+        .find(|wake| Some(wake.id) == cancel.continuation_wake)
+        .expect("cancellation should schedule one continuation");
+    let context: serde_json::Value = serde_json::from_str(
+        wake.continuation_context
+            .as_deref()
+            .expect("cancellation continuation should explain its outcome"),
+    )
+    .unwrap();
+    assert_eq!(context["kind"], "cancelled");
+    assert_eq!(context["question"], "Which option should we use?");
+    assert_eq!(context["reason"], "Question withdrawn");
+    assert_eq!(context["answer_supplied"], false);
+    assert!(
+        context["safe_next_step"]
+            .as_str()
+            .is_some_and(|instruction| instruction.contains("Do not infer an answer"))
+    );
+    assert!(receipt.first_cursor < receipt.last_cursor);
+}
+
+#[test]
 fn run_bound_decision_validates_scope_before_receipt_replay() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -1105,6 +1252,7 @@ fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
             "ALTER TABLE runs DROP COLUMN human_control_revision;
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=46;",
         )
         .unwrap();

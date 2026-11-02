@@ -1,28 +1,19 @@
 use super::*;
 
-#[tokio::test]
-async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(calls.clone()),
-        }),
-    );
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let old_attempt = AttemptId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+async fn seed_running_attempt(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+) -> OwnerFence {
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let holder = format!("hull-runtime:{run}");
     let lease = runtime
         .acquire_owner(
             project,
             seat,
-            holder,
+            format!("hull-runtime:{run}"),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
         )
         .await
@@ -53,7 +44,7 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
             store.start_attempt(
                 CommandId::new(),
                 run,
-                old_attempt,
+                attempt,
                 route_snapshot,
                 lease.fence,
                 &operation_ref,
@@ -63,6 +54,37 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
         .await
         .unwrap();
     drop(operation);
+    lease.fence
+}
+
+#[tokio::test]
+async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(calls.clone()),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let old_attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let original_owner =
+        seed_running_attempt(&runtime, project, seat, task, run, old_attempt).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    // This fixture is testing stale-run recovery, not the live-owner guard.
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(calls.clone()),
+        }),
+    );
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let command_id = CommandId::new();
@@ -85,13 +107,13 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
         .iter()
         .find(|record| record.context.run == run)
         .unwrap();
-    assert_eq!(recovered_run.context.owner, lease.fence);
+    assert_eq!(recovered_run.context.owner, original_owner);
     let retried_attempt = snapshot
         .attempts
         .iter()
         .find(|record| record.run == run && record.attempt == new_attempt)
         .unwrap();
-    assert_ne!(retried_attempt.owner, lease.fence);
+    assert_ne!(retried_attempt.owner, original_owner);
     assert!(snapshot.attempts.iter().any(|record| {
         record.run == run
             && record.attempt == new_attempt
