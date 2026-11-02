@@ -648,6 +648,8 @@ impl RoutinesView {
     }
 
     fn render_page_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let show_header_action =
+            self.state.loading || self.state.error || !self.state.rows.is_empty();
         let weak_shell = self.shell.clone();
         div()
             .w_full()
@@ -706,15 +708,17 @@ impl RoutinesView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Routines"),
                     )
-                    .child(
-                        Button::new("routines-new")
-                            .label("New routine")
-                            .primary()
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_editor(None, window, cx);
-                            })),
-                    ),
+                    .when(show_header_action, |header| {
+                        header.child(
+                            Button::new("routines-new")
+                                .label("New routine")
+                                .primary()
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_editor(None, window, cx);
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
