@@ -170,11 +170,12 @@ pub use tool_activity::{
 };
 pub use user_model::{
     AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
-    GenerateDecisionProposalInput, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
-    ImportParseError, ImportPreview, ImportSourcePreview, ManualAnswerLearningRegistration,
-    ManualAnswerLearningStatus, MessageRole, RewriteUserModelInput, RewriteUserModelOutcome,
-    TransitionDecisionProposalInput, extract_behavior_pairs, is_decision_proposal,
-    parse_import_bytes, preview_selected_files, read_selected_file,
+    GenerateDecisionProposalInput, IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection,
+    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
+    ManualAnswerLearningRegistration, ManualAnswerLearningStatus, MessageRole,
+    RewriteUserModelInput, RewriteUserModelOutcome, TransitionDecisionProposalInput,
+    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
+    read_selected_file,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;

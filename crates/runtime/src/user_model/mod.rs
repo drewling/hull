@@ -18,9 +18,9 @@ use hull_store::{
 use std::{collections::BTreeSet, path::PathBuf};
 
 pub use import::{
-    ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
-    ImportPreview, ImportSourcePreview, parse_import_bytes, preview_selected_files,
-    read_selected_file,
+    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
+    ImportParseError, ImportPreview, ImportSourcePreview, parse_import_bytes,
+    preview_selected_files, read_selected_file,
 };
 pub use matcher::{
     BehaviorPair, ConversationMessage, MessageRole, extract_behavior_pairs, is_decision_proposal,
@@ -585,7 +585,7 @@ fn build_import_adoption_sources(
     const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
     if paths.len() != preview.sources().len()
         || selections.is_empty()
-        || selections.len() > import::MAX_IMPORT_FILES
+        || selections.len() > import::IMPORT_FILE_WINDOW_SIZE
     {
         return Err(crate::RuntimeError::InvalidUserModelInput);
     }
