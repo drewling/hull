@@ -40,10 +40,17 @@ pub struct SkillMetadata {
     pub shadowed_sources: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SkillDiagnosticKind {
+    Definition,
+    IncompleteDiscovery,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDiagnostic {
     pub source: PathBuf,
     pub message: String,
+    pub kind: SkillDiagnosticKind,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -143,6 +150,7 @@ impl SkillRegistry {
                     message: format!(
                         "duplicate skill `{name}` is shadowed by a higher-priority source"
                     ),
+                    kind: SkillDiagnosticKind::Definition,
                 });
             } else {
                 chosen.insert(name, candidate.metadata);
@@ -313,6 +321,7 @@ fn discover_from_root(
             diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skills directory could not be inspected: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
@@ -324,12 +333,14 @@ fn discover_from_root(
             diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skills directory could not be read: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
     };
     let mut directories = Vec::new();
-    for entry in entries {
+    let mut entries = entries;
+    for entry in entries.by_ref().take(MAX_DISCOVERED_DIRECTORIES) {
         match entry {
             Ok(entry) => match entry.file_type() {
                 Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
@@ -339,25 +350,25 @@ fn discover_from_root(
                 Err(error) => diagnostics.push(SkillDiagnostic {
                     source: entry.path(),
                     message: format!("skill directory could not be inspected: {error}"),
+                    kind: SkillDiagnosticKind::IncompleteDiscovery,
                 }),
             },
             Err(error) => diagnostics.push(SkillDiagnostic {
                 source: skills_root.to_path_buf(),
                 message: format!("skill directory entry could not be read: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             }),
         }
     }
-    directories.sort();
-    if directories.len() > MAX_DISCOVERED_DIRECTORIES {
+    if entries.next().is_some() {
         diagnostics.push(SkillDiagnostic {
             source: skills_root.to_path_buf(),
-            message: format!(
-                "{} skill directories exceeded the discovery limit",
-                directories.len() - MAX_DISCOVERED_DIRECTORIES
-            ),
+            message: "skill directory entry scan limit reached; additional skills may be missing"
+                .to_owned(),
+            kind: SkillDiagnosticKind::IncompleteDiscovery,
         });
-        directories.truncate(MAX_DISCOVERED_DIRECTORIES);
     }
+    directories.sort();
 
     for directory in directories {
         discover_skill(&directory, scope, priority, candidates, diagnostics);
@@ -380,6 +391,7 @@ fn discover_skill(
             diagnostics.push(SkillDiagnostic {
                 source,
                 message: format!("skill metadata could not be inspected: {error}"),
+                kind: SkillDiagnosticKind::IncompleteDiscovery,
             });
             return;
         }
@@ -391,6 +403,7 @@ fn discover_skill(
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata requires non-empty `name` and `description`".into(),
+                    kind: SkillDiagnosticKind::Definition,
                 });
                 return;
             };
@@ -398,6 +411,7 @@ fn discover_skill(
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata has an invalid name or empty description".into(),
+                    kind: SkillDiagnosticKind::Definition,
                 });
                 return;
             }
@@ -413,21 +427,32 @@ fn discover_skill(
                 priority,
             });
         }
-        Err(error) => diagnostics.push(SkillDiagnostic {
-            source,
-            message: match error {
-                MetadataReadError::Io(error) => {
-                    format!("skill metadata could not be read: {error}")
+        Err(error) => {
+            let kind = match &error {
+                MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
+                    SkillDiagnosticKind::IncompleteDiscovery
                 }
-                MetadataReadError::MissingFrontmatter => {
-                    "skill must start with YAML frontmatter".into()
+                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid => {
+                    SkillDiagnosticKind::Definition
                 }
-                MetadataReadError::TooLarge => {
-                    "skill frontmatter exceeds the discovery limit".into()
-                }
-                MetadataReadError::Invalid => "skill frontmatter is invalid YAML".into(),
-            },
-        }),
+            };
+            diagnostics.push(SkillDiagnostic {
+                source,
+                message: match error {
+                    MetadataReadError::Io(error) => {
+                        format!("skill metadata could not be read: {error}")
+                    }
+                    MetadataReadError::MissingFrontmatter => {
+                        "skill must start with YAML frontmatter".into()
+                    }
+                    MetadataReadError::TooLarge => {
+                        "skill frontmatter exceeds the discovery limit".into()
+                    }
+                    MetadataReadError::Invalid => "skill frontmatter is invalid YAML".into(),
+                },
+                kind,
+            });
+        }
     }
 }
 
