@@ -325,7 +325,7 @@ pub(crate) fn user_prompt_submit_decision(
         });
     }
     let document = parse_hook_document(outcome)?;
-    let output = parse_event_output_value(document.clone(), HookEvent::UserPromptSubmit)?;
+    let output = parse_event_output_value(&document, HookEvent::UserPromptSubmit)?;
     if let Some(decision) = document.get("decision") {
         let decision = decision
             .as_str()
@@ -471,7 +471,8 @@ fn parse_event_output(
     outcome: &ToolOutcome,
     expected_event: HookEvent,
 ) -> Result<Option<Value>, &'static str> {
-    parse_event_output_value(parse_hook_document(outcome)?, expected_event)
+    let document = parse_hook_document(outcome)?;
+    parse_event_output_value(&document, expected_event)
 }
 
 fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
@@ -490,7 +491,7 @@ fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
 }
 
 fn parse_event_output_value(
-    value: Value,
+    value: &Value,
     expected_event: HookEvent,
 ) -> Result<Option<Value>, &'static str> {
     let Some(output) = value.get("hookSpecificOutput") else {
