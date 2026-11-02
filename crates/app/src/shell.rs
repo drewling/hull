@@ -84,6 +84,7 @@ mod project_list_events;
 mod project_recently_done_detail;
 mod project_recently_done_rendering;
 mod project_root_recovery;
+mod project_scope_slices;
 mod seat_control_feedback;
 mod sidebar_project_menu;
 mod sidebar_rendering;
