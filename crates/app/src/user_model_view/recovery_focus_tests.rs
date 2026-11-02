@@ -89,6 +89,25 @@ fn fixture() -> Fixture {
     }
 }
 
+fn decision_files(fixture: &Fixture, count: usize) -> Vec<std::path::PathBuf> {
+    (0..count)
+        .map(|index| {
+            let path = fixture
+                .root
+                .path()
+                .join(format!("decision-{index}.jsonl"));
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"schema_version":1,"decision_id":"test-{index}","situation":"Decision {index}","options":["first","second"],"selection_or_correction":"first"}}"#
+                ),
+            )
+            .expect("write local import fixture");
+            path
+        })
+        .collect()
+}
+
 fn open_page<'a>(
     test_cx: &'a mut gpui::TestAppContext,
     data: &RuntimeProjectData,
@@ -850,19 +869,7 @@ fn keyboard_scope_change_discards_selected_import_preview(test_cx: &mut gpui::Te
 #[gpui::test]
 fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
-    let paths = (0..IMPORT_FILE_WINDOW_SIZE + 1)
-        .map(|index| {
-            let path = fixture.root.path().join(format!("decision-{index}.jsonl"));
-            std::fs::write(
-                &path,
-                format!(
-                    r#"{{"schema_version":1,"decision_id":"test-{index}","situation":"Decision {index}","options":["first","second"],"selection_or_correction":"first"}}"#
-                ),
-            )
-            .expect("write local import fixture");
-            path
-        })
-        .collect::<Vec<_>>();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
     let (host, window) = open_page(test_cx, &fixture.data);
     wait_until(&host, window, |view| !view.loading);
 
@@ -932,15 +939,20 @@ fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui:
         );
         assert!(view.import_panel.selected.is_empty());
     });
+}
 
-    let first_five_paths = paths[..IMPORT_FILE_WINDOW_SIZE].to_vec();
+#[gpui::test]
+fn five_file_import_preview_retains_selection_and_adoption_flow(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE);
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
     window.update(|_, cx| {
         let view = host.read(cx).view.clone();
         view.update(cx, |view, cx| {
-            view.import_panel = ImportPanelState {
-                paths: first_five_paths.clone(),
-                ..ImportPanelState::default()
-            };
+            view.import_panel.paths = paths.clone();
             view.preview_import_page(0, cx);
         });
     });
@@ -955,7 +967,7 @@ fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui:
                 .preview
                 .as_ref()
                 .expect("five-file preview");
-            assert_eq!(view.import_panel.paths, first_five_paths);
+            assert_eq!(view.import_panel.paths, paths);
             assert_eq!(preview.sources().len(), IMPORT_FILE_WINDOW_SIZE);
             let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
             view.toggle_import_candidate(0, candidate_id, cx);
@@ -963,6 +975,63 @@ fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui:
             view.select_all_import_candidates(cx);
             assert_eq!(view.import_panel.selected.len(), IMPORT_FILE_WINDOW_SIZE);
         });
+    });
+}
+
+#[gpui::test]
+fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.paths = paths.clone();
+            view.preview_import_page(0, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 0
+    });
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| view.preview_import_page(1, cx));
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.preview = None;
+            view.import_panel.error = Some("Could not preview this page. Try again.".into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_eq!(view.import_panel.paths, paths);
+        assert_eq!(view.import_panel.page_index, 1);
+        assert!(view.import_panel.preview.is_none());
+        assert!(view.import_panel.error.is_some());
+    });
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| view.preview_import_page(1, cx));
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
     });
 }
 

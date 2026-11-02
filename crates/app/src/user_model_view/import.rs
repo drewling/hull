@@ -15,6 +15,13 @@ use crate::theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing};
 use super::UserModelView;
 use super::render::setting_row;
 
+#[derive(Clone, Copy)]
+enum ImportCandidateMode {
+    EditableStructured,
+    ReadOnlyStructured,
+    PlainText,
+}
+
 fn import_selection_keys(source: &ImportSourcePreview) -> Vec<(usize, String)> {
     source
         .candidates()
@@ -371,6 +378,15 @@ impl UserModelView {
                     .text_color(theme.status_error)
                     .child(error.clone()),
             );
+            if self.import_panel.preview.is_none()
+                && self.import_panel.paths.len() > IMPORT_FILE_WINDOW_SIZE
+            {
+                section = section.child(self.render_import_page_error_recovery(
+                    self.import_panel.paths.len(),
+                    theme,
+                    cx,
+                ));
+            }
         }
         if let Some(preview) = &self.import_panel.preview {
             section = section.child(
@@ -464,29 +480,8 @@ impl UserModelView {
                 );
         }
         preview_body = preview_body.children(rows);
-        if learning == Some(false) {
-            preview_body = preview_body.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Learning is off. Turn on Learn before adopting decisions."),
-            );
-        } else if learning.is_none() {
-            preview_body = preview_body.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Wait for what Hull has learned to finish loading before adopting."),
-            );
-        }
-        if adoptable == 0 {
-            preview_body = preview_body.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("No adoptable decisions. Plain text can be previewed but not adopted."),
-            );
-        }
+        preview_body =
+            preview_body.children(Self::render_import_readiness(learning, adoptable, theme));
         preview_body = preview_body.child(controls);
         div()
             .w_full()
@@ -495,6 +490,89 @@ impl UserModelView {
             .gap(px(spacing::SM))
             .text_size(px(BODY_SIZE))
             .child(preview_body)
+    }
+
+    fn render_import_readiness(
+        learning: Option<bool>,
+        adoptable: usize,
+        theme: &Theme,
+    ) -> Vec<AnyElement> {
+        let mut messages = Vec::new();
+        if learning == Some(false) {
+            messages.push(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Learning is off. Turn on Learn before adopting decisions.")
+                    .into_any_element(),
+            );
+        } else if learning.is_none() {
+            messages.push(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Wait for what Hull has learned to finish loading before adopting.")
+                    .into_any_element(),
+            );
+        }
+        if adoptable == 0 {
+            messages.push(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("No adoptable decisions. Plain text can be previewed but not adopted.")
+                    .into_any_element(),
+            );
+        }
+        messages
+    }
+
+    fn render_import_page_error_recovery(
+        &self,
+        total_files: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page_start = self
+            .import_panel
+            .page_index
+            .saturating_mul(IMPORT_FILE_WINDOW_SIZE);
+        let page_end = page_start
+            .saturating_add(IMPORT_FILE_WINDOW_SIZE)
+            .min(total_files);
+        let retry = cx.entity().downgrade();
+        div()
+            .w_full()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Files {}-{} of {total_files}",
+                        page_start + 1,
+                        page_end
+                    )),
+            )
+            .child(self.render_import_page_navigation(total_files, theme, cx))
+            .child(
+                Button::new("user-model-import-retry-page")
+                    .label("Try again")
+                    .small()
+                    .ghost()
+                    .disabled(self.import_panel.loading || self.activity.is_busy())
+                    .on_click(move |_, _, cx| {
+                        let _ = retry.update(cx, |view, cx| {
+                            let page_index = view.import_panel.page_index;
+                            view.preview_import_page(page_index, cx);
+                        });
+                    }),
+            )
+            .into_any_element()
     }
 
     fn render_import_page_navigation(
@@ -589,13 +667,17 @@ impl UserModelView {
                 continue;
             }
             let structured = source.decision_schema() == Some(1);
+            let mode = match (structured, read_only) {
+                (true, false) => ImportCandidateMode::EditableStructured,
+                (true, true) => ImportCandidateMode::ReadOnlyStructured,
+                (false, _) => ImportCandidateMode::PlainText,
+            };
             for (row_index, candidate) in source.candidates().iter().enumerate() {
                 rows.push(self.render_import_candidate(
                     source_index,
                     row_index,
                     candidate,
-                    structured,
-                    read_only,
+                    mode,
                     theme,
                     cx,
                 ));
@@ -683,37 +765,34 @@ impl UserModelView {
         source_index: usize,
         row_index: usize,
         candidate: &ImportCandidate,
-        structured: bool,
-        read_only: bool,
+        mode: ImportCandidateMode,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = (source_index, candidate.id().to_owned());
-        let selected =
-            !read_only && !candidate.id().is_empty() && self.import_panel.selected.contains(&key);
-        let label = if structured && read_only {
-            format!(
+        let selected = matches!(mode, ImportCandidateMode::EditableStructured)
+            && !candidate.id().is_empty()
+            && self.import_panel.selected.contains(&key);
+        let label = match mode {
+            ImportCandidateMode::ReadOnlyStructured => format!(
                 "Preview only · {}\n{} · {} supporting choices",
                 candidate.situation(),
                 candidate.selection_or_correction().unwrap_or_default(),
                 candidate.options().len(),
-            )
-        } else if structured {
-            format!(
+            ),
+            ImportCandidateMode::EditableStructured => format!(
                 "{}  {}\n{} · {} supporting choices",
                 if selected { "☑" } else { "☐" },
                 candidate.situation(),
                 candidate.selection_or_correction().unwrap_or_default(),
                 candidate.options().len(),
-            )
-        } else {
-            format!(
+            ),
+            ImportCandidateMode::PlainText => format!(
                 "Preview only · {}\nPlain text cannot be adopted.",
                 candidate.situation()
-            )
+            ),
         };
-        if read_only
-            || !structured
+        if !matches!(mode, ImportCandidateMode::EditableStructured)
             || candidate.id().is_empty()
             || candidate.selection_or_correction().is_none()
         {
