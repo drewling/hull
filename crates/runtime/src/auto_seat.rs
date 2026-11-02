@@ -1,8 +1,8 @@
 //! Shared Auto and explicit-seat selection rules for new work.
 
 use hull_core::{
-    AttentionReason, SeatAttention, SeatId, SeatLifecycleState, SeatView, SeatViewSnapshot,
-    ViewAvailability,
+    AttentionReason, DeliveryPolicy, SeatAttention, SeatId, SeatLifecycleState, SeatView,
+    SeatViewSnapshot, ViewAvailability,
 };
 
 /// Returns seats that can receive new work, ordered by Auto-selection preference.
@@ -28,6 +28,9 @@ pub fn eligible_seat_ids(snapshot: &SeatViewSnapshot) -> Vec<SeatId> {
 
 fn eligible_priority(seat: &SeatView) -> Option<u8> {
     if !matches!(
+        &seat.delivery.desired_policy,
+        ViewAvailability::Available(DeliveryPolicy::Automatic | DeliveryPolicy::Paused)
+    ) || !matches!(
         seat.attention,
         SeatAttention::None
             | SeatAttention::NeedsAttention {
@@ -156,6 +159,31 @@ mod tests {
 
         failed.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
         snapshot.seats = vec![failed];
-        assert!(eligible_seat_ids(&snapshot).is_empty());
+        assert_eq!(eligible_seat_ids(&snapshot), Vec::<SeatId>::new());
+    }
+
+    #[test]
+    fn delivery_policy_must_be_known_and_paused_seats_remain_eligible() {
+        let paused_id = SeatId::new();
+        let unknown_id = SeatId::new();
+        let mut paused = seat_view(
+            paused_id,
+            ViewAvailability::Available(SeatLifecycleState::Awake),
+        );
+        paused.delivery.desired_policy = ViewAvailability::Available(DeliveryPolicy::Paused);
+        let mut unknown = seat_view(
+            unknown_id,
+            ViewAvailability::Available(SeatLifecycleState::Awake),
+        );
+        unknown.delivery.desired_policy = ViewAvailability::Unknown;
+        let snapshot = SeatViewSnapshot {
+            project: hull_core::ProjectId::new(),
+            cursor: hull_core::EventCursor::new(0),
+            observed_at: hull_core::Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![unknown, paused],
+        };
+
+        assert_eq!(eligible_seat_ids(&snapshot), vec![paused_id]);
     }
 }
