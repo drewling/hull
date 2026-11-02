@@ -14,6 +14,8 @@ Batch 4 remains open: authored workflow/subprocess/user-model work and App micro
 
 The recovery/admission coordinator is process-local to retained Store instances. Separate `Store::open` instances, process restarts, crash survivors and escaped subprocess descendants are not proven quiescent. Do not claim crash-safe or restart-safe exclusion, or that an owner fence alone proves workers stopped. Preserve real late receipts and uncertain send/write outcomes.
 
+The current multi-file patch captures pending before-images per path, stages transient files, installs targets sequentially, then marks all snapshots installed in one Store transaction. It has no durable patch-call identity or expected after-state before install, and startup recovery does not scan these pending patch snapshots. A crash mid-install therefore cannot be classified safely. The recovery design must persist a batch identity and expected states before the first install, retain recovery before-images independently of user undo retention, serialize competing Hull processes, and only roll back when every target still matches an expected before/after hash. Any third state must remain uncertain and untouched. Keep patch limits until those guarantees are implemented and restart/concurrency tests prove them.
+
 ## Open gaps
 
 All four SPEC proof boxes remain open. Finish each batch's representative acceptance and integrated review without weakening identity, cancellation, paging, replay or persistence safeguards. A package test or Runtime-only result is not slice-wide acceptance.
