@@ -446,8 +446,9 @@ impl Runtime {
     ) -> Result<(), String> {
         let root = root.to_path_buf();
         let run = context.run.run;
+        let fence = context.fence();
         self.store_call(move |store| {
-            store.retire_project_patch_batch(batch_id, root, project, run, None)
+            store.retire_project_patch_batch(batch_id, root, project, run, fence)
         })
         .await
         .map_err(|error| error.to_string())

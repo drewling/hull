@@ -606,39 +606,77 @@ impl Store {
     /// Retires a batch after Runtime has verified that every touched file is back in its before state.
     ///
     /// # Errors
-    /// Returns an error if recovery authorization, target state, or database retirement fails.
+    /// Returns an error if the owner fence, target state, or database retirement is invalid.
     pub fn retire_project_patch_batch(
         &self,
         batch_id: CommandId,
         project_root: impl AsRef<Path>,
         project: ProjectId,
         run: RunId,
-        recovery: Option<&RecoveryRef>,
+        fence: OwnerFence,
     ) -> Result<(), StoreError> {
-        let _recovery_use = recovery
-            .map(|reference| reference.enter(self, project))
-            .transpose()?;
+        self.retire_project_patch_batch_inner(
+            batch_id,
+            project_root.as_ref(),
+            project,
+            run,
+            Some(fence),
+        )
+    }
+
+    fn retire_project_patch_batch_under_recovery(
+        &self,
+        batch_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        recovery: &RecoveryRef,
+    ) -> Result<(), StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
+        self.retire_project_patch_batch_inner(batch_id, project_root.as_ref(), project, run, None)
+    }
+
+    fn retire_project_patch_batch_inner(
+        &self,
+        batch_id: CommandId,
+        project_root: &Path,
+        project: ProjectId,
+        run: RunId,
+        fence: Option<OwnerFence>,
+    ) -> Result<(), StoreError> {
         let rows = self.patch_batch_rows(batch_id, project)?;
         if rows.is_empty() {
             return Ok(());
         }
-        let root = canonical_project_root(project_root.as_ref())?;
+        let root = canonical_project_root(project_root)?;
         if rows
             .iter()
             .any(|row| row.run != run || row.root_identity != root.to_string_lossy())
         {
             return Err(StoreError::MalformedRecord);
         }
-        if rows.iter().any(|row| {
-            checked_target_path(&root, &row.path, false)
-                .and_then(|target| hash_file_if_present(&target))
-                .map_or(true, |current| current != row.before_hash)
-        }) {
-            return Err(StoreError::RecoveryRequired);
-        }
-        Self::cleanup_patch_stage_files(&rows, &root)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(fence) = fence {
+                validate_fence(&transaction, fence)?;
+                validate_run_owner(&transaction, run, project, fence)?;
+            }
+            let count: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending'",
+                params![project.to_string(), run.to_string(), batch_id.to_string()],
+                |row| row.get(0),
+            )?;
+            if usize::try_from(count).ok() != Some(rows.len()) {
+                return Err(StoreError::RecoveryRequired);
+            }
+            if rows.iter().any(|row| {
+                checked_target_path(&root, &row.path, false)
+                    .and_then(|target| hash_file_if_present(&target))
+                    .map_or(true, |current| current != row.before_hash)
+            }) {
+                return Err(StoreError::RecoveryRequired);
+            }
+            Self::cleanup_patch_stage_files(&rows, &root)?;
             for row in &rows {
                 transaction.execute(
                     "DELETE FROM project_mutation_snapshots WHERE state='pending' AND path=?1
@@ -734,7 +772,9 @@ impl Store {
                     sync_parent_directory(target)?;
                 }
             }
-            self.retire_project_patch_batch(batch_id, &root, project, first.run, Some(recovery))?;
+            self.retire_project_patch_batch_under_recovery(
+                batch_id, &root, project, first.run, recovery,
+            )?;
             recovered += 1;
         }
         Ok(recovered)
@@ -2049,6 +2089,64 @@ mod tests {
                 fence,
             )
             .expect("current owner completes and cleans the payload");
+        assert!(!stage_temp.exists());
+    }
+
+    #[test]
+    fn stale_owner_cannot_retire_patch_batch_or_clean_its_payload() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit: _permit,
+            operation: _operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("result.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        store
+            .capture_project_mutation_before(&root, project, run, fence.seat, 1, &path, fence)
+            .expect("before image is recorded");
+
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path,
+                    before_hash: Some(ContentHash::sha256(b"before")),
+                    after_hash: Some(ContentHash::sha256(b"after")),
+                }],
+                fence,
+            )
+            .expect("batch journal is durable");
+
+        let stage_temp = patch_stage_temp_path(&target, command);
+        std::fs::write(&stage_temp, b"active staged payload").expect("payload temp");
+        let stale_fence = OwnerFence::new(SeatId::new(), fence.generation);
+        assert!(
+            store
+                .retire_project_patch_batch(batch, &root, project, run, stale_fence)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&stage_temp).expect("stale owner preserves payload"),
+            b"active staged payload"
+        );
+
+        store
+            .retire_project_patch_batch(batch, &root, project, run, fence)
+            .expect("current owner retires the batch");
         assert!(!stage_temp.exists());
     }
 
