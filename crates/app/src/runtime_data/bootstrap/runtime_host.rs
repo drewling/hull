@@ -229,6 +229,53 @@ fn legacy_rootless_fallback_root() -> Option<PathBuf> {
     std::env::current_dir().ok()
 }
 
+fn host_runtime_startup_error(
+    error: &hull_runtime::OpenHostRuntimeError,
+) -> (&'static str, &'static str) {
+    match error {
+        hull_runtime::OpenHostRuntimeError::Store(error)
+            if error.is_kind(&hull_runtime::StoreError::CoordinatorAlreadyRunning) =>
+        {
+            (
+                "store_coordinator_busy",
+                "The Hull database is already in use. Wait for the other startup to finish, then try again.",
+            )
+        }
+        hull_runtime::OpenHostRuntimeError::Store(error)
+            if error.is_kind(&hull_runtime::StoreError::SqliteTooOld {
+                found: String::new(),
+            }) =>
+        {
+            (
+                "store_sqlite_too_old",
+                "This database needs a newer SQLite version. Update Hull, then try again.",
+            )
+        }
+        hull_runtime::OpenHostRuntimeError::Store(_) => (
+            "store_open",
+            "Hull could not open its database. Keep the data folder unchanged, then restart Hull.",
+        ),
+        hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => (
+            "provider_config",
+            "Provider route configuration could not be loaded",
+        ),
+        hull_runtime::OpenHostRuntimeError::McpConfig(_) => (
+            "mcp_config",
+            "Project MCP configuration could not be loaded",
+        ),
+        hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
+            ("project_root", "Project directory could not be opened")
+        }
+        hull_runtime::OpenHostRuntimeError::Runtime(hull_runtime::RuntimeError::McpSetup) => (
+            "mcp_setup",
+            "A configured project MCP server could not connect",
+        ),
+        hull_runtime::OpenHostRuntimeError::Runtime(_) => {
+            ("runtime", "Hull Runtime could not start")
+        }
+    }
+}
+
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
@@ -238,23 +285,9 @@ fn initialize_runtime(
     let opened = tokio
         .block_on(open_project_free_host_runtime(root))
         .map_err(|error| {
-            match error {
-                hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
-                hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
-                    "Provider route configuration could not be loaded"
-                }
-                hull_runtime::OpenHostRuntimeError::McpConfig(_) => {
-                    "Project MCP configuration could not be loaded"
-                }
-                hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
-                    "Project directory could not be opened"
-                }
-                hull_runtime::OpenHostRuntimeError::Runtime(
-                    hull_runtime::RuntimeError::McpSetup,
-                ) => "A configured project MCP server could not connect",
-                hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
-            }
-            .to_owned()
+            let (category, message) = host_runtime_startup_error(&error);
+            tracing::error!(category, "host Runtime startup failed");
+            message.to_owned()
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
@@ -347,7 +380,36 @@ fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
 mod tests {
     use super::super::{CommandId, ProjectSelection};
     use super::*;
-    use hull_runtime::{RuntimeCommand, ShutdownMode};
+    use hull_runtime::{RuntimeCommand, ShutdownMode, StoreError};
+
+    #[test]
+    fn startup_store_errors_keep_safe_actionable_categories() {
+        let coordinator_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::caused(
+            StoreError::CoordinatorAlreadyRunning,
+            std::io::Error::other("/private/data/path"),
+        ));
+        let (category, message) = host_runtime_startup_error(&coordinator_error);
+        assert_eq!(category, "store_coordinator_busy");
+        assert!(message.contains("already in use"));
+        assert!(message.contains("try again"));
+        assert!(!message.contains("/private/data/path"));
+
+        let sqlite_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
+            found: "private-version-detail".to_owned(),
+        });
+        let (category, message) = host_runtime_startup_error(&sqlite_error);
+        assert_eq!(category, "store_sqlite_too_old");
+        assert!(message.contains("Update Hull"));
+        assert!(!message.contains("private-version-detail"));
+
+        let unknown_store_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::Io(
+            std::io::Error::other("/private/data/path"),
+        ));
+        let (category, message) = host_runtime_startup_error(&unknown_store_error);
+        assert_eq!(category, "store_open");
+        assert!(message.contains("Keep the data folder unchanged"));
+        assert!(!message.contains("/private/data/path"));
+    }
 
     #[test]
     fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
