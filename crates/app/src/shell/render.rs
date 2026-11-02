@@ -520,7 +520,7 @@ impl AppShell {
                 },
             );
         }
-        if self.destination == AppDestination::Inbox {
+        if self.destination.is_inbox() {
             return self.render_inbox_main_content(theme, cx);
         }
         if self.destination == AppDestination::AwayBriefing {

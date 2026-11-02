@@ -94,9 +94,11 @@ impl AppShell {
                 .is_none_or(|composer| !composer.read(cx).is_open());
         if matches!(
             self.destination,
-            AppDestination::Inbox | AppDestination::HullConversation
+            AppDestination::Inbox
+                | AppDestination::ProjectInbox(_)
+                | AppDestination::HullConversation
         ) {
-            let inbox_handles_escape = self.destination == AppDestination::Inbox
+            let inbox_handles_escape = self.destination.is_inbox()
                 && self
                     .inbox
                     .as_ref()
@@ -370,7 +372,7 @@ impl AppShell {
         if matches!(
             event.keystroke.key.to_ascii_lowercase().as_str(),
             "d" | "shift" | "cmd" | "meta" | "super"
-        ) && self.destination == AppDestination::Inbox
+        ) && self.destination.is_inbox()
             && let Some(inbox) = self.inbox.as_ref()
             && inbox.update(cx, |inbox, cx| {
                 inbox.handle_dictate_key_up(&event.keystroke.key, cx)

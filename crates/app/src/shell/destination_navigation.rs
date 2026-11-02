@@ -1,5 +1,5 @@
 use gpui::{AppContext, Context, Window};
-use hull_core::Scope;
+use hull_core::{ProjectId, Scope};
 
 use crate::hull_conversation::HullConversationView;
 use crate::launch::AppLaunch;
@@ -13,6 +13,7 @@ pub(in crate::shell) enum AppDestination {
     Seats,
     HullConversation,
     Inbox,
+    ProjectInbox(ProjectId),
     ProjectHome,
     ProjectScope(Scope),
     Routines,
@@ -22,6 +23,17 @@ pub(in crate::shell) enum AppDestination {
 }
 
 impl AppDestination {
+    pub(super) const fn is_inbox(self) -> bool {
+        matches!(self, Self::Inbox | Self::ProjectInbox(_))
+    }
+
+    pub(super) const fn project_inbox_scope(self) -> Option<ProjectId> {
+        match self {
+            Self::ProjectInbox(project) => Some(project),
+            _ => None,
+        }
+    }
+
     pub(super) const fn scope(self) -> Option<Scope> {
         match self {
             Self::ProjectScope(scope) => Some(scope),
@@ -56,8 +68,8 @@ impl AppShell {
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
         }
-        if self.destination == AppDestination::Inbox
-            && destination != AppDestination::Inbox
+        if self.destination.is_inbox()
+            && !destination.is_inbox()
             && let Some(inbox) = &self.inbox
         {
             inbox.update(cx, |inbox, _| inbox.invalidate_review_link_activation());
@@ -181,7 +193,7 @@ impl AppShell {
     }
 
     pub(super) fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.destination == AppDestination::Inbox
+        if self.destination.is_inbox()
             && self.inbox.is_none()
             && let Some(data) = self.runtime_data.clone()
         {
@@ -191,14 +203,25 @@ impl AppShell {
                 hull_runtime::DecisionInboxFilter::WaitingOnYou
             };
             let capture_retry_proposal = self.capture_retry_proposal;
+            let project_scope = self.destination.project_inbox_scope();
             let inbox = cx.new(|cx| {
-                let mut view = crate::decisions_view::DecisionsView::new(
-                    data,
-                    filter,
-                    capture_retry_proposal,
-                    window,
-                    cx,
-                );
+                let mut view = match project_scope {
+                    Some(project) => crate::decisions_view::DecisionsView::new_scoped(
+                        data,
+                        filter,
+                        Some(project),
+                        capture_retry_proposal,
+                        window,
+                        cx,
+                    ),
+                    None => crate::decisions_view::DecisionsView::new(
+                        data,
+                        filter,
+                        capture_retry_proposal,
+                        window,
+                        cx,
+                    ),
+                };
                 view.restore_session_snoozes(
                     self.session_snoozed_decisions.clone(),
                     self.session_snooze_undo,
@@ -237,6 +260,26 @@ impl AppShell {
         self.set_destination(AppDestination::Inbox, cx);
         self.initialize_inbox(window, cx);
         if already_initialized {
+            if let Some(inbox) = &self.inbox {
+                inbox.update(cx, |inbox, cx| inbox.set_project_scope(None, cx));
+            }
+            self.refresh_inbox_count(cx);
+        }
+    }
+
+    pub(super) fn enter_project_inbox(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let already_initialized = self.inbox.is_some();
+        self.set_destination(AppDestination::ProjectInbox(project), cx);
+        self.initialize_inbox(window, cx);
+        if already_initialized {
+            if let Some(inbox) = &self.inbox {
+                inbox.update(cx, |inbox, cx| inbox.set_project_scope(Some(project), cx));
+            }
             self.refresh_inbox_count(cx);
         }
     }

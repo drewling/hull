@@ -127,6 +127,8 @@ pub(crate) struct DecisionsView {
     focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
+    project_scope: Option<ProjectId>,
+    scope_selection_reset_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
     window_handle: gpui::AnyWindowHandle,
@@ -187,6 +189,34 @@ impl DecisionsView {
         }
     }
 
+    pub(crate) fn set_project_scope(
+        &mut self,
+        project_scope: Option<ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_scope == project_scope {
+            return;
+        }
+
+        self.project_scope = project_scope;
+        self.focus_first_row_pending = true;
+        self.close_detail();
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        let direct_project = self
+            .state
+            .selected()
+            .map(|snapshot| snapshot.request.scope.project());
+        let scope_excludes_direct = project_scope
+            .is_some_and(|project| direct_project != Some(project))
+            && self.state.direct_detail_id().is_some();
+        self.scope_selection_reset_pending = scope_excludes_direct && self.state.answer_in_flight;
+        if scope_excludes_direct && !self.state.answer_in_flight {
+            self.clear_direct_detail_for_scope_change(cx);
+        }
+        self.reload(false, cx);
+    }
+
     pub(crate) fn snooze_from_project_home(
         &mut self,
         decision: DecisionId,
@@ -208,6 +238,24 @@ impl DecisionsView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
+        capture_retry_proposal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_scoped(
+            data,
+            initial_filter,
+            None,
+            capture_retry_proposal,
+            window,
+            cx,
+        )
+    }
+
+    pub(crate) fn new_scoped(
+        data: RuntimeProjectData,
+        initial_filter: DecisionInboxFilter,
+        project_scope: Option<ProjectId>,
         capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -271,6 +319,8 @@ impl DecisionsView {
             focus_first_row_pending: false,
             state: InboxState::default(),
             data,
+            project_scope,
+            scope_selection_reset_pending: false,
             editor,
             editor_decision: None,
             window_handle,
@@ -483,6 +533,7 @@ impl DecisionsView {
         };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
+        let project_scope = self.project_scope;
         let data = self.data.clone();
         let existing_projects = self.state.authorized_projects.clone();
         let snoozed = self.state.snoozed.clone();
@@ -500,7 +551,10 @@ impl DecisionsView {
                     return;
                 }
             };
-            let result = data.load_inbox(request, ids.clone(), filter, cursor).await;
+            let query_ids = inbox_query_project_ids(&ids, project_scope);
+            let result = data
+                .load_inbox(request, query_ids.clone(), filter, cursor)
+                .await;
             let seat_names = match result.result.as_ref() {
                 Ok(page) => {
                     load_project_seat_names(
@@ -516,7 +570,7 @@ impl DecisionsView {
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count_excluding(ids.clone(), snoozed).await)
+                Some(data.load_inbox_count_excluding(query_ids, snoozed).await)
             };
             let load_succeeded = result.result.is_ok()
                 && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
@@ -1282,6 +1336,7 @@ impl DecisionsView {
                 match result {
                     Ok(submission) => {
                         this.state.finish_answer(command, Ok(()));
+                        this.clear_pending_scope_selection_reset(cx);
                         let confirmation = match submission.learning {
                             ManualAnswerLearningStatus::Unavailable => {
                                 "Answer recorded; learning could not be updated."
@@ -1297,7 +1352,9 @@ impl DecisionsView {
                         this.reload_after_answer(cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
-                        if this.state.finish_rejected_answer(command, reason) {
+                        let finished = this.state.finish_rejected_answer(command, reason);
+                        this.clear_pending_scope_selection_reset(cx);
+                        if finished {
                             this.reload_after_answer(cx);
                         }
                     }
@@ -1306,9 +1363,12 @@ impl DecisionsView {
                             command,
                             retry_answer_status(&error).to_owned(),
                         );
+                        let scope_selection_reset = this.clear_pending_scope_selection_reset(cx);
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
                             this.state.status = InboxStatus::Disconnected;
+                        } else if scope_selection_reset {
+                            this.reload(false, cx);
                         }
                     }
                 }
@@ -1355,6 +1415,35 @@ impl DecisionsView {
 }
 
 impl DecisionsView {
+    fn clear_direct_detail_for_scope_change(&mut self, cx: &mut Context<Self>) {
+        if self.state.direct_detail_id().is_none() || !self.state.select(None) {
+            return;
+        }
+        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+        self.direct_decision_target = None;
+        self.direct_decision_projects.clear();
+        self.direct_decision_loading = None;
+        self.cancel_answer_recording(cx);
+        self.inbox_voice = voice::InboxVoice::default();
+        self.editor_decision = None;
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        self.history.clear();
+        self.history_for = None;
+        self.notices.error = None;
+        self.invalidate_review_link_activation();
+    }
+
+    fn clear_pending_scope_selection_reset(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.scope_selection_reset_pending && !self.state.answer_in_flight {
+            self.scope_selection_reset_pending = false;
+            self.clear_direct_detail_for_scope_change(cx);
+            true
+        } else {
+            false
+        }
+    }
+
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirmation = None;
         self.confirmation_focus = ConfirmationFocusState::Idle;
@@ -1484,6 +1573,17 @@ fn focus_inbox_after_selection(
 
 fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
     state.visible_rows().next().map(|row| row.request.id)
+}
+
+fn inbox_query_project_ids(
+    authorized_projects: &[ProjectId],
+    project_scope: Option<ProjectId>,
+) -> Vec<ProjectId> {
+    match project_scope {
+        Some(project) if authorized_projects.contains(&project) => vec![project],
+        Some(_) => Vec::new(),
+        None => authorized_projects.to_vec(),
+    }
 }
 
 fn option_payloads(
