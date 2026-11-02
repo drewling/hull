@@ -463,6 +463,7 @@ fn project_home_sections(
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
     };
+    let project = model.project;
     if let Some(needs_you) = needs_you {
         let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
         if visible_rows.is_empty() {
@@ -487,7 +488,7 @@ fn project_home_sections(
                         .ghost()
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
-                                shell.enter_inbox(window, cx);
+                                shell.enter_project_inbox(project, window, cx);
                                 cx.notify();
                             });
                         }),
@@ -633,7 +634,7 @@ fn project_home_sections(
                         .ghost()
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
-                                shell.enter_inbox(window, cx);
+                                shell.enter_project_inbox(project, window, cx);
                                 cx.notify();
                             });
                         }),
