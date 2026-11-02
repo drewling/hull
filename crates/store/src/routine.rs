@@ -5,8 +5,9 @@ use super::{
     validate_seat_membership,
 };
 use hull_core::{
-    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OwnerFence, RoutineDefinition,
-    RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId, WakeId,
+    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, OwnerFence,
+    QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId,
+    WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -234,10 +235,17 @@ pub struct RoutineListItem {
 pub enum RoutineLastRunState {
     Ok,
     Failed,
+    Uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutineLastRun {
+    pub project: ProjectId,
+    pub routine: RoutineId,
+    pub occurrence: OccurrenceId,
+    pub task: TaskId,
+    pub obligation: QueueItemId,
+    pub run: RunId,
     pub state: RoutineLastRunState,
     pub at: Timestamp,
 }
@@ -1027,8 +1035,6 @@ fn latest_terminal_run(
                AND disposition IN ('completed','cancelled','failed')
                AND json_extract(occurrence_json,'$.run') IS NOT NULL
                AND json_extract(occurrence_json,'$.finished_at') IS NOT NULL
-               AND NOT (disposition='failed' AND
-                        json_extract(occurrence_json,'$.disposition.state.reason')='effect_uncertain')
              ORDER BY json_extract(occurrence_json,'$.finished_at') DESC, occurrence_id DESC
              LIMIT 1",
             params![project.to_string(), routine.to_string()],
@@ -1040,13 +1046,25 @@ fn latest_terminal_run(
             let occurrence: Occurrence = serde_json::from_str(&json)?;
             let state = match occurrence.disposition {
                 OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
+                OccurrenceDisposition::Failed {
+                    reason: OccurrenceFailureReason::EffectUncertain,
+                } => RoutineLastRunState::Uncertain,
                 OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                     RoutineLastRunState::Failed
                 }
                 _ => return Err(StoreError::MalformedRecord),
             };
             let at = occurrence.finished_at.ok_or(StoreError::MalformedRecord)?;
-            Ok(RoutineLastRun { state, at })
+            Ok(RoutineLastRun {
+                project,
+                routine,
+                occurrence: occurrence.id,
+                task: occurrence.task.ok_or(StoreError::MalformedRecord)?,
+                obligation: occurrence.obligation.ok_or(StoreError::MalformedRecord)?,
+                run: occurrence.run.ok_or(StoreError::MalformedRecord)?,
+                state,
+                at,
+            })
         })
         .transpose()
 }

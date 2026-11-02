@@ -486,6 +486,12 @@ mod tests {
 
         let mut second = routine_item(RoutineId::new(), "Second");
         let last_run = hull_runtime::RoutineLastRun {
+            project: selection.project(),
+            routine: second.definition.id,
+            occurrence: hull_core::OccurrenceId::new(),
+            task: hull_core::TaskId::new(),
+            obligation: hull_core::QueueItemId::new(),
+            run: hull_core::RunId::new(),
             state: hull_runtime::RoutineLastRunState::Ok,
             at: hull_core::Timestamp::now(),
         };
