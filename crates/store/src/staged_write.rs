@@ -1940,6 +1940,167 @@ mod tests {
     }
 
     #[test]
+    fn patch_batch_recovery_rolls_back_replacements_and_new_files_together() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let already_restored = root.join("already-restored.txt");
+        let replaced = root.join("existing.txt");
+        let created = root.join("new.txt");
+        std::fs::write(&already_restored, b"restored bytes").expect("before image");
+        std::fs::write(&replaced, b"old bytes").expect("before image");
+        let batch = CommandId::new();
+        let restored_command = CommandId::new();
+        let replacement = CommandId::new();
+        let creation = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[
+                    PatchRecoveryWrite {
+                        command_id: restored_command,
+                        path: ProjectRelativePath::new("already-restored.txt")
+                            .expect("already-restored path"),
+                        before_hash: Some(ContentHash::sha256(b"restored bytes")),
+                        after_hash: Some(ContentHash::sha256(b"initially installed bytes")),
+                    },
+                    PatchRecoveryWrite {
+                        command_id: replacement,
+                        path: ProjectRelativePath::new("existing.txt").expect("existing path"),
+                        before_hash: Some(ContentHash::sha256(b"old bytes")),
+                        after_hash: Some(ContentHash::sha256(b"new bytes")),
+                    },
+                    PatchRecoveryWrite {
+                        command_id: creation,
+                        path: ProjectRelativePath::new("new.txt").expect("new path"),
+                        before_hash: None,
+                        after_hash: Some(ContentHash::sha256(b"created bytes")),
+                    },
+                ],
+                fence,
+            )
+            .expect("all before-images are journaled");
+        std::fs::write(&already_restored, b"initially installed bytes")
+            .expect("simulate first target installation");
+        std::fs::write(&already_restored, b"restored bytes")
+            .expect("simulate first rollback before restart");
+        // Model a restart after the first target has already been rolled back.
+        std::fs::write(&replaced, b"new bytes").expect("simulate replacement install");
+        std::fs::write(&created, b"created bytes").expect("simulate new-file install");
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batch requires recovery");
+        };
+
+        assert_eq!(
+            store
+                .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+                .expect("all files in the batch are rolled back"),
+            1
+        );
+        assert_eq!(
+            std::fs::read(&already_restored).expect("previously restored file remains"),
+            b"restored bytes"
+        );
+        assert_eq!(
+            std::fs::read(&replaced).expect("replacement restored"),
+            b"old bytes"
+        );
+        assert!(!created.exists(), "new file is removed by rollback");
+    }
+
+    #[test]
+    fn incomplete_patch_batch_fails_closed_before_restoring_any_target() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let first_target = root.join("first.txt");
+        let second_target = root.join("second.txt");
+        std::fs::write(&first_target, b"first before").expect("first before-image");
+        std::fs::write(&second_target, b"second before").expect("second before-image");
+        let first_command = CommandId::new();
+        let second_command = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                CommandId::new(),
+                &root,
+                project,
+                run,
+                1,
+                &[
+                    PatchRecoveryWrite {
+                        command_id: first_command,
+                        path: ProjectRelativePath::new("first.txt").expect("first path"),
+                        before_hash: Some(ContentHash::sha256(b"first before")),
+                        after_hash: Some(ContentHash::sha256(b"first after")),
+                    },
+                    PatchRecoveryWrite {
+                        command_id: second_command,
+                        path: ProjectRelativePath::new("second.txt").expect("second path"),
+                        before_hash: Some(ContentHash::sha256(b"second before")),
+                        after_hash: Some(ContentHash::sha256(b"second after")),
+                    },
+                ],
+                fence,
+            )
+            .expect("both writes are journaled");
+        std::fs::write(&first_target, b"first after").expect("simulate first install");
+        std::fs::write(&second_target, b"second after").expect("simulate second install");
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "DELETE FROM staged_writes WHERE command_id=?1",
+                    [second_command.to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("simulate an incomplete durable batch");
+        drop((operation, permit));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("project enters recovery")
+        else {
+            panic!("pending batch requires recovery");
+        };
+
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::MalformedRecord)
+        ));
+        assert_eq!(
+            std::fs::read(&first_target).expect("first target remains installed"),
+            b"first after"
+        );
+        assert_eq!(
+            std::fs::read(&second_target).expect("second target remains installed"),
+            b"second after"
+        );
+    }
+
+    #[test]
     fn concurrent_patch_batch_prepares_cannot_both_claim_the_project() {
         let PreparedInstall {
             _directory,
