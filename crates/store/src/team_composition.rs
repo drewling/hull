@@ -809,6 +809,19 @@ mod tests {
             .unwrap();
     }
 
+    fn lead_slice_input(
+        project: ProjectId,
+        mission: hull_core::MissionId,
+        name: &str,
+    ) -> CreateSliceInput {
+        CreateSliceInput {
+            command_id: CommandId::new(),
+            parent: Scope::new(project, Some(mission), None).unwrap(),
+            slice: hull_core::SliceId::new(),
+            name: name.to_owned(),
+        }
+    }
+
     #[test]
     fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
         let directory = tempfile::tempdir().unwrap();
@@ -972,48 +985,16 @@ mod tests {
             })
             .unwrap();
         let authority = lead_run_authority(&store, project, lead);
-        let before_foreign_mission = store
-            .events_after(project, hull_core::EventCursor::ZERO, 30)
-            .unwrap();
-        assert!(matches!(
-            store.create_slice_for_lead(
-                CreateSliceInput {
-                    command_id: CommandId::new(),
-                    parent: Scope::new(project, Some(other_mission), None).unwrap(),
-                    slice: hull_core::SliceId::new(),
-                    name: "Foreign mission slice".to_owned(),
-                },
-                authority.run,
-                authority.fence,
-            ),
-            Err(StoreError::MissionNotFound)
-        ));
-        assert_eq!(
-            store
-                .events_after(project, hull_core::EventCursor::ZERO, 30)
-                .unwrap(),
-            before_foreign_mission
-        );
         assert!(
             store
                 .create_slice_for_lead(
-                    CreateSliceInput {
-                        command_id: CommandId::new(),
-                        parent: Scope::new(project, Some(mission), None).unwrap(),
-                        slice: hull_core::SliceId::new(),
-                        name: "Stale run slice".to_owned(),
-                    },
+                    lead_slice_input(project, mission, "Stale run slice"),
                     RunId::new(),
                     authority.fence,
                 )
                 .is_err()
         );
-        let input = CreateSliceInput {
-            command_id: CommandId::new(),
-            parent: Scope::new(project, Some(mission), None).unwrap(),
-            slice: hull_core::SliceId::new(),
-            name: "Lead slice".to_owned(),
-        };
+        let input = lead_slice_input(project, mission, "Lead slice");
         let receipt = store
             .create_slice_for_lead(input.clone(), authority.run, authority.fence)
             .unwrap();
@@ -1036,12 +1017,7 @@ mod tests {
         ));
         assert!(matches!(
             store.create_slice_for_lead(
-                CreateSliceInput {
-                    command_id: CommandId::new(),
-                    parent: Scope::new(other_project, Some(other_mission), None).unwrap(),
-                    slice: hull_core::SliceId::new(),
-                    name: "Foreign slice".to_owned(),
-                },
+                lead_slice_input(other_project, other_mission, "Foreign slice"),
                 authority.run,
                 authority.fence,
             ),
@@ -1073,16 +1049,57 @@ mod tests {
             .unwrap();
         assert!(matches!(
             store.create_slice_for_lead(
-                CreateSliceInput {
-                    command_id: CommandId::new(),
-                    parent: Scope::new(project, Some(mission), None).unwrap(),
-                    slice: hull_core::SliceId::new(),
-                    name: "Late slice".to_owned(),
-                },
+                lead_slice_input(project, mission, "Late slice"),
                 run,
-                fence,
+                fence
             ),
             Err(StoreError::ProjectLeadUnavailable)
         ));
+    }
+
+    #[test]
+    fn lead_slice_creation_rejects_mission_from_another_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let lead = SeatId::new();
+        create_lead_project(&store, project, lead);
+        store
+            .create_project(CommandId::new(), other_project, "Other project")
+            .unwrap();
+        let other_mission = hull_core::MissionId::new();
+        store
+            .create_mission(crate::CreateMissionInput {
+                command_id: CommandId::new(),
+                project: other_project,
+                mission: other_mission,
+                name: "Other mission".to_owned(),
+            })
+            .unwrap();
+        let authority = lead_run_authority(&store, project, lead);
+        let before = store
+            .events_after(project, hull_core::EventCursor::ZERO, 10)
+            .unwrap();
+
+        assert!(matches!(
+            store.create_slice_for_lead(
+                CreateSliceInput {
+                    command_id: CommandId::new(),
+                    parent: Scope::new(project, Some(other_mission), None).unwrap(),
+                    slice: hull_core::SliceId::new(),
+                    name: "Foreign mission slice".to_owned(),
+                },
+                authority.run,
+                authority.fence,
+            ),
+            Err(StoreError::MissionNotFound)
+        ));
+        assert_eq!(
+            store
+                .events_after(project, hull_core::EventCursor::ZERO, 10)
+                .unwrap(),
+            before
+        );
     }
 }
