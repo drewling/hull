@@ -7,3 +7,9 @@ shot learned-evidence-first-page
 scroll:800,700,0,-20000
 sleep:500
 shot learned-evidence-load-more
+click:370,760
+sleep:1200
+shot learned-evidence-next-page
+scroll:800,700,0,20000
+sleep:500
+shot learned-evidence-complete-count
