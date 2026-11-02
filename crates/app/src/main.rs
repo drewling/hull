@@ -24,6 +24,7 @@ mod palette;
 mod panic_log;
 mod project_home;
 pub mod provider_usage;
+mod quit_warning;
 mod routines_view;
 mod seat_todo_view;
 mod seat_view;
@@ -39,10 +40,11 @@ mod waiting_mark;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions,
-    WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, SystemMenuType,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
+use quit_warning::QuitWarningState;
 use shell::AppShell;
 use theme::TITLEBAR_LIGHT_POSITION;
 
@@ -90,6 +92,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             install_app_commands(cx);
+            cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = &offscreen {
@@ -122,7 +125,20 @@ fn main() {
                     show,
                     ..Default::default()
                 },
-                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
+                move |window, cx| {
+                    let shell = cx.new(|cx| AppShell::new(window, cx, window_launch));
+                    window.on_window_should_close(cx, |window, cx| {
+                        let is_last_window = cx.windows().len() == 1;
+                        let active_response = cx.global::<QuitWarningState>().response_active();
+                        if is_last_window && active_response {
+                            show_quit_warning(window, cx);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    shell
+                },
             ) {
                 Ok(window) => window,
                 Err(error) => {
@@ -188,5 +204,41 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
 }
 
 fn quit(_: &Quit, cx: &mut App) {
-    cx.quit();
+    if !cx.global::<QuitWarningState>().response_active() {
+        cx.quit();
+        return;
+    }
+
+    let window = cx
+        .active_window()
+        .or_else(|| cx.windows().into_iter().next());
+    if let Some(window) = window {
+        if let Err(error) = window.update(cx, |_, window, cx| show_quit_warning(window, cx)) {
+            tracing::warn!(%error, "could not show quit confirmation");
+        }
+    }
+}
+
+fn show_quit_warning(window: &mut Window, cx: &mut App) {
+    let state = cx.global::<QuitWarningState>().clone();
+    if !state.begin_prompt() {
+        return;
+    }
+
+    let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Quit")];
+    let response = window.prompt(
+        PromptLevel::Warning,
+        "A response is still running. Quitting may stop it before it finishes.",
+        None,
+        &answers,
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        let answer = response.await;
+        state.end_prompt();
+        if answer == Ok(1) {
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 }
