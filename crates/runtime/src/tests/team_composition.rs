@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::{MissionId, SliceId};
 
 type TeamSnapshot = (
     Vec<hull_core::OwnerFence>,
@@ -19,6 +20,7 @@ struct TeamCompositionProvider {
     project: ProjectId,
     seat: SeatId,
     other_project_seat: Option<SeatId>,
+    worker_lookup_missions: bool,
 }
 
 impl Provider for TeamCompositionProvider {
@@ -44,6 +46,7 @@ impl Provider for TeamCompositionProvider {
         let saw_project_roster = self.saw_project_roster.clone();
         let saw_plan_data = self.saw_plan_data.clone();
         let other_project_seat = self.other_project_seat;
+        let worker_lookup_missions = self.worker_lookup_missions;
         let finish_after = self.finish_after;
         Box::pin(async move {
             let runtime = runtime
@@ -74,6 +77,7 @@ impl Provider for TeamCompositionProvider {
                         | "project.set_seat_pod"
                         | "project.delegate_work"
                         | "project.list_seats"
+                        | "project.list_missions"
                         | "project.read_seat_plan"
                 )
             }) {
@@ -114,7 +118,7 @@ impl Provider for TeamCompositionProvider {
                 return Ok(text_response());
             }
 
-            tool_response(invocation, seat, &request)
+            tool_response(invocation, seat, &request, worker_lookup_missions)
         })
     }
 }
@@ -200,6 +204,7 @@ fn tool_response(
     invocation: usize,
     seat: SeatId,
     request: &ProviderRequest,
+    worker_lookup_missions: bool,
 ) -> Result<ProviderStream, ProviderError> {
     let pod_ids = created_pod_ids(request);
     let listing_seats = invocation == 0
@@ -214,6 +219,8 @@ fn tool_response(
             .any(|tool| tool.name == "project.list_seats");
     let (name, arguments) = if listing_seats {
         ("project.list_seats", serde_json::json!({}))
+    } else if worker_turn && worker_lookup_missions {
+        ("project.list_missions", serde_json::json!({}))
     } else if worker_turn {
         (
             "project.read_seat_plan",
@@ -285,6 +292,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_delegate_work(project),
         ToolRegistration::project_list_seats(project),
+        ToolRegistration::project_list_missions(project),
         ToolRegistration::project_read_seat_plan(project),
     ]
 }
@@ -318,6 +326,7 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         project,
         seat,
         other_project_seat: Some(other_project_seat),
+        worker_lookup_missions: false,
         saw_plan_data: saw_plan_data.clone(),
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -396,6 +405,87 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_seat_lookup() {
+    assert_worker_lookup_denied(false).await;
+}
+
+#[tokio::test]
+async fn worker_cannot_dispatch_project_mission_lookup() {
+    assert_worker_lookup_denied(true).await;
+}
+
+#[tokio::test]
+async fn mission_lookup_returns_only_the_requested_project_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let mission = MissionId::new();
+    let slice = SliceId::new();
+    for id in [project, other_project] {
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: id,
+                name: "Project".into(),
+                root: Some(root.path().to_path_buf()),
+            })
+            .await
+            .unwrap();
+    }
+    runtime
+        .submit(RuntimeCommand::CreateMission {
+            input: hull_store::CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission,
+                name: "Mission".into(),
+            },
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSlice {
+            input: hull_store::CreateSliceInput {
+                command_id: CommandId::new(),
+                parent: Scope::new(project, Some(mission), None).unwrap(),
+                slice,
+                name: "Slice".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let registration = ToolRegistration::project_list_missions(project);
+    assert_eq!(registration.project_scope(), Some(project));
+    assert_eq!(registration.backend.requires_project_lead(), Some(project));
+    let outcome =
+        crate::team_composition::list_project_missions(&runtime, project, CancellationToken::new())
+            .await;
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("mission lookup failed")
+    };
+    let ContentBlock::Text { text } = &content[0] else {
+        panic!("missing mission tree")
+    };
+    let tree: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(tree["missions"][0]["id"], mission.to_string());
+    assert_eq!(tree["missions"][0]["slices"][0]["id"], slice.to_string());
+    let empty = crate::team_composition::list_project_missions(
+        &runtime,
+        other_project,
+        CancellationToken::new(),
+    )
+    .await;
+    let ToolOutcome::Success { content } = empty else {
+        panic!("empty lookup failed")
+    };
+    let ContentBlock::Text { text } = &content[0] else {
+        panic!("missing empty tree")
+    };
+    let tree: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(tree["missions"], serde_json::json!([]));
+}
+
+async fn assert_worker_lookup_denied(worker_lookup_missions: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
@@ -432,6 +522,7 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
         project,
         seat: worker,
         other_project_seat: None,
+        worker_lookup_missions,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
     assert_cancelled_seat_plan_read(&runtime, project, worker).await;

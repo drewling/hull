@@ -292,6 +292,9 @@ pub(crate) enum ToolBackend {
     ProjectListSeats {
         project: ProjectId,
     },
+    ProjectListMissions {
+        project: ProjectId,
+    },
     ProjectReadSeatPlan {
         project: ProjectId,
     },
@@ -333,6 +336,7 @@ impl ToolBackend {
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectListMissions { project }
             | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
@@ -375,6 +379,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectListOwnRoutines { project }
@@ -845,6 +850,23 @@ impl ToolRegistration {
         Self {
             backend: ToolBackend::ProjectListSeats { project },
             schema,
+        }
+    }
+
+    /// Registers the current project's mission and slice tree for its lead.
+    #[must_use]
+    pub fn project_list_missions(project: ProjectId) -> Self {
+        Self {
+            backend: ToolBackend::ProjectListMissions { project },
+            schema: schema(
+                "project.list_missions",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }),
+            ),
         }
     }
 
