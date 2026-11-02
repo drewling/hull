@@ -6,8 +6,8 @@ mod toolbar;
 mod undo;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, FollowMode, ListAlignment, ListState, Render,
-    StatefulInteractiveElement, Task, Window, div, list, prelude::*, px,
+    ClipboardItem, Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState,
+    Render, StatefulInteractiveElement, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -1054,6 +1054,8 @@ fn render_block(
                             div()
                                 .w_full()
                                 .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
+                                .whitespace_nowrap()
                                 .text_size(px(crate::theme::BODY_SIZE))
                                 .font_family("monospace")
                                 .text_color(theme.text)
