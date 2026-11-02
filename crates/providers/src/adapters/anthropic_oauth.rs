@@ -217,7 +217,8 @@ pub struct AnthropicOAuthSessionManager {
     endpoints: Endpoints,
     lock_root: PathBuf,
     #[cfg(test)]
-    _test_lock_root: Option<Arc<tempfile::TempDir>>,
+    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
+    test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 impl fmt::Debug for AnthropicOAuthSessionManager {
@@ -270,7 +271,7 @@ impl AnthropicOAuthSessionManager {
             endpoints: Endpoints::production(),
             lock_root: lock_root.into(),
             #[cfg(test)]
-            _test_lock_root: None,
+            test_lock_root: None,
         })
     }
 
@@ -282,7 +283,7 @@ impl AnthropicOAuthSessionManager {
             .expect("isolated Anthropic OAuth lock root");
         let mut manager =
             Self::with_parts_and_lock_root(client, store, endpoints, temp_dir.path().to_path_buf());
-        manager._test_lock_root = Some(Arc::new(temp_dir));
+        manager.test_lock_root = Some(Arc::new(temp_dir));
         manager
     }
 
@@ -299,7 +300,7 @@ impl AnthropicOAuthSessionManager {
             endpoints,
             lock_root,
             #[cfg(test)]
-            _test_lock_root: None,
+            test_lock_root: None,
         }
     }
 

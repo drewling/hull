@@ -77,7 +77,7 @@ fn manager_with_jwks(
     );
     Arc::get_mut(&mut manager.inner)
         .expect("manager is uniquely owned during test construction")
-        ._test_lock_root = Some(Arc::new(temp_dir));
+        .test_lock_root = Some(Arc::new(temp_dir));
     manager
 }
 
@@ -105,7 +105,7 @@ fn manager_with_jwks_at_lock_root(
             },
             host_id_lock: AsyncMutex::new(()),
             lock_root,
-            _test_lock_root: None,
+            test_lock_root: None,
         }),
     }
 }

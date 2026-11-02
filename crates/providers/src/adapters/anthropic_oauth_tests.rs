@@ -64,7 +64,7 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
         .tempdir()
         .expect("isolated Anthropic OAuth lock root");
     let mut manager = manager_with_lock_root(store, token, temp_dir.path().to_path_buf());
-    manager._test_lock_root = Some(Arc::new(temp_dir));
+    manager.test_lock_root = Some(Arc::new(temp_dir));
     manager
 }
 
