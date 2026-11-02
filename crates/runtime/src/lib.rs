@@ -1269,6 +1269,7 @@ impl Runtime {
             let mut generation_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
+            let mut awaiting_user_answer = false;
             let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
@@ -1969,7 +1970,7 @@ impl Runtime {
                                     },
                                 ),
                             )
-                        } else if loop_stop_requested {
+                        } else if loop_stop_requested || awaiting_user_answer {
                             self.record_tool_call_not_dispatched(
                                 &context,
                                 attempt,
@@ -1984,8 +1985,12 @@ impl Runtime {
                                     call.id(),
                                     None,
                                     ToolOutcome::Error {
-                                        code: "run_stopped".to_owned(),
-                                        message: "This tool call was not dispatched because loop protection stopped the run.".to_owned(),
+                                        code: if awaiting_user_answer { "awaiting_user" } else { "run_stopped" }.to_owned(),
+                                        message: if awaiting_user_answer {
+                                            "This tool call was not dispatched because the run is waiting for the user's answer.".to_owned()
+                                        } else {
+                                            "This tool call was not dispatched because loop protection stopped the run.".to_owned()
+                                        },
                                     },
                                 ),
                             )
@@ -2140,9 +2145,16 @@ impl Runtime {
                                 conversation.push(notice);
                             }
                         }
+                        if effective_call.name() == "project.ask_user"
+                            && matches!(outcome, ToolOutcome::Success { .. })
+                        {
+                            awaiting_user_answer = true;
+                            final_text.clear();
+                            final_text.push_str("Waiting for your answer before continuing this work.");
+                        }
                     }
                     tool_failure_loop.finish_tool_round();
-                    if provider_error.is_some() || loop_stop_requested {
+                    if provider_error.is_some() || loop_stop_requested || awaiting_user_answer {
                         break;
                     }
                     turn_loop.record_tool_round();
@@ -2175,7 +2187,8 @@ impl Runtime {
                 .is_some_and(crate::blocked_run_continuity::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
-            let mut completed = provider_error.is_none() && !loop_stop_requested;
+            let mut completed =
+                provider_error.is_none() && (!loop_stop_requested || awaiting_user_answer);
             let mut finalization_error = None;
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
@@ -2358,7 +2371,10 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain || loop_stop_requested || blocked_predispatch_failure {
+            } else if effect_uncertain
+                || (loop_stop_requested && !awaiting_user_answer)
+                || blocked_predispatch_failure
+            {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -2402,7 +2418,11 @@ impl Runtime {
                 }
             }
 
-            if loop_stop_requested && !was_cancelled && !cancellation_committed && !effect_uncertain
+            if loop_stop_requested
+                && !awaiting_user_answer
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
             {
                 let stop =
                     loop_stop::repeated_tool_failure(scope, run, attempt, owner, lease.fence);
