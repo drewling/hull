@@ -3,6 +3,7 @@ use hull_core::{
     BriefingPage, BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 
 mod projection;
 
@@ -11,8 +12,10 @@ use projection::BriefingProjection;
 use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
-const BRIEFING_CURSOR_SCHEMA: u32 = 1;
-const MAX_AUTHORIZED_PROJECTS: usize = 128;
+const BRIEFING_CURSOR_SCHEMA: u32 = 2;
+const LEGACY_BRIEFING_CURSOR_SCHEMA: u32 = 1;
+const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
+const MAX_LEGACY_AUTHORIZED_PROJECTS: usize = 128;
 const MAX_BRIEFING_PAGE_LIMIT: usize = 100;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_BRIEFING_CURSOR_BYTES: usize = 16 * 1024;
@@ -23,7 +26,10 @@ struct BriefingCursorClaims {
     schema: u32,
     interval: hull_core::AwayIntervalId,
     actor: Actor,
-    projects: Vec<hull_core::ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<hull_core::ProjectId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_scope_hash: Option<[u8; 32]>,
     start_cursor: EventCursor,
     high_water: EventCursor,
     last_cursor: EventCursor,
@@ -77,13 +83,16 @@ impl Store {
         if input.limit == 0
             || input.limit > MAX_BRIEFING_PAGE_LIMIT
             || input.authorized_projects.is_empty()
-            || input.authorized_projects.len() > MAX_AUTHORIZED_PROJECTS
         {
             return Err(StoreError::LimitExceeded);
         }
-        let mut projects = input.authorized_projects.clone();
+        let mut projects = input.authorized_projects;
         projects.sort_unstable();
         projects.dedup();
+        if projects.is_empty() || projects.len() > MAX_AUTHORIZED_PROJECTS {
+            return Err(StoreError::LimitExceeded);
+        }
+        let project_scope_hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&projects)?).into();
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -95,8 +104,22 @@ impl Store {
             let (after, high_water) = match input.cursor.as_ref() {
                 Some(cursor) => {
                     let claims = decode_page_cursor(cursor)?;
-                    if claims.schema != BRIEFING_CURSOR_SCHEMA || claims.interval != input.interval
-                        || claims.actor != input.actor || claims.projects != projects
+                    let project_scope_matches = match claims.schema {
+                        LEGACY_BRIEFING_CURSOR_SCHEMA => {
+                            claims.project_scope_hash.is_none()
+                                && claims.projects.as_ref().is_some_and(|claimed| {
+                                    claimed.len() <= MAX_LEGACY_AUTHORIZED_PROJECTS
+                                        && claimed == &projects
+                                })
+                        }
+                        BRIEFING_CURSOR_SCHEMA => {
+                            claims.projects.is_none()
+                                && claims.project_scope_hash == Some(project_scope_hash)
+                        }
+                        _ => false,
+                    };
+                    if !project_scope_matches || claims.interval != input.interval
+                        || claims.actor != input.actor
                         || claims.start_cursor != start
                         || claims.last_cursor > claims.high_water
                         || claims.high_water > committed || claims.high_water < start
@@ -208,7 +231,8 @@ impl Store {
                     schema: BRIEFING_CURSOR_SCHEMA,
                     interval: input.interval,
                     actor: input.actor,
-                    projects,
+                    projects: None,
+                    project_scope_hash: Some(project_scope_hash),
                     start_cursor: start,
                     high_water,
                     last_cursor,
@@ -416,6 +440,17 @@ mod tests {
         store
             .create_project(CommandId::new(), second_project, "second")
             .unwrap();
+        let mut authorized_projects = vec![first_project];
+        for index in 0..128 {
+            let project = ProjectId::new();
+            store
+                .create_project(CommandId::new(), project, &format!("authorized-{index}"))
+                .unwrap();
+            authorized_projects.push(project);
+        }
+        authorized_projects.sort_unstable();
+        authorized_projects.dedup();
+        assert_eq!(authorized_projects.len(), 129);
 
         let owner = SeatId::new();
         let fence = acquire_test_owner(&store, first_project, owner, "briefing-test");
@@ -442,7 +477,7 @@ mod tests {
             .briefing_page(BriefingPageInput {
                 interval,
                 actor: Actor::User,
-                authorized_projects: vec![first_project],
+                authorized_projects: authorized_projects.clone(),
                 cursor: None,
                 limit: 1,
             })
@@ -453,7 +488,46 @@ mod tests {
             .next
             .clone()
             .expect("second authorized completion remains");
+        assert!(continuation.as_encoded().len() < MAX_BRIEFING_CURSOR_BYTES);
         let pinned = first.high_water;
+
+        let invalid_scope = store.briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: authorized_projects[..authorized_projects.len() - 1].to_vec(),
+            cursor: Some(continuation.clone()),
+            limit: 1,
+        });
+        assert!(matches!(
+            invalid_scope,
+            Err(StoreError::InvalidBriefingCursor)
+        ));
+
+        let start_cursor = store.away_interval(interval).unwrap().unwrap().start_cursor;
+        let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
+            schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
+            interval,
+            actor: Actor::User,
+            projects: Some(vec![first_project]),
+            project_scope_hash: None,
+            start_cursor,
+            high_water: pinned,
+            last_cursor: first.items[0].cursor,
+        })
+        .unwrap();
+        let legacy_resume = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![first_project],
+                cursor: Some(legacy_cursor),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(legacy_resume.high_water, pinned);
+        assert_eq!(legacy_resume.items.len(), 1);
+        assert_eq!(legacy_resume.items[0].project, first_project);
+        assert!(legacy_resume.next.is_none());
 
         store
             .set_presence(hull_core::SetPresenceInput {
@@ -481,7 +555,7 @@ mod tests {
             .briefing_page(BriefingPageInput {
                 interval,
                 actor: Actor::User,
-                authorized_projects: vec![first_project],
+                authorized_projects,
                 cursor: Some(continuation),
                 limit: 1,
             })
@@ -1302,14 +1376,25 @@ mod tests {
         drop(connection);
 
         let store = Store::open(&database).unwrap();
-        let result = store.briefing_page(BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![project],
-            cursor: None,
-            limit: 10,
-        });
-        assert!(matches!(result, Err(StoreError::LimitExceeded)));
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert!(page.items.is_empty());
+        assert!(page.next.is_none());
+        let incomplete = page
+            .incomplete
+            .expect("oversized event is reported as a blocker");
+        assert_eq!(incomplete.blocked_project, project);
+        assert!(incomplete.payload_bytes > incomplete.payload_limit_bytes);
+        assert!(incomplete.fully_scanned_projects.is_empty());
+        assert_eq!(incomplete.projects_not_fully_scanned, vec![project]);
+        assert!(incomplete.tool_activity_may_be_incomplete);
     }
 
     #[test]
