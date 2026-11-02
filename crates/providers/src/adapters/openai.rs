@@ -846,15 +846,12 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = match serde_json::from_str(data) {
-            Ok(event) => event,
-            Err(_) => {
-                self.record_event_type("other");
-                return Err(self.protocol_diagnostic("other"));
-            }
-        };
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            self.record_event_type("other");
+            self.protocol_diagnostic("other")
+        })?;
         let event_type = event.get("type").and_then(Value::as_str);
-        let safe_type = event_type.map(safe_openai_event_type).unwrap_or("other");
+        let safe_type = event_type.map_or("other", safe_openai_event_type);
         self.record_event_type(safe_type);
 
         let result = (|| {
