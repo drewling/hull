@@ -26,3 +26,42 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 - [ ] Every screen has a side-by-side comparison with its closest reference, and the gaps are on the PROGRESS running list with owners.
 - [ ] Designer click-through of every screen in light and dark at both widths finds nothing left on the running list that a user of those apps would notice.
 - [ ] Review approved, merged to main.
+
+## Day-one basics check (design, 2026-11-02)
+
+Source search of `crates/app/src` at staging, plus the shared-dev frames viewed so far. Items are inferred source-search gaps, not live-validated. Confirm each against the running app before building. Checked in source and left off: Hull chat already has a Stop flow ("Stopping response…") and a Copy button on each completed reply. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
+
+- [ ] Stop a running turn from the seat view (inferred: no stop control found in seat view source, Hull chat has one). Zed agent panel, Claude Code, ChatGPT.
+- [ ] Copy from seat view messages and copy a code block (inferred: Hull chat copies a completed reply, seat view and code blocks show no copy in source). ChatGPT, Claude Code, Zed agent panel.
+- [ ] Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
+- [ ] Find in the chat (Cmd-F). No chat search found. Zed, Claude Code transcript.
+- [ ] OS notification when a decision needs you while Hull is in the background. No notification path found. Slack, Linear, Conductor.
+- [ ] Project menu "Open in Finder" (ia.md lists it). The #1003 menu has Rename, Move and Archive only. Zed, Conductor.
+- [ ] Retry or edit-and-resend a failed or last user message. No resend path found. ChatGPT, Claude Code.
+- [ ] Update check and version in About. About exists, no update check found. Zed, Linear.
+- [ ] Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
+- [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
+
+## Proposed simpler first view
+
+- **Project Home:** Lead with one Active work list for what is happening and needs attention. Remove the separate Seats and Seat plans lists from the first view; keep access to seats in the sidebar and seat plans from their relevant seat or work detail. Preserve existing information and actions, including loading, empty and error states, rather than deleting the underlying capabilities.
+- **Mission usage:** Put cost and token usage on one compact line instead of two. Keep currencies distinct and retain estimate, partial and unknown labels. Mission cost remains available as required by GOAL.md.
+- **Palette no match:** Remove the redundant Clear search row. Keep one concise no-match message and the existing footer's keyboard guidance; the user can edit or clear the query normally. Do not hide errors or recovery actions in other palette states.
+
+## Settings > Providers (App gap, design 2026-11-02)
+
+Tayo: sign in to OpenAI/ChatGPT and Anthropic from Settings. This reuses the existing `hull auth login` flow and the `hull auth status` data (`NoSavedSession`, `SavedSession` with access-token expiry, `LookupUnavailable`, `Uninspectable`). No new auth machinery. Page pattern is Settings > Shortcuts: main-area page, 720 max column, section label, full-width rows at `ROW_HEIGHT`, shared hover, selected and focus states. Add Providers as a section only when it is built.
+
+```
+Providers
+Sign in to use your subscription.
+ OpenAI / ChatGPT    ● Signed in · renews automatically            [Sign out]
+ Anthropic           Not signed in                                  [Sign in]
+```
+
+- [ ] Each provider row shows name, a muted status line and one right-aligned action. Signed in: success dot, "Signed in", and "Access token expires in 3 h" only when the expiry is known (relative time via `format.rs`, absolute time in a tooltip). Action: ghost "Sign out". Not signed in: "Not signed in", primary "Sign in".
+- [ ] An expired access token is not an expired session. Show "renews automatically". Show "Needs sign in again" in the waiting colour only after a real refresh failure, with primary "Sign in".
+- [ ] Signing in uses the existing flow and shows "Waiting for browser" with a spinner and "Cancel". Failure is an inline "Sign in failed. <short reason>" with "Try again". Signing out shows "Signing out…", needs no confirm, and the tooltip says "Removes saved credentials from this Mac".
+- [ ] Loading shows a skeleton status line with the action disabled, never "Not signed in" as a default. `LookupUnavailable` or `Uninspectable` shows "Couldn't check sign-in status" with ghost "Retry". No tokens, account ids or secrets appear.
+- [ ] Keyboard: Tab reaches each row action, Enter activates it, focus returns to the action after sign in or out. Both themes, 900 and 1280 wide, status line truncates and the action stays right-aligned.
+- [ ] Evidence: running-app light and dark frames of the empty (both not signed in) and signed-in states, plus loading and error if a fixture exists. Unshown states stay ungraded.
