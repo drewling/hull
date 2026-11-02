@@ -351,18 +351,37 @@ fn retention_marks_evictions_across_tool_rounds() {
                 fence,
             )
             .unwrap();
+        if tool_round > 1 {
+            store
+                .complete_project_mutation_snapshot(
+                    project,
+                    run.run,
+                    owner,
+                    tool_round,
+                    &ProjectRelativePath::new("notes.txt").unwrap(),
+                    &ContentHash::sha256(b"after"),
+                    fence,
+                )
+                .unwrap();
+        }
     }
-    assert_eq!(
-        store
-            .project_mutation_snapshots(project, run.run, owner, 1, fence)
-            .unwrap(),
-        Vec::new()
-    );
-    let retained = store
-        .project_mutation_snapshots(project, run.run, owner, 2, fence)
+    let unresolved = store
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
         .unwrap();
-    assert_eq!(retained.len(), 1);
-    assert_eq!(retained[0].state, ProjectMutationSnapshotState::Pending);
+    assert_eq!(unresolved.len(), 1);
+    assert_eq!(unresolved[0].state, ProjectMutationSnapshotState::Pending);
+    assert!(
+        store
+            .startup_recovery_snapshot(project, 10, 10)
+            .unwrap()
+            .pending_project_mutation_snapshots
+    );
+    assert_no_round_snapshots(&store, project, run.run, owner, 2, fence);
+    let newest = store
+        .project_mutation_snapshots(project, run.run, owner, 51, fence)
+        .unwrap();
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].state, ProjectMutationSnapshotState::Installed);
     assert!(
         store
             .project_mutation_history_evicted(owner, fence)

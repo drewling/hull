@@ -693,8 +693,13 @@ fn prune_old_mutation_snapshots(
 
         let oldest: Option<i64> = transaction
             .query_row(
-                "SELECT id FROM project_mutation_rounds
-                  WHERE seat_id=?1 AND id<>?2 ORDER BY id LIMIT 1",
+                "SELECT r.id FROM project_mutation_rounds r
+                  WHERE r.seat_id=?1 AND r.id<>?2
+                    AND NOT EXISTS(
+                        SELECT 1 FROM project_mutation_snapshots pending
+                         WHERE pending.round_id=r.id AND pending.state='pending'
+                    )
+                  ORDER BY r.id LIMIT 1",
                 params![seat.to_string(), current_round_id],
                 |row| row.get(0),
             )
