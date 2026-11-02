@@ -119,11 +119,77 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
         inbox_query_project_ids(&authorized, Some(second)),
         vec![second]
     );
-    assert!(inbox_query_project_ids(&authorized, Some(unauthorized)).is_empty());
+    assert_eq!(
+        inbox_query_project_ids(&authorized, Some(unauthorized)),
+        Vec::<ProjectId>::new()
+    );
     assert_eq!(
         inbox_query_project_ids(&authorized, None),
         authorized.to_vec()
     );
+}
+
+#[gpui::test]
+fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::CommandId;
+    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("project-inbox-entry.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Project inbox entry test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Project inbox entry test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new_scoped(
+            data,
+            DecisionInboxFilter::InProgressElsewhere,
+            Some(project),
+            false,
+            window,
+            cx,
+        )
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state.change_filter(DecisionInboxFilter::Answered);
+            view.set_project_scope(Some(project), cx);
+            assert_eq!(view.state.filter, DecisionInboxFilter::WaitingOnYou);
+
+            view.state.change_filter(DecisionInboxFilter::Answered);
+            view.set_project_scope(None, cx);
+            assert_eq!(view.state.filter, DecisionInboxFilter::Answered);
+        });
+    });
 }
 
 #[test]
