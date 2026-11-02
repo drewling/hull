@@ -85,7 +85,12 @@ pub(super) fn project_list_rows(
     } else if projects.is_empty() && !loading && !error {
         rows = rows.child(projects_status("No projects yet", &theme));
     }
-    for (index, project) in projects.iter().enumerate() {
+    let active_ids = projects
+        .iter()
+        .filter(|item| item.archived_at.is_none())
+        .map(|item| item.id)
+        .collect::<Vec<_>>();
+    for project in projects {
         let project_id = project.id;
         let project_name = project.name.clone();
         let active = project.archived_at.is_none();
@@ -97,89 +102,89 @@ pub(super) fn project_list_rows(
                     super::AppDestination::ProjectScope(scope) if scope.project() == project_id
                 ));
         let weak_select = shell.clone();
-        let weak_menu = shell.clone();
-        let menu_is_open = open_menu == Some(project_id);
-        let row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
-            .selected(selected)
-            .group(format!("project-row-group-{index}"))
-            .w(px(sidebar_width))
-            .h(px(PROJECT_LIST_ROW_HEIGHT))
-            .items_center()
-            .child(
-                Button::new(("project-row", index))
-                    .ghost()
-                    .h(px(PROJECT_LIST_ROW_HEIGHT))
-                    .flex_1()
-                    .min_w_0()
-                    .px(px(crate::sidebar::ROW_PAD_X))
-                    .text_size(px(BODY_SIZE))
-                    .justify_start()
-                    .focus_visible(|style| {
-                        style.shadow(vec![
-                            gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.focus.into())
+        let row_group = format!("project-row-group-{project_id:?}");
+        let row =
+            crate::hull_row::HullRow::new(format!("project-row-container-{project_id:?}"), &theme)
+                .selected(selected)
+                .group(row_group.clone())
+                .w(px(sidebar_width))
+                .h(px(PROJECT_LIST_ROW_HEIGHT))
+                .items_center()
+                .child(
+                    Button::new(format!("project-row-{project_id:?}"))
+                        .ghost()
+                        .h(px(PROJECT_LIST_ROW_HEIGHT))
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .text_size(px(BODY_SIZE))
+                        .justify_start()
+                        .focus_visible(|style| {
+                            style.shadow(vec![
+                                gpui::BoxShadow::new(
+                                    gpui::px(0.),
+                                    gpui::px(0.),
+                                    theme.focus.into(),
+                                )
                                 .spread_radius(gpui::px(1.))
                                 .inset(),
-                        ])
-                    })
-                    .accessibility_label(format!("Project {}", project.name))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(crate::sidebar::STATUS_GAP))
-                            .child(
-                                Icon::new(IconName::Folder)
-                                    .size(px(16.))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(if is_current_project {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .child(project.name.clone())
-                                    .when(!active, |this| this.text_color(theme.text_muted)),
-                            ),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_select.update(cx, |shell, cx| {
-                            if active {
-                                shell.switch_project(project_id, project_name.clone(), cx);
-                            }
-                        });
-                    }),
-            );
-        let row = row.child(
-            Button::new(format!("project-menu-{index}"))
-                .icon(IconName::Ellipsis)
-                .flex_none()
-                .accessibility_label("Project actions")
-                .tooltip("Project actions")
-                .small()
-                .ghost()
-                .rounded(px(CONTROL_RADIUS))
-                .disabled(command_busy)
-                .group_hover(format!("project-row-group-{index}"), |style| {
-                    style.opacity(1.)
-                })
-                .focus(|style| style.opacity(1.))
-                .opacity(if menu_is_open || selected { 1. } else { 0. })
-                .on_click(move |_, _, cx| {
-                    let _ = weak_menu.update(cx, |shell, cx| {
-                        shell.project_menu = if shell.project_menu == Some(project_id) {
-                            None
-                        } else {
-                            Some(project_id)
-                        };
-                        cx.notify();
-                    });
-                }),
-        );
+                            ])
+                        })
+                        .accessibility_label(format!("Project {}", project.name))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .size(px(16.))
+                                        .text_color(theme.text_faint),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(if is_current_project {
+                                            FontWeight::MEDIUM
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .child(project.name.clone())
+                                        .when(!active, |this| this.text_color(theme.text_muted)),
+                                ),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_select.update(cx, |shell, cx| {
+                                if active {
+                                    shell.switch_project(project_id, project_name.clone(), cx);
+                                }
+                            });
+                        }),
+                );
+        let position = active_ids.iter().position(|id| *id == project_id);
+        let reorder_position = match (position, active_ids.len()) {
+            (Some(0), 1) => super::sidebar_project_menu::ProjectPosition::Only,
+            (Some(0), _) => super::sidebar_project_menu::ProjectPosition::First,
+            (Some(index), len) if index + 1 == len => {
+                super::sidebar_project_menu::ProjectPosition::Last
+            }
+            (Some(_), _) => super::sidebar_project_menu::ProjectPosition::Middle,
+            (None, _) => super::sidebar_project_menu::ProjectPosition::NotActive,
+        };
+        let menu = super::sidebar_project_menu::ProjectMenuPresentation {
+            project_id,
+            active,
+            command_busy,
+            open_menu,
+            selected,
+            row_group: &row_group,
+            reorder_position,
+        };
+        let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
+            super::sidebar_project_menu::project_actions_button(menu, shell),
+        ));
         rows = rows.child(row);
         if is_current_project {
             let current_home = project_home.filter(|home| home.project == project_id);
@@ -196,104 +201,6 @@ pub(super) fn project_list_rows(
         }
         if is_current_project {
             rows = rows.child(project_navigation_rows(&theme, shell, selection));
-        }
-        if menu_is_open {
-            let weak = shell.clone();
-            let rename = Button::new(format!("rename-project-{index}"))
-                .label("Rename")
-                .small()
-                .ghost()
-                .disabled(command_busy)
-                .on_click(move |_, window, cx| {
-                    let _ =
-                        weak.update(cx, |shell, cx| shell.rename_project(project_id, window, cx));
-                });
-            let weak = shell.clone();
-            let state_action = if active { "Archive" } else { "Restore" };
-            let archive = Button::new(format!("archive-project-{index}"))
-                .label(state_action)
-                .small()
-                .ghost()
-                .disabled(command_busy)
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.project_menu = None;
-                        shell.submit_project_command(
-                            RuntimeCommand::ArchiveProject {
-                                command_id: CommandId::new(),
-                                project: project_id,
-                                archived: active,
-                            },
-                            None,
-                            cx,
-                        );
-                    });
-                });
-            let active_ids = projects
-                .iter()
-                .filter(|item| item.archived_at.is_none())
-                .map(|item| item.id)
-                .collect::<Vec<_>>();
-            let position = active_ids.iter().position(|id| *id == project_id);
-            let weak = shell.clone();
-            let move_up = position
-                .and_then(|position| position.checked_sub(1).map(|before| (before, position)))
-                .map(|(before, _)| {
-                    let before_project = active_ids[before];
-                    Button::new(format!("project-up-{index}"))
-                        .label("Move up")
-                        .small()
-                        .ghost()
-                        .disabled(command_busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.project_menu = None;
-                                shell.submit_project_command(
-                                    RuntimeCommand::ReorderProject {
-                                        command_id: CommandId::new(),
-                                        project: project_id,
-                                        before: Some(before_project),
-                                    },
-                                    None,
-                                    cx,
-                                );
-                            });
-                        })
-                });
-            let weak = shell.clone();
-            let move_down = position
-                .and_then(|position| (position + 1 < active_ids.len()).then_some(position))
-                .map(|position| {
-                    let before = active_ids.get(position + 2).copied();
-                    Button::new(format!("project-down-{index}"))
-                        .label("Move down")
-                        .small()
-                        .ghost()
-                        .disabled(command_busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.project_menu = None;
-                                shell.submit_project_command(
-                                    RuntimeCommand::ReorderProject {
-                                        command_id: CommandId::new(),
-                                        project: project_id,
-                                        before,
-                                    },
-                                    None,
-                                    cx,
-                                );
-                            });
-                        })
-                });
-            rows = rows.child(
-                h_flex()
-                    .pl(px(32.))
-                    .gap(px(4.))
-                    .children(move_up)
-                    .child(rename)
-                    .children(move_down)
-                    .child(archive),
-            );
         }
     }
     if let Some(notice) = notice {

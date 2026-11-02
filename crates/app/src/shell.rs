@@ -85,6 +85,7 @@ mod project_recently_done_detail;
 mod project_recently_done_rendering;
 mod project_root_recovery;
 mod seat_control_feedback;
+mod sidebar_project_menu;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
