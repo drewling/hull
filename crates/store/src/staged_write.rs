@@ -268,20 +268,26 @@ fn restore_patch_backup(
     target: &Path,
     expected_hash: &ContentHash,
 ) -> Result<(), StoreError> {
+    restore_patch_backup_with_temp_id(root, command_id, target, expected_hash, CommandId::new())
+}
+
+fn restore_patch_backup_with_temp_id(
+    root: &Path,
+    command_id: CommandId,
+    target: &Path,
+    expected_hash: &ContentHash,
+    temp_id: CommandId,
+) -> Result<(), StoreError> {
     let backup = backup_path(root, command_id);
     if hash_file_if_present(&backup)?.as_ref() != Some(expected_hash) {
         return Err(StoreError::RecoveryRequired);
     }
     let bytes = fs::read(&backup)?;
     let parent = target.parent().ok_or(StoreError::InvalidStagedWritePath)?;
-    let temporary = parent.join(format!(".hull-recover-{}.tmp", CommandId::new()));
+    let (temporary, mut file) = create_recovery_temp(parent, temp_id)?;
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
         file.write_all(&bytes)?;
-        fs::set_permissions(&temporary, fs::metadata(&backup)?.permissions())?;
+        file.set_permissions(fs::metadata(&backup)?.permissions())?;
         file.sync_all()?;
         fs::rename(&temporary, target)?;
         sync_parent_directory(target)?;
@@ -291,6 +297,19 @@ fn restore_patch_backup(
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+fn create_recovery_temp(parent: &Path, id: CommandId) -> Result<(PathBuf, File), StoreError> {
+    let temporary = parent.join(format!(".hull-recover-{id}.tmp"));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&temporary)?;
+    Ok((temporary, file))
 }
 
 fn sync_parent_directory(target: &Path) -> Result<(), StoreError> {
@@ -1872,6 +1891,80 @@ mod tests {
             operation,
             command,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_temp_is_private_when_created_and_preserves_colliding_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let project = directory.path().join("project");
+        std::fs::create_dir(&project).expect("project directory");
+        let (temporary, file) = create_recovery_temp(&project, CommandId::new())
+            .expect("private recovery temp is created");
+        assert_eq!(
+            file.metadata().expect("temp metadata").permissions().mode() & 0o777,
+            0o600
+        );
+        drop(file);
+        std::fs::remove_file(temporary).expect("remove recovery temp");
+
+        let existing = project.join("keep-me");
+        std::fs::write(&existing, b"unrelated contents").expect("existing file");
+        let id = CommandId::new();
+        let collision = project.join(format!(".hull-recover-{id}.tmp"));
+        symlink(&existing, &collision).expect("pre-existing symlink");
+
+        assert!(create_recovery_temp(&project, id).is_err());
+        assert!(
+            std::fs::symlink_metadata(&collision)
+                .expect("colliding symlink remains")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(existing).expect("unrelated file remains"),
+            b"unrelated contents"
+        );
+
+        let command = CommandId::new();
+        stage_directory(directory.path(), true).expect("backup directory");
+        let backup = backup_path(directory.path(), command);
+        std::fs::write(&backup, b"private before image").expect("backup file");
+        std::fs::set_permissions(&backup, fs::Permissions::from_mode(0o640)).expect("backup mode");
+        let target = project.join("restored.txt");
+        let expected_hash = ContentHash::sha256(b"private before image");
+        assert!(
+            restore_patch_backup_with_temp_id(
+                directory.path(),
+                command,
+                &target,
+                &expected_hash,
+                id,
+            )
+            .is_err()
+        );
+        assert!(
+            std::fs::symlink_metadata(&collision)
+                .expect("restore leaves the colliding symlink untouched")
+                .file_type()
+                .is_symlink()
+        );
+        restore_patch_backup(directory.path(), command, &target, &expected_hash)
+            .expect("backup is restored");
+        assert_eq!(
+            std::fs::read(&target).expect("restored contents"),
+            b"private before image"
+        );
+        assert_eq!(
+            std::fs::metadata(target)
+                .expect("restored metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
     }
 
     #[test]
