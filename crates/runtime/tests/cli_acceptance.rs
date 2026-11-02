@@ -134,6 +134,17 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         })
         .await
         .unwrap();
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .await
+        .unwrap();
 
     let projects = cli::execute(
         &runtime,

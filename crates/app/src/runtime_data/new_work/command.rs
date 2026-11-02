@@ -565,4 +565,26 @@ mod tests {
         assert!(draft.routine_intent);
         assert_eq!(draft.command_instruction.as_deref(), Some("internal layer"));
     }
+
+    #[test]
+    fn failed_routine_send_preserves_the_draft_and_intent_toggle() {
+        let submitted_ask = "Review support tickets every weekday";
+        let mut draft = WorkDraft {
+            ask: submitted_ask.to_owned(),
+            routine_intent: true,
+            command_instruction: Some("internal layer".to_owned()),
+            ..WorkDraft::default()
+        };
+        let result: Result<(SeatId, SeatMessageResult), String> =
+            Err("the project lead provider is unavailable".to_owned());
+
+        assert!(!clear_routine_draft_after_result(
+            Some(&mut draft),
+            submitted_ask,
+            &result
+        ));
+        assert_eq!(draft.ask, submitted_ask);
+        assert!(draft.routine_intent);
+        assert_eq!(draft.command_instruction.as_deref(), Some("internal layer"));
+    }
 }
