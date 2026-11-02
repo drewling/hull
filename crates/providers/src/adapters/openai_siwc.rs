@@ -213,7 +213,8 @@ struct ManagerInner {
     host_id_lock: AsyncMutex<()>,
     lock_root: PathBuf,
     #[cfg(test)]
-    _test_lock_root: Option<Arc<tempfile::TempDir>>,
+    #[allow(dead_code)] // Retains the test TempDir for the manager's lifetime.
+    test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 type ProfileLock = AsyncMutex<u64>;
@@ -286,7 +287,7 @@ impl OpenAiSiwcSessionManager {
                 host_id_lock: AsyncMutex::new(()),
                 lock_root: lock_root.into(),
                 #[cfg(test)]
-                _test_lock_root: None,
+                test_lock_root: None,
             }),
         })
     }
