@@ -8,6 +8,7 @@ pub(super) async fn transcript(
     runtime: &Runtime,
     project: ProjectId,
     seat_id: &str,
+    initial_cursor: Option<TranscriptCursor>,
     cancellation: CancellationToken,
 ) -> Result<Value, CliError> {
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
@@ -28,6 +29,11 @@ pub(super) async fn transcript(
         None => runtime.latest_run_for_seat(project, seat_id).await?,
     };
     let Some(run) = run else {
+        if initial_cursor.is_some() {
+            return Err(CliError(
+                "transcript cursor does not match this seat's current run".into(),
+            ));
+        }
         return Ok(json!({
             "project": project,
             "seat": seat_id,
@@ -42,6 +48,19 @@ pub(super) async fn transcript(
             "scanned_range": null,
         }));
     };
+    if let Some(cursor) = initial_cursor {
+        if cursor.project() != project {
+            return Err(CliError(
+                "transcript cursor belongs to another project".into(),
+            ));
+        }
+        if cursor.run() != run {
+            return Err(CliError(
+                "transcript cursor does not match this seat's current run".into(),
+            ));
+        }
+    }
+    let started_after_sequence = initial_cursor.and_then(TranscriptCursor::after_sequence);
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
@@ -55,6 +74,8 @@ pub(super) async fn transcript(
                 .await
                 .map_err(CliError::from)
         },
+        initial_cursor,
+        Some(1),
         cancellation,
     )
     .await?;
@@ -67,16 +88,28 @@ pub(super) async fn transcript(
         }
         _ => None,
     };
+    let omitted_scope = scan.next_cursor.map(|cursor| {
+        json!({
+            "after_sequence": cursor.after_sequence(),
+            "through_high_water_sequence": cursor.high_water_sequence(),
+        })
+    });
     Ok(json!({
         "project": project,
         "seat": seat_id,
         "run": run,
+        "started_after_sequence": started_after_sequence,
         "messages": scan.blocks,
         "next_cursor": scan.next_cursor,
+        "omitted_scope": omitted_scope,
         "has_more": scan.snapshot_cursor.map(|_| scan.next_cursor.is_some()),
-        "complete": scan.snapshot_cursor.is_some() && scan.next_cursor.is_none(),
+        "complete": scan.snapshot_cursor.is_some()
+            && scan.next_cursor.is_none()
+            && scan.partial_error.is_none(),
         "cancelled": scan.cancelled,
-        "restart_required": scan.cancelled && scan.snapshot_cursor.is_none(),
+        "partial_error": scan.partial_error,
+        "restart_required": (scan.cancelled || scan.partial_error.is_some())
+            && scan.snapshot_cursor.is_none(),
         "snapshot_cursor": scan.snapshot_cursor,
         "high_water_sequence": scan.high_water_sequence,
         "scanned_range": scanned_range,
@@ -89,29 +122,41 @@ struct TranscriptScan {
     snapshot_cursor: Option<EventCursor>,
     high_water_sequence: Option<u64>,
     cancelled: bool,
+    partial_error: Option<&'static str>,
 }
 
 async fn collect_transcript_pages<F, Fut>(
     mut fetch_page: F,
+    initial_cursor: Option<TranscriptCursor>,
+    page_budget: Option<usize>,
     cancellation: CancellationToken,
 ) -> Result<TranscriptScan, CliError>
 where
     F: FnMut(Option<TranscriptCursor>) -> Fut,
     Fut: Future<Output = Result<crate::TranscriptContentPage, CliError>>,
 {
-    let mut cursor = None;
+    let mut cursor = initial_cursor;
     let mut blocks = Vec::new();
-    let mut snapshot_cursor = None;
-    let mut high_water_sequence = None;
+    let mut snapshot_cursor = initial_cursor.map(TranscriptCursor::snapshot_cursor);
+    let mut high_water_sequence = initial_cursor.map(TranscriptCursor::high_water_sequence);
     let mut cancelled = false;
+    let mut partial_error = None;
+    let mut pages_read = 0;
 
     loop {
-        let page = tokio::select! {
+        let result = tokio::select! {
             () = cancellation.cancelled() => {
                 cancelled = true;
                 break;
             }
-            page = fetch_page(cursor) => page?,
+            page = fetch_page(cursor) => page,
+        };
+        let page = match result {
+            Ok(page) => page,
+            Err(_) => {
+                partial_error = Some("transcript_page_unavailable");
+                break;
+            }
         };
 
         if let Some(expected_snapshot) = snapshot_cursor {
@@ -129,11 +174,13 @@ where
 
         let next_cursor = page.next_cursor;
         if next_cursor.is_some() && next_cursor == cursor {
-            return Err(CliError("transcript cursor did not advance".into()));
+            partial_error = Some("transcript_cursor_did_not_advance");
+            break;
         }
         blocks.extend(page.blocks);
+        pages_read += 1;
         cursor = next_cursor;
-        if cursor.is_none() {
+        if cursor.is_none() || page_budget.is_some_and(|budget| pages_read >= budget) {
             break;
         }
         if cancellation.is_cancelled() {
@@ -148,6 +195,7 @@ where
         snapshot_cursor,
         high_water_sequence,
         cancelled,
+        partial_error,
     })
 }
 
@@ -169,6 +217,8 @@ pub(super) async fn pipe_assistant_transcript(
                 .await
                 .map_err(CliError::from)
         },
+        None,
+        None,
         CancellationToken::new(),
     )
     .await?;
@@ -266,6 +316,8 @@ mod tests {
                     })
                 }
             },
+            None,
+            None,
             CancellationToken::new(),
         )
         .await
@@ -279,6 +331,61 @@ mod tests {
         assert_eq!(scan.high_water_sequence, Some(high_water));
         assert!(scan.next_cursor.is_none());
         assert!(!scan.cancelled);
+    }
+
+    #[tokio::test]
+    async fn bounded_transcript_page_resumes_at_the_exact_next_sequence() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let snapshot_cursor = EventCursor::new(42);
+        let cursor = TranscriptCursor::new(project, run, Some(1), 2, snapshot_cursor);
+        let first = collect_transcript_pages(
+            |after| async move {
+                assert_eq!(after, None);
+                Ok(crate::TranscriptContentPage {
+                    project,
+                    run,
+                    snapshot_cursor,
+                    high_water_sequence: Some(2),
+                    blocks: vec![transcript_block(1)],
+                    next_cursor: Some(cursor),
+                })
+            },
+            None,
+            Some(1),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(first.blocks.len(), 1);
+        assert_eq!(first.blocks[0].sequence, 1);
+        assert_eq!(first.next_cursor, Some(cursor));
+
+        let second = collect_transcript_pages(
+            |after| async move {
+                assert_eq!(after, Some(cursor));
+                Ok(crate::TranscriptContentPage {
+                    project,
+                    run,
+                    snapshot_cursor,
+                    high_water_sequence: Some(2),
+                    blocks: vec![transcript_block(2)],
+                    next_cursor: None,
+                })
+            },
+            Some(cursor),
+            Some(1),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(second.blocks.len(), 1);
+        assert_eq!(second.blocks[0].sequence, 2);
+        assert!(second.next_cursor.is_none());
+        assert_eq!(second.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(second.high_water_sequence, Some(2));
     }
 
     #[tokio::test]
@@ -315,6 +422,8 @@ mod tests {
                     })
                 }
             },
+            None,
+            None,
             cancellation,
         )
         .await
@@ -341,5 +450,62 @@ mod tests {
         assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
         assert_eq!(scan.high_water_sequence, Some(2));
         assert!(scan.cancelled);
+
+        let resume_cursor = scan.next_cursor.unwrap();
+        let resumed = collect_transcript_pages(
+            |cursor| async move {
+                assert_eq!(cursor, Some(resume_cursor));
+                Ok(crate::TranscriptContentPage {
+                    project,
+                    run,
+                    snapshot_cursor,
+                    high_water_sequence: Some(2),
+                    blocks: vec![transcript_block(2)],
+                    next_cursor: None,
+                })
+            },
+            Some(resume_cursor),
+            Some(1),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            resumed
+                .blocks
+                .iter()
+                .map(|block| block.sequence)
+                .collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(resumed.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(resumed.high_water_sequence, Some(2));
+        assert!(resumed.next_cursor.is_none());
+        assert!(resumed.partial_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn transcript_page_error_preserves_the_exact_retry_cursor_and_prior_scope() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let snapshot_cursor = EventCursor::new(42);
+        let cursor = TranscriptCursor::new(project, run, Some(1), 3, snapshot_cursor);
+
+        let scan = collect_transcript_pages(
+            |_| async { Err(CliError("synthetic read failure".into())) },
+            Some(cursor),
+            Some(1),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert!(scan.blocks.is_empty());
+        assert_eq!(scan.next_cursor, Some(cursor));
+        assert_eq!(scan.snapshot_cursor, Some(snapshot_cursor));
+        assert_eq!(scan.high_water_sequence, Some(3));
+        assert_eq!(scan.partial_error, Some("transcript_page_unavailable"));
+        assert!(!scan.cancelled);
     }
 }

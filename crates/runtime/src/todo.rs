@@ -1495,6 +1495,7 @@ mod tests {
             root.path(),
             &crate::cli::CliCommand::SeatTranscript {
                 seat: seat.to_string(),
+                cursor: None,
             },
         )
         .await
