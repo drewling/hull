@@ -238,7 +238,7 @@ fn host_runtime_startup_error(
         {
             (
                 "store_coordinator_busy",
-                "The Hull database is already in use. Wait for the other startup to finish, then try again.",
+                "The Hull database is already in use by another Hull instance. Close that instance, then try again.",
             )
         }
         hull_runtime::OpenHostRuntimeError::Store(error)
@@ -390,7 +390,8 @@ mod tests {
         ));
         let (category, message) = host_runtime_startup_error(&coordinator_error);
         assert_eq!(category, "store_coordinator_busy");
-        assert!(message.contains("already in use"));
+        assert!(message.contains("another Hull instance"));
+        assert!(message.contains("Close that instance"));
         assert!(message.contains("try again"));
         assert!(!message.contains("/private/data/path"));
 
