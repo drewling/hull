@@ -6,6 +6,8 @@ Shared row, focus and theme components and several Inbox, Learned, Settings and 
 
 The project menu offers Open in Finder for a persisted project root and disables it for legacy projects without one. Opening the correct folder, keyboard access and visual states still need a signed running-app check.
 
+The quit warning is scoped to the active Hull chat response state. It guards Cmd-Q/menu Quit and platform close requests on both the main and About windows, without claiming partial-output persistence or resumption. A two-window GPUI regression covers main and About close requests; native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
+
 ## Next and acceptance gaps
 
 - **Learned:** fix and verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
