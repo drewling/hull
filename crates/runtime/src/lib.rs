@@ -668,8 +668,9 @@ struct RuntimeInner {
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
-    project_context_registration_gates:
-        AsyncMutex<HashMap<ProjectId, std::sync::Weak<AsyncMutex<()>>>>,
+    project_context_registration_gates: AsyncMutex<
+        HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
+    >,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
