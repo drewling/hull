@@ -790,10 +790,29 @@ impl Store {
                 input.continuation_wake,
             ),
         )?;
+        let legacy_hash = if input.continuation_wake.is_none() {
+            Some(crate::payload_hash(
+                "cancel_decision",
+                &(
+                    input.decision,
+                    input.expected_revision,
+                    input.actor,
+                    input.fence,
+                    &input.reason,
+                ),
+            )?)
+        } else {
+            None
+        };
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
+            if let Some(receipt) = crate::replay_receipt_with_legacy_hash(
+                &transaction,
+                input.command_id,
+                &hash,
+                legacy_hash.as_ref(),
+            )? {
                 return Ok(receipt);
             }
             if input.reason.trim().is_empty() {

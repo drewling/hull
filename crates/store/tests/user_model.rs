@@ -512,7 +512,8 @@ fn schema_42_migration_backfills_active_source_cursor_without_history() {
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
-             DROP TABLE user_behavior_cursors;",
+             DROP TABLE user_behavior_cursors;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 42).unwrap();
@@ -561,6 +562,7 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=43;",
         )
         .unwrap();
@@ -1673,7 +1675,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
              ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
-             DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
+             DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; ALTER TABLE wake_intents DROP COLUMN continuation_context;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
@@ -1738,6 +1740,7 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
              DROP TABLE routine_send_command_reservations;
              DROP TABLE routine_send_operations;
              DROP TABLE user_behavior_cursors;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=37;",
         )
         .unwrap();

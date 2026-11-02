@@ -1216,6 +1216,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE routine_send_operations;
              ALTER TABLE seats DROP COLUMN working_directory_path;
              ALTER TABLE seats DROP COLUMN working_directory_revision;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
              PRAGMA user_version=10;",
             )
             .unwrap();
