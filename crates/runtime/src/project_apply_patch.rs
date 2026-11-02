@@ -912,17 +912,15 @@ fn write_temporary(
 ) -> Result<PathBuf, ApplyPatchError> {
     for _ in 0..3 {
         let path = parent.join(format!(".hull-apply-{}.tmp", hull_core::CommandId::new()));
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => file,
+        let (mut file, default_permissions) = match create_private_temp_file(&path) {
+            Ok(created) => created,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(ApplyPatchError::FilesystemFailure),
         };
         let result = (|| {
             file.write_all(bytes)?;
+            file.set_permissions(permissions.cloned().unwrap_or(default_permissions))?;
             file.sync_all()?;
-            if let Some(permissions) = permissions {
-                fs::set_permissions(&path, permissions.clone())?;
-            }
             Ok::<_, std::io::Error>(())
         })();
         if result.is_err() {
@@ -932,6 +930,35 @@ fn write_temporary(
         return Ok(path);
     }
     Err(ApplyPatchError::FilesystemFailure)
+}
+
+fn create_private_temp_file(path: &Path) -> Result<(File, Permissions), std::io::Error> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o666);
+    }
+    let file = options.open(path)?;
+    let default_permissions = match file.metadata() {
+        Ok(metadata) => metadata.permissions(),
+        Err(error) => {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
+    };
+    #[cfg(unix)]
+    if let Err(error) = {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(Permissions::from_mode(0o600))
+    } {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok((file, default_permissions))
 }
 
 fn install_staged_patch(
@@ -1051,9 +1078,9 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, install_one,
-        install_staged_patch, read_project_file, restore_project_mutation_snapshots, stage_patch,
-        validate_patch,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
+        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
+        stage_patch, validate_patch, write_temporary,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1062,6 +1089,59 @@ mod tests {
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_temporary_uses_default_mode_for_new_targets() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temporary = TempDir::new().unwrap();
+        let private_path = temporary.path().join("private.tmp");
+        let (file, default_permissions) = create_private_temp_file(&private_path).unwrap();
+        let default_mode = default_permissions.mode() & 0o777;
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        drop(file);
+        std::fs::remove_file(private_path).unwrap();
+
+        let ordinary_path = temporary.path().join("ordinary.tmp");
+        let ordinary_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&ordinary_path)
+            .unwrap();
+        assert_eq!(
+            ordinary_file.metadata().unwrap().permissions().mode() & 0o777,
+            default_mode
+        );
+        drop(ordinary_file);
+
+        let new_target = write_temporary(temporary.path(), b"new file", None).unwrap();
+        assert_eq!(
+            std::fs::metadata(new_target).unwrap().permissions().mode() & 0o777,
+            default_mode
+        );
+
+        let existing_mode = std::fs::Permissions::from_mode(0o640);
+        let restored =
+            write_temporary(temporary.path(), b"restored content", Some(&existing_mode)).unwrap();
+        assert_eq!(
+            std::fs::metadata(restored).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+
+        let unrelated = temporary.path().join("unrelated.txt");
+        let collision = temporary.path().join("collision.tmp");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        symlink(&unrelated, &collision).unwrap();
+        assert!(create_private_temp_file(&collision).is_err());
+        assert!(
+            std::fs::symlink_metadata(&collision)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
     }
 
     #[tokio::test]
