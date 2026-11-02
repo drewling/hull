@@ -301,6 +301,9 @@ pub(crate) enum ToolBackend {
     ProjectListOwnRoutines {
         project: ProjectId,
     },
+    ProjectCancelOwnRoutine {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -375,6 +378,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectListOwnRoutines { project }
+            | ToolBackend::ProjectCancelOwnRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -799,6 +803,29 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectListOwnRoutines { project },
+            schema,
+        }
+    }
+
+    /// Registers cancellation of a routine targeted to the calling seat.
+    #[must_use]
+    pub fn project_cancel_own_routine(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.cancel_own_routine",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "routine_id": {
+                        "type": "string",
+                        "description": "ID of a routine targeted to your seat."
+                    }
+                },
+                "required": ["routine_id"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCancelOwnRoutine { project },
             schema,
         }
     }
