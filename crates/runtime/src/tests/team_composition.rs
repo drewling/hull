@@ -66,11 +66,17 @@ impl Provider for TeamCompositionProvider {
                 .map_err(|_| ProviderError::Transient)?
                 .push((run_owners, owner_leases, snapshot.seats));
 
-            if request
-                .tools()
-                .iter()
-                .any(|tool| tool.name.starts_with("project."))
-            {
+            if request.tools().iter().any(|tool| {
+                matches!(
+                    tool.name.as_str(),
+                    "project.create_pod"
+                        | "project.rename_pod"
+                        | "project.set_seat_pod"
+                        | "project.delegate_work"
+                        | "project.list_seats"
+                        | "project.read_seat_plan"
+                )
+            }) {
                 saw_team_schema.store(true, Ordering::SeqCst);
             }
             if request.messages().iter().any(|message| {

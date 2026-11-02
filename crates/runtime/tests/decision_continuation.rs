@@ -296,6 +296,16 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
     ))
     .await;
     let authorized = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    assert_eq!(
+        runtime
+            .get_decision(&authorized, project, request.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .source_run,
+        None,
+        "legacy decisions without run provenance retain project-scoped artifact activation"
+    );
 
     assert_review_url_activation(&runtime, &authorized, project, request.id, &link).await;
     let file_cases = ReviewLinkFileCases {

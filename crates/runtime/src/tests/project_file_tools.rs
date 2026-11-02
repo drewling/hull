@@ -39,7 +39,14 @@ impl hull_providers::Provider for UndoAvailabilityProvider {
         }
 
         let provider_call_id = ProviderCallId::new("oversized-before-image").unwrap();
-        let name = request.tools()[0].name.clone();
+        let Some(name) = request
+            .tools()
+            .iter()
+            .find(|tool| tool.name == "project.write_file")
+            .map(|tool| tool.name.clone())
+        else {
+            return Box::pin(async { Err(ProviderError::Transient) });
+        };
         let arguments = self.arguments.clone();
         Box::pin(async move {
             Ok(Box::pin(stream::iter(vec![
@@ -149,6 +156,7 @@ async fn public_project_write_uses_staged_store_protocol_and_returns_before_next
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
+            tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "notes/output.txt",
                 "content": "durable file",
@@ -512,6 +520,7 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
+            tool_name: "project.read_file",
             arguments: serde_json::json!({"path": "docs/readme.txt"}),
             fragment: r#"{"path":"docs/readme.txt"}"#.into(),
         }),
@@ -553,6 +562,7 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
+            tool_name: "project.apply_patch",
             fragment: serde_json::to_string(&arguments).unwrap(),
             arguments,
         }),
