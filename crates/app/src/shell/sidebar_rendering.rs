@@ -95,6 +95,9 @@ pub(super) fn project_list_rows(
         let project_name = project.name.clone();
         let active = project.archived_at.is_none();
         let is_current_project = active && selected_project == Some(project_id);
+        let project_needs_you_count = project_home
+            .filter(|home| home.project == project_id)
+            .and_then(crate::project_home::ProjectHomeModel::exact_visible_needs_you_count);
         let selected = is_current_project
             && (selection.destination == super::AppDestination::ProjectHome
                 || matches!(
@@ -153,6 +156,10 @@ pub(super) fn project_list_rows(
                                         })
                                         .child(project.name.clone())
                                         .when(!active, |this| this.text_color(theme.text_muted)),
+                                )
+                                .when_some(
+                                    project_needs_you_count.filter(|count| *count > 0),
+                                    |this, count| this.child(sidebar_tree_count(count, &theme)),
                                 ),
                         )
                         .on_click(move |_, _, cx| {
@@ -490,11 +497,7 @@ fn mission_sidebar_section(
             section = section.child(sidebar_tree_status("Missions unavailable", theme));
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading(
-                "Missions",
-                Some(snapshot.missions.len()),
-                theme,
-            ));
+            section = section.child(sidebar_tree_group_heading("Missions", None, theme));
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window
