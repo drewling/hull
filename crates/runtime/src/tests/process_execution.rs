@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn bounded_process_registration_rejects_unbounded_limits() {
+fn bounded_process_registration_accepts_explicit_long_timeouts() {
     let root = tempfile::tempdir().unwrap();
     assert!(
         ToolRegistration::bounded_process(
@@ -16,7 +16,24 @@ fn bounded_process_registration_rejects_unbounded_limits() {
                 max_output_bytes: 256,
             },
         )
-        .is_err()
+        .is_ok(),
+        "the per-registration timeout is itself the enforced bound"
+    );
+    assert!(
+        ToolRegistration::bounded_process(
+            ProjectId::new(),
+            root.path(),
+            "bounded",
+            "/bin/cat",
+            Vec::new(),
+            ProcessLimits {
+                timeout: std::time::Duration::MAX,
+                max_input_bytes: 128,
+                max_output_bytes: 256,
+            },
+        )
+        .is_err(),
+        "timeouts outside the supported timer range are rejected"
     );
 }
 
