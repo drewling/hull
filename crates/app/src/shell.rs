@@ -519,7 +519,13 @@ impl AppShell {
                         shell.runtime_host = Some(host);
                         shell.initialize_away(cx);
                         if shell.runtime_data.is_none() {
-                            shell.set_destination(AppDestination::HullConversation, cx);
+                            shell.snapshot = AppSnapshot {
+                                screen: AppScreen::NoProject,
+                                project_name: None,
+                                recent_projects: Vec::new(),
+                                seats: Vec::new(),
+                            };
+                            shell.set_destination(AppDestination::ProjectHome, cx);
                         }
                         shell.request_project_list(cx);
                         shell.request_project_entry_load(cx);
