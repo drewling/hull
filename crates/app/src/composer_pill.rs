@@ -207,6 +207,7 @@ pub(crate) struct ComposerPill {
     voice_status: Option<String>,
     voice_disabled_reason: Option<String>,
     voice_record_enabled: bool,
+    voice_cancel_button_visible_during_recording: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -261,6 +262,7 @@ impl ComposerPill {
             voice_status: None,
             voice_disabled_reason: None,
             voice_record_enabled: true,
+            voice_cancel_button_visible_during_recording: true,
         }
     }
 
@@ -286,6 +288,11 @@ impl ComposerPill {
 
     pub(crate) fn voice_record_enabled(mut self, enabled: bool) -> Self {
         self.voice_record_enabled = enabled;
+        self
+    }
+
+    pub(crate) fn voice_cancel_button_visible_during_recording(mut self, visible: bool) -> Self {
+        self.voice_cancel_button_visible_during_recording = visible;
         self
     }
 
@@ -688,6 +695,8 @@ impl ComposerPill {
             state: self.voice_state,
             simulated_preview: false,
             simulated_status_external: true,
+            cancel_button_visible_during_recording: self
+                .voice_cancel_button_visible_during_recording,
             status: None,
             disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,
