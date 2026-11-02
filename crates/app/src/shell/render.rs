@@ -526,17 +526,9 @@ impl AppShell {
         if self.destination == AppDestination::AwayBriefing {
             return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
         }
-        if self.destination == AppDestination::ProjectHome {
-            if self.snapshot.screen == AppScreen::NoProject {
-                return main_region(
-                    &self.snapshot,
-                    theme,
-                    &self.ui.loading_scroll_handle,
-                    self.project_notice.as_deref(),
-                    cx,
-                )
-                .into_any_element();
-            }
+        if self.destination == AppDestination::ProjectHome
+            && self.snapshot.screen != AppScreen::NoProject
+        {
             return self.render_project_home_content(theme, window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
