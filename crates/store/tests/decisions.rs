@@ -1008,6 +1008,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         actor: Actor::User,
         fence: None,
         reason: "Request withdrawn".to_owned(),
+        continuation_wake: None,
     };
     store.cancel_decision(cancel.clone()).unwrap();
     let mut changed_cancel = cancel;

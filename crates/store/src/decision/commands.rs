@@ -787,6 +787,7 @@ impl Store {
                 input.actor,
                 input.fence,
                 &input.reason,
+                input.continuation_wake,
             ),
         )?;
         self.with_connection(|connection| {
@@ -806,6 +807,18 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             authorize_cancel(&transaction, &snapshot, input.actor, input.fence)?;
+            let resolves_block = snapshot.blocker_pin.is_some();
+            if resolves_block != input.continuation_wake.is_some() {
+                return Err(StoreError::InvalidDecision);
+            }
+            if resolves_block {
+                validate_pinned_blocker(&transaction, &snapshot)?;
+            }
+            let continuation_context = if resolves_block {
+                decision_cancellation_context(&snapshot, &input.reason)?
+            } else {
+                None
+            };
             let revision = snapshot
                 .request
                 .revision
@@ -835,10 +848,63 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, cursor)?;
+            let mut last = cursor;
+            if resolves_block {
+                let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
+                let wake = input.continuation_wake.ok_or(StoreError::InvalidDecision)?;
+                let changed = transaction.execute(
+                    "UPDATE queue_items SET blocked_reason=NULL,version=version+1
+                     WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
+                    params![
+                        pin.item.to_string(), pin.task.to_string(),
+                        i64::try_from(pin.queue_version).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                        pin.owner.to_string(),
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::DecisionBlockerChanged);
+                }
+                let queue_version = crate::next_aggregate_version(
+                    &transaction,
+                    "queue_item",
+                    &pin.item.to_string(),
+                )?;
+                crate::append_event(
+                    &transaction,
+                    &snapshot.request.scope,
+                    AggregateId::QueueItem(pin.item),
+                    queue_version,
+                    input.command_id,
+                    input.actor,
+                    DomainEvent::ObligationUnblocked {
+                        task: pin.task,
+                        item: pin.item,
+                    },
+                )?;
+                transaction.execute(
+                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
+                    params![
+                        wake.to_string(),
+                        snapshot.request.scope.project().to_string(),
+                        pin.task.to_string(),
+                        pin.owner.to_string(),
+                        continuation_context,
+                    ],
+                )?;
+                last = crate::append_event(
+                    &transaction,
+                    &snapshot.request.scope,
+                    AggregateId::Task(pin.task),
+                    crate::next_aggregate_version(&transaction, "task", &pin.task.to_string())?,
+                    input.command_id,
+                    input.actor,
+                    DomainEvent::WakeRequested { wake, task: pin.task },
+                )?;
+            }
             let receipt = CommitReceipt {
                 command_id: input.command_id,
                 first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
+                last_cursor: Some(last),
                 task: snapshot.request.origin.task,
                 queue_item: snapshot.request.origin.obligation,
             };
@@ -866,6 +932,23 @@ fn decision_answer_context(
         "selected_option": &option.label,
         "response": &answer.payload,
         "note": &answer.note,
+    });
+    serde_json::to_string(&context)
+        .map(Some)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+}
+
+fn decision_cancellation_context(
+    snapshot: &DecisionSnapshot,
+    reason: &str,
+) -> Result<Option<String>, StoreError> {
+    let context = serde_json::json!({
+        "kind": "cancelled",
+        "decision": snapshot.request.id,
+        "question": &snapshot.request.question,
+        "reason": reason,
+        "answer_supplied": false,
+        "safe_next_step": "Do not infer an answer. Reassess whether the task can safely continue; otherwise ask a new question or report what is blocked.",
     });
     serde_json::to_string(&context)
         .map(Some)
