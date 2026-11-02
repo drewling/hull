@@ -3,7 +3,7 @@ use std::future::Future;
 use hull_core::{ContentBlock, ToolOutcome};
 use tokio_util::sync::CancellationToken;
 
-use crate::skills::SkillRegistry;
+use crate::skills::{SkillListCursorError, SkillRegistry, SkillScope};
 
 pub(super) async fn dispatch<F>(cancellation: CancellationToken, work: F) -> ToolOutcome
 where
@@ -35,6 +35,76 @@ pub(super) fn load(
             }
         }
         Err(_) => unavailable(),
+    }
+}
+
+pub(super) fn invoke(
+    project_root: Option<&std::path::Path>,
+    user_root: Option<&std::path::Path>,
+    name: Option<&str>,
+    cursor: Option<&str>,
+) -> ToolOutcome {
+    match (name, cursor) {
+        (Some(name), None) => load(project_root, user_root, name),
+        (None, cursor) => list(project_root, user_root, cursor),
+        (Some(_), Some(_)) => ToolOutcome::Error {
+            code: "invalid_skill_request".into(),
+            message: "Use either a skill name to load or a cursor to continue listing, not both."
+                .into(),
+        },
+    }
+}
+
+pub(super) fn list(
+    project_root: Option<&std::path::Path>,
+    user_root: Option<&std::path::Path>,
+    cursor: Option<&str>,
+) -> ToolOutcome {
+    let registry = SkillRegistry::discover(project_root, user_root);
+    let page = match registry.list_page(cursor) {
+        Ok(page) => page,
+        Err(SkillListCursorError) => {
+            return ToolOutcome::Error {
+                code: "invalid_skill_cursor".into(),
+                message:
+                    "The skill listing cursor is invalid. Restart the listing without a cursor."
+                        .into(),
+            };
+        }
+    };
+
+    let mut text = String::from(
+        "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
+    );
+    if page.entries.is_empty() {
+        text.push_str("No skills found after this cursor.\n");
+    }
+    for entry in page.entries {
+        let scope = match entry.scope {
+            SkillScope::Project => "project",
+            SkillScope::User => "user",
+        };
+        text.push_str(&format!(
+            "- {} [{scope}]: {}\n",
+            entry.name, entry.description
+        ));
+    }
+    if let Some(cursor) = page.next_cursor {
+        text.push_str(&format!(
+            "Continue with cursor `{cursor}` to see the next page.\n"
+        ));
+    }
+    if page.discovery_incomplete {
+        text.push_str(
+            "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
+        );
+    }
+    if user_root.is_none() {
+        text.push_str("User-level skills are unavailable because HOME is not set.\n");
+    }
+
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text { text }],
     }
 }
 

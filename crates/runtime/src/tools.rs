@@ -1033,8 +1033,16 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "properties": {"name": {"type": "string"}},
-                "required": ["name"],
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Load this skill by its registered name. Omit to list available skills."
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "description": "Continue listing after the prior page's last skill name."
+                    }
+                },
                 "additionalProperties": false
             }),
         );
