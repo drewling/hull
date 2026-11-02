@@ -1,5 +1,7 @@
 use super::*;
 
+const MAX_COMMAND_SUGGESTIONS: usize = 8;
+
 impl HullConversationView {
     pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();
@@ -46,7 +48,136 @@ impl HullConversationView {
                             .bordered(false),
                     ),
             )
+            .when_some(
+                self.render_command_suggestions(theme, cx),
+                |content, suggestions| content.child(suggestions),
+            )
             .child(self.render_composer_actions(theme, action_disabled, cx))
+    }
+
+    fn render_command_suggestions(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        if !self.command_suggestions_visible(cx) {
+            return None;
+        }
+
+        let editor_text = self.editor.read(cx).value();
+        let query = slash_command_query(editor_text.as_ref())?.to_lowercase();
+        let mut panel = div()
+            .w_full()
+            .mt(px(spacing::SM))
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(SURFACE_RADIUS))
+            .bg(theme.bg)
+            .overflow_hidden();
+
+        match &self.command_suggestion_state {
+            CommandSuggestionState::Idle | CommandSuggestionState::Loading => {
+                panel = panel.child(suggestion_message("Loading commands and skills…", theme));
+            }
+            CommandSuggestionState::Failed(message) => {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::SM))
+                        .px(px(spacing::SM))
+                        .py(px(spacing::XS))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_error)
+                                .child(message.clone()),
+                        )
+                        .child(
+                            Button::new("hull-command-suggestions-retry")
+                                .small()
+                                .child("Retry")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.retry_command_suggestions(cx);
+                                }))
+                                .tooltip("Retry command and skill discovery"),
+                        ),
+                );
+            }
+            CommandSuggestionState::Ready {
+                entries,
+                warning,
+                diagnostics,
+            } => {
+                let matches = entries
+                    .iter()
+                    .filter(|entry| entry.name.to_lowercase().starts_with(&query))
+                    .collect::<Vec<_>>();
+                if matches.is_empty() {
+                    panel = panel.child(suggestion_message(
+                        if entries.is_empty() {
+                            "No commands or skills are available for this project."
+                        } else {
+                            "No commands or skills match this prefix."
+                        },
+                        theme,
+                    ));
+                } else {
+                    let rows = matches.into_iter().fold(
+                        div()
+                            .id("hull-command-suggestions-list")
+                            .w_full()
+                            .max_h(px(
+                                crate::theme::LIST_ROW_HEIGHT * MAX_COMMAND_SUGGESTIONS as f32
+                            ))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col(),
+                        |rows, entry| rows.child(command_suggestion_row(entry, theme)),
+                    );
+                    panel = panel.child(rows);
+                }
+
+                if let Some(warning) = warning {
+                    panel = panel.child(suggestion_notice(warning.clone(), theme));
+                }
+                if !diagnostics.is_empty() {
+                    let details = diagnostics
+                        .iter()
+                        .map(|diagnostic| {
+                            format!("{}: {}", diagnostic.source.display(), diagnostic.message)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    panel = panel.child(
+                        suggestion_notice(
+                            "Some command definitions were skipped or shadowed.".to_owned(),
+                            theme,
+                        )
+                        .id("hull-command-diagnostics")
+                        .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx)),
+                    );
+                }
+            }
+        }
+
+        Some(
+            panel.child(
+                div()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .px(px(spacing::SM))
+                    .py(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        "Suggestions are informational only. Keep typing your message as usual.",
+                    ),
+            ),
+        )
     }
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -185,4 +316,72 @@ impl HullConversationView {
                     })),
             )
     }
+}
+
+fn suggestion_message(message: &str, theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .px(px(spacing::SM))
+        .py(px(spacing::SM))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(message.to_owned())
+}
+
+fn suggestion_notice(message: String, theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(message)
+}
+
+fn command_suggestion_row(entry: &CommandEntry, theme: &Theme) -> impl IntoElement {
+    let kind = if entry.kind == CommandKind::Skill {
+        "Skill"
+    } else {
+        "Command"
+    };
+    let mut source_details = entry.source.as_ref().map_or_else(
+        || "Source: Hull built-in operation".to_owned(),
+        |path| format!("Source: {}", path.display()),
+    );
+    for source in &entry.shadowed_sources {
+        source_details.push_str(&format!("\nShadowed source: {}", source.display()));
+    }
+    div()
+        .id(format!("hull-command-suggestion-{}", entry.name))
+        .w_full()
+        .h(px(crate::theme::LIST_ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .px(px(spacing::SM))
+        .tooltip(move |window, cx| Tooltip::new(source_details.clone()).build(window, cx))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text)
+                .child(format!("/{}", entry.name)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(entry.description.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .px(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(kind),
+        )
 }
