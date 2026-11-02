@@ -8,13 +8,13 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 - Runtime-backed project, seat, work and decision views with bounded loading, empty, unavailable and error states.
 - Store-backed lead seat-instruction content revisions use a staged journal with full old-source-reference CAS and restart-safe recovery. The Runtime facade now exposes a lead-only updater for existing portable sources; Runtime coverage exercises read-before-update and retry generation pinning, while Store coverage exercises CAS and staged recovery. Updates invalidate undo state when the source revision changes. The updater is split into validation and staging helpers so strict Clippy can remain enabled; acceptance evidence and open gaps are unchanged.
 - Seat takeover and handback flow with an explicit control request, active-run drain, confirmation and handback. Runtime coverage proves held messages replay once after handback; the production composer guard is implemented.
-- Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
+- Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope, lists navigable mission child slices with nonzero projected waiting-on-you counts and an empty state, and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
 
 ## Acceptance gaps
 
 - No release-app or real-model acceptance run has been performed. Current Runtime and Store unit coverage does not close end-to-end evidence for lead admission, stale-source conflict, retry pinning, staged recovery and undo invalidation.
 - Release-app takeover, handback and composer typing-guard proof, including keyboard and pointer interaction, remain open. Runtime tests do not substitute for this journey.
-- Review current release screens and awkward states against Zed and Zeron in light and dark. Project overflow actions, multi-pod and mission/slice routes, and project reordering need the relevant current evidence.
+- Review current release screens and awkward states against Zed and Zeron in light and dark. Project overflow actions, multi-pod and mission/slice routes, and project reordering need the relevant current evidence. The #1003 project-row menu fix uses stable ProjectId identities and resolves reorder targets from current items; its focused regression covers order changes while the menu remains open. Mounted open-menu interaction and near-bottom placement remain unverified.
 - Measure launch-to-usable-shell under 500 ms median against a displayed frame; the readiness event alone is not presentation evidence.
 - Complete first-run onboarding checks for project/provider setup, skip and resume, picker cancellation/failure, unavailable provider, preserved draft, keyboard use and narrow light/dark states.
 - Main-lead owns final review and slice acceptance after the evidence is available. Historical captures and test results do not close these gaps.
