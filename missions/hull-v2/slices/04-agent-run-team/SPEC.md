@@ -29,7 +29,12 @@ After 03b. Seats are system prompts over the same harness, not fixed agent types
 ## Proof contract
 
 - [ ] Workspace definitions and used revisions survive conflicts/interrupted writes without overwriting newer intent.
+  - First cut: extend the existing revision-checked lead-instruction edit to preserve newer file contents on a conflicting write; keep the broader workspace and restart proof open.
 - [ ] A real lead authors a seat prompt, manages team structure and delegates; a worker cannot gain authority by changing its prompt or arguments.
+  - First cut: let a trusted lead create one project mission through the existing command, while a worker is denied the same operation.
 - [ ] Create/claim/block and atomic handoff preserve one owner and one successor through retries, conflict and restart. The receiver consumes authored input and reports a real result.
+  - First cut: add one atomic handoff using the existing owner and wake paths, with exact retry returning the same successor and conflicting retry changing nothing.
 - [ ] Changes appear live in the sidebar and briefing. Undo restores a safe change or explains conflict without erasing work/history.
+  - First cut: show one team-structure change and its actor in the sidebar from the existing event stream, without claiming briefing or undo proof.
 - [ ] Default lead behavior and model-picker-only manual setting are shown in the running app. Use normal checks, review and designer workflow, with no new gate.
+  - First cut: show a lead delegation and the existing provider/model control in the running app; keep the full default-lead and settings proof open.
