@@ -2,6 +2,8 @@
 mod activity;
 #[cfg(feature = "offscreen-capture")]
 pub(crate) mod capture;
+#[cfg(test)]
+mod copy_tests;
 mod toolbar;
 mod undo;
 
