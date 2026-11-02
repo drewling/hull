@@ -5,10 +5,11 @@ use super::{
     routine_target_guidance,
 };
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
-    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SeatId, SourcePermissions,
-    SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
+    Actor, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, EvidenceEpisode,
+    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope,
+    ModelSource, ModelSourceId, ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SeatId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
+    ViewAvailability,
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
@@ -416,6 +417,88 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
+}
+
+#[test]
+fn paused_new_work_returns_queued_without_dispatching_provider() {
+    let fixture = ComposerStartFixture::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project: fixture.project,
+            seat: fixture.owner,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        }))
+        .unwrap();
+    fixture
+        .store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            fixture.project,
+            fixture.owner,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+
+    let authored = "Do not dispatch while paused";
+    let plan = fixture.plan(authored);
+    let task = plan.create.task;
+    let outcome = fixture
+        .executor
+        .block_on(fixture.data.start_work_with_outcome(plan, None));
+
+    assert!(matches!(
+        outcome,
+        Ok(super::WorkStartOutcome::Queued { project, owner })
+            if project == fixture.project && owner == fixture.owner
+    ));
+    assert!(fixture.requested.lock().unwrap().is_none());
+
+    let snapshot = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .project_active_work_snapshot(fixture.project),
+        )
+        .unwrap();
+    let saved_work = snapshot
+        .items
+        .iter()
+        .find(|item| item.task == task)
+        .expect("queued New Work remains visible in Project Home Active Work");
+    assert!(matches!(
+        &saved_work.pending_obligations,
+        ViewAvailability::Available(pending)
+            if pending.count == 1 && pending.owner_seat_ids == vec![fixture.owner]
+    ));
+
+    let input = fixture
+        .executor
+        .block_on(fixture.runtime.task_execution_input(fixture.project, task))
+        .unwrap();
+    assert_eq!(
+        input.messages[0].content(),
+        &[ContentBlock::Text {
+            text: authored.to_owned(),
+        }]
+    );
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.runtime.latest_run_for_task(fixture.project, task))
+            .unwrap()
+            .is_none()
+    );
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[test]

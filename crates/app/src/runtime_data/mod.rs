@@ -19,7 +19,7 @@ pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
     InboxCountOutcome, PortableProjectFolderOutcome, ProjectCommandError, ProjectListLoadOutcome,
     ProjectListSnapshotLoadOutcome, SeatControlRequest, SeatMessageResult, StartedRun,
-    WorkStartPlan, routines, user_model,
+    WorkStartOutcome, WorkStartPlan, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
