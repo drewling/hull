@@ -38,9 +38,6 @@ impl RoutinesView {
             .get(&routine.target)
             .cloned()
             .unwrap_or_else(|| "Seat removed".to_owned());
-        let preview = self.state.previews.get(&routine.id);
-        let next = next_run_label(routine, preview);
-        let next_tooltip = next_run_tooltip(routine, preview);
         let title = div()
             .min_w_0()
             .flex_1()
@@ -73,26 +70,7 @@ impl RoutinesView {
                     .child(if routine.enabled { "Active" } else { "Paused" }),
             )
             .into_any_element();
-        let next = if routine.enabled {
-            div()
-                .id(format!("routine-next-{}", routine.id))
-                .w(px(ROUTINE_NEXT_RUN_WIDTH))
-                .flex_shrink_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .truncate()
-                .child(next)
-                .when_some(next_tooltip, |element, reason| {
-                    element
-                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
-                })
-                .into_any_element()
-        } else {
-            div()
-                .w(px(ROUTINE_NEXT_RUN_WIDTH))
-                .flex_shrink_0()
-                .into_any_element()
-        };
+        let next = self.render_next_run_cell(routine, theme, cx);
         let last_run = render_last_run(last_run, routine.id, compact, theme).into_any_element();
         let actions = Self::render_routine_actions(routine, cx).into_any_element();
         let content = if compact {
@@ -111,6 +89,58 @@ impl RoutinesView {
                 row.border_b_1().border_color(theme.border)
             });
         row.child(content)
+    }
+
+    fn render_next_run_cell(
+        &self,
+        routine: &RoutineDefinition,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let preview = self.state.previews.get(&routine.id);
+        let next = next_run_label(routine, preview);
+        let next_tooltip = next_run_tooltip(routine, preview);
+        if routine.enabled {
+            let routine_id = routine.id;
+            let label = div()
+                .id(format!("routine-next-{}", routine.id))
+                .flex_1()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(next)
+                .when_some(next_tooltip, |element, reason| {
+                    element
+                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                })
+                .into_any_element();
+            h_flex()
+                .w(px(ROUTINE_NEXT_RUN_WIDTH))
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(label)
+                .when(matches!(preview, Some(Err(_))), |cell| {
+                    cell.child(
+                        Button::new(format!("routine-preview-retry-{routine_id}"))
+                            .icon(IconName::RefreshCw)
+                            .small()
+                            .ghost()
+                            .tooltip("Retry next-run preview")
+                            .accessibility_label("Retry next-run preview")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.retry_preview(routine_id, cx);
+                            })),
+                    )
+                })
+                .into_any_element()
+        } else {
+            div()
+                .w(px(ROUTINE_NEXT_RUN_WIDTH))
+                .flex_shrink_0()
+                .into_any_element()
+        }
     }
 
     fn render_routine_actions(routine: &RoutineDefinition, cx: &mut Context<Self>) -> gpui::Div {
@@ -1087,7 +1117,6 @@ pub(super) fn next_run_fallback_label(
     preview: &Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>,
 ) -> &'static str {
     match preview {
-        Err(crate::shell::runtime_data::ProjectLoadError::Busy) => "Refreshing next run…",
         Err(_) => "Next run unavailable",
         Ok(RoutineNextRunPreview::Missing) => "Routine unavailable",
         Ok(RoutineNextRunPreview::Disabled) => "Paused",
@@ -1106,14 +1135,14 @@ fn next_run_tooltip(
     let preview = preview?;
     let reason = match preview {
         Err(crate::shell::runtime_data::ProjectLoadError::Busy) => {
-            "The routine preview is busy. It will be retried shortly."
+            "The routine preview is busy. Use Retry to check again."
         }
         Err(
             crate::shell::runtime_data::ProjectLoadError::Runtime(_)
             | crate::shell::runtime_data::ProjectLoadError::TaskFailed(_),
-        ) => "Hull could not load a schedule preview. Try refreshing the project.",
+        ) => "Hull could not load a schedule preview. Use Retry to check again.",
         Err(crate::shell::runtime_data::ProjectLoadError::ExecutorStopped) => {
-            "The schedule preview stopped before it could finish."
+            "The schedule preview stopped before it could finish. Use Retry to check again."
         }
         Ok(RoutineNextRunPreview::Missing) => "This routine no longer exists.",
         Ok(RoutineNextRunPreview::Disabled) => "This routine is paused.",
