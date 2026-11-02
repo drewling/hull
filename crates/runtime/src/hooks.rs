@@ -85,10 +85,8 @@ pub(crate) struct HookConfigPaths {
     pub(crate) project_root: PathBuf,
 }
 
-#[derive(Clone, Debug)]
 struct HookFile {
     source: HookSource,
-    path: PathBuf,
 }
 
 pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
@@ -98,33 +96,29 @@ pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> Hoo
             label: "user hooks.json",
             path: user_data_dir.join("hooks.json"),
         },
-        path: user_data_dir.join("hooks.json"),
     });
     if let Some(home) = std::env::var_os("HOME") {
         let path = PathBuf::from(home).join(".claude/settings.json");
         files.push(HookFile {
             source: HookSource {
                 label: "user .claude/settings.json",
-                path: path.clone(),
+                path,
             },
-            path,
         });
     }
     let project_hooks = project_root.join("hooks.json");
     files.push(HookFile {
         source: HookSource {
             label: "project hooks.json",
-            path: project_hooks.clone(),
+            path: project_hooks,
         },
-        path: project_hooks,
     });
     let project_settings = project_root.join(".claude/settings.json");
     files.push(HookFile {
         source: HookSource {
             label: "project .claude/settings.json",
-            path: project_settings.clone(),
+            path: project_settings,
         },
-        path: project_settings,
     });
 
     load_hook_files(files)
@@ -134,7 +128,7 @@ fn load_hook_files(files: Vec<HookFile>) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashSet::new();
     for file in files {
-        let contents = match fs::read(&file.path) {
+        let contents = match fs::read(&file.source.path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
@@ -599,16 +593,14 @@ mod tests {
             HookFile {
                 source: HookSource {
                     label: "user hooks.json",
-                    path: user_path.clone(),
+                    path: user_path,
                 },
-                path: user_path,
             },
             HookFile {
                 source: HookSource {
                     label: "project hooks.json",
-                    path: project_path.clone(),
+                    path: project_path,
                 },
-                path: project_path,
             },
         ]);
 
@@ -650,16 +642,14 @@ mod tests {
             HookFile {
                 source: HookSource {
                     label: "user hooks.json",
-                    path: malformed.clone(),
+                    path: malformed,
                 },
-                path: malformed,
             },
             HookFile {
                 source: HookSource {
                     label: "project hooks.json",
-                    path: valid.clone(),
+                    path: valid,
                 },
-                path: valid,
             },
         ]);
 
