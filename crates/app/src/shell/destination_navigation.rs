@@ -129,7 +129,7 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let provider_data = self.runtime_data.clone();
+        let provider_data = self.runtime_data.clone().map(|data| data.host_data());
         if self.shortcuts_view.is_none() {
             self.shortcuts_view =
                 Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(window, cx)));

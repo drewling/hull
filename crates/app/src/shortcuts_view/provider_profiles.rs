@@ -1,9 +1,12 @@
 use std::collections::HashMap;
 
-use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
+};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::spinner::Spinner;
-use gpui_component::{Sizable, tooltip::Tooltip};
+use gpui_component::{Disableable, Sizable, tooltip::Tooltip};
 
 use super::ShortcutsView;
 use crate::{
@@ -366,7 +369,7 @@ fn render_profile_row(
     row: &ProviderProfileRow,
     theme: &Theme,
     cx: &mut Context<ShortcutsView>,
-) -> impl gpui::IntoElement {
+) -> gpui::AnyElement {
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
     let is_saved = matches!(
@@ -478,7 +481,7 @@ fn render_profile_row(
             .child(status_label);
         let label = if let Some(tooltip) = status_tip {
             label
-                .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                 .into_any_element()
         } else {
             label.into_any_element()
@@ -541,7 +544,7 @@ fn render_profile_row(
         )
         .child(action);
 
-    theme.list_row(content.id(row_id), false)
+    theme.list_row(content.id(row_id), false).into_any_element()
 }
 
 fn provider_label(provider: AuthProvider) -> &'static str {
@@ -609,19 +612,6 @@ fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String,
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable { .. }) => {
             ("Couldn't check sign-in status".to_owned(), None)
         }
-    }
-}
-
-fn status_color(status: ProfileStatus, theme: &Theme) -> gpui::Rgba {
-    match status {
-        ProfileStatus::Checking
-        | ProfileStatus::Unavailable
-        | ProfileStatus::Observed(
-            OAuthCredentialObservationState::NoSavedSession
-            | OAuthCredentialObservationState::LookupUnavailable { .. }
-            | OAuthCredentialObservationState::Uninspectable { .. },
-        ) => theme.text_muted,
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => theme.text,
     }
 }
 
