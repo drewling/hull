@@ -158,6 +158,6 @@ Limits:
 - Posted keys can be dropped silently, which was seen while a Space transition was settling. The run exits 0 but every frame is identical. A scenario that should change the screen and produces identical frames proves nothing. Compare the frames before grading (`cmp a.png b.png`) and rerun.
 - Off-screen captures cannot cover hover states. Use `HULL_CAPTURE_ORIGIN` to keep the target window visible and scenario `move:x,y` steps to generate pointer events.
 
-`keys.swift`, `wid.swift` and `park.swift` are compiled into `target/ui-capture/` on first use.
+`keys.swift`, `wid.swift` and `park.swift` are compiled into `$HOME/.hull-target-dev/ui-capture/` on first use, outside Documents so macOS does not prompt for Documents-folder access. Set `HULL_CAPTURE_TOOLS` to override this location.
 
 Boards for a PR grade: `scripts/ui-capture/board.sh <out.png> 20% ring,palette,picked <run1-dir> <run2-dir>` puts each run on its own row with the frames labeled.
