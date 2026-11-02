@@ -512,10 +512,15 @@ impl SeatView {
                             .map(|recovery| recovery.message.clone())
                     })
             },
-            notice: feedback
-                .notice
-                .or_else(|| self.composer_notice.clone())
-                .or_else(|| model_picker.notice()),
+            notice: self
+                .composer_notice
+                .clone()
+                .or_else(|| model_picker.notice())
+                .or_else(|| {
+                    (!matches!(&self.seat.current_run, ViewAvailability::Unknown))
+                        .then_some(feedback.notice)
+                        .flatten()
+                }),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: true,
@@ -599,7 +604,9 @@ impl Render for SeatView {
 
 impl SeatView {
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
-        self.provider_recovery
+        let is_run_unknown = matches!(&self.seat.current_run, ViewAvailability::Unknown);
+        let mut notice = self
+            .provider_recovery
             .as_ref()
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
@@ -640,6 +647,29 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
-            })
+            });
+        if is_run_unknown {
+            let unknown_message = super::unknown_run_send_message(&self.seat.display_name);
+            let refresh_action = self.refresh_project_home.as_ref().map(|listener| {
+                crate::composer_pill::ComposerRecoveryAction {
+                    label: "Refresh".to_owned(),
+                    listener: listener.clone(),
+                }
+            });
+            if let Some(notice) = notice.as_mut() {
+                notice.message = format!("{} {unknown_message}", notice.message);
+                if let Some(action) = refresh_action {
+                    notice.actions.push(action);
+                }
+            } else {
+                notice = Some(ComposerRecoveryNotice {
+                    message: unknown_message,
+                    action_label: "Refresh".to_owned(),
+                    actions: refresh_action.into_iter().collect(),
+                    busy: false,
+                });
+            }
+        }
+        notice
     }
 }

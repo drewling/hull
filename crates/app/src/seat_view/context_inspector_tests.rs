@@ -218,11 +218,12 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     )
     .unwrap();
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
+    let (harness, window) =
+        test_cx.add_window_view(|window, cx| {
+            SeatHarness(cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            }))
+        });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
     let panel = window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -299,11 +300,12 @@ async fn prompt_preview_opens_from_slash_typing_and_keyboard_copy_copies_the_lay
     let project_instructions = "Copy the entire project prompt layer, including its trailing text.";
     std::fs::write(root.path().join("AGENTS.md"), project_instructions).unwrap();
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
+    let (harness, window) =
+        test_cx.add_window_view(|window, cx| {
+            SeatHarness(cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            }))
+        });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
     window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
     assert_typed_context_opens_read_only(window, &view);
@@ -361,11 +363,12 @@ async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window
     let instructions = root.path().join("AGENTS.md");
     std::fs::write(&instructions, [0xff]).unwrap();
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
+    let (harness, window) =
+        test_cx.add_window_view(|window, cx| {
+            SeatHarness(cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            }))
+        });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
     window.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
     window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
@@ -463,11 +466,12 @@ fn successful_send_clears_voice_draft_and_allows_dictation_again(
         .unwrap();
     let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
+    let (harness, window) =
+        test_cx.add_window_view(|window, cx| {
+            SeatHarness(cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            }))
+        });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
 
     window.update(|window, cx| {
@@ -543,11 +547,12 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         .unwrap();
     let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        SeatHarness(
-            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
-        )
-    });
+    let (harness, window) =
+        test_cx.add_window_view(|window, cx| {
+            SeatHarness(cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            }))
+        });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
 
     window.update(|window, cx| {

@@ -19,7 +19,7 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
-    composer_pill::ComposerPillFocusHandles,
+    composer_pill::{ComposerPillFocusHandles, Listener},
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
     theme::Theme,
 };
@@ -50,8 +50,9 @@ fn pending_control_send_message(seat_name: &str) -> String {
     format!("{seat_name} is finishing its turn. Send again once you have control.")
 }
 
-const UNKNOWN_RUN_SEND_MESSAGE: &str =
-    "Seat work status is unavailable. Sending is paused until it refreshes.";
+fn unknown_run_send_message(seat_name: &str) -> String {
+    format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
+}
 
 struct ControlSendFeedback {
     disabled_reason: Option<String>,
@@ -73,7 +74,7 @@ fn control_send_feedback(
     is_run_unknown: bool,
     seat_name: &str,
 ) -> ControlSendFeedback {
-    let notice = is_run_unknown.then(|| UNKNOWN_RUN_SEND_MESSAGE.to_owned());
+    let notice = is_run_unknown.then(|| unknown_run_send_message(seat_name));
     let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
         .then(|| pending_control_send_message(seat_name));
     let disabled_reason = notice.clone().or_else(|| {
@@ -112,6 +113,7 @@ struct PendingControlRequest {
 
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
+    refresh_project_home: Option<Listener>,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
     role: Option<String>,
@@ -274,6 +276,7 @@ impl SeatView {
     #[allow(clippy::too_many_lines)] // Keeps the view's initial entity and focus wiring in one setup path.
     pub(crate) fn new(
         data: RuntimeProjectData,
+        refresh_project_home: Option<Listener>,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
         theme: &Theme,
@@ -340,6 +343,7 @@ impl SeatView {
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
         Self {
             data,
+            refresh_project_home,
             target,
             seat,
             role: None,
@@ -1098,11 +1102,11 @@ mod tests {
         assert!(unknown_run.inline_notice.is_none());
         assert_eq!(
             unknown_run.notice.as_deref(),
-            Some(UNKNOWN_RUN_SEND_MESSAGE)
+            Some("Can't tell if Builder is busy right now. Sending is paused.")
         );
         assert_eq!(
             unknown_run.disabled_reason.as_deref(),
-            Some(UNKNOWN_RUN_SEND_MESSAGE)
+            Some("Can't tell if Builder is busy right now. Sending is paused.")
         );
 
         let idle = control_send_feedback(ControlPresentation::Observing, false, false, "Builder");
@@ -1349,8 +1353,9 @@ mod tests {
         let seat_view_slot = Rc::new(RefCell::new(None));
         let slot = seat_view_slot.clone();
         let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
-            let view =
-                cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
             *slot.borrow_mut() = Some(view.clone());
             SeatViewFocusHarness { view }
         });
