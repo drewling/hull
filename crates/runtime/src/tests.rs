@@ -1858,6 +1858,19 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
         .await
         .unwrap();
 
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
+        .as_utc()
+        .to_rfc3339();
+    database
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            params![expired_at, seat.to_string()],
+        )
+        .unwrap();
+    assert_eq!(database.changes(), 1);
+    drop(database);
+
     let reconciliation = runtime.reconcile_startup(project, 17).await;
     assert!(matches!(
         reconciliation,

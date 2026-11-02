@@ -1,6 +1,6 @@
 # Slice 05 progress
 
-Planned, not started. No operator behavior or acceptance is claimed.
+PR #1097 merged as `3a0c55c5`: startup preserves work with an unexpired persisted owner lease while the existing exclusive Store lock remains. This does not establish concurrent-host safety. Slice 05 acceptance remains open.
 
 ## Next, in order
 

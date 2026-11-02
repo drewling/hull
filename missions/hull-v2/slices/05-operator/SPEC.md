@@ -13,6 +13,8 @@ depends_on: ["OPR.99.0.18.4"]
 
 After 04. One operator is both staffing agent and Hull helper. It runs as a second headless `hull` process on the same Store, so it can repair/restart the desktop app without restarting itself. Reuse the same harness, not another service, queue or control plane.
 
+Current bounded cut (PR #1097): startup preserves work under an unexpired persisted owner lease while the existing exclusive Store lock remains in place. This does not implement shared-Store two-host operation or satisfy any proof-contract box.
+
 ## Observable requirements
 
 1. **One durable operator.** The operator remains alive when the UI closes or restarts and reuses its identity and transcript after restart. It does not spawn duplicate staffing/helper agents.

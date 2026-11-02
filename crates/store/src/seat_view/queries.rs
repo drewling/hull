@@ -184,6 +184,7 @@ impl Store {
         if after.is_some_and(|cursor| {
             cursor.project() != project
                 || cursor.run() != run
+                || cursor.after_sequence().is_none()
                 || cursor
                     .after_sequence()
                     .is_some_and(|sequence| sequence > cursor.high_water_sequence())

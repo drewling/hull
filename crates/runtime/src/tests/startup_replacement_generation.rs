@@ -1,10 +1,18 @@
 use super::*;
 
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_run() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
+struct RunningAttemptFixture {
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+    owner: OwnerFence,
+}
+
+async fn create_running_attempt_fixture(
+    runtime: &Runtime,
+    lease_duration: chrono::Duration,
+) -> RunningAttemptFixture {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -15,18 +23,18 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "interrupted-recovery".into(),
+            name: "owner-recovery-test".into(),
             root: Some(std::env::temp_dir()),
         })
         .await
         .unwrap();
-    create_test_seat(&runtime, project, seat).await;
+    create_test_seat(runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
             task,
-            title: "interrupted recovery".into(),
+            title: "owner recovery task".into(),
             queue_item,
             owner: seat,
         })
@@ -34,16 +42,16 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         .unwrap();
 
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let holder = format!("hull-runtime:{run}");
     let lease = runtime
         .acquire_owner(
             project,
             seat,
-            holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            format!("hull-runtime:{run}"),
+            Timestamp::from_utc(now.as_utc() + lease_duration),
         )
         .await
         .unwrap();
+    let owner = lease.fence;
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
@@ -52,7 +60,7 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        lease.fence,
+        owner,
         vec![route_source.clone()],
     );
     let route_snapshot = AttemptRouteSnapshot {
@@ -72,15 +80,39 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
                 run,
                 attempt,
                 route_snapshot,
-                lease.fence,
+                owner,
                 &operation_ref,
             )?;
             Ok(())
         })
         .await
         .unwrap();
-
     drop(operation);
+
+    RunningAttemptFixture {
+        project,
+        seat,
+        task,
+        run,
+        attempt,
+        owner,
+    }
+}
+
+#[tokio::test]
+async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_run() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let RunningAttemptFixture {
+        project,
+        seat,
+        task,
+        run,
+        attempt,
+        owner,
+    } = create_running_attempt_fixture(&runtime, chrono::Duration::seconds(OWNER_LEASE_SECONDS))
+        .await;
+
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -115,15 +147,15 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         .find(|record| record.run == run && record.attempt == attempt)
         .unwrap();
     assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
-    assert_eq!(recovered_run.context.owner, lease.fence);
-    assert_eq!(recovered_attempt.owner, lease.fence);
+    assert_eq!(recovered_run.context.owner, owner);
+    assert_eq!(recovered_attempt.owner, owner);
     let replacement_owner = snapshot
         .owners
         .iter()
         .find(|owner| owner.fence.seat == seat)
         .expect("startup recovery must retain its replacement owner generation");
     assert!(
-        replacement_owner.fence.generation > lease.fence.generation,
+        replacement_owner.fence.generation > owner.generation,
         "recovery must use a newer owner generation than the interrupted run"
     );
     let fresh = runtime
@@ -143,5 +175,49 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         fresh.is_ok(),
         "recovery must not leave a stale owner lease: {fresh:?}"
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn startup_leaves_a_running_attempt_with_a_live_owner_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let RunningAttemptFixture {
+        project,
+        seat,
+        run,
+        attempt,
+        owner,
+        ..
+    } = create_running_attempt_fixture(&runtime, chrono::Duration::days(1)).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let runtime = test_runtime(root.path());
+    assert!(matches!(
+        runtime.reconcile_startup(project, 100).await,
+        Err(RuntimeError::StartupReconciliationRequired)
+    ));
+    let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+    let recovered_run = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.run == run)
+        .unwrap();
+    assert_eq!(recovered_run.state, RunState::Running);
+    let recovered_attempt = snapshot
+        .attempts
+        .iter()
+        .find(|record| record.run == run && record.attempt == attempt)
+        .unwrap();
+    assert_eq!(recovered_attempt.state, AttemptState::Running);
+    assert_eq!(recovered_attempt.owner, owner);
+    let live_owner = snapshot
+        .owners
+        .iter()
+        .find(|owner| owner.fence.seat == seat)
+        .unwrap();
+    assert_eq!(live_owner.fence, owner);
+    assert!(live_owner.expires_at.as_utc() > chrono::Utc::now());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -292,6 +292,9 @@ pub(crate) enum ToolBackend {
     ProjectListSeats {
         project: ProjectId,
     },
+    ProjectListMissions {
+        project: ProjectId,
+    },
     ProjectReadSeatPlan {
         project: ProjectId,
     },
@@ -333,6 +336,7 @@ impl ToolBackend {
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectListMissions { project }
             | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
@@ -340,7 +344,6 @@ impl ToolBackend {
     }
 }
 
-const MAX_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PROCESS_ARGUMENT_BYTES: usize = 8 * 1024;
 
@@ -375,6 +378,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectListOwnRoutines { project }
@@ -848,6 +852,23 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers the current project's mission and slice tree for its lead.
+    #[must_use]
+    pub fn project_list_missions(project: ProjectId) -> Self {
+        Self {
+            backend: ToolBackend::ProjectListMissions { project },
+            schema: schema(
+                "project.list_missions",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }),
+            ),
+        }
+    }
+
     /// Registers a read-only saved-plan lookup for the designated project lead.
     #[must_use]
     pub fn project_read_seat_plan(project: ProjectId) -> Self {
@@ -948,10 +969,10 @@ impl ToolRegistration {
     ///
     /// The model supplies only bounded stdin data. It cannot select an executable, add
     /// arguments, alter environment variables, or choose a working directory. Runtime enforces
-    /// the selected stdin limit and caps the timeout, fixed arguments, and output.
-    /// On Unix, Runtime kills the owned process group and bounds the final output drain. A
-    /// descendant that calls `setsid` and escapes that group may outlive the timeout; Runtime
-    /// reports an uncertain effect rather than treating that execution as successful.
+    /// the selected stdin limit and fixed arguments, and enforces the registration's timeout and
+    /// output bound. On Unix, Runtime kills the owned process group and bounds the final output
+    /// drain. A descendant that calls `setsid` and escapes that group may outlive the timeout.
+    /// Runtime reports an uncertain effect rather than treating that execution as successful.
     ///
     /// # Errors
     ///
@@ -969,7 +990,9 @@ impl ToolRegistration {
         if !root.is_dir()
             || !valid_tool_name(tool_name)
             || limits.timeout.is_zero()
-            || limits.timeout > MAX_PROCESS_TIMEOUT
+            || tokio::time::Instant::now()
+                .checked_add(limits.timeout)
+                .is_none()
             || limits.max_input_bytes == 0
             || limits.max_output_bytes == 0
             || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
