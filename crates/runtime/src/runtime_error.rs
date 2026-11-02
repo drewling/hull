@@ -135,8 +135,6 @@ pub enum RuntimeError {
     CommandPayloadEncoding,
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncodingCause(#[source] serde_json::Error),
-    #[error("provisional event subscribers lagged behind the bounded stream")]
-    SubscriberLagged,
     #[error("decision read context must contain 1 to 100 authorized projects")]
     InvalidDecisionReadContext,
     #[error("project root must resolve to an existing directory")]
