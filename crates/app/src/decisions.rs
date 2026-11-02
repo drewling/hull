@@ -998,6 +998,7 @@ pub(crate) mod tests {
                 review_links: Vec::new(),
             },
             blocker_pin: None,
+            source_run: None,
             model_proposal: None,
         };
         let input = AnswerDecisionInput {

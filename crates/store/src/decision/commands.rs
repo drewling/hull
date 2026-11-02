@@ -213,6 +213,7 @@ impl Store {
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: None,
+                source_run: Some(input.run),
                 model_proposal: None,
             };
             let decision_cursor = crate::append_event(
