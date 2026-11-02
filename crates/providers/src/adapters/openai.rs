@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
-    ProviderStream, RateLimitWindowKind, Route,
+    ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
+    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
 use futures_util::StreamExt;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
@@ -35,6 +35,7 @@ pub(super) enum OpenAiCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -463,11 +464,12 @@ impl Provider for OpenAiAdapter {
                     .json(&body);
                 super::shared::send_cancellable(request, &cancellation).await?
             };
+            let http_status = response.status().as_u16();
             let response =
                 super::shared::checked_response(response, &cancellation, |status, error, _| {
-                    // Distinguish an upstream 401/403 from a local OAuth session failure without
-                    // changing the authentication failure kind or retaining provider response data.
                     match error {
+                        // Distinguish an upstream 401/403 from a local OAuth session failure without
+                        // changing the authentication failure kind or retaining provider response data.
                         ProviderError::Authentication => ProviderError::HttpResponse {
                             status,
                             error_type: "authentication_error",
@@ -476,7 +478,11 @@ impl Provider for OpenAiAdapter {
                         other => other,
                     }
                 })
-                .await?;
+                .await
+                .map_err(|error| match error {
+                    ProviderError::Protocol => http_protocol_diagnostic(http_status),
+                    other => other,
+                })?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {
@@ -758,11 +764,14 @@ struct ActiveTool {
 
 struct OpenAiStreamState {
     events: super::shared::SseResponseStream,
+    http_status: u16,
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     tool_names: BTreeMap<String, String>,
     seen_call_ids: BTreeSet<ProviderCallId>,
+    event_types: Vec<&'static str>,
+    error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
     completed: bool,
@@ -775,17 +784,21 @@ impl OpenAiStreamState {
         tool_names: BTreeMap<String, String>,
         rate_limits: Vec<ProviderRateLimitWindow>,
     ) -> Self {
+        let http_status = response.status().as_u16();
         let pending = rate_limits
             .into_iter()
             .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
             .collect();
         Self {
             events: super::shared::SseResponseStream::new(response, cancellation.clone()),
+            http_status,
             cancellation,
             pending,
             tools: BTreeMap::new(),
             tool_names,
             seen_call_ids: BTreeSet::new(),
+            event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
+            error_type: None,
             usage: TokenUsage::default(),
             done: false,
             completed: false,
@@ -819,11 +832,13 @@ impl OpenAiStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
+                        let error = self.protocol_diagnostic("stream_end");
+                        self.pending.push_back(Err(error));
                     }
                 }
                 Err(error) => {
                     self.done = true;
+                    let error = self.diagnose_protocol_error(error, "sse_framing");
                     self.pending.push_back(Err(error));
                 }
             }
@@ -831,67 +846,128 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = serde_json::from_str(data)
-            .map_err(|source| ProviderError::with_source(ProviderErrorClass::Protocol, source))?;
-        match event.get("type").and_then(Value::as_str) {
-            Some("response.output_text.delta") => {
-                let delta = event
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .ok_or(ProviderError::Protocol)?;
-                self.pending
-                    .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
+        let event: Value = match serde_json::from_str(data) {
+            Ok(event) => event,
+            Err(_) => {
+                self.record_event_type("other");
+                return Err(self.protocol_diagnostic("other"));
             }
-            Some("response.output_item.added") => self.output_item_added(&event)?,
-            Some("response.function_call_arguments.delta") => {
-                self.function_arguments_delta(&event)?;
-            }
-            Some("response.function_call_arguments.done") => {
-                self.function_arguments_done(&event)?;
-            }
-            Some("response.output_item.done") => self.output_item_done(&event)?,
-            Some("response.completed" | "response.incomplete") => {
-                if self.completed || !self.tools.is_empty() {
-                    return Err(ProviderError::Protocol);
+        };
+        let event_type = event.get("type").and_then(Value::as_str);
+        let safe_type = event_type.map(safe_openai_event_type).unwrap_or("other");
+        self.record_event_type(safe_type);
+
+        let result = (|| {
+            match event_type {
+                Some("response.output_text.delta") => {
+                    let delta = event
+                        .get("delta")
+                        .and_then(Value::as_str)
+                        .ok_or(ProviderError::Protocol)?;
+                    self.pending
+                        .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
                 }
-                if let Some(usage) = event.pointer("/response/usage") {
-                    self.usage.input = usage
-                        .get("input_tokens")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    self.usage.output = usage
-                        .get("output_tokens")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    let input_details = usage.get("input_tokens_details");
-                    self.usage.cache_read = input_details
-                        .and_then(|details| details.get("cached_tokens"))
-                        .and_then(Value::as_u64);
-                    self.usage.cache_write = input_details
-                        .and_then(|details| details.get("cache_write_tokens"))
-                        .and_then(Value::as_u64);
-                    self.usage.cache_write_details = input_details
-                        .and_then(|details| details.get("cache_write_tokens_details"))
-                        .map(|details| hull_core::CacheWriteDetails::OpenAi {
-                            cache_write_30m: details.get("ttl_30m_tokens").and_then(Value::as_u64),
-                            cache_write_12h: details.get("ttl_12h_tokens").and_then(Value::as_u64),
-                        });
+                Some("response.output_item.added") => self.output_item_added(&event)?,
+                Some("response.function_call_arguments.delta") => {
+                    self.function_arguments_delta(&event)?;
                 }
-                self.completed = true;
-                self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                if event.get("type").and_then(Value::as_str) == Some("response.incomplete") {
-                    self.pending.push_back(Ok(ProviderEvent::Incomplete));
-                } else {
-                    self.pending.push_back(Ok(ProviderEvent::Completed));
+                Some("response.function_call_arguments.done") => {
+                    self.function_arguments_done(&event)?;
                 }
+                Some("response.output_item.done") => self.output_item_done(&event)?,
+                Some("response.completed" | "response.incomplete") => {
+                    if self.completed || !self.tools.is_empty() {
+                        return Err(ProviderError::Protocol);
+                    }
+                    if let Some(usage) = event.pointer("/response/usage") {
+                        self.usage.input = usage
+                            .get("input_tokens")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        self.usage.output = usage
+                            .get("output_tokens")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let input_details = usage.get("input_tokens_details");
+                        self.usage.cache_read = input_details
+                            .and_then(|details| details.get("cached_tokens"))
+                            .and_then(Value::as_u64);
+                        self.usage.cache_write = input_details
+                            .and_then(|details| details.get("cache_write_tokens"))
+                            .and_then(Value::as_u64);
+                        self.usage.cache_write_details = input_details
+                            .and_then(|details| details.get("cache_write_tokens_details"))
+                            .map(|details| hull_core::CacheWriteDetails::OpenAi {
+                                cache_write_30m: details
+                                    .get("ttl_30m_tokens")
+                                    .and_then(Value::as_u64),
+                                cache_write_12h: details
+                                    .get("ttl_12h_tokens")
+                                    .and_then(Value::as_u64),
+                            });
+                    }
+                    self.completed = true;
+                    self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                    if event_type == Some("response.incomplete") {
+                        self.pending.push_back(Ok(ProviderEvent::Incomplete));
+                    } else {
+                        self.pending.push_back(Ok(ProviderEvent::Completed));
+                    }
+                }
+                Some("response.failed" | "error") => {
+                    let error = map_api_error(&event);
+                    if matches!(&error, ProviderError::Protocol) {
+                        self.error_type = Some(safe_api_error_code(&event));
+                    }
+                    return Err(error);
+                }
+                Some(_) => {}
+                None => return Err(ProviderError::Protocol),
             }
-            Some("response.failed" | "error") => {
-                return Err(map_api_error(&event));
-            }
-            Some(_) => {}
-            None => return Err(ProviderError::Protocol),
+            Ok(())
+        })();
+
+        result.map_err(|error| self.diagnose_protocol_error(error, safe_type))
+    }
+
+    fn record_event_type(&mut self, event_type: &'static str) {
+        if self.event_types.len() < MAX_DIAGNOSTIC_EVENT_TYPES {
+            self.event_types.push(event_type);
         }
-        Ok(())
+    }
+
+    fn protocol_diagnostic(&self, event_type: &'static str) -> ProviderError {
+        ProviderError::ProtocolDiagnostic {
+            diagnostic: Box::new(ProviderProtocolDiagnostic {
+                http_status: Some(self.http_status),
+                error_type: self.error_type,
+                event_type,
+                block_type: None,
+                delta_type: None,
+                event_types: self.event_types.clone().into_boxed_slice(),
+                open_tool_blocks: self.tools.len(),
+                stop_reason: None,
+                stop_seen: self.completed,
+            }),
+            source: None,
+        }
+    }
+
+    fn diagnose_protocol_error(
+        &self,
+        error: ProviderError,
+        event_type: &'static str,
+    ) -> ProviderError {
+        match error {
+            ProviderError::Protocol => self.protocol_diagnostic(event_type),
+            ProviderError::Caused {
+                class: ProviderErrorClass::Protocol,
+                source,
+            } => self
+                .protocol_diagnostic(event_type)
+                .with_protocol_diagnostic_source(*source),
+            other => other,
+        }
     }
 
     fn output_item_added(&mut self, event: &Value) -> Result<(), ProviderError> {
@@ -1015,6 +1091,59 @@ fn output_index(event: &Value) -> Result<u32, ProviderError> {
         .and_then(Value::as_u64)
         .ok_or(ProviderError::Protocol)?;
     response_u32(value)
+}
+
+fn http_protocol_diagnostic(status: u16) -> ProviderError {
+    ProviderError::ProtocolDiagnostic {
+        diagnostic: Box::new(ProviderProtocolDiagnostic {
+            http_status: Some(status),
+            error_type: Some("http_protocol_error"),
+            event_type: "http_response",
+            block_type: None,
+            delta_type: None,
+            event_types: vec!["http_response"].into_boxed_slice(),
+            open_tool_blocks: 0,
+            stop_reason: None,
+            stop_seen: false,
+        }),
+        source: None,
+    }
+}
+
+fn safe_openai_event_type(value: &str) -> &'static str {
+    match value {
+        "response.created" => "response.created",
+        "response.in_progress" => "response.in_progress",
+        "response.queued" => "response.queued",
+        "response.output_item.added" => "response.output_item.added",
+        "response.output_item.done" => "response.output_item.done",
+        "response.output_text.delta" => "response.output_text.delta",
+        "response.function_call_arguments.delta" => "response.function_call_arguments.delta",
+        "response.function_call_arguments.done" => "response.function_call_arguments.done",
+        "response.completed" => "response.completed",
+        "response.incomplete" => "response.incomplete",
+        "response.failed" => "response.failed",
+        "error" => "error",
+        _ => "other",
+    }
+}
+
+fn safe_api_error_code(event: &Value) -> &'static str {
+    let code = event
+        .pointer("/response/error/code")
+        .or_else(|| event.pointer("/error/code"))
+        .and_then(Value::as_str);
+    match code {
+        Some("rate_limit_exceeded") => "rate_limit_exceeded",
+        Some("server_error") => "server_error",
+        Some("service_unavailable") => "service_unavailable",
+        Some("invalid_api_key") => "invalid_api_key",
+        Some("authentication_error") => "authentication_error",
+        Some("context_length_exceeded") => "context_length_exceeded",
+        Some("invalid_request_error") => "invalid_request_error",
+        Some(_) => "other",
+        None => "missing",
+    }
 }
 
 fn map_api_error(event: &Value) -> ProviderError {
