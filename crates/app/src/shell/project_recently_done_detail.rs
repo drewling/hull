@@ -96,6 +96,7 @@ pub(super) fn recently_done_detail(
         .child(report_section(
             item,
             project,
+            &model.seats,
             detail_state,
             refreshing,
             theme,
@@ -159,13 +160,22 @@ fn accepted_outcome_section(item: &ProjectRecentlyDoneItem, theme: &Theme) -> im
 fn report_section(
     item: &ProjectRecentlyDoneItem,
     project: hull_core::ProjectId,
+    seats: &ProjectHomeSection<Vec<crate::project_home::ProjectHomeSeat>>,
     detail_state: Option<&ProjectHomeSection<WorkSnapshot>>,
     refreshing: bool,
     theme: &Theme,
     weak_retry: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let report = item.completion.as_ref();
-    let actor = report.map(|completion| actor_label(completion.actor));
+    let actor = report.map(|completion| {
+        actor_label(completion.actor, |seat_id| match seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .find(|seat| seat.view.seat == seat_id)
+                .map(|seat| seat.view.display_name.clone()),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        })
+    });
     let declared_at = report.map(|completion| local_timestamp(completion.declared_at));
     let mut report_section = div()
         .flex()
@@ -420,9 +430,12 @@ fn stale_message(item: &ProjectRecentlyDoneItem, snapshot: &WorkSnapshot) -> Opt
     }
 }
 
-fn actor_label(actor: Actor) -> String {
+fn actor_label(
+    actor: Actor,
+    seat_name: impl FnOnce(hull_core::SeatId) -> Option<String>,
+) -> String {
     match actor {
-        Actor::Seat(_) => "a seat".to_owned(),
+        Actor::Seat(seat_id) => seat_name(seat_id).unwrap_or_else(|| "a seat".to_owned()),
         Actor::User => "you".to_owned(),
         Actor::System => "Hull".to_owned(),
     }
@@ -552,9 +565,22 @@ fn close_recently_done_detail(
 
 #[cfg(test)]
 mod tests {
-    use super::{acceptance_matches, linked_completion_matches};
+    use super::{acceptance_matches, actor_label, linked_completion_matches};
     use hull_core::{Actor, SeatId, TaskId, Timestamp};
     use hull_runtime::{ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem};
+
+    #[test]
+    fn completion_actor_uses_current_seat_name_and_honest_fallbacks() {
+        let seat = SeatId::new();
+        assert_eq!(
+            actor_label(Actor::Seat(seat), |id| (id == seat)
+                .then(|| "Build Seat".to_owned())),
+            "Build Seat"
+        );
+        assert_eq!(actor_label(Actor::Seat(seat), |_| None), "a seat");
+        assert_eq!(actor_label(Actor::User, |_| None), "you");
+        assert_eq!(actor_label(Actor::System, |_| None), "Hull");
+    }
 
     #[test]
     fn completion_evidence_requires_the_exact_accepted_report_link() {
