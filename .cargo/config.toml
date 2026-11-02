@@ -2,6 +2,9 @@
 # and disk use stays small (was ~4 GB per worktree).
 [build]
 target-dir = "/Users/light/.hull-target"
+# Keep the general wrapper disabled in this workspace. Explicit environment
+# overrides remain caller-controlled; the workspace wrapper below signs outputs.
+rustc-wrapper = ""
 # Only workspace outputs need signing. Do not change registry dependencies'
 # linker paths and invalidate the dependency cache for each seat worktree.
 rustc-workspace-wrapper = "scripts/dev-rustc"
