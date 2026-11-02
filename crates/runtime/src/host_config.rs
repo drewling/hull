@@ -598,17 +598,20 @@ impl ProviderKind {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_siwc_manager(data_dir, |lock_root| {
-        OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf())
-    })
+    load_host_provider_routes_with_siwc_policy(
+        data_dir,
+        std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_none(),
+        |lock_root| OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf()),
+    )
 }
 
 #[allow(
     clippy::too_many_lines,
     reason = "Route validation, credential-mode selection, and route registration form one configuration transaction."
 )]
-fn load_host_provider_routes_with_siwc_manager(
+fn load_host_provider_routes_with_siwc_policy(
     data_dir: &Path,
+    allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
     ) -> Result<
@@ -618,7 +621,12 @@ fn load_host_provider_routes_with_siwc_manager(
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let openrouter_credentials: Arc<dyn CredentialSource> =
         Arc::new(EnvCredentialSource::openrouter());
-    load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
+    load_host_provider_routes_with_sources(
+        data_dir,
+        allow_siwc_keychain,
+        new_siwc_manager,
+        &openrouter_credentials,
+    )
 }
 
 #[allow(
@@ -627,6 +635,7 @@ fn load_host_provider_routes_with_siwc_manager(
 )]
 fn load_host_provider_routes_with_sources(
     data_dir: &Path,
+    allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
     ) -> Result<
@@ -727,7 +736,7 @@ fn load_host_provider_routes_with_sources(
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
                             .map_err(HostProviderConfigError::AuthMetadata)?;
                     let adapter: Arc<dyn hull_providers::Provider> = match credential {
-                        Some(_) => {
+                        Some(_) if allow_siwc_keychain => {
                             let sessions = Arc::new(
                                 new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
                                     .map_err(HostProviderConfigError::OpenAiSession)?,
@@ -738,7 +747,7 @@ fn load_host_provider_routes_with_sources(
                                 stream_idle_timeout,
                             ))
                         }
-                        None => Arc::new(OpenAiAdapter::new_with_idle_timeout(
+                        _ => Arc::new(OpenAiAdapter::new_with_idle_timeout(
                             provider_id.clone(),
                             entry.endpoint.clone(),
                             Arc::new(UnavailableCredentials),
@@ -1619,10 +1628,11 @@ mod tests {
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].route_id, "main");
         assert!(!directory.path().join("provider-auth.json").exists());
-        let routes = super::load_host_provider_routes_with_siwc_manager(directory.path(), |_| {
-            panic!("route loading without auth metadata must not initialize the SIWC Keychain")
-        })
-        .unwrap();
+        let routes =
+            super::load_host_provider_routes_with_siwc_policy(directory.path(), true, |_| {
+                panic!("route loading without auth metadata must not initialize the SIWC Keychain")
+            })
+            .unwrap();
         assert!(routes.routes[0].credential.is_none());
         assert!(!routes.route_summaries[0].has_credential_metadata);
     }
@@ -1687,6 +1697,31 @@ mod tests {
         let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].route_id, "main");
+    }
+
+    #[test]
+    fn scratch_capture_with_oauth_metadata_does_not_initialize_siwc_keychain() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("provider-auth.json"),
+            r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
+        )
+        .unwrap();
+
+        let routes =
+            super::load_host_provider_routes_with_siwc_policy(directory.path(), false, |_| {
+                panic!("scratch capture must not construct the SIWC Keychain manager")
+            })
+            .unwrap();
+
+        assert!(routes.routes[0].credential.is_some());
+        assert!(routes.route_summaries[0].has_credential_metadata);
+        assert!(!directory.path().join("oauth-refresh-locks").exists());
     }
 
     #[test]
