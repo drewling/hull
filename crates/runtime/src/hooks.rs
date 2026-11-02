@@ -567,7 +567,7 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource,
         configured_hook_timeout, load_hook_files, post_tool_use_feedback, pre_tool_use_decision,
         redact_hook_outcome, redact_sensitive_text, session_start_context, stop_decision,
         user_prompt_submit_decision,
