@@ -89,7 +89,7 @@ pub(crate) struct HullConversationView {
     command_source: Option<RuntimeProjectData>,
     command_suggestion_state: CommandSuggestionState,
     command_discovery_generation: u64,
-    command_suggestions_dismissed: bool,
+    dismissed_command_generation: Option<u64>,
     focus: FocusHandle,
     turns: Vec<HostConversationTurn>,
     list: ListState,
@@ -141,7 +141,6 @@ impl HullConversationView {
                 this.composer_edit_generation = this.composer_edit_generation.wrapping_add(1);
                 this.submission_notice = None;
                 this.save_draft(cx);
-                this.command_suggestions_dismissed = false;
                 this.update_command_suggestions(cx);
                 cx.notify();
             }
@@ -157,7 +156,7 @@ impl HullConversationView {
             command_source: None,
             command_suggestion_state: CommandSuggestionState::Idle,
             command_discovery_generation: 0,
-            command_suggestions_dismissed: false,
+            dismissed_command_generation: None,
             focus,
             turns: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(180.)),
@@ -236,7 +235,7 @@ impl HullConversationView {
         if !self.command_suggestions_visible(cx) {
             return false;
         }
-        self.command_suggestions_dismissed = true;
+        self.dismissed_command_generation = Some(self.composer_edit_generation);
         self.focus_composer(window, cx);
         cx.notify();
         true
@@ -244,7 +243,8 @@ impl HullConversationView {
 
     pub(crate) fn command_suggestions_visible(&self, cx: &Context<Self>) -> bool {
         let editor_text = self.editor.read(cx).value();
-        !self.command_suggestions_dismissed && slash_command_query(editor_text.as_ref()).is_some()
+        self.dismissed_command_generation != Some(self.composer_edit_generation)
+            && slash_command_query(editor_text.as_ref()).is_some()
     }
 
     fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -1037,11 +1037,9 @@ impl Render for HullConversationView {
         div()
             .id("hull-conversation")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    if this.command_suggestions_visible(cx) {
-                        this.dismiss_command_suggestions(window, cx);
-                        cx.stop_propagation();
-                    }
+                if event.keystroke.key == "escape" && this.command_suggestions_visible(cx) {
+                    this.dismiss_command_suggestions(window, cx);
+                    cx.stop_propagation();
                 }
             }))
             .size_full()
