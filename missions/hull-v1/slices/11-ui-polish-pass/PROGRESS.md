@@ -6,6 +6,8 @@ Shared row, focus and theme components and several Inbox, Learned, Settings and 
 
 The project menu offers Open in Finder for a persisted project root and disables it for legacy projects without one. Opening the correct folder, keyboard access and visual states still need a signed running-app check.
 
+The quit-while-active warning is implemented for Cmd-Q/menu Quit and last-window close, with copy limited to the possibility that quitting stops the response. Native prompt behavior remains unobserved, so Slice 11 acceptance stays open until it is checked in the running app.
+
 ## Next and acceptance gaps
 
 - **Learned:** fix and verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
