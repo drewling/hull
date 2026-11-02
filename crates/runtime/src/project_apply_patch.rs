@@ -9,8 +9,10 @@ use hull_core::ProjectRelativePath;
 use thiserror::Error;
 
 use crate::{Runtime, project_mutation::ProjectMutationContext};
-use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
-use hull_store::{ProjectMutationAfterImage, ProjectMutationCapture, StoreError};
+use hull_core::{CommandId, ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
+use hull_store::{
+    PatchRecoveryWrite, ProjectMutationAfterImage, ProjectMutationCapture, StoreError,
+};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -86,6 +88,7 @@ pub(crate) enum ApplyPatchError {
 }
 
 struct StagedChange {
+    command_id: CommandId,
     change: PlannedFileChange,
     target: PathBuf,
     stage: Option<PathBuf>,
@@ -184,6 +187,9 @@ fn tool_outcome_message(outcome: ToolOutcome) -> String {
 }
 
 impl Runtime {
+    // Keep the journal/install/rollback/settlement sequence together so every early return is
+    // reviewable against the durable batch state it leaves behind.
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,
@@ -213,37 +219,150 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
+        let mut staged = match tokio::task::spawn_blocking({
+            let root = root.clone();
+            move || stage_patch(&root, planned)
+        })
+        .await
+        {
+            Ok(Ok(staged)) => staged,
+            Ok(Err(error)) => return patch_error("patch_failed", &error.to_string()),
+            Err(_) => return patch_error("patch_failed", "patch staging could not complete"),
+        };
+        let batch_id = CommandId::new();
+        let recovery_writes = staged
+            .iter()
+            .map(|item| PatchRecoveryWrite {
+                command_id: item.command_id,
+                path: item.change.path.clone(),
+                before_hash: item.change.before.as_deref().map(ContentHash::sha256),
+                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
+            })
+            .collect::<Vec<_>>();
+        let journal_root = root.clone();
+        let run = context.run.run;
+        let tool_round = context.tool_round;
+        let fence = context.fence();
+        if let Err(error) = self
+            .store_call(move |store| {
+                store.prepare_project_patch_batch(
+                    batch_id,
+                    journal_root,
+                    project,
+                    run,
+                    tool_round,
+                    &recovery_writes,
+                    fence,
+                )
+            })
+            .await
+        {
+            cleanup_stages(&staged);
+            return patch_error("patch_failed", &error.to_string());
+        }
         let captures = match self
-            .capture_patch_snapshots(project, &root, context, &planned)
+            .capture_patch_snapshots(
+                project,
+                &root,
+                context,
+                &staged
+                    .iter()
+                    .map(|item| item.change.clone())
+                    .collect::<Vec<_>>(),
+            )
             .await
         {
             Ok(captures) => captures,
-            Err(error) => return patch_error("snapshot_failed", &error),
-        };
-        let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
-            Ok(staged) => staged,
             Err(error) => {
-                if !patch_outcome_requires_recovery_marker(&error) {
-                    self.discard_patch_captures(project, context, &captures)
-                        .await;
-                }
-                return error;
+                let _ = self
+                    .retire_patch_batch(batch_id, project, &root, context)
+                    .await;
+                cleanup_stages(&staged);
+                return patch_error("snapshot_failed", &error);
             }
         };
         if cancellation.is_cancelled() {
-            let outcome = rollback_cancelled_patch(staged).await;
-            if !patch_outcome_requires_recovery_marker(&outcome) {
+            let _ = self
+                .retire_patch_batch(batch_id, project, &root, context)
+                .await;
+            cleanup_stages(&staged);
+            return patch_error("cancelled", "patch was cancelled before any files changed");
+        }
+        let Ok((installed, result)) = tokio::task::spawn_blocking({
+            let cancellation = cancellation.clone();
+            move || {
+                let result = install_staged_patch(&mut staged, |_, _| {
+                    if cancellation.is_cancelled() {
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
+                });
+                (staged, result)
+            }
+        })
+        .await
+        else {
+            return patch_error(
+                "patch_rollback",
+                "patch installation outcome could not be verified; recovery journal retained",
+            );
+        };
+        staged = installed;
+        if let Err(failure) = result {
+            if failure.rollback_failed_paths.is_empty() {
+                if let Err(error) = self
+                    .retire_patch_batch(batch_id, project, &root, context)
+                    .await
+                {
+                    return patch_error(
+                        "patch_rollback",
+                        &format!(
+                            "files were restored but the recovery journal could not be retired: {error}"
+                        ),
+                    );
+                }
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return outcome;
+            return install_failure_outcome(&failure);
+        }
+        if cancellation.is_cancelled() {
+            let rollback = rollback_staged_patch_async(staged).await;
+            if matches!(&rollback, Ok(paths) if paths.is_empty()) {
+                let _ = self
+                    .retire_patch_batch(batch_id, project, &root, context)
+                    .await;
+                self.discard_patch_captures(project, context, &captures)
+                    .await;
+            }
+            return match rollback {
+                Ok(paths) if paths.is_empty() => patch_error(
+                    "cancelled",
+                    "patch was cancelled and all changed files were restored",
+                ),
+                Ok(paths) => patch_error(
+                    "patch_rollback",
+                    &format!(
+                        "patch was cancelled; rollback could not restore: {}",
+                        display_paths(&paths)
+                    ),
+                ),
+                Err(()) => patch_error(
+                    "patch_rollback",
+                    "patch was cancelled; rollback could not be verified",
+                ),
+            };
         }
         if let Err(error) = self
-            .complete_patch_snapshots(project, context, &staged)
+            .complete_patch_snapshots(batch_id, project, &root, context, &staged)
             .await
         {
             let rollback_failed_paths = rollback_staged_patch_async(staged).await;
             if matches!(&rollback_failed_paths, Ok(paths) if paths.is_empty()) {
+                let _ = self
+                    .retire_patch_batch(batch_id, project, &root, context)
+                    .await;
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
@@ -272,7 +391,9 @@ impl Runtime {
 
     async fn complete_patch_snapshots(
         &self,
+        batch_id: CommandId,
         project: ProjectId,
+        root: &Path,
         context: &ProjectMutationContext,
         staged: &[StagedChange],
     ) -> Result<(), String> {
@@ -287,8 +408,11 @@ impl Runtime {
         let seat = context.fence().seat;
         let tool_round = context.tool_round;
         let fence = context.fence();
+        let root = root.to_path_buf();
         self.store_call(move |store| {
-            store.complete_project_mutation_snapshots(
+            store.complete_project_patch_batch(
+                batch_id,
+                root,
                 project,
                 run,
                 seat,
@@ -296,6 +420,22 @@ impl Runtime {
                 &after_images,
                 fence,
             )
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    async fn retire_patch_batch(
+        &self,
+        batch_id: CommandId,
+        project: ProjectId,
+        root: &Path,
+        context: &ProjectMutationContext,
+    ) -> Result<(), String> {
+        let root = root.to_path_buf();
+        let run = context.run.run;
+        self.store_call(move |store| {
+            store.retire_project_patch_batch(batch_id, root, project, run, None)
         })
         .await
         .map_err(|error| error.to_string())
@@ -419,27 +559,12 @@ async fn stage_and_install_patch(
     planned: Vec<PlannedFileChange>,
     cancellation: CancellationToken,
 ) -> Result<Vec<StagedChange>, ToolOutcome> {
-    let root_for_stage = root.to_path_buf();
-    let staged =
-        match tokio::task::spawn_blocking(move || stage_patch(&root_for_stage, planned)).await {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return Err(patch_error("patch_failed", &error.to_string())),
-            Err(_) => {
-                return Err(patch_error(
-                    "patch_failed",
-                    "patch staging could not complete",
-                ));
-            }
-        };
-    if cancellation.is_cancelled() {
-        cleanup_stages(&staged);
-        return Err(patch_error(
-            "cancelled",
-            "patch was cancelled before any files changed",
-        ));
-    }
+    let root = root.to_path_buf();
+    let mut staged = tokio::task::spawn_blocking(move || stage_patch(&root, planned))
+        .await
+        .map_err(|_| patch_error("patch_failed", "patch staging could not complete"))?
+        .map_err(|error| patch_error("patch_failed", &error.to_string()))?;
     let (staged, result) = tokio::task::spawn_blocking(move || {
-        let mut staged = staged;
         let result = install_staged_patch(&mut staged, |_, _| {
             if cancellation.is_cancelled() {
                 Err(())
@@ -453,31 +578,11 @@ async fn stage_and_install_patch(
     .map_err(|_| {
         patch_error(
             "patch_rollback",
-            "patch installation outcome could not be verified; recovery marker retained",
+            "undo install outcome could not be verified",
         )
     })?;
     result.map_err(|failure| install_failure_outcome(&failure))?;
     Ok(staged)
-}
-
-async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
-    match rollback_staged_patch_async(staged).await {
-        Ok(paths) if paths.is_empty() => patch_error(
-            "cancelled",
-            "patch was cancelled and all changed files were restored",
-        ),
-        Ok(paths) => patch_error(
-            "patch_rollback",
-            &format!(
-                "patch was cancelled; rollback could not restore: {}",
-                display_paths(&paths)
-            ),
-        ),
-        Err(()) => patch_error(
-            "patch_rollback",
-            "patch was cancelled; rollback could not be verified",
-        ),
-    }
 }
 
 async fn rollback_staged_patch_async(
@@ -496,6 +601,7 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
 }
 
 /// Unresolved rollback leaves pending snapshots as the only fail-closed startup marker.
+#[cfg(test)]
 fn patch_outcome_requires_recovery_marker(outcome: &ToolOutcome) -> bool {
     matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
 }
@@ -909,6 +1015,7 @@ fn stage_patch(
                 })
                 .transpose()?;
             Ok(StagedChange {
+                command_id: CommandId::new(),
                 change,
                 target,
                 stage,
@@ -1320,7 +1427,7 @@ mod tests {
             })
             .unwrap_err();
 
-            assert!(failure.rollback_failed_paths.is_empty());
+            assert_eq!(failure.rollback_failed_paths, Vec::new());
             assert_eq!(
                 std::fs::read(root.join("one.txt")).unwrap(),
                 b"before one\n"
