@@ -407,6 +407,58 @@ fn independent_store_open_is_rejected_in_process_and_from_second_process() {
     coordinator.verify_durability().unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn coordinator_lock_cannot_be_bypassed_with_database_symlink() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("coordinator.sqlite3");
+    let alias = directory.path().join("database-alias.sqlite3");
+    let coordinator = Store::open(&database).unwrap();
+    std::os::unix::fs::symlink(&database, &alias).unwrap();
+
+    let output = child_command("open-while-coordinator-live", &alias)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("launch second process through database symlink");
+    assert!(
+        output.status.success(),
+        "a symlink alias must resolve to the active coordinator lock; stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
+    );
+    coordinator.verify_durability().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn coordinator_lock_resolves_dangling_database_symlink_before_creation() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("coordinator.sqlite3");
+    let alias = directory.path().join("database-alias.sqlite3");
+    std::os::unix::fs::symlink(&database, &alias).unwrap();
+    let coordinator = Store::open(&alias).unwrap();
+
+    let output = child_command("open-while-coordinator-live", &database)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("launch second process through the canonical database path");
+    assert!(
+        output.status.success(),
+        "a dangling symlink must lock its future database target; stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
+    );
+    coordinator.verify_durability().unwrap();
+}
+
 #[test]
 fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let directory = TempDir::new().unwrap();
