@@ -2,7 +2,8 @@
 //!
 //! Capture-only command:
 //! `cargo run -p hull-runtime --example user_model_capture_seed -- "$HOME/.jcode/scratch/hull-user-model-capture"`
-//! Add `--many` for a 30-belief scroll fixture or `--empty` for the first-run, learning-off state.
+//! Add `--many` for a 30-belief scroll fixture, `--many-evidence` for a page of 100+ episodes,
+//! or `--empty` for the first-run, learning-off state.
 //! Then launch Hull with `--data-dir` set to that same path. The directory must be fresh and under
 //! `$HOME/.jcode/scratch` (or `$JCODE_SCRATCH_DIR`). All records are committed through Store and
 //! Runtime APIs, and the project name explicitly labels the sample as capture-only.
@@ -12,12 +13,11 @@ use hull_core::{
     BlockedWorkContext, CommandId, ConditionalBelief, ConditionalBeliefInput, ContentHash,
     DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionState, DecisionUrgency, DecisionValue, DomainEvent, EventCursor, EvidenceCursor,
-    EvidenceEpisode, EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
-    ModelDimension, ModelRevision, ModelScope, ModelSource, ModelSourceId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
-    SourcePermissions, SourceRevision, SourceStatus, Timestamp, UserModelRevision,
-    UserModelRevisionId, UserModelRevisionInput,
+    DecisionState, DecisionUrgency, DecisionValue, DomainEvent, EventCursor, EvidenceEpisode,
+    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension,
+    ModelRevision, ModelScope, ModelSource, ModelSourceId, ProjectId, ProjectRelativePath,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourcePermissions, SourceRevision,
+    SourceStatus, Timestamp, UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_runtime::{ImportAdoptionSelection, Runtime, ShutdownMode};
 use hull_store::{
@@ -37,13 +37,17 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let mut many = false;
+    let mut many_evidence = false;
     let mut empty = false;
     for arg in args {
         match arg.to_str() {
             Some("--many") if !many && !empty => many = true,
-            Some("--empty") if !many && !empty => empty = true,
+            Some("--many-evidence") if !many_evidence && !empty => many_evidence = true,
+            Some("--empty") if !many && !many_evidence && !empty => empty = true,
             _ => {
-                eprintln!("usage: user_model_capture_seed <fresh-scratch-dir> [--many | --empty]");
+                eprintln!(
+                    "usage: user_model_capture_seed <fresh-scratch-dir> [--many] [--many-evidence] | [--empty]"
+                );
                 return ExitCode::from(2);
             }
         }
@@ -63,7 +67,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(seed(&root, many, empty)) {
+    match runtime.block_on(seed(&root, many, many_evidence, empty)) {
         Ok(()) => {
             println!("Seeded capture-only user-model data at {}", root.display());
             ExitCode::SUCCESS
@@ -118,7 +122,12 @@ fn validate_scratch_target(root: &Path) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_lines)]
-async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn seed(
+    root: &Path,
+    many: bool,
+    many_evidence: bool,
+    empty: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
     let scope = ModelScope::Project(project);
@@ -193,6 +202,20 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         "Show real data over placeholders.",
         "Unknown values should remain visible as unknown.",
     )?;
+    if many_evidence {
+        for index in 0..105 {
+            let question = format!("Capture-only evidence example {index:03}");
+            seed_answer(
+                &store,
+                project,
+                worker,
+                fence,
+                &question,
+                "Keep the user-visible outcome clear.",
+                "Illustrative capture-only answer.",
+            )?;
+        }
+    }
 
     let source_id = ModelSourceId::new();
     let source_path = root.join("capture-only/seeded-answers.md");
@@ -222,6 +245,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         .state_revision;
     let mut cursor = EventCursor::new(0);
     let mut episodes = Vec::new();
+    let mut evidence_has_next_page = false;
     loop {
         let progress = runtime
             .ingest_user_behavior(
@@ -242,14 +266,19 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         let page = runtime
             .user_model_evidence_page(model, scope.clone(), None, 100, 1024 * 1024)
             .await?;
+        evidence_has_next_page = page.next.is_some();
         episodes = page.episodes;
     }
-    if episodes.len() < 3 {
+    let minimum_episodes = if many_evidence { 100 } else { 3 };
+    if episodes.len() < minimum_episodes {
         return Err(format!(
-            "expected three recorded manual choices, found {}",
+            "expected at least {minimum_episodes} recorded manual choices, found {}",
             episodes.len()
         )
         .into());
+    }
+    if many_evidence && !evidence_has_next_page {
+        return Err("expected a continuation page beyond the first 100 evidence episodes".into());
     }
 
     let import_path = root.join("capture-only/imported-decisions.jsonl");
@@ -347,7 +376,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
             },
             belief: text,
             supporting: if index == 0 {
-                evidence_ids.clone()
+                evidence_ids.iter().take(32).copied().collect()
             } else {
                 evidence_ids.iter().take(3).copied().collect()
             },
@@ -370,7 +399,7 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         previous: None,
         scope: scope.clone(),
         expected_state: current.state_revision,
-        evidence_cursor: EvidenceCursor::new(episodes.len() as u64),
+        evidence_cursor: current.evidence_cursor,
         policy_revision: 1,
         beliefs,
         insufficient_dimensions: vec![ModelDimension::Communication],

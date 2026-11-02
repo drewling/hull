@@ -6,14 +6,17 @@ use hull_core::{
     SourceStatus, TaskId, Timestamp, UserModelId, UserModelRevisionId,
 };
 use hull_runtime::{
-    CommitReceipt, CorrectUserModelEvidenceInput, ModelSourcePage, RemoveModelSourceInput,
-    UserModelSnapshot,
+    CommitReceipt, CorrectUserModelEvidenceInput, EvidencePageCursor, ModelSourcePage,
+    RemoveModelSourceInput, UserModelSnapshot,
 };
 use hull_runtime::{
     EnsureNativeSeatForStart, EvidenceEpisodePage, ImportAdoptionSelection, ImportPreview,
     RewriteUserModelInput, RewriteUserModelOutcome, RuntimeCommand, RuntimeError,
 };
 use std::path::PathBuf;
+
+const USER_MODEL_EVIDENCE_PAGE_LIMIT: usize = 100;
+const USER_MODEL_EVIDENCE_PAGE_MAX_BYTES: usize = 256 * 1024;
 
 pub(crate) struct UserModelLoadOutcome {
     pub selection: ProjectSelection,
@@ -128,8 +131,8 @@ impl RuntimeProjectData {
                                 model,
                                 selected_scope.clone(),
                                 None,
-                                100,
-                                256 * 1024
+                                USER_MODEL_EVIDENCE_PAGE_LIMIT,
+                                USER_MODEL_EVIDENCE_PAGE_MAX_BYTES
                             ),
                             runtime.user_model_sources_page(
                                 model,
@@ -155,6 +158,39 @@ impl RuntimeProjectData {
             Err(ProjectLoadError::from(RuntimeError::InvalidUserModelInput))
         };
         UserModelLoadOutcome { selection, result }
+    }
+
+    pub async fn load_user_model_evidence_page(
+        &self,
+        model: UserModelId,
+        scope: ModelScope,
+        cursor: EvidencePageCursor,
+    ) -> Result<EvidenceEpisodePage, ProjectLoadError> {
+        if !scope_matches(&scope, self.project) || cursor.model != model || cursor.scope != scope {
+            return Err(ProjectLoadError::from(RuntimeError::InvalidUserModelInput));
+        }
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .user_model_evidence_page(
+                        model,
+                        scope,
+                        Some(cursor),
+                        USER_MODEL_EVIDENCE_PAGE_LIMIT,
+                        USER_MODEL_EVIDENCE_PAGE_MAX_BYTES,
+                    )
+                    .await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
     }
 
     pub async fn preview_user_model_import(
