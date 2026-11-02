@@ -55,8 +55,6 @@ pub struct EnsureNativeSeatInput {
     pub candidate: SeatId,
     /// Set only when the user explicitly chose a seat. Auto mode must pass `None`.
     pub explicitly_selected: Option<SeatId>,
-    /// Cursor of the complete roster used for advisory selection.
-    pub expected_cursor: EventCursor,
 }
 
 type SeatControlSessionRow = (

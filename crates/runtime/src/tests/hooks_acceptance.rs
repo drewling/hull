@@ -55,6 +55,7 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
         Arc::new(ConfigurableToolProvider {
             calls: calls.clone(),
             saw_tool_result: saw_tool_result.clone(),
+            tool_name: "project.write_file",
             fragment: serde_json::to_string(&arguments).unwrap(),
             arguments,
         }),
@@ -280,7 +281,14 @@ impl Provider for TwoWriteProvider {
             });
             let provider_call_id =
                 ProviderCallId::new(format!("config-event-{invocation}")).unwrap();
-            let tool_name = request.tools()[0].name.clone();
+            let Some(tool_name) = request
+                .tools()
+                .iter()
+                .find(|tool| tool.name == "project.write_file")
+                .map(|tool| tool.name.clone())
+            else {
+                return Err(ProviderError::Transient);
+            };
             let fragment = serde_json::to_string(&arguments).unwrap();
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::ToolCallStarted {
@@ -442,6 +450,7 @@ async fn settled_pre_post_and_stop_hooks_are_not_replayed_after_runtime_restart(
             Arc::new(ConfigurableToolProvider {
                 calls: calls.clone(),
                 saw_tool_result: saw_tool_result.clone(),
+                tool_name: "project.write_file",
                 fragment: serde_json::to_string(&arguments).unwrap(),
                 arguments: arguments.clone(),
             }),
