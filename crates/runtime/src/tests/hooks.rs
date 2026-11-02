@@ -560,8 +560,16 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
     assert!(!project_root.join("original.txt").exists());
     assert!(!project_root.join("must-not-be-written.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
+#[tokio::test]
+async fn pre_tool_use_exit_two_prevents_file_write() {
     let root = tempfile::tempdir().unwrap();
+    let initial = serde_json::json!({
+        "path": "original.txt",
+        "content": "original",
+        "expected_hash": null
+    });
     let (runtime, project, run, project_root, submission) = Box::pin(run_hooked_project_write(
         root.path(),
         initial,
