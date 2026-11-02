@@ -37,6 +37,7 @@ impl Store {
                     status: UsageStatus::Unknown,
                     token_coverage: UsageCoverage::Unknown,
                     tokens: None,
+                    total_tokens: None,
                     cost_coverage: UsageCoverage::Unknown,
                     costs: Vec::new(),
                     catalog_revisions: Vec::new(),
