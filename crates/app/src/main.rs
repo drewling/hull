@@ -21,6 +21,7 @@ mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
 mod palette;
+mod panic_log;
 mod project_home;
 pub mod provider_usage;
 mod routines_view;
@@ -51,7 +52,6 @@ fn main() {
     if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }
-    hull_runtime::diagnostics::init();
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
@@ -63,6 +63,12 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let panic_data_dir = launch
+        .data_dir
+        .clone()
+        .or_else(|| hull_runtime::cli::default_data_dir().ok());
+    panic_log::install(panic_data_dir.as_deref());
+    hull_runtime::diagnostics::init();
     // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
     // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
     let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
