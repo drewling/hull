@@ -144,7 +144,9 @@ enum TranscriptPageError {
 
 fn classify_transcript_page_error(error: &crate::RuntimeError) -> TranscriptPageError {
     match error {
-        crate::RuntimeError::Store(hull_store::StoreError::InvalidTranscriptCursor) => {
+        crate::RuntimeError::Store(error)
+            if error.is_kind(&hull_store::StoreError::InvalidTranscriptCursor) =>
+        {
             TranscriptPageError::InvalidCursor
         }
         _ => TranscriptPageError::Unavailable,
