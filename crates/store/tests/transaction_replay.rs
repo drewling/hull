@@ -72,7 +72,7 @@ fn version_52_upgrade_preserves_pending_wake_intents() {
     let version = verification
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, i64::from(CURRENT_SCHEMA_VERSION));
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn create_project(store: &Store) -> ProjectId {
