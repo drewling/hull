@@ -793,6 +793,9 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     assert_eq!(wakes[0].id, wake);
     assert_eq!(wakes[0].task, task);
     assert_eq!(wakes[0].target, requester);
+    let answer_context = wakes[0].continuation_context.as_deref().unwrap();
+    assert!(answer_context.contains("Which option should we use?"));
+    assert!(answer_context.contains("Proceed with the reviewed remediation"));
     let work = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(work.obligations[0].blocked_reason, None);
     assert_eq!(work.obligations[0].queue_version, 3);

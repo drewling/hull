@@ -841,10 +841,11 @@ async fn answer_inbox(
         model_proposal: None,
         note: None,
     };
-    let continuation_wake = matches!(
-        &answer.payload,
-        DecisionResponsePayload::ResolveBlock { .. }
-    )
+    let continuation_wake = (decision.blocker_pin.is_some()
+        || matches!(
+            &answer.payload,
+            DecisionResponsePayload::ResolveBlock { .. }
+        ))
     .then(WakeId::new);
     let submission = runtime
         .answer_decision_with_learning(AnswerDecisionInput {

@@ -880,5 +880,13 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 52)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 52 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction
+            .execute_batch("ALTER TABLE wake_intents ADD COLUMN continuation_context TEXT;")?;
+        transaction.pragma_update(None, "user_version", 53)?;
+        transaction.commit()?;
+    }
     Ok(())
 }

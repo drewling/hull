@@ -674,7 +674,7 @@ impl Store {
                 }
                 snapshot.model_proposal = Some(proposal);
             }
-            let resolves_block = matches!(answer.payload, hull_core::DecisionResponsePayload::ResolveBlock { .. });
+            let resolves_block = snapshot.blocker_pin.is_some();
             if resolves_block != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
             }
@@ -741,8 +741,14 @@ impl Store {
                     DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
                 )?;
                 transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-                    params![wake.to_string(), scope.project().to_string(), pin.task.to_string(), pin.owner.to_string()],
+                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
+                    params![
+                        wake.to_string(),
+                        scope.project().to_string(),
+                        pin.task.to_string(),
+                        pin.owner.to_string(),
+                        decision_answer_context(&snapshot, answer)?,
+                    ],
                 )?;
                 last = crate::append_event(
                     &transaction,
@@ -841,4 +847,27 @@ impl Store {
             Ok(receipt)
         })
     }
+}
+
+fn decision_answer_context(
+    snapshot: &DecisionSnapshot,
+    answer: &hull_core::DecisionAnswer,
+) -> Result<Option<String>, StoreError> {
+    let Some(option) = snapshot
+        .request
+        .response_options
+        .iter()
+        .find(|option| option.id == answer.selected_option)
+    else {
+        return Err(StoreError::InvalidDecision);
+    };
+    let context = serde_json::json!({
+        "question": &snapshot.request.question,
+        "selected_option": &option.label,
+        "response": &answer.payload,
+        "note": &answer.note,
+    });
+    serde_json::to_string(&context)
+        .map(Some)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }

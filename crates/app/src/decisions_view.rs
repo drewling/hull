@@ -1195,7 +1195,7 @@ impl DecisionsView {
         let Some(selected) = self.state.selected() else {
             return;
         };
-        let continuation_wake = continuation_wake(&payload);
+        let continuation_wake = continuation_wake(&payload, selected.blocker_pin.is_some());
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: selected.request.id,
@@ -1463,8 +1463,12 @@ impl DecisionsView {
     }
 }
 
-fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
-    matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
+fn continuation_wake(
+    payload: &DecisionResponsePayload,
+    resumes_pinned_work: bool,
+) -> Option<WakeId> {
+    (resumes_pinned_work || matches!(payload, DecisionResponsePayload::ResolveBlock { .. }))
+        .then(WakeId::new)
 }
 
 fn requires_answer_confirmation(payload: &DecisionResponsePayload, confirmed: bool) -> bool {
