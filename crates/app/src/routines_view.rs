@@ -79,6 +79,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
         Ok("error") => Some(RoutinesCaptureFixture::LoadError),
         Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
         Ok("later-page-failure") => Some(RoutinesCaptureFixture::LaterPageFailure),
+        Ok("preview-error") => Some(RoutinesCaptureFixture::PreviewError),
         Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
         Ok("custom-weekly-editor") => Some(RoutinesCaptureFixture::CustomWeeklyEditor),
         Ok("refreshed-conflict") => Some(RoutinesCaptureFixture::RefreshedConflict),
@@ -92,6 +93,7 @@ enum RoutinesCaptureFixture {
     LoadError,
     LastRuns,
     LaterPageFailure,
+    PreviewError,
     PrefilledEditor,
     CustomWeeklyEditor,
     RefreshedConflict,
@@ -340,6 +342,11 @@ impl RoutinesView {
                     view.state.error = true;
                 }
             }
+            Some(RoutinesCaptureFixture::PreviewError) => {
+                if !view.load_preview_error_capture() {
+                    view.state.error = true;
+                }
+            }
             Some(RoutinesCaptureFixture::PrefilledEditor) => {
                 let target = view
                     .seat_names
@@ -414,6 +421,20 @@ impl RoutinesView {
             )),
         };
         self.state.apply(failure)
+    }
+
+    #[cfg(debug_assertions)]
+    fn load_preview_error_capture(&mut self) -> bool {
+        if !self.load_last_runs_capture() {
+            return false;
+        }
+        let Some(routine) = self.state.rows.get(1) else {
+            return false;
+        };
+        self.state
+            .previews
+            .insert(routine.id, Err(ProjectLoadError::Busy));
+        true
     }
 
     #[cfg(debug_assertions)]
@@ -651,6 +672,11 @@ impl RoutinesView {
                 }
                 Some(RoutinesCaptureFixture::LaterPageFailure) => {
                     if !self.load_later_page_failure_capture() {
+                        self.state.error = true;
+                    }
+                }
+                Some(RoutinesCaptureFixture::PreviewError) => {
+                    if !self.load_preview_error_capture() {
                         self.state.error = true;
                     }
                 }
@@ -898,6 +924,21 @@ impl RoutinesView {
                 view.load_missing_previews(cx);
             });
         }));
+    }
+
+    fn retry_preview(&mut self, routine: RoutineId, cx: &mut Context<Self>) {
+        let exists_and_enabled = self
+            .state
+            .rows
+            .iter()
+            .any(|row| row.id == routine && row.enabled);
+        if !exists_and_enabled || !matches!(self.state.previews.get(&routine), Some(Err(_))) {
+            return;
+        }
+
+        self.state.previews.remove(&routine);
+        self.load_missing_previews(cx);
+        cx.notify();
     }
 
     fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
@@ -2117,6 +2158,14 @@ mod tests {
         assert_eq!(
             next_run_fallback_label(&Ok(hull_runtime::RoutineNextRunPreview::Unavailable)),
             "Next run pending"
+        );
+    }
+
+    #[test]
+    fn busy_next_run_preview_shows_retryable_failure() {
+        assert_eq!(
+            next_run_fallback_label(&Err(crate::shell::runtime_data::ProjectLoadError::Busy)),
+            "Next run unavailable"
         );
     }
 }
