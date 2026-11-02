@@ -174,7 +174,7 @@ impl RoutinesView {
             DeclaredResultLoad::Loading => div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Loading declared result…")
+                .child("Loading result…")
                 .into_any_element(),
             DeclaredResultLoad::Loaded(Err(_)) => div()
                 .flex()
@@ -184,7 +184,7 @@ impl RoutinesView {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Couldn't load declared result."),
+                        .child("Couldn't load result."),
                 )
                 .child(
                     Button::new(format!("routine-result-retry-{routine}"))
@@ -213,26 +213,42 @@ impl RoutinesView {
                     snapshot.task,
                     completion,
                 ) {
-                    DeclaredResultValue::Text(result) => div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text)
-                        .child(result)
-                        .into_any_element(),
+                    DeclaredResultValue::Text(result) => {
+                        let result = div()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text)
+                            .child(result);
+                        if uncertain {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XS))
+                                .child(
+                                    div()
+                                        .text_size(px(BODY_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(
+                                            "The run may not have finished. This is what it declared.",
+                                        ),
+                                )
+                                .child(result)
+                                .into_any_element()
+                        } else {
+                            result.into_any_element()
+                        }
+                    }
                     DeclaredResultValue::NoDeclaration => div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child("No declared result for this run.")
                         .into_any_element(),
-                    DeclaredResultValue::DifferentSource => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("The saved result belongs to a different run.")
-                        .into_any_element(),
-                    DeclaredResultValue::BindingMismatch => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No result is linked to this routine run.")
-                        .into_any_element(),
+                    DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("No result is linked to this run.")
+                            .into_any_element()
+                    }
                 }
             }
         };
@@ -254,7 +270,7 @@ impl RoutinesView {
                             .text_size(px(META_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
-                            .child("Declared result"),
+                            .child("Result"),
                     )
                     .when(uncertain, |header| {
                         header.child(
@@ -296,7 +312,7 @@ impl RoutinesView {
             .gap(px(spacing::XS))
             .child(
                 Button::new(format!("routine-result-{routine_id}"))
-                    .label("Declared result")
+                    .label("Result")
                     .small()
                     .ghost()
                     .disabled(last_run.is_none())
