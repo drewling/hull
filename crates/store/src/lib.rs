@@ -481,6 +481,8 @@ pub enum StoreError {
     InvalidUserModelCursor,
     #[error("todo plan is invalid")]
     InvalidTodoPlan,
+    #[error("todo plan exceeds the saved-plan byte limit")]
+    TodoPlanTooLarge,
     #[error("todo plan access is not authorized for this actor")]
     TodoNotAuthorized,
 }

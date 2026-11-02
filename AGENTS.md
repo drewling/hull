@@ -56,6 +56,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Name tests for the behavior they protect (`routine_wakes_dormant_seat`), never for a slice or work package (`slice05_*`, `f5a2_*`, `w2a_*`).
 - Write a test only when an architect would call it worth keeping: it guards behavior people rely on, a tricky edge, or a failure that would be costly or silent. Prefer a few meaningful tests over many shallow ones.
 - No tests for trivial getters, plumbing, one-line wrappers, or things the compiler already guarantees. No tests that mirror the implementation line by line.
+- For Runtime tool schema changes, check the supported keywords in `crates/runtime/src/tool_schema.rs` and run tool-registration tests; an unsupported keyword rejects the Runtime.
 - Slice acceptance runs are proof for the PR, not a permanent file. Keep one only if it would catch a real regression, and fold it into the feature's normal tests.
 - Any end-to-end test, acceptance test or demo that exercises a model path runs once against a real model with a tiny prompt ("hi" is enough). Use the cheapest: Claude Haiku 5.5 and GPT-6 Luna, both on low effort. Never use bigger models or long prompts. Keep fake providers for fast unit checks and failures a real model cannot reproduce. Show the real run's output in "Show it".
 
