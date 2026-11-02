@@ -64,6 +64,40 @@ enum HistoryLoad {
     Failed,
 }
 
+#[derive(Clone, Copy, Default)]
+enum ChatFindState {
+    #[default]
+    Closed,
+    Open {
+        active_match: usize,
+    },
+}
+
+impl ChatFindState {
+    fn is_open(self) -> bool {
+        matches!(self, Self::Open { .. })
+    }
+
+    fn active_match(self) -> Option<usize> {
+        match self {
+            Self::Closed => None,
+            Self::Open { active_match } => Some(active_match),
+        }
+    }
+
+    fn set_active_match(&mut self, index: usize) {
+        if let Self::Open { active_match } = self {
+            *active_match = index;
+        }
+    }
+
+    fn open(&mut self) {
+        if matches!(self, Self::Closed) {
+            *self = Self::Open { active_match: 0 };
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum StreamDisposition {
     Continue,
@@ -90,8 +124,7 @@ pub(crate) struct HullConversationView {
     _editor_subscription: Subscription,
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
-    find_open: bool,
-    find_match_index: usize,
+    find_state: ChatFindState,
     command_source: Option<RuntimeProjectData>,
     command_suggestion_state: CommandSuggestionState,
     command_discovery_generation: u64,
@@ -156,12 +189,17 @@ impl HullConversationView {
             } => this.submit(cx),
             _ => {}
         });
-        let find_input_subscription = cx.subscribe(&find_input, |this, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.find_match_index = 0;
+        let find_input_subscription = cx.subscribe(&find_input, |this, _, event, cx| match event {
+            InputEvent::Change => {
+                this.find_state.set_active_match(0);
                 this.reveal_find_match(cx);
                 cx.notify();
             }
+            InputEvent::PressEnter {
+                secondary: false,
+                shift,
+            } => this.move_find_match(!*shift, cx),
+            _ => {}
         });
         let mut view = Self {
             controller,
@@ -169,8 +207,7 @@ impl HullConversationView {
             _editor_subscription: editor_subscription,
             find_input,
             _find_input_subscription: find_input_subscription,
-            find_open: false,
-            find_match_index: 0,
+            find_state: ChatFindState::Closed,
             command_source: None,
             command_suggestion_state: CommandSuggestionState::Idle,
             command_discovery_generation: 0,
@@ -222,23 +259,22 @@ impl HullConversationView {
     }
 
     fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.find_open {
-            self.find_match_index = 0;
-        }
-        self.find_open = true;
+        self.find_state.open();
         self.find_input.read(cx).focus_handle(cx).focus(window, cx);
+        self.find_input
+            .update(cx, |input, input_cx| input.select_all(window, input_cx));
         self.reveal_find_match(cx);
         cx.notify();
     }
 
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = false;
+        self.find_state = ChatFindState::Closed;
         self.focus_composer(window, cx);
         cx.notify();
     }
 
     fn search_matches(&self, cx: &mut Context<Self>) -> Vec<find::ChatFindMatch> {
-        let query = self.find_input.read(cx).value().to_owned();
+        let query = self.find_input.read(cx).value().clone();
         let response_texts = self
             .turns
             .iter()
@@ -248,27 +284,34 @@ impl HullConversationView {
     }
 
     fn reveal_find_match(&self, cx: &mut Context<Self>) {
+        let Some(active_match) = self.find_state.active_match() else {
+            return;
+        };
         let matches = self.search_matches(cx);
-        if let Some(found) = matches.get(self.find_match_index % matches.len().max(1)) {
+        if let Some(found) = matches.get(active_match % matches.len().max(1)) {
             self.list.scroll_to_reveal_item(found.turn_index);
         }
     }
 
     fn move_find_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(current_index) = self.find_state.active_match() else {
+            return;
+        };
         let matches = self.search_matches(cx);
         if matches.is_empty() {
-            self.find_match_index = 0;
+            self.find_state.set_active_match(0);
             return;
         }
 
-        let current = self.find_match_index % matches.len();
-        self.find_match_index = if forward {
+        let current = current_index % matches.len();
+        let next_index = if forward {
             (current + 1) % matches.len()
         } else {
             (current + matches.len() - 1) % matches.len()
         };
+        self.find_state.set_active_match(next_index);
         self.list
-            .scroll_to_reveal_item(matches[self.find_match_index].turn_index);
+            .scroll_to_reveal_item(matches[next_index].turn_index);
         cx.notify();
     }
 
@@ -995,6 +1038,44 @@ impl HullConversationView {
         })
     }
 
+    fn render_find_navigation(
+        matches: &[find::ChatFindMatch],
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .flex()
+            .gap(px(spacing::XS))
+            .child(
+                Button::new("hull-find-previous")
+                    .accessibility_label("Previous match")
+                    .icon(IconName::ChevronUp)
+                    .small()
+                    .ghost()
+                    .tooltip("Previous match")
+                    .disabled(matches.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
+            )
+            .child(
+                Button::new("hull-find-next")
+                    .accessibility_label("Next match")
+                    .icon(IconName::ChevronDown)
+                    .small()
+                    .ghost()
+                    .tooltip("Next match")
+                    .disabled(matches.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
+            )
+            .child(
+                Button::new("hull-find-close")
+                    .accessibility_label("Close find")
+                    .icon(IconName::Close)
+                    .small()
+                    .ghost()
+                    .tooltip("Close find")
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            )
+    }
+
     fn render_find_toolbar(
         &self,
         theme: &Theme,
@@ -1003,27 +1084,12 @@ impl HullConversationView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let query_is_empty = self.find_input.read(cx).value().trim().is_empty();
-        let count = if query_is_empty {
-            "Type to search".to_owned()
-        } else if let Some(active_index) = active_index {
-            format!("{} of {}", active_index + 1, matches.len())
-        } else {
-            format!("0 of {}", matches.len())
-        };
-        let history_status = match (self.history_load, query_is_empty, active_index.is_none()) {
-            (HistoryLoad::Loading, _, true) if !query_is_empty => {
-                "No matches yet. History is still loading, so results may be incomplete."
-            }
-            (HistoryLoad::Loading, _, _) => "History is still loading. Results may be incomplete.",
-            (HistoryLoad::Ready, false, true) => "No matches in loaded conversation.",
-            (HistoryLoad::Ready, _, _) => "Searching the loaded conversation.",
-            (HistoryLoad::Failed, _, true) if !query_is_empty => {
-                "No matches in available text. History could not be loaded."
-            }
-            (HistoryLoad::Failed, _, _) => {
-                "History could not be loaded. Results may be incomplete."
-            }
-        };
+        let (count, history_status) = find_toolbar_feedback(
+            self.history_load,
+            query_is_empty,
+            matches.len(),
+            active_index,
+        );
 
         div()
             .w_full()
@@ -1043,17 +1109,6 @@ impl HullConversationView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .on_key_down(cx.listener(
-                                |this, event: &gpui::KeyDownEvent, window, cx| {
-                                    if !event.is_held
-                                        && event.keystroke.key.eq_ignore_ascii_case("enter")
-                                    {
-                                        this.move_find_match(!event.keystroke.modifiers.shift, cx);
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
                             .child(Input::new(&self.find_input).w_full()),
                     )
                     .child(
@@ -1066,39 +1121,7 @@ impl HullConversationView {
                             })
                             .child(count),
                     )
-                    .child(
-                        Button::new("hull-find-previous")
-                            .accessibility_label("Previous match")
-                            .icon(IconName::ChevronUp)
-                            .small()
-                            .ghost()
-                            .tooltip("Previous match")
-                            .disabled(matches.is_empty())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.move_find_match(false, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("hull-find-next")
-                            .accessibility_label("Next match")
-                            .icon(IconName::ChevronDown)
-                            .small()
-                            .ghost()
-                            .tooltip("Next match")
-                            .disabled(matches.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
-                    )
-                    .child(
-                        Button::new("hull-find-close")
-                            .accessibility_label("Close find")
-                            .icon(IconName::Close)
-                            .small()
-                            .ghost()
-                            .tooltip("Close find")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.close_find(window, cx)),
-                            ),
-                    ),
+                    .child(Self::render_find_navigation(matches, cx)),
             )
             .child(
                 div()
@@ -1131,15 +1154,11 @@ impl HullConversationView {
                 turns.get(index).map_or_else(
                     || div().into_any(),
                     |turn| {
-                        render_turn(
-                            turn,
-                            &theme,
-                            &weak,
-                            copied_command == Some(turn.command_id),
-                            local_errors.contains(&turn.command_id),
-                            local_errors.contains(&turn.command_id)
-                                || stream_unavailable.contains(&turn.command_id),
-                            (turn.state == HostConversationTurnState::Pending
+                        let presentation = TurnPresentation {
+                            copied_command,
+                            local_errors: &local_errors,
+                            stream_unavailable: &stream_unavailable,
+                            response_text: (turn.state == HostConversationTurnState::Pending
                                 && streaming_command == Some(turn.command_id)
                                 && !stream_reconciling.contains(&turn.command_id)
                                 && !streaming_text.is_empty())
@@ -1156,9 +1175,17 @@ impl HullConversationView {
                                     .flatten()
                                     .map(|text| (text, false))
                             }),
-                            index,
-                            &find_matches,
-                            active_find_match,
+                        };
+                        render_turn(
+                            turn,
+                            &theme,
+                            &weak,
+                            presentation,
+                            FindPresentation {
+                                matches: &find_matches,
+                                active_match: active_find_match,
+                                turn_index: index,
+                            },
                         )
                         .into_any()
                     },
@@ -1243,6 +1270,70 @@ impl HullConversationView {
             .child(self.render_composer(theme, cx))
             .child(chips)
     }
+
+    fn render_message_region(
+        &self,
+        theme: &Theme,
+        empty_ready: bool,
+        messages: gpui::Div,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when(empty_ready, |view| {
+                view.flex()
+                    .justify_center()
+                    .items_center()
+                    .px(px(spacing::LG))
+                    .child(self.render_empty_state(theme, cx))
+            })
+            .when(!empty_ready, |view| {
+                view.flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                        .px(px(spacing::LG))
+                        .py(px(spacing::XL))
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::LG))
+                        .items_start()
+                        .child(messages),
+                )
+            })
+    }
+}
+
+fn find_toolbar_feedback(
+    history_load: HistoryLoad,
+    query_is_empty: bool,
+    match_count: usize,
+    active_index: Option<usize>,
+) -> (String, &'static str) {
+    let count = if query_is_empty {
+        "Type to search".to_owned()
+    } else if let Some(active_index) = active_index {
+        format!("{} of {}", active_index + 1, match_count)
+    } else {
+        format!("0 of {match_count}")
+    };
+    let status = match (history_load, query_is_empty, active_index.is_none()) {
+        (HistoryLoad::Loading, _, true) if !query_is_empty => {
+            "No matches yet. History is still loading, so results may be incomplete."
+        }
+        (HistoryLoad::Loading, _, _) => "History is still loading. Results may be incomplete.",
+        (HistoryLoad::Ready, false, true) => "No matches in loaded conversation.",
+        (HistoryLoad::Ready, _, _) => "Searching the loaded conversation.",
+        (HistoryLoad::Failed, _, true) if !query_is_empty => {
+            "No matches in available text. History could not be loaded."
+        }
+        (HistoryLoad::Failed, _, _) => "History could not be loaded. Results may be incomplete.",
+    };
+    (count, status)
 }
 
 impl Render for HullConversationView {
@@ -1252,13 +1343,16 @@ impl Render for HullConversationView {
             false,
         );
         let empty_ready = self.turns.is_empty() && self.history_load == HistoryLoad::Ready;
-        let find_matches = if self.find_open {
+        let find_matches = if self.find_state.is_open() {
             self.search_matches(cx)
         } else {
             Vec::new()
         };
-        let active_find_match =
-            (!find_matches.is_empty()).then(|| self.find_match_index % find_matches.len());
+        let active_find_match = self
+            .find_state
+            .active_match()
+            .filter(|_| !find_matches.is_empty())
+            .map(|index| index % find_matches.len());
         let messages = self.render_messages(&theme, &find_matches, active_find_match, cx);
         let header = div()
             .w_full()
@@ -1291,7 +1385,7 @@ impl Render for HullConversationView {
                     return;
                 }
                 if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
-                    if this.find_open {
+                    if this.find_state.is_open() {
                         this.close_find(window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
@@ -1307,46 +1401,10 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .when(self.find_open, |view| {
+            .when(self.find_state.is_open(), |view| {
                 view.child(self.render_find_toolbar(&theme, &find_matches, active_find_match, cx))
             })
-            .when(empty_ready, |view| {
-                view.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .px(px(spacing::LG))
-                        .child(self.render_empty_state(&theme, cx)),
-                )
-            })
-            .when(!empty_ready, |view| {
-                view.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .w_full()
-                                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                                .px(px(spacing::LG))
-                                .py(px(spacing::XL))
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::LG))
-                                .items_start()
-                                .child(messages),
-                        ),
-                )
-            })
+            .child(self.render_message_region(&theme, empty_ready, messages, cx))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
@@ -1511,22 +1569,35 @@ async fn reconcile_stream(
     }
 }
 
+#[derive(Clone, Copy)]
+struct FindPresentation<'a> {
+    matches: &'a [find::ChatFindMatch],
+    active_match: Option<usize>,
+    turn_index: usize,
+}
+
+struct TurnPresentation<'a> {
+    copied_command: Option<CommandId>,
+    local_errors: &'a HashSet<CommandId>,
+    stream_unavailable: &'a HashSet<CommandId>,
+    response_text: Option<(String, bool)>,
+}
+
 fn render_turn(
     turn: &HostConversationTurn,
     theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
-    copied: bool,
-    local_error: bool,
-    retry_status: bool,
-    response_text: Option<(String, bool)>,
-    turn_index: usize,
-    find_matches: &[find::ChatFindMatch],
-    active_find_match: Option<usize>,
+    presentation: TurnPresentation<'_>,
+    find_presentation: FindPresentation<'_>,
 ) -> gpui::Div {
+    let command = turn.command_id;
+    let copied = presentation.copied_command == Some(command);
+    let local_error = presentation.local_errors.contains(&command);
+    let retry_status = local_error || presentation.stream_unavailable.contains(&command);
     let user_highlights = find::highlight_styles(
-        find_matches,
-        active_find_match,
-        turn_index,
+        find_presentation.matches,
+        find_presentation.active_match,
+        find_presentation.turn_index,
         find::ChatFindTarget::User,
         theme,
     );
@@ -1548,16 +1619,14 @@ fn render_turn(
                     .child(find::render_text(turn.user_text.clone(), user_highlights)),
             ),
         )
-        .when_some(response_text, |this, response| {
+        .when_some(presentation.response_text, |this, response| {
             this.child(render_response(
                 turn,
                 theme,
                 weak,
                 copied,
                 response,
-                turn_index,
-                find_matches,
-                active_find_match,
+                find_presentation,
             ))
         })
         .when_some(
@@ -1572,15 +1641,13 @@ fn render_response(
     weak: &gpui::WeakEntity<HullConversationView>,
     copied: bool,
     (text, unconfirmed): (String, bool),
-    turn_index: usize,
-    find_matches: &[find::ChatFindMatch],
-    active_find_match: Option<usize>,
+    find_presentation: FindPresentation<'_>,
 ) -> gpui::Div {
     let command = turn.command_id;
     let assistant_highlights = find::highlight_styles(
-        find_matches,
-        active_find_match,
-        turn_index,
+        find_presentation.matches,
+        find_presentation.active_match,
+        find_presentation.turn_index,
         find::ChatFindTarget::Assistant,
         theme,
     );

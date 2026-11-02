@@ -214,6 +214,14 @@ impl Theme {
             AppSeatStatus::Human => self.status_human,
         }
     }
+
+    /// A quiet fill for every search result and a stronger accent fill for the
+    /// currently selected result.
+    pub fn chat_find_highlight(self, active: bool) -> Rgba {
+        let mut color = if active { self.accent } else { self.selected };
+        color.a = if active { 0.42 } else { 0.20 };
+        color
+    }
 }
 
 // Mapping onto gpui-component / gpui-kit tokens.

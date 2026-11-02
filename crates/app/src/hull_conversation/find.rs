@@ -83,7 +83,7 @@ fn find_occurrence_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
             let range = haystack[offset].1..haystack[end - 1].2;
             if ranges
                 .last()
-                .map_or(true, |previous| range.start >= previous.end)
+                .is_none_or(|previous| range.start >= previous.end)
             {
                 ranges.push(range);
                 offset = end;
@@ -108,8 +108,7 @@ pub(super) fn highlight_styles(
         .filter(|(_, found)| found.turn_index == turn_index && found.target == target)
         .map(|(index, found)| {
             let active = Some(index) == active_match;
-            let mut background = if active { theme.accent } else { theme.selected };
-            background.a = if active { 0.24 } else { 0.32 };
+            let background = theme.chat_find_highlight(active);
             (
                 found.range.clone(),
                 HighlightStyle {
@@ -141,7 +140,10 @@ mod tests {
             find_occurrence_ranges("Möde, MÖDE!", "möde"),
             vec![0..5, 7..12]
         );
-        assert!(find_occurrence_ranges("Möde", "   ").is_empty());
+        assert_eq!(
+            find_occurrence_ranges("Möde", "   "),
+            Vec::<Range<usize>>::new()
+        );
     }
 
     #[test]
