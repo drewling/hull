@@ -191,15 +191,6 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
-    /// Returns the number of skills excluded by a registry entry-count limit.
-    ///
-    /// No such limit is currently applied, so this returns zero. This does not indicate whether
-    /// filesystem discovery was complete; use [`Self::diagnostics`] for incomplete scans.
-    #[must_use]
-    pub const fn omitted(&self) -> usize {
-        0
-    }
-
     /// Returns the bounded metadata-only index supplied to the model.
     #[must_use]
     pub fn model_index(&self) -> String {
@@ -871,7 +862,6 @@ mod tests {
         }
         let registry = SkillRegistry::discover(Some(&project), None);
         assert_eq!(registry.entries().len(), 66);
-        assert_eq!(registry.omitted(), 0);
         let index = registry.model_index();
         assert!(index.contains("- skill-65: A small skill."));
         assert!(!index.contains("additional skills omitted"));
