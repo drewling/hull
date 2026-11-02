@@ -515,6 +515,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn overflowed_transcript_cursor_requires_restart_without_losing_messages() {
     let directory = TempDir::new().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
