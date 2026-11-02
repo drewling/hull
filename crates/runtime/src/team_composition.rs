@@ -1,8 +1,9 @@
 use crate::{
-    Actor, CommandId, CreateMissionInput, CreatePodInput, OwnerFence, PodId, ProjectId,
-    RenamePodInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, OwnerFence, PodId,
+    ProjectId, RenamePodInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall,
+    ToolOutcome,
 };
-use hull_core::{ContentBlock, MissionId};
+use hull_core::{ContentBlock, MissionId, Scope, SliceId};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -97,6 +98,13 @@ struct CreateMissionArguments {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateSliceArguments {
+    mission_id: MissionId,
+    name: String,
+}
+
 pub(super) async fn create_mission(
     runtime: &Runtime,
     project: ProjectId,
@@ -138,6 +146,47 @@ pub(super) async fn create_mission(
     match runtime.create_mission_for_lead(input, run, fence).await {
         Ok(_) => success(format!("Created mission {mission}.")),
         Err(error) => mission_command_failure(error),
+    }
+}
+
+pub(super) async fn create_slice(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+    fence: OwnerFence,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "slice creation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) = serde_json::from_value::<CreateSliceArguments>(call.arguments().clone())
+    else {
+        return invalid_slice_arguments();
+    };
+    if arguments.name.trim().is_empty() {
+        return invalid_slice_arguments();
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "slice creation did not start; no change was applied".into(),
+        };
+    }
+    let Ok(parent) = Scope::new(project, Some(arguments.mission_id), None) else {
+        return invalid_slice_arguments();
+    };
+    let slice = SliceId::from_uuid(call.id().as_uuid());
+    let input = CreateSliceInput {
+        command_id: CommandId::from_uuid(call.id().as_uuid()),
+        parent,
+        slice,
+        name: arguments.name,
+    };
+    match runtime.create_slice_for_lead(input, run, fence).await {
+        Ok(_) => success(format!("Created slice {slice}.")),
+        Err(error) => slice_command_failure(error),
     }
 }
 
@@ -515,6 +564,36 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
         }
         _ => ToolOutcome::Unknown {
             reason: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
+        },
+    }
+}
+
+fn invalid_slice_arguments() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "invalid_slice_command".into(),
+        message: "slice creation requires an existing mission ID and a nonempty name".into(),
+    }
+}
+
+fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(error)
+            if !matches!(
+                error,
+                crate::StoreError::Sqlite(_)
+                    | crate::StoreError::Io(_)
+                    | crate::StoreError::Serialization(_)
+                    | crate::StoreError::Poisoned
+                    | crate::StoreError::Caused { .. }
+            ) =>
+        {
+            ToolOutcome::Error {
+                code: "slice_creation_rejected".into(),
+                message: "slice creation was rejected; verify the mission belongs to this project and inspect the mission list before retrying".into(),
+            }
+        }
+        _ => ToolOutcome::Unknown {
+            reason: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }

@@ -669,6 +669,16 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectCreateSlice { project } = &registration.backend {
+            team_composition::create_slice(
+                self,
+                *project,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
             team_composition::read_project_seat_plan(
                 self,
@@ -1176,6 +1186,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectListMissions { project }
     | ToolBackend::ProjectCreateMission { project }
+    | ToolBackend::ProjectCreateSlice { project }
     | ToolBackend::ProjectReadSeatPlan { project }
     | ToolBackend::ProjectCreateRoutine { project }
     | ToolBackend::ProjectListOwnRoutines { project }
@@ -1232,6 +1243,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectListMissions { .. }
         | ToolBackend::ProjectCreateMission { .. }
+        | ToolBackend::ProjectCreateSlice { .. }
         | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::ProjectCreateOwnRoutine { .. }
