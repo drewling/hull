@@ -239,19 +239,30 @@ impl Runtime {
                 .await
             }
             hull_core::ReviewLink::Artifact { target, .. } => {
-                let Some(run) = snapshot.source_run else {
-                    return Ok(None);
-                };
-                let records = self
-                    .store_call(move |store| store.transcripts_for_run(run))
-                    .await?;
-                let messages = self.load_transcript_records(records).await?;
-                let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
-                    .iter()
-                    .any(|artifact| {
-                        artifact.path == target.path && artifact.content_hash == target.content_hash
-                    });
-                if !is_run_artifact {
+                if let Some(run) = snapshot.source_run {
+                    let records = self
+                        .store_call(move |store| store.transcripts_for_run(run))
+                        .await?;
+                    let messages = self.load_transcript_records(records).await?;
+                    let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
+                        .iter()
+                        .any(|artifact| {
+                            artifact.path == target.path
+                                && artifact.content_hash == target.content_hash
+                        });
+                    if !is_run_artifact {
+                        return Ok(None);
+                    }
+                } else if target
+                    .path
+                    .as_str()
+                    .split_once('/')
+                    .is_none_or(|(namespace, _)| namespace != project.to_string())
+                {
+                    // Preserve the established project-scoped evidence path for legacy and
+                    // non-run-bound decisions. The selected link must still match the persisted
+                    // decision, remain inside this project's artifact namespace, and hash-match
+                    // the safely opened bytes below.
                     return Ok(None);
                 }
                 let root = self.inner.artifact_root.clone();
