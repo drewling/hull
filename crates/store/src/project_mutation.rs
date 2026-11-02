@@ -24,6 +24,8 @@ pub enum ProjectMutationSnapshotState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectMutationCapture {
     pub observed_hash: Option<ContentHash>,
+    /// Permission mode observed at this capture call, independent of the round's retained Undo image.
+    pub observed_mode: Option<u32>,
     pub newly_captured: bool,
     pub snapshot_available: bool,
     /// The staged write must atomically make this round unavailable if it installs.
@@ -50,6 +52,8 @@ pub struct ProjectMutationSnapshot {
     pub path: ProjectRelativePath,
     pub before_exists: bool,
     pub before_bytes: Option<Vec<u8>>,
+    /// Unix permission bits captured with the before-image, when available.
+    pub before_mode: Option<u32>,
     pub before_hash: Option<ContentHash>,
     pub after_hash: Option<ContentHash>,
     pub state: ProjectMutationSnapshotState,
@@ -358,26 +362,40 @@ impl Store {
         let root = staged_write::canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
         let target = staged_write::checked_target_path(&root, path, false)?;
-        let (before_exists, before_bytes, observed_hash, before_image_too_large) =
+        let (before_exists, before_bytes, before_mode, observed_hash, before_image_too_large) =
             match fs::symlink_metadata(&target) {
                 Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
                     return Err(StoreError::InvalidStagedWritePath);
                 }
-                Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
-                    (true, None, Some(hash_file(&target)?), true)
-                }
-                Ok(_) => match read_before_image(&target) {
+                Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => (
+                    true,
+                    None,
+                    mode_from_metadata(&metadata),
+                    Some(hash_file(&target)?),
+                    true,
+                ),
+                Ok(metadata) => match read_before_image(&target) {
                     Ok(bytes) => {
                         let hash = ContentHash::sha256(&bytes);
-                        (true, Some(bytes), Some(hash), false)
+                        (
+                            true,
+                            Some(bytes),
+                            mode_from_metadata(&metadata),
+                            Some(hash),
+                            false,
+                        )
                     }
-                    Err(StoreError::ProjectMutationFileTooLarge) => {
-                        (true, None, Some(hash_file(&target)?), true)
-                    }
+                    Err(StoreError::ProjectMutationFileTooLarge) => (
+                        true,
+                        None,
+                        mode_from_metadata(&metadata),
+                        Some(hash_file(&target)?),
+                        true,
+                    ),
                     Err(error) => return Err(error),
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    (false, None, None, false)
+                    (false, None, None, None, false)
                 }
                 Err(error) => return Err(error.into()),
             };
@@ -456,13 +474,14 @@ impl Store {
                         }
                         transaction.execute(
                             "INSERT INTO project_mutation_snapshots
-                         (round_id,path,before_exists,before_bytes,before_hash)
-                     VALUES(?1,?2,?3,?4,?5)",
+                         (round_id,path,before_exists,before_bytes,before_mode,before_hash)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
                             params![
                                 round_id,
                                 path.as_str(),
                                 before_exists,
                                 before_bytes,
+                                before_mode.map(i64::from),
                                 observed_hash.as_ref().map(ContentHash::as_str),
                             ],
                         )?;
@@ -484,6 +503,7 @@ impl Store {
             })?;
         Ok(ProjectMutationCapture {
             observed_hash,
+            observed_mode: before_mode,
             newly_captured,
             snapshot_available,
             undo_unavailable_on_install,
@@ -657,6 +677,19 @@ fn hash_file(path: &std::path::Path) -> Result<ContentHash, StoreError> {
     ContentHash::new(hex).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)] // The non-Unix counterpart cannot capture a permission mode.
+pub(super) fn mode_from_metadata(metadata: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+
+    Some(metadata.mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+pub(super) fn mode_from_metadata(_metadata: &fs::Metadata) -> Option<u32> {
+    None
+}
+
 fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {
     let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
@@ -729,7 +762,7 @@ fn read_project_mutation_snapshots(
     round: i64,
 ) -> Result<Vec<ProjectMutationSnapshot>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT r.root_identity,s.path,s.before_exists,s.before_bytes,s.before_hash,
+        "SELECT r.root_identity,s.path,s.before_exists,s.before_bytes,s.before_mode,s.before_hash,
                 s.after_hash,s.state
            FROM project_mutation_rounds r
            JOIN project_mutation_snapshots s ON s.round_id=r.id
@@ -749,16 +782,25 @@ fn read_project_mutation_snapshots(
                 row.get::<_, String>(1)?,
                 row.get::<_, bool>(2)?,
                 row.get::<_, Option<Vec<u8>>>(3)?,
-                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<i64>>(4)?,
                 row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(7)?,
             ))
         },
     )?;
     let mut snapshots = Vec::new();
     for row in rows {
-        let (root_identity, raw_path, before_exists, before_bytes, before_hash, after_hash, state) =
-            row?;
+        let (
+            root_identity,
+            raw_path,
+            before_exists,
+            before_bytes,
+            before_mode,
+            before_hash,
+            after_hash,
+            state,
+        ) = row?;
         let path = ProjectRelativePath::new(raw_path)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         let before_hash = before_hash
@@ -769,12 +811,22 @@ fn read_project_mutation_snapshots(
             .map(ContentHash::new)
             .transpose()
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let before_mode = before_mode
+            .map(|mode| {
+                u32::try_from(mode)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+            })
+            .transpose()?;
         let state = match state.as_str() {
             "pending" => ProjectMutationSnapshotState::Pending,
             "installed" => ProjectMutationSnapshotState::Installed,
             _ => return Err(StoreError::MalformedRecord),
         };
-        if before_exists != before_bytes.is_some() || before_exists != before_hash.is_some() {
+        if before_exists != before_bytes.is_some()
+            || before_exists != before_hash.is_some()
+            || (!before_exists && before_mode.is_some())
+            || before_mode.is_some_and(|mode| mode > 0o7777)
+        {
             return Err(StoreError::MalformedRecord);
         }
         snapshots.push(ProjectMutationSnapshot {
@@ -786,6 +838,7 @@ fn read_project_mutation_snapshots(
             path,
             before_exists,
             before_bytes,
+            before_mode,
             before_hash,
             after_hash,
             state,

@@ -64,6 +64,8 @@ pub(crate) struct PlannedFileChange {
     pub(crate) path: ProjectRelativePath,
     pub(crate) before: Option<Vec<u8>>,
     pub(crate) after: Option<Vec<u8>>,
+    pub(crate) after_mode: Option<u32>,
+    pub(crate) expected_before_mode: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -108,12 +110,27 @@ struct CapturedSnapshot {
 struct PreparedPatchWork {
     worker: ProjectWorkerPermit,
     install_worker: ProjectWorkerPermit,
+    install_changes: Vec<PlannedFileChange>,
     journal_changes: Vec<PatchRecoveryChange>,
 }
 
 pub(crate) enum PatchWorkGuard {
-    ProjectWorker { _permit: ProjectWorkerPermit },
-    Recovery { _permit: RecoveryUse },
+    ProjectWorker { permit: ProjectWorkerPermit },
+    Recovery { permit: RecoveryUse },
+}
+
+impl PatchWorkGuard {
+    fn complete_after_quiescence(self) -> Result<(), String> {
+        match self {
+            Self::ProjectWorker { permit } => permit
+                .complete_after_quiescence()
+                .map_err(|error| error.to_string()),
+            Self::Recovery { permit } => {
+                drop(permit);
+                Ok(())
+            }
+        }
+    }
 }
 
 pub(crate) struct SnapshotRestoreReport {
@@ -129,7 +146,7 @@ pub(crate) async fn reconcile_prepared_patch_batch(
     batch: PatchRecoveryBatch,
     recovery_use: Option<RecoveryUse>,
 ) -> Result<bool, String> {
-    let mut work_guard = recovery_use.map(|permit| PatchWorkGuard::Recovery { _permit: permit });
+    let mut work_guard = recovery_use.map(|permit| PatchWorkGuard::Recovery { permit });
     let root = fs::canonicalize(project_root)
         .map_err(|_| "project root is unavailable for patch recovery".to_owned())?;
     if !root.is_dir() || root.to_string_lossy() != batch.root_identity {
@@ -150,6 +167,25 @@ pub(crate) async fn reconcile_prepared_patch_batch(
             current.is_some() == member.before.is_some() && current_hash == member.before_hash;
         let after_matches =
             current.is_some() == member.after_exists && current_hash == member.after_hash;
+        if after_matches && member.before.is_none() && member.after_exists {
+            #[cfg(unix)]
+            {
+                let expected_mode = member.after_mode.ok_or_else(|| {
+                    format!(
+                        "{} has no saved installed permission mode; recovery was not applied",
+                        member.path
+                    )
+                })?;
+                let current_mode = read_project_file_mode(&root, &member.path)
+                    .map_err(|_| format!("{} permissions cannot be safely read", member.path))?;
+                if current_mode != Some(expected_mode) {
+                    return Err(format!(
+                        "{} permissions changed outside the interrupted patch; recovery was not applied",
+                        member.path
+                    ));
+                }
+            }
+        }
         if !before_matches && !after_matches {
             return Err(format!(
                 "{} changed outside the interrupted patch; recovery was not applied",
@@ -158,20 +194,42 @@ pub(crate) async fn reconcile_prepared_patch_batch(
         }
         all_after &= after_matches;
         if !before_matches {
+            let current_mode = if after_matches && current.is_some() {
+                read_project_file_mode(&root, &member.path).map_err(|_| {
+                    format!(
+                        "{} permissions cannot be safely read during patch recovery",
+                        member.path
+                    )
+                })?
+            } else {
+                None
+            };
             rollback.push(PlannedFileChange {
                 path: member.path.clone(),
                 before: current,
                 after: member.before.clone(),
+                // Patch installation preserves an existing file's mode. If it changed after
+                // installation, keep that newer metadata while restoring the before-image.
+                after_mode: current_mode.or(member.before_mode),
+                expected_before_mode: current_mode,
             });
         }
     }
     if all_after {
         return Ok(true);
     }
+    #[cfg(unix)]
+    if rollback.iter().any(|change| {
+        change.before.is_none() && change.after.is_some() && change.after_mode.is_none()
+    }) {
+        return Err(
+            "a deleted file has no saved permission mode; recovery was not applied".to_owned(),
+        );
+    }
     if !rollback.is_empty() {
         stage_and_install_patch(&root, rollback, CancellationToken::new(), work_guard.take())
             .await
-            .map_err(tool_outcome_message)?;
+            .map_err(|outcome| tool_outcome_message(&outcome))?;
     }
 
     for member in &batch.members {
@@ -232,10 +290,26 @@ pub(crate) async fn restore_project_mutation_snapshots(
             });
             continue;
         }
+        let current_mode = if current.is_some() {
+            match read_project_file_mode(&root, &snapshot.path) {
+                Ok(mode) => mode,
+                Err(_) => {
+                    conflicts.push(super::project_undo::ProjectUndoConflict {
+                        path: snapshot.path,
+                        reason: "file permissions cannot be safely read".to_owned(),
+                    });
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         planned.push(PlannedFileChange {
             path: snapshot.path,
             before: current,
             after: snapshot.before_bytes,
+            after_mode: current_mode.or(snapshot.before_mode),
+            expected_before_mode: current_mode,
         });
     }
 
@@ -245,7 +319,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
         let paths = planned.iter().map(|change| change.path.clone()).collect();
         stage_and_install_patch(&root, planned, CancellationToken::new(), None)
             .await
-            .map_err(tool_outcome_message)?;
+            .map_err(|outcome| tool_outcome_message(&outcome))?;
         paths
     };
     Ok(SnapshotRestoreReport {
@@ -255,10 +329,10 @@ pub(crate) async fn restore_project_mutation_snapshots(
     })
 }
 
-fn tool_outcome_message(outcome: ToolOutcome) -> String {
+fn tool_outcome_message(outcome: &ToolOutcome) -> String {
     match outcome {
-        ToolOutcome::Error { message, .. } => message,
-        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
+        ToolOutcome::Error { message, .. } => message.clone(),
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
         ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
         ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
     }
@@ -286,17 +360,21 @@ impl Runtime {
         else {
             return patch_error("invalid_patch", "patch must be a V4A patch string");
         };
-        let planned = match validate_project_patch(root.clone(), patch.to_owned()).await {
+        let mut planned = match validate_project_patch(root.clone(), patch.to_owned()).await {
             Ok(planned) => planned,
             Err(error) => return error,
         };
         if cancellation.is_cancelled() {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
+        if let Err(error) = set_expected_after_modes(&root, &mut planned) {
+            return patch_error("patch_failed", &error.to_string());
+        }
 
         let PreparedPatchWork {
             worker,
             install_worker,
+            install_changes,
             journal_changes,
         } = match self
             .prepare_patch_work(project, &root, context, &planned)
@@ -308,35 +386,24 @@ impl Runtime {
         let worker_ref = worker.as_ref();
         let staged = match stage_and_install_patch(
             &root,
-            planned,
+            install_changes,
             cancellation.clone(),
             Some(PatchWorkGuard::ProjectWorker {
-                _permit: install_worker,
+                permit: install_worker,
             }),
         )
         .await
         {
             Ok(staged) => staged,
             Err(error) => {
-                if !is_unverified_patch_rollback(&error)
-                    && let Err(settle_error) = self
-                        .settle_rolled_back_patch(project, context, &worker_ref)
-                        .await
-                {
-                    return patch_error(
-                        "patch_rollback",
-                        &format!(
-                            "patch install failed: {}; before-image journal settlement failed: {settle_error}",
-                            tool_outcome_message(error)
-                        ),
-                    );
-                }
-                return error;
+                return self
+                    .finish_rolled_back_patch(project, context, worker, error)
+                    .await;
             }
         };
         if cancellation.is_cancelled() {
             return self
-                .rollback_cancelled_patch(project, context, &worker_ref, staged)
+                .rollback_cancelled_patch(project, context, worker, staged)
                 .await;
         }
         if let Err(error) = self
@@ -347,6 +414,14 @@ impl Runtime {
                 "patch_rollback",
                 &format!(
                     "patch files were installed, but Undo history could not be confirmed; the recovery journal was retained: {error}"
+                ),
+            );
+        }
+        if let Err(error) = worker.complete_after_quiescence() {
+            return patch_error(
+                "patch_rollback",
+                &format!(
+                    "patch was committed, but worker admission could not be completed: {error}"
                 ),
             );
         }
@@ -362,7 +437,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         context: &ProjectMutationContext,
-        worker: &ProjectWorkerRef,
+        worker: ProjectWorkerPermit,
         staged: Vec<StagedChange>,
     ) -> ToolOutcome {
         let rollback_worker = match context.operation.fork_worker() {
@@ -379,18 +454,39 @@ impl Runtime {
         let outcome = rollback_cancelled_patch(
             staged,
             PatchWorkGuard::ProjectWorker {
-                _permit: rollback_worker,
+                permit: rollback_worker,
             },
         )
         .await;
-        if !is_unverified_patch_rollback(&outcome)
-            && let Err(error) = self
-                .settle_rolled_back_patch(project, context, worker)
-                .await
+        self.finish_rolled_back_patch(project, context, worker, outcome)
+            .await
+    }
+
+    async fn finish_rolled_back_patch(
+        &self,
+        project: ProjectId,
+        context: &ProjectMutationContext,
+        worker: ProjectWorkerPermit,
+        outcome: ToolOutcome,
+    ) -> ToolOutcome {
+        if is_unverified_patch_rollback(&outcome) {
+            return outcome;
+        }
+        let message = tool_outcome_message(&outcome);
+        let worker_ref = worker.as_ref();
+        if let Err(error) = self
+            .settle_rolled_back_patch(project, context, &worker_ref)
+            .await
         {
             return patch_error(
                 "patch_rollback",
-                &format!("patch was restored but its journal could not be settled: {error}"),
+                &format!("patch failed: {message}; journal settlement failed: {error}"),
+            );
+        }
+        if let Err(error) = worker.complete_after_quiescence() {
+            return patch_error(
+                "patch_rollback",
+                &format!("patch failed: {message}; worker completion failed: {error}"),
             );
         }
         outcome
@@ -462,13 +558,38 @@ impl Runtime {
                 return Err(patch_error("snapshot_failed", &error.to_string()));
             }
         };
+        let install_changes = planned
+            .iter()
+            .zip(&captures)
+            .map(|(change, capture)| {
+                let observed_mode = capture.capture.observed_mode;
+                PlannedFileChange {
+                    path: change.path.clone(),
+                    before: change.before.clone(),
+                    after: change.after.clone(),
+                    after_mode: if change.after.is_some() && change.before.is_some() {
+                        observed_mode
+                    } else {
+                        change.after_mode
+                    },
+                    expected_before_mode: if change.before.is_some() {
+                        observed_mode
+                    } else {
+                        None
+                    },
+                }
+            })
+            .collect::<Vec<_>>();
         let journal_changes = planned
             .iter()
             .zip(&captures)
-            .map(|(change, capture)| PatchRecoveryChange {
+            .zip(&install_changes)
+            .map(|((change, capture), install)| PatchRecoveryChange {
                 path: change.path.clone(),
                 before: change.before.clone(),
+                before_mode: capture.capture.observed_mode,
                 after: change.after.clone(),
+                after_mode: install.after_mode,
                 newly_captured_snapshot: capture.capture.newly_captured,
             })
             .collect::<Vec<_>>();
@@ -501,6 +622,7 @@ impl Runtime {
         Ok(PreparedPatchWork {
             worker,
             install_worker,
+            install_changes,
             journal_changes,
         })
     }
@@ -632,7 +754,17 @@ async fn stage_and_install_patch(
     .await
     {
         Ok((Ok(staged), work_guard)) => (staged, work_guard),
-        Ok((Err(error), _work_guard)) => {
+        Ok((Err(error), work_guard)) => {
+            if let Some(guard) = work_guard
+                && let Err(completion_error) = guard.complete_after_quiescence()
+            {
+                return Err(patch_error(
+                    "patch_rollback",
+                    &format!(
+                        "patch staging failed: {error}; worker admission could not be completed: {completion_error}"
+                    ),
+                ));
+            }
             return Err(patch_error("patch_failed", &error.to_string()));
         }
         Err(_) => {
@@ -644,13 +776,22 @@ async fn stage_and_install_patch(
     };
     if cancellation.is_cancelled() {
         cleanup_stages(&staged);
+        if let Some(guard) = work_guard
+            && let Err(error) = guard.complete_after_quiescence()
+        {
+            return Err(patch_error(
+                "patch_rollback",
+                &format!(
+                    "patch was cancelled before installation, but worker admission could not be completed: {error}"
+                ),
+            ));
+        }
         return Err(patch_error(
             "cancelled",
             "patch was cancelled before any files changed",
         ));
     }
-    let (staged, result) = tokio::task::spawn_blocking(move || {
-        let _work_guard = work_guard;
+    let (staged, result, completion) = tokio::task::spawn_blocking(move || {
         let mut staged = staged;
         let result = install_staged_patch(&mut staged, |_, _| {
             if cancellation.is_cancelled() {
@@ -659,7 +800,17 @@ async fn stage_and_install_patch(
                 Ok(())
             }
         });
-        (staged, result)
+        let quiescent = match &result {
+            Ok(()) => true,
+            Err(failure) => failure.rollback_failed_paths.is_empty(),
+        };
+        let completion = if quiescent {
+            work_guard.map(PatchWorkGuard::complete_after_quiescence)
+        } else {
+            drop(work_guard);
+            None
+        };
+        (staged, result, completion)
     })
     .await
     .map_err(|_| {
@@ -668,6 +819,12 @@ async fn stage_and_install_patch(
             "patch installation outcome could not be verified",
         )
     })?;
+    if let Some(Err(error)) = completion {
+        return Err(patch_error(
+            "patch_rollback",
+            &format!("patch worker quiesced but admission could not be completed: {error}"),
+        ));
+    }
     result.map_err(|failure| install_failure_outcome(&failure))?;
     Ok(staged)
 }
@@ -700,11 +857,16 @@ async fn rollback_staged_patch_async(
     work_guard: PatchWorkGuard,
 ) -> Result<Vec<ProjectRelativePath>, ()> {
     tokio::task::spawn_blocking(move || {
-        let _work_guard = work_guard;
-        rollback_staged_patch(&staged)
+        let paths = rollback_staged_patch(&staged);
+        if paths.is_empty() {
+            work_guard.complete_after_quiescence().map_err(|_| ())?;
+        } else {
+            drop(work_guard);
+        }
+        Ok(paths)
     })
     .await
-    .map_err(|_| ())
+    .map_err(|_| ())?
 }
 
 fn patch_error(code: &str, message: &str) -> ToolOutcome {
@@ -797,6 +959,8 @@ pub(crate) fn validate_patch(
             path,
             before,
             after,
+            after_mode: None,
+            expected_before_mode: None,
         });
     }
     Ok(changes)
@@ -1063,6 +1227,29 @@ fn read_project_file(
     Ok(Some(bytes))
 }
 
+#[cfg(unix)]
+fn read_project_file_mode(
+    root: &Path,
+    path: &ProjectRelativePath,
+) -> Result<Option<u32>, ApplyPatchError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = checked_target(root, path)?;
+    let metadata = fs::symlink_metadata(target).map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(ApplyPatchError::InvalidPath);
+    }
+    Ok(Some(metadata.permissions().mode() & 0o7777))
+}
+
+#[cfg(not(unix))]
+fn read_project_file_mode(
+    _root: &Path,
+    _path: &ProjectRelativePath,
+) -> Result<Option<u32>, ApplyPatchError> {
+    Ok(None)
+}
+
 fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, ApplyPatchError> {
     let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
     let mut target = root.clone();
@@ -1105,11 +1292,26 @@ fn stage_patch(
     root: &Path,
     changes: Vec<PlannedFileChange>,
 ) -> Result<Vec<StagedChange>, ApplyPatchError> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
         let result = (|| {
             let target = checked_target(root, &change.path)?;
             if read_project_file(root, &change.path)? != change.before {
+                return Err(ApplyPatchError::InvalidContext);
+            }
+            #[cfg(unix)]
+            if change.after.is_some()
+                && change.before.is_some()
+                && change.expected_before_mode.is_some_and(|expected| {
+                    fs::metadata(&target)
+                        .ok()
+                        .map(|metadata| metadata.permissions().mode() & 0o7777)
+                        != Some(expected)
+                })
+            {
                 return Err(ApplyPatchError::InvalidContext);
             }
             let permissions = change
@@ -1118,11 +1320,19 @@ fn stage_patch(
                 .map(|_| fs::metadata(&target).map(|metadata| metadata.permissions()))
                 .transpose()
                 .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+            let target_permissions = change
+                .after_mode
+                .and_then(permissions_from_mode)
+                .or_else(|| permissions.clone());
             let stage = change
                 .after
                 .as_ref()
                 .map(|bytes| {
-                    write_temporary(target.parent().unwrap_or(root), bytes, permissions.as_ref())
+                    write_temporary(
+                        target.parent().unwrap_or(root),
+                        bytes,
+                        target_permissions.as_ref(),
+                    )
                 })
                 .transpose()?;
             Ok(StagedChange {
@@ -1141,6 +1351,56 @@ fn stage_patch(
         }
     }
     Ok(staged)
+}
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)] // Non-Unix builds have no permission-mode conversion.
+fn permissions_from_mode(mode: u32) -> Option<Permissions> {
+    use std::os::unix::fs::PermissionsExt;
+
+    Some(Permissions::from_mode(mode))
+}
+
+fn set_expected_after_modes(
+    root: &Path,
+    changes: &mut [PlannedFileChange],
+) -> Result<(), ApplyPatchError> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    for change in changes {
+        change.after_mode = if change.after.is_none() || change.before.is_some() {
+            None
+        } else {
+            let target = checked_target(root, &change.path)?;
+            match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => None,
+                Ok(_) => return Err(ApplyPatchError::InvalidPath),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    #[cfg(unix)]
+                    {
+                        Some(
+                            default_file_permissions(target.parent().unwrap_or(root))
+                                .map_err(|_| ApplyPatchError::FilesystemFailure)?
+                                .mode()
+                                & 0o7777,
+                        )
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        None
+                    }
+                }
+                Err(_) => return Err(ApplyPatchError::FilesystemFailure),
+            }
+        };
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn permissions_from_mode(_mode: u32) -> Option<Permissions> {
+    None
 }
 
 fn write_temporary(
@@ -1262,8 +1522,20 @@ fn install_staged_patch(
 }
 
 fn install_one(staged: &StagedChange) -> Result<(), ()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     if read_project_file_from_target(&staged.target)? != staged.change.before {
         return Err(());
+    }
+    #[cfg(unix)]
+    if let Some(expected_mode) = staged.change.expected_before_mode {
+        let current_mode = fs::symlink_metadata(&staged.target)
+            .map(|metadata| metadata.permissions().mode() & 0o7777)
+            .map_err(|_| ())?;
+        if current_mode != expected_mode {
+            return Err(());
+        }
     }
     match (&staged.change.after, &staged.stage) {
         (Some(_), Some(stage)) => fs::rename(stage, &staged.target).map_err(|_| ())?,
@@ -1424,6 +1696,76 @@ mod tests {
         assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn staged_delete_refuses_mode_change_after_recovery_preflight() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path();
+        let target = root.join("created.sh");
+        std::fs::write(&target, b"created by patch\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut staged = stage_patch(
+            root,
+            vec![PlannedFileChange {
+                path: path("created.sh"),
+                before: Some(b"created by patch\n".to_vec()),
+                after: None,
+                after_mode: None,
+                expected_before_mode: Some(0o644),
+            }],
+        )
+        .unwrap();
+
+        let result = install_staged_patch(&mut staged, |_, _| {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"created by patch\n");
+        assert_eq!(
+            std::fs::metadata(target).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_replace_refuses_mode_change_after_preflight() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path();
+        let target = root.join("script.sh");
+        std::fs::write(&target, b"before\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut staged = stage_patch(
+            root,
+            vec![PlannedFileChange {
+                path: path("script.sh"),
+                before: Some(b"before\n".to_vec()),
+                after: Some(b"after\n".to_vec()),
+                after_mode: None,
+                expected_before_mode: Some(0o644),
+            }],
+        )
+        .unwrap();
+
+        let result = install_staged_patch(&mut staged, |_, _| {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
+        assert_eq!(
+            std::fs::metadata(target).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+
     #[tokio::test]
     async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
         let temporary = TempDir::new().unwrap();
@@ -1449,6 +1791,7 @@ mod tests {
                 path: path(name),
                 before_exists: before.is_some(),
                 before_bytes: before.map(<[u8]>::to_vec),
+                before_mode: None,
                 before_hash: before.map(ContentHash::sha256),
                 after_hash: after.map(ContentHash::sha256),
                 state: ProjectMutationSnapshotState::Installed,
@@ -1491,6 +1834,47 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn undo_preserves_permission_changes_on_existing_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("script.sh");
+        std::fs::write(&target, b"after\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let snapshot = ProjectMutationSnapshot {
+            project: ProjectId::new(),
+            seat: SeatId::new(),
+            run: RunId::new(),
+            tool_round: 1,
+            root_identity: std::fs::canonicalize(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            path: path("script.sh"),
+            before_exists: true,
+            before_bytes: Some(b"before\n".to_vec()),
+            before_mode: Some(0o644),
+            before_hash: Some(ContentHash::sha256(b"before\n")),
+            after_hash: Some(ContentHash::sha256(b"after\n")),
+            state: ProjectMutationSnapshotState::Installed,
+        };
+
+        let report = restore_project_mutation_snapshots(root, vec![snapshot])
+            .await
+            .unwrap();
+
+        assert_eq!(report.restored_paths, vec![path("script.sh")]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"before\n");
+        assert_eq!(
+            std::fs::metadata(target).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+
     #[test]
     fn validates_all_files_before_returning_any_changes() {
         let files = BTreeMap::from([
@@ -1518,6 +1902,8 @@ mod tests {
                 path: path("note.txt"),
                 before: Some(original),
                 after: Some(b"first\r\nsecond\r\nTHIRD\r\n".to_vec()),
+                after_mode: None,
+                expected_before_mode: None,
             }]
         );
     }

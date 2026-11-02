@@ -1,5 +1,26 @@
 use super::*;
 
+async fn assert_project_operation_is_admitted(runtime: &Runtime, project: ProjectId) {
+    let operation = runtime
+        .store_call(move |store| store.begin_project_operation(project))
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| operation.complete_without_generation(&store))
+        .await
+        .unwrap();
+}
+
+#[cfg(unix)]
+fn assert_permission_mode(path: &std::path::Path, expected: u32) {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777,
+        expected
+    );
+}
+
 struct UndoAvailabilityProvider {
     calls: Arc<AtomicUsize>,
     observed_outcome: Arc<Mutex<Option<ToolOutcome>>>,
@@ -600,10 +621,18 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
+    let deleted_path = project_root.join("second.txt");
+    fs::write(&deleted_path, "second patch\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&deleted_path, fs::Permissions::from_mode(0o751)).unwrap();
+    }
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Delete File: second.txt\n*** End Patch";
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -662,10 +691,7 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         fs::read_to_string(project_root.join("created.txt")).unwrap(),
         "from patch\n"
     );
-    assert_eq!(
-        fs::read_to_string(project_root.join("second.txt")).unwrap(),
-        "second patch\n"
-    );
+    assert!(!deleted_path.exists());
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
     assert_eq!(
@@ -675,6 +701,8 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
             .unwrap(),
         Some(2)
     );
+
+    assert_project_operation_is_admitted(&runtime, project).await;
 
     let undo = runtime
         .undo_latest_project_turn(project, seat, project_root.clone())
@@ -689,7 +717,9 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         "undo result: {undo:?}"
     );
     assert!(!project_root.join("created.txt").exists());
-    assert!(!project_root.join("second.txt").exists());
+    assert_eq!(fs::read_to_string(&deleted_path).unwrap(), "second patch\n");
+    #[cfg(unix)]
+    assert_permission_mode(&deleted_path, 0o751);
 }
 
 #[tokio::test]
@@ -708,17 +738,21 @@ async fn startup_patch_recovery_restores_a_partial_install_to_all_before_images(
             hull_store::PatchRecoveryMember {
                 path: ProjectRelativePath::new("one.txt").unwrap(),
                 before: Some(b"one before".to_vec()),
+                before_mode: None,
                 before_hash: Some(ContentHash::sha256(b"one before")),
                 after_exists: true,
                 after_hash: Some(ContentHash::sha256(b"one after")),
+                after_mode: None,
                 newly_captured_snapshot: true,
             },
             hull_store::PatchRecoveryMember {
                 path: ProjectRelativePath::new("two.txt").unwrap(),
                 before: Some(b"two before".to_vec()),
+                before_mode: None,
                 before_hash: Some(ContentHash::sha256(b"two before")),
                 after_exists: true,
                 after_hash: Some(ContentHash::sha256(b"two after")),
+                after_mode: None,
                 newly_captured_snapshot: true,
             },
         ],
@@ -737,6 +771,138 @@ async fn startup_patch_recovery_restores_a_partial_install_to_all_before_images(
     assert_eq!(fs::read(root.join("two.txt")).unwrap(), b"two before");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_patch_recovery_preserves_mode_changed_after_install() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let installed_path = root.join("one.sh");
+    fs::write(&installed_path, b"one after").unwrap();
+    fs::set_permissions(&installed_path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(root.join("two.txt"), b"two before").unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("one.sh").unwrap(),
+                before: Some(b"one before".to_vec()),
+                before_mode: Some(0o644),
+                before_hash: Some(ContentHash::sha256(b"one before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"one after")),
+                after_mode: Some(0o644),
+                newly_captured_snapshot: true,
+            },
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("two.txt").unwrap(),
+                before: Some(b"two before".to_vec()),
+                before_mode: Some(0o644),
+                before_hash: Some(ContentHash::sha256(b"two before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"two after")),
+                after_mode: Some(0o644),
+                newly_captured_snapshot: true,
+            },
+        ],
+    };
+
+    let installed =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root.clone(), batch, None)
+            .await
+            .unwrap();
+
+    assert!(!installed, "the partial install must be rolled back");
+    assert_eq!(fs::read(&installed_path).unwrap(), b"one before");
+    assert_eq!(
+        fs::metadata(installed_path).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_patch_recovery_refuses_to_delete_created_file_with_changed_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let created = root.join("created.sh");
+    fs::write(&created, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&created, fs::Permissions::from_mode(0o600)).unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![hull_store::PatchRecoveryMember {
+            path: ProjectRelativePath::new("created.sh").unwrap(),
+            before: None,
+            before_mode: None,
+            before_hash: None,
+            after_exists: true,
+            after_hash: Some(ContentHash::sha256(b"#!/bin/sh\n")),
+            after_mode: Some(0o644),
+            newly_captured_snapshot: true,
+        }],
+    };
+
+    let result =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root, batch, None).await;
+
+    assert!(result.is_err());
+    assert_eq!(fs::read(&created).unwrap(), b"#!/bin/sh\n");
+    assert_eq!(
+        fs::metadata(created).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_patch_recovery_refuses_created_file_when_legacy_mode_is_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let created = root.join("created.sh");
+    fs::write(&created, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&created, fs::Permissions::from_mode(0o600)).unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![hull_store::PatchRecoveryMember {
+            path: ProjectRelativePath::new("created.sh").unwrap(),
+            before: None,
+            before_mode: None,
+            before_hash: None,
+            after_exists: true,
+            after_hash: Some(ContentHash::sha256(b"#!/bin/sh\n")),
+            after_mode: None,
+            newly_captured_snapshot: true,
+        }],
+    };
+
+    let result =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root, batch, None).await;
+
+    assert!(result.is_err());
+    assert_eq!(fs::read(&created).unwrap(), b"#!/bin/sh\n");
+    assert_eq!(
+        fs::metadata(created).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+}
+
 #[tokio::test]
 async fn startup_patch_recovery_does_not_touch_any_file_if_one_member_has_unexpected_bytes() {
     let directory = tempfile::tempdir().unwrap();
@@ -753,17 +919,21 @@ async fn startup_patch_recovery_does_not_touch_any_file_if_one_member_has_unexpe
             hull_store::PatchRecoveryMember {
                 path: ProjectRelativePath::new("one.txt").unwrap(),
                 before: Some(b"one before".to_vec()),
+                before_mode: None,
                 before_hash: Some(ContentHash::sha256(b"one before")),
                 after_exists: true,
                 after_hash: Some(ContentHash::sha256(b"one after")),
+                after_mode: None,
                 newly_captured_snapshot: true,
             },
             hull_store::PatchRecoveryMember {
                 path: ProjectRelativePath::new("two.txt").unwrap(),
                 before: Some(b"two before".to_vec()),
+                before_mode: None,
                 before_hash: Some(ContentHash::sha256(b"two before")),
                 after_exists: true,
                 after_hash: Some(ContentHash::sha256(b"two after")),
+                after_mode: None,
                 newly_captured_snapshot: true,
             },
         ],
@@ -778,4 +948,100 @@ async fn startup_patch_recovery_does_not_touch_any_file_if_one_member_has_unexpe
     );
     assert_eq!(fs::read(root.join("one.txt")).unwrap(), b"one after");
     assert_eq!(fs::read(root.join("two.txt")).unwrap(), b"unexpected");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_patch_recovery_restores_deleted_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("other.txt"), b"other before").unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("deleted.sh").unwrap(),
+                before: Some(b"#!/bin/sh\n".to_vec()),
+                before_mode: Some(0o751),
+                before_hash: Some(ContentHash::sha256(b"#!/bin/sh\n")),
+                after_exists: false,
+                after_hash: None,
+                after_mode: None,
+                newly_captured_snapshot: true,
+            },
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("other.txt").unwrap(),
+                before: Some(b"other before".to_vec()),
+                before_mode: Some(0o644),
+                before_hash: Some(ContentHash::sha256(b"other before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"other after")),
+                after_mode: None,
+                newly_captured_snapshot: true,
+            },
+        ],
+    };
+
+    let installed =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root.clone(), batch, None)
+            .await
+            .unwrap();
+
+    assert!(!installed);
+    let restored = root.join("deleted.sh");
+    assert_eq!(fs::read(&restored).unwrap(), b"#!/bin/sh\n");
+    assert_eq!(
+        fs::metadata(restored).unwrap().permissions().mode() & 0o7777,
+        0o751
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_patch_recovery_leaves_deleted_file_missing_when_legacy_mode_is_unknown() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("other.txt"), b"other before").unwrap();
+    let batch = hull_store::PatchRecoveryBatch {
+        project: ProjectId::new(),
+        run: RunId::new(),
+        seat: SeatId::new(),
+        tool_round: 1,
+        root_identity: root.to_string_lossy().into_owned(),
+        members: vec![
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("deleted.sh").unwrap(),
+                before: Some(b"#!/bin/sh\n".to_vec()),
+                before_mode: None,
+                before_hash: Some(ContentHash::sha256(b"#!/bin/sh\n")),
+                after_exists: false,
+                after_hash: None,
+                after_mode: None,
+                newly_captured_snapshot: true,
+            },
+            hull_store::PatchRecoveryMember {
+                path: ProjectRelativePath::new("other.txt").unwrap(),
+                before: Some(b"other before".to_vec()),
+                before_mode: Some(0o644),
+                before_hash: Some(ContentHash::sha256(b"other before")),
+                after_exists: true,
+                after_hash: Some(ContentHash::sha256(b"other after")),
+                after_mode: None,
+                newly_captured_snapshot: true,
+            },
+        ],
+    };
+
+    let result =
+        crate::project_apply_patch::reconcile_prepared_patch_batch(root.clone(), batch, None).await;
+
+    assert!(result.is_err());
+    assert!(!root.join("deleted.sh").exists());
+    assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"other before");
 }

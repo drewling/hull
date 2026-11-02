@@ -908,5 +908,35 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.pragma_update(None, "user_version", 54)?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 54 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE project_mutation_snapshots ADD COLUMN before_mode INTEGER
+                 CHECK(before_mode IS NULL OR (before_mode >= 0 AND before_mode <= 4095));",
+        )?;
+        transaction.pragma_update(None, "user_version", 55)?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 55 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE project_mutation_snapshots ADD COLUMN patch_before_mode INTEGER
+                 CHECK(patch_before_mode IS NULL OR (patch_before_mode >= 0 AND patch_before_mode <= 4095));",
+        )?;
+        transaction.pragma_update(None, "user_version", 56)?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 56 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE project_mutation_snapshots ADD COLUMN patch_after_mode INTEGER
+                 CHECK(patch_after_mode IS NULL OR (patch_after_mode >= 0 AND patch_after_mode <= 4095));",
+        )?;
+        transaction.pragma_update(None, "user_version", 57)?;
+        transaction.commit()?;
+    }
     Ok(())
 }

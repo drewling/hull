@@ -160,6 +160,119 @@ fn complete_test_run(
     operation.complete_generation(store).unwrap();
 }
 
+#[cfg(unix)]
+fn assert_prepared_journal_uses_immediate_mode(
+    initial: Option<(&[u8], u32)>,
+    expected_undo_mode: Option<u32>,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let worker = operation.as_ref().fork_worker().unwrap();
+    let path = ProjectRelativePath::new("script.sh").unwrap();
+    let target = project_root.join(path.as_str());
+
+    if let Some((bytes, mode)) = initial {
+        std::fs::write(&target, bytes).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let first_capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    assert_eq!(first_capture.observed_mode, initial.map(|(_, mode)| mode));
+    let intermediate = b"present before patch\n";
+    std::fs::write(&target, intermediate).unwrap();
+    let intermediate_mode = initial.map_or(0o644, |(_, mode)| mode);
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(intermediate_mode)).unwrap();
+    store
+        .complete_project_mutation_snapshot(
+            project,
+            run.run,
+            owner,
+            1,
+            &path,
+            &ContentHash::sha256(intermediate),
+            fence,
+        )
+        .unwrap();
+
+    // A later chmod in this round must not replace the original Undo mode.
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o751)).unwrap();
+    let patch_capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    assert_eq!(patch_capture.observed_mode, Some(0o751));
+    assert!(!patch_capture.newly_captured);
+    store
+        .prepare_patch_recovery_batch(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            fence,
+            &[PatchRecoveryChange {
+                path: path.clone(),
+                before: Some(intermediate.to_vec()),
+                before_mode: patch_capture.observed_mode,
+                after: None,
+                after_mode: None,
+                newly_captured_snapshot: false,
+            }],
+            &worker.as_ref(),
+        )
+        .unwrap();
+
+    let undo_round = store
+        .project_mutation_rounds_for_undo(project, owner)
+        .unwrap()
+        .into_iter()
+        .find(|round| round.run == run.run && round.tool_round == 1)
+        .unwrap();
+    let undo_snapshot = store
+        .project_mutation_snapshots_for_undo(&undo_round)
+        .unwrap()
+        .into_iter()
+        .find(|snapshot| snapshot.path == path)
+        .unwrap();
+    assert_eq!(undo_snapshot.before_mode, expected_undo_mode);
+
+    // The prepared patch deletes the current file. Reopen Store to exercise durable recovery data.
+    std::fs::remove_file(&target).unwrap();
+    worker.complete_after_quiescence().unwrap();
+    drop(operation);
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
+        panic!("prepared patch must be loaded under recovery ownership");
+    };
+    let batches = store
+        .load_patch_recovery_batches(project, &recovery.as_ref())
+        .unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].members.len(), 1);
+    assert_eq!(batches[0].members[0].before_mode, Some(0o751));
+}
+
+#[cfg(unix)]
+#[test]
+fn patch_recovery_keeps_immediate_mode_after_create_then_delete_in_one_round() {
+    assert_prepared_journal_uses_immediate_mode(None, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn patch_recovery_uses_mode_changed_later_in_the_same_round() {
+    assert_prepared_journal_uses_immediate_mode(Some((b"original bytes\n", 0o644)), Some(0o644));
+}
+
 fn finish_run_without_attempt(
     store: &Store,
     run: RunId,
@@ -284,13 +397,17 @@ fn prepared_patch_journal_commits_complete_undo_and_settles_rollback_only() {
         PatchRecoveryChange {
             path: remove_path.clone(),
             before: Some(b"remove before".to_vec()),
+            before_mode: remove_capture.observed_mode,
             after: None,
+            after_mode: None,
             newly_captured_snapshot: true,
         },
         PatchRecoveryChange {
             path: add_path.clone(),
             before: None,
+            before_mode: add_capture.observed_mode,
             after: Some(b"added after".to_vec()),
+            after_mode: Some(0o644),
             newly_captured_snapshot: true,
         },
     ];
@@ -329,7 +446,9 @@ fn prepared_patch_journal_commits_complete_undo_and_settles_rollback_only() {
     let repeated_patch = [PatchRecoveryChange {
         path: remove_path.clone(),
         before: None,
+        before_mode: repeated_capture.observed_mode,
         after: Some(b"remove recreated".to_vec()),
+        after_mode: None,
         newly_captured_snapshot: false,
     }];
     store
@@ -368,7 +487,7 @@ fn prepared_patch_journal_commits_complete_undo_and_settles_rollback_only() {
     assert_eq!(added.state, ProjectMutationSnapshotState::Installed);
 
     let keep_path = ProjectRelativePath::new("keep.txt").unwrap();
-    store
+    let keep_capture = store
         .capture_project_mutation_before(
             &project_root,
             project,
@@ -390,7 +509,9 @@ fn prepared_patch_journal_commits_complete_undo_and_settles_rollback_only() {
             &[PatchRecoveryChange {
                 path: keep_path.clone(),
                 before: Some(b"keep before".to_vec()),
+                before_mode: keep_capture.observed_mode,
                 after: Some(b"keep after".to_vec()),
+                after_mode: None,
                 newly_captured_snapshot: true,
             }],
             &worker_ref,
@@ -825,7 +946,7 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
+            "DROP INDEX IF EXISTS one_prepared_patch_mutation_round_per_project; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_new_snapshot; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_mode; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_hash; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_after_exists; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_mode; ALTER TABLE project_mutation_snapshots DROP COLUMN patch_before_bytes; ALTER TABLE project_mutation_snapshots DROP COLUMN before_mode; ALTER TABLE project_mutation_rounds DROP COLUMN patch_member_count; ALTER TABLE project_mutation_rounds DROP COLUMN patch_state;
              ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE work_outcomes;
              ALTER TABLE work_acceptances DROP COLUMN outcome_revision;

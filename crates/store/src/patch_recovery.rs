@@ -5,14 +5,16 @@ use super::{
     validate_fence, validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::path::Path;
+use std::{fs, path::Path};
 
 /// One member of a patch whose pending before-image has already been captured.
 #[derive(Clone, Debug)]
 pub struct PatchRecoveryChange {
     pub path: ProjectRelativePath,
     pub before: Option<Vec<u8>>,
+    pub before_mode: Option<u32>,
     pub after: Option<Vec<u8>>,
+    pub after_mode: Option<u32>,
     pub newly_captured_snapshot: bool,
 }
 
@@ -21,9 +23,11 @@ pub struct PatchRecoveryChange {
 pub struct PatchRecoveryMember {
     pub path: ProjectRelativePath,
     pub before: Option<Vec<u8>>,
+    pub before_mode: Option<u32>,
     pub before_hash: Option<ContentHash>,
     pub after_exists: bool,
     pub after_hash: Option<ContentHash>,
+    pub after_mode: Option<u32>,
     pub newly_captured_snapshot: bool,
 }
 
@@ -42,8 +46,20 @@ type PreparedSnapshotRow = (String, bool, Option<Vec<u8>>, Option<String>, Optio
 type PatchCommitRow = (
     Option<Vec<u8>>,
     Option<i64>,
+    Option<i64>,
     Option<String>,
     Option<i64>,
+    Option<i64>,
+    String,
+);
+type RecoveredPatchRow = (
+    String,
+    Option<Vec<u8>>,
+    Option<i64>,
+    i64,
+    Option<String>,
+    Option<i64>,
+    i64,
     String,
 );
 
@@ -85,13 +101,28 @@ impl Store {
             if !seen.insert(change.path.as_str()) {
                 return Err(StoreError::InvalidProjectMutation);
             }
+            if (change.before.is_none() && change.before_mode.is_some())
+                || change.before_mode.is_some_and(|mode| mode > 0o7777)
+                || (change.after.is_none() && change.after_mode.is_some())
+                || change.after_mode.is_some_and(|mode| mode > 0o7777)
+            {
+                return Err(StoreError::InvalidProjectMutation);
+            }
             let target = checked_target_path(&root, &change.path, false)?;
             let observed = hash_file_if_present(&target)?;
             let expected = change
                 .before
                 .as_ref()
                 .map(|bytes| ContentHash::sha256(bytes));
-            if observed != expected {
+            let observed_mode = match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    return Err(StoreError::InvalidStagedWritePath);
+                }
+                Ok(metadata) => super::project_mutation::mode_from_metadata(&metadata),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            if observed != expected || observed_mode != change.before_mode {
                 return Err(StoreError::InvalidProjectMutation);
             }
         }
@@ -158,12 +189,14 @@ impl Store {
                 let after_hash = change.after.as_ref().map(|bytes| ContentHash::sha256(bytes).to_string());
                 let updated = transaction.execute(
                     "UPDATE project_mutation_snapshots
-                        SET patch_before_bytes=?1,patch_after_exists=?2,patch_after_hash=?3,patch_new_snapshot=?4
-                      WHERE round_id=?5 AND path=?6 AND state=?7 AND patch_after_exists IS NULL",
+                        SET patch_before_bytes=?1,patch_before_mode=?2,patch_after_exists=?3,patch_after_hash=?4,patch_after_mode=?5,patch_new_snapshot=?6
+                      WHERE round_id=?7 AND path=?8 AND state=?9 AND patch_after_exists IS NULL",
                     params![
                         change.before.as_deref(),
+                        change.before_mode.map(i64::from),
                         change.after.is_some(),
                         after_hash,
+                        change.after_mode.map(i64::from),
                         change.newly_captured_snapshot,
                         round_id,
                         change.path.as_str(),
@@ -249,7 +282,7 @@ impl Store {
                     return Err(StoreError::MalformedRecord);
                 }
                 let mut snapshot_statement = connection.prepare(
-                    "SELECT path,patch_before_bytes,patch_after_exists,patch_after_hash,patch_new_snapshot,state
+                        "SELECT path,patch_before_bytes,patch_before_mode,patch_after_exists,patch_after_hash,patch_after_mode,patch_new_snapshot,state
                        FROM project_mutation_snapshots
                       WHERE round_id=?1 AND patch_after_exists IS NOT NULL ORDER BY id",
                 )?;
@@ -257,18 +290,50 @@ impl Store {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<Vec<u8>>>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, String>(7)?,
                     ))
                 })?;
                 let mut members = Vec::new();
                 for snapshot in snapshots {
-                    let (path, before, after_exists, after_hash, new_snapshot, state) = snapshot?;
+                    let (
+                        path,
+                        before,
+                        before_mode,
+                        after_exists,
+                        after_hash,
+                        after_mode,
+                        new_snapshot,
+                        state,
+                    ) = snapshot?;
                     if !matches!(state.as_str(), "pending" | "installed")
                         || (state == "pending") != (new_snapshot == 1)
                         || !matches!(new_snapshot, 0 | 1)
+                    {
+                        return Err(StoreError::MalformedRecord);
+                    }
+                    let before_mode = before_mode
+                        .map(|mode| {
+                            u32::try_from(mode).map_err(|source| {
+                                StoreError::caused(StoreError::MalformedRecord, source)
+                            })
+                        })
+                        .transpose()?;
+                    let after_mode = after_mode
+                        .map(|mode| {
+                            u32::try_from(mode).map_err(|source| {
+                                StoreError::caused(StoreError::MalformedRecord, source)
+                            })
+                        })
+                        .transpose()?;
+                    if before.is_none() && before_mode.is_some()
+                        || before_mode.is_some_and(|mode| mode > 0o7777)
+                        || (after_exists == 0 && after_mode.is_some())
+                        || after_mode.is_some_and(|mode| mode > 0o7777)
                     {
                         return Err(StoreError::MalformedRecord);
                     }
@@ -284,9 +349,11 @@ impl Store {
                     members.push(PatchRecoveryMember {
                         path,
                         before,
+                        before_mode,
                         before_hash,
                         after_exists,
                         after_hash,
+                        after_mode,
                         newly_captured_snapshot: new_snapshot == 1,
                     });
                 }
@@ -368,20 +435,22 @@ impl Store {
             for change in changes {
                 let stored: Option<PatchCommitRow> = transaction
                     .query_row(
-                        "SELECT patch_before_bytes,patch_after_exists,patch_after_hash,patch_new_snapshot,state
+                        "SELECT patch_before_bytes,patch_before_mode,patch_after_exists,patch_after_hash,patch_after_mode,patch_new_snapshot,state
                            FROM project_mutation_snapshots
                           WHERE round_id=?1 AND path=?2",
                         params![round_id, change.path.as_str()],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
                     )
                     .optional()?;
-                let Some((before, after_exists, after_hash, new_snapshot, state)) = stored else {
+                let Some((before, before_mode, after_exists, after_hash, after_mode, new_snapshot, state)) = stored else {
                     return Err(StoreError::InvalidProjectMutation);
                 };
                 if before != change.before
+                    || before_mode != change.before_mode.map(i64::from)
                     || after_exists != Some(i64::from(change.after.is_some()))
                     || parse_optional_hash(after_hash)?
                         != change.after.as_ref().map(|bytes| ContentHash::sha256(bytes))
+                    || after_mode != change.after_mode.map(i64::from)
                     || new_snapshot != Some(i64::from(change.newly_captured_snapshot))
                     || (state == "pending") != change.newly_captured_snapshot
                     || !matches!(state.as_str(), "pending" | "installed")
@@ -392,7 +461,7 @@ impl Store {
             let updated_snapshots = transaction.execute(
                 "UPDATE project_mutation_snapshots
                     SET state='installed',after_hash=patch_after_hash,
-                        patch_before_bytes=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_new_snapshot=NULL
+                        patch_before_bytes=NULL,patch_before_mode=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_after_mode=NULL,patch_new_snapshot=NULL
                   WHERE round_id=?1 AND patch_after_exists IS NOT NULL",
                 [round_id],
             )?;
@@ -450,55 +519,11 @@ impl Store {
             {
                 return Err(StoreError::InvalidProjectMutation);
             }
-            let mut statement = transaction.prepare(
-                "SELECT path,patch_before_bytes,patch_after_exists,patch_after_hash,patch_new_snapshot,state
-                   FROM project_mutation_snapshots
-                  WHERE round_id=?1 AND patch_after_exists IS NOT NULL ORDER BY id",
-            )?;
-            let rows = statement.query_map([round_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<Vec<u8>>>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            })?;
-            let mut stored = Vec::new();
-            for row in rows {
-                stored.push(row?);
-            }
-            drop(statement);
-            if stored.len() != batch.members.len() {
-                return Err(StoreError::InvalidProjectMutation);
-            }
-            for (row, member) in stored.iter().zip(&batch.members) {
-                let (path, before, after_exists, after_hash, new_snapshot, state) = row;
-                let stored_after_hash = parse_optional_hash(after_hash.clone())?;
-                let stored_after_exists = match after_exists {
-                    0 if stored_after_hash.is_none() => false,
-                    1 if stored_after_hash.is_some() => true,
-                    _ => return Err(StoreError::InvalidProjectMutation),
-                };
-                if !matches!(state.as_str(), "pending" | "installed")
-                    || !matches!(*new_snapshot, 0 | 1)
-                    || (state == "pending") != (*new_snapshot == 1)
-                    || path != member.path.as_str()
-                    || before != &member.before
-                    || member.before.as_ref().map(|bytes| ContentHash::sha256(bytes))
-                        != member.before_hash
-                    || stored_after_exists != member.after_exists
-                    || stored_after_hash != member.after_hash
-                    || (*new_snapshot == 1) != member.newly_captured_snapshot
-                {
-                    return Err(StoreError::InvalidProjectMutation);
-                }
-            }
+            validate_recovered_patch_members(&transaction, round_id, batch)?;
             let updated_snapshots = transaction.execute(
                 "UPDATE project_mutation_snapshots
                     SET state='installed',after_hash=patch_after_hash,
-                        patch_before_bytes=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_new_snapshot=NULL
+                        patch_before_bytes=NULL,patch_before_mode=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_after_mode=NULL,patch_new_snapshot=NULL
                   WHERE round_id=?1 AND patch_after_exists IS NOT NULL",
                 [round_id],
             )?;
@@ -640,7 +665,7 @@ impl Store {
             )?;
             let cleared = transaction.execute(
                 "UPDATE project_mutation_snapshots
-                    SET patch_before_bytes=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_new_snapshot=NULL
+                    SET patch_before_bytes=NULL,patch_before_mode=NULL,patch_after_exists=NULL,patch_after_hash=NULL,patch_after_mode=NULL,patch_new_snapshot=NULL
                   WHERE round_id=?1 AND patch_after_exists IS NOT NULL",
                 [round_id],
             )?;
@@ -664,6 +689,75 @@ impl Store {
             Ok(())
         })
     }
+}
+
+fn validate_recovered_patch_members(
+    transaction: &rusqlite::Transaction<'_>,
+    round_id: i64,
+    batch: &PatchRecoveryBatch,
+) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT path,patch_before_bytes,patch_before_mode,patch_after_exists,patch_after_hash,patch_after_mode,patch_new_snapshot,state
+           FROM project_mutation_snapshots
+          WHERE round_id=?1 AND patch_after_exists IS NOT NULL ORDER BY id",
+    )?;
+    let rows = statement.query_map([round_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<Vec<u8>>>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<i64>>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let stored: Vec<RecoveredPatchRow> = rows.collect::<Result<_, _>>()?;
+    if stored.len() != batch.members.len() {
+        return Err(StoreError::InvalidProjectMutation);
+    }
+    for (row, member) in stored.iter().zip(&batch.members) {
+        let (path, before, before_mode, after_exists, after_hash, after_mode, new_snapshot, state) =
+            row;
+        let before_mode = before_mode
+            .map(|mode| {
+                u32::try_from(mode)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+            })
+            .transpose()?;
+        let stored_after_hash = parse_optional_hash(after_hash.clone())?;
+        let after_mode = after_mode
+            .map(|mode| {
+                u32::try_from(mode)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+            })
+            .transpose()?;
+        let stored_after_exists = match after_exists {
+            0 if stored_after_hash.is_none() => false,
+            1 if stored_after_hash.is_some() => true,
+            _ => return Err(StoreError::InvalidProjectMutation),
+        };
+        if !matches!(state.as_str(), "pending" | "installed")
+            || !matches!(*new_snapshot, 0 | 1)
+            || (state == "pending") != (*new_snapshot == 1)
+            || path != member.path.as_str()
+            || before != &member.before
+            || before_mode != member.before_mode
+            || member
+                .before
+                .as_ref()
+                .map(|bytes| ContentHash::sha256(bytes))
+                != member.before_hash
+            || stored_after_exists != member.after_exists
+            || stored_after_hash != member.after_hash
+            || after_mode != member.after_mode
+            || (*new_snapshot == 1) != member.newly_captured_snapshot
+        {
+            return Err(StoreError::InvalidProjectMutation);
+        }
+    }
+    Ok(())
 }
 
 fn parse_optional_hash(hash: Option<String>) -> Result<Option<ContentHash>, StoreError> {
