@@ -660,7 +660,15 @@ impl Runtime {
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
-            team_composition::create_mission(self, *project, &call, cancellation.clone()).await
+            team_composition::create_mission(
+                self,
+                *project,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
             team_composition::read_project_seat_plan(
                 self,
