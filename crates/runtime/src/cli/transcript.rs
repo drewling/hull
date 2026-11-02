@@ -48,19 +48,7 @@ pub(super) async fn transcript(
             "scanned_range": null,
         }));
     };
-    if let Some(cursor) = initial_cursor {
-        if cursor.project() != project {
-            return Err(CliError(
-                "transcript cursor belongs to another project".into(),
-            ));
-        }
-        if cursor.run() != run {
-            return Err(CliError(
-                "transcript cursor does not match this seat's current run".into(),
-            ));
-        }
-    }
-    let started_after_sequence = initial_cursor.and_then(TranscriptCursor::after_sequence);
+    let started_after_sequence = transcript_start_sequence(initial_cursor, project, run)?;
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
@@ -116,6 +104,27 @@ pub(super) async fn transcript(
     }))
 }
 
+fn transcript_start_sequence(
+    cursor: Option<TranscriptCursor>,
+    project: ProjectId,
+    run: RunId,
+) -> Result<Option<u64>, CliError> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    if cursor.project() != project {
+        return Err(CliError(
+            "transcript cursor belongs to another project".into(),
+        ));
+    }
+    if cursor.run() != run {
+        return Err(CliError(
+            "transcript cursor does not match this seat's current run".into(),
+        ));
+    }
+    Ok(cursor.after_sequence())
+}
+
 struct TranscriptScan {
     blocks: Vec<crate::TranscriptMessageBlock>,
     next_cursor: Option<TranscriptCursor>,
@@ -151,12 +160,9 @@ where
             }
             page = fetch_page(cursor) => page,
         };
-        let page = match result {
-            Ok(page) => page,
-            Err(_) => {
-                partial_error = Some("transcript_page_unavailable");
-                break;
-            }
+        let Ok(page) = result else {
+            partial_error = Some("transcript_page_unavailable");
+            break;
         };
 
         if let Some(expected_snapshot) = snapshot_cursor {
@@ -222,6 +228,11 @@ pub(super) async fn pipe_assistant_transcript(
         CancellationToken::new(),
     )
     .await?;
+    if let Some(reason) = scan.partial_error {
+        return Err(CliError(format!(
+            "assistant transcript read was incomplete: {reason}"
+        )));
+    }
     let mut assistant_messages = Vec::new();
     for block in scan.blocks {
         if block.message.role() != hull_core::Role::Assistant {
