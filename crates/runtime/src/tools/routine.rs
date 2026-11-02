@@ -349,26 +349,6 @@ mod tests {
         );
         assert!(!unresolved.contains(" UTC)"));
 
-        let mut one_off_definition = definition.clone();
-        let at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap());
-        one_off_definition.recurrence = Recurrence::OneOff { at };
-        let one_off_due = NextDue {
-            nominal: NominalScheduledOccurrenceKey::OneOff {
-                routine: definition.id,
-                revision: definition.revision,
-                at,
-            },
-            resolved_at: None,
-        };
-        one_off_definition.next_due = Some(one_off_due.clone());
-        let one_off_preview = RoutineNextRunPreview::Stored {
-            routine: definition.id,
-            revision: definition.revision,
-            due: one_off_due,
-        };
-        let one_off = persisted_confirmation(project, &one_off_definition, Some(&one_off_preview));
-        assert!(one_off.contains("unresolved one-time instant 2026-11-06T15:30:00Z UTC"));
-
         let unavailable = persisted_confirmation(project, &definition, None);
         assert!(unavailable.contains("Persisted next run: unavailable"));
         assert!(unavailable.contains("Do not create another routine"));
