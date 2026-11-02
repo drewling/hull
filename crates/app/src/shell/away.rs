@@ -310,6 +310,11 @@ impl AppShell {
         )
     }
 
+    #[cfg(test)]
+    pub(super) fn away_retry_has_loaded_page_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.next.is_some()
+    }
+
     #[cfg(feature = "offscreen-capture")]
     pub(super) fn initialize_away_capture(&mut self) {
         if !self.capture_mode {
@@ -416,7 +421,9 @@ impl AppShell {
         self.away.focus_done_pending = true;
         self.set_destination(AppDestination::AwayBriefing, cx);
         let needs_load = self.away.returned_interval != ReturnedIntervalState::Loading
-            && (self.away.interval.is_none() || self.away.context.is_none());
+            && (self.away.briefing_error.is_some()
+                || self.away.interval.is_none()
+                || self.away.context.is_none());
         if needs_load {
             self.retry_away_briefing(cx);
         }
