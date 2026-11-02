@@ -1052,6 +1052,10 @@ fn render_block(
                         )
                         .child(
                             div()
+                                .id(format!(
+                                    "transcript-code-scroll-{}-{code_index}",
+                                    block.sequence
+                                ))
                                 .w_full()
                                 .overflow_x_scroll()
                                 .restrict_scroll_to_axis()
