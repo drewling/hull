@@ -105,6 +105,7 @@ pub(crate) struct VoiceControlProps<'a> {
     pub state: VoiceControlState,
     pub simulated_preview: bool,
     pub simulated_status_external: bool,
+    pub cancel_button_visible_during_recording: bool,
     pub status: Option<String>,
     pub disabled_reason: Option<String>,
     pub shortcut: Option<String>,
@@ -611,7 +612,12 @@ fn render_recording_controls(
             )
         }))
         .chain(render_stop_control(props))
-        .chain(render_cancel_control(props, true))
+        .chain(
+            props
+                .cancel_button_visible_during_recording
+                .then(|| render_cancel_control(props, true))
+                .flatten(),
+        )
         .collect()
 }
 
