@@ -9,6 +9,7 @@ State: in progress. The user-model contract is in [docs/architecture/user-model.
 - Read-only local import preview supports text, Markdown and versioned JSONL. Structured decisions are explicit opt-in, start unselected, and are rechecked before atomic adoption; plain text remains preview-only.
 - Forgetting removes source episodes and dependent retained revisions while marking the source removed. User-authored adoption remains distinct from imported attribution.
 - Grounded proposals flow to the existing Inbox for review. Provider output cannot answer or approve on the user's behalf; manual answer remains available.
+- PR #1099 gives Learned save and error messages a status role. The announcement is source-verified, not heard in VoiceOver.
 
 ## Acceptance gaps
 
