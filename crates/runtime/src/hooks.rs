@@ -4,11 +4,10 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_HOOK_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum HookEvent {
@@ -239,11 +238,9 @@ fn append_handler(
     }
     let timeout = match handler.get("timeout") {
         None => DEFAULT_HOOK_TIMEOUT,
-        Some(value) => match value.as_u64() {
-            Some(seconds) if (1..=MAX_HOOK_TIMEOUT_SECONDS).contains(&seconds) => {
-                Duration::from_secs(seconds)
-            }
-            _ => {
+        Some(value) => match value.as_u64().and_then(configured_hook_timeout) {
+            Some(timeout) => timeout,
+            None => {
                 push_diagnostic(config, source, "invalid command hook timeout was ignored");
                 return;
             }
@@ -261,6 +258,14 @@ fn append_handler(
         order,
         timeout,
     });
+}
+
+fn configured_hook_timeout(seconds: u64) -> Option<Duration> {
+    if seconds == 0 {
+        return None;
+    }
+    let timeout = Duration::from_secs(seconds);
+    Instant::now().checked_add(timeout).map(|_| timeout)
 }
 
 fn push_diagnostic(config: &mut HookConfig, source: &HookSource, message: &'static str) {
@@ -561,12 +566,23 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource, load_hook_files,
-        post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
-        session_start_context, stop_decision, user_prompt_submit_decision,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookFile, HookSource,
+        configured_hook_timeout, load_hook_files, post_tool_use_feedback, pre_tool_use_decision,
+        redact_hook_outcome, redact_sensitive_text, session_start_context, stop_decision,
+        user_prompt_submit_decision,
     };
     use hull_core::{ContentBlock, ToolOutcome};
     use std::{fs, time::Duration};
+
+    #[test]
+    fn hook_timeouts_can_exceed_one_day_but_reject_zero_and_unrepresentable_values() {
+        assert_eq!(
+            configured_hook_timeout(24 * 60 * 60 + 1),
+            Some(Duration::from_secs(24 * 60 * 60 + 1))
+        );
+        assert_eq!(configured_hook_timeout(0), None);
+        assert_eq!(configured_hook_timeout(u64::MAX), None);
+    }
 
     #[test]
     fn valid_entries_survive_bad_handlers_and_imported_duplicates_run_once_in_source_order() {
