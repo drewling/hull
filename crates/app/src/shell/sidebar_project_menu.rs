@@ -12,7 +12,7 @@ pub(super) struct ProjectMenuPresentation<'a> {
     pub(super) selected: bool,
     pub(super) row_group: &'a str,
     pub(super) reorder_position: ProjectPosition,
-    pub(super) has_root: bool,
+    pub(super) root: Option<&'a std::path::Path>,
 }
 
 pub(super) fn project_actions_button(
@@ -27,8 +27,9 @@ pub(super) fn project_actions_button(
         selected,
         row_group,
         reorder_position,
-        has_root,
+        root,
     } = presentation;
+    let has_root = root.is_some();
     let menu_is_open = open_menu == Some(project_id);
     let weak_menu_open = shell.clone();
     let weak_menu_action = shell.clone();
