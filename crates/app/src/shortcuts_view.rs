@@ -20,6 +20,7 @@ use crate::{
 use std::{collections::HashMap, process::Command};
 
 mod navigation;
+mod provider_profiles;
 
 pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
@@ -35,6 +36,8 @@ pub(crate) struct ShortcutsView {
     notice: Option<(ActionId, String)>,
     undo_state: Option<KeymapState>,
     undo_action: Option<ActionId>,
+    provider_profiles: provider_profiles::ProviderProfiles,
+    window_handle: gpui::AnyWindowHandle,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +61,7 @@ impl ShortcutEdit {
 
 impl ShortcutsView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
         cx.subscribe(&filter, |this, _, event, cx| {
@@ -94,7 +98,17 @@ impl ShortcutsView {
             notice: None,
             undo_state: None,
             undo_action: None,
+            provider_profiles: provider_profiles::ProviderProfiles::default(),
+            window_handle,
         }
+    }
+
+    pub(crate) fn set_provider_data(
+        &mut self,
+        data: Option<crate::shell::runtime_data::RuntimeHostData>,
+        cx: &mut Context<Self>,
+    ) {
+        self.provider_profiles.set_data(data, cx);
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -552,6 +566,7 @@ impl Render for ShortcutsView {
                         &theme,
                         cx,
                     ))
+                    .child(self.provider_profiles.render(&theme, cx))
                     .child(render_voice_preference(&theme, cx))
                     .when_some(keymap.file_error_line, |page, line| {
                         page.child(render_keymap_file_error(line, &theme, cx))
