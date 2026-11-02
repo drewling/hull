@@ -436,6 +436,75 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 }
 
 #[test]
+fn own_routine_deletion_is_seat_scoped_and_replayable() {
+    let fixture = fixture();
+    let (project, item) = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap();
+    let seat = item.definition.target;
+    let routine = item.definition.id;
+    let expected_revision = item.definition.revision;
+    let command_id = CommandId::new();
+
+    assert!(matches!(
+        fixture.store.delete_own_routine(DeleteOwnRoutineInput {
+            command_id: CommandId::new(),
+            project,
+            seat: SeatId::new(),
+            routine,
+            expected_revision,
+        }),
+        Err(StoreError::RoutineNotFound)
+    ));
+    assert!(
+        fixture
+            .store
+            .routine(project, routine)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+
+    let input = DeleteOwnRoutineInput {
+        command_id,
+        project,
+        seat,
+        routine,
+        expected_revision,
+    };
+    let original = fixture.store.delete_own_routine(input.clone()).unwrap();
+    let replayed = fixture.store.delete_own_routine(input).unwrap();
+    assert_eq!(replayed, original);
+    assert!(
+        fixture
+            .store
+            .routine(project, routine)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+
+    let deletion_events = fixture
+        .store
+        .events_after(project, hull_core::EventCursor::ZERO, 10_000)
+        .unwrap()
+        .events
+        .into_iter()
+        .filter(|event| matches!(
+            &event.event,
+            hull_core::DomainEvent::RoutineDeleted { routine: deleted, .. } if *deleted == routine
+        ))
+        .collect::<Vec<_>>();
+    assert_eq!(deletion_events.len(), 1);
+    assert_eq!(deletion_events[0].actor, hull_core::Actor::Seat(seat));
+    assert_eq!(deletion_events[0].correlation, command_id);
+}
+
+#[test]
 fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances() {
     let fixture = fixture();
     let due = fixture
