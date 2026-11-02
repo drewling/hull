@@ -176,6 +176,13 @@ pub struct CreateRoutineInput {
     pub definition: RoutineDefinition,
 }
 
+#[derive(Clone, Copy)]
+enum RoutineCreationAuthority {
+    User,
+    Lead { run: RunId, fence: OwnerFence },
+    Seat { run: RunId, fence: OwnerFence },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EditRoutineInput {
     pub command_id: super::CommandId,
@@ -301,7 +308,7 @@ impl Store {
     /// Returns an error if validation, persistence, or command replay fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<CommitReceipt, StoreError> {
-        self.create_routine_inner(input, None)
+        self.create_routine_inner(input, RoutineCreationAuthority::User)
     }
 
     /// Persists a routine only while the creating run remains owned by the designated project lead.
@@ -315,31 +322,70 @@ impl Store {
         run: RunId,
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
-        self.create_routine_inner(input, Some((run, fence)))
+        self.create_routine_inner(input, RoutineCreationAuthority::Lead { run, fence })
+    }
+
+    /// Persists a routine only when it targets the seat that owns the creating run.
+    ///
+    /// # Errors
+    /// Returns an error when the run owner fence is stale, the routine targets another seat, or
+    /// routine validation, persistence, or command replay fails.
+    pub fn create_routine_for_seat(
+        &self,
+        input: CreateRoutineInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, fence })
     }
 
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
     fn create_routine_inner(
         &self,
         input: CreateRoutineInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        authority: RoutineCreationAuthority,
     ) -> Result<CommitReceipt, StoreError> {
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
-        let hash = create_routine_payload_hash(&input, lead_run.is_some())?;
+        let hash = match authority {
+            RoutineCreationAuthority::User => create_routine_payload_hash(&input, false)?,
+            RoutineCreationAuthority::Lead { .. } => create_routine_payload_hash(&input, true)?,
+            RoutineCreationAuthority::Seat { run, fence } => {
+                let mut definition = input.definition.clone();
+                definition.next_due = None;
+                payload_hash(
+                    "create_routine_for_seat",
+                    &(project, run, fence, &definition),
+                )?
+            }
+        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
             }
-            if let Some((run, fence)) = lead_run {
-                super::team_composition::validate_lead_mutation(
-                    &transaction,
-                    project,
-                    Actor::Seat(fence.seat),
-                    Some((run, fence)),
-                )?;
-            }
+            let actor = match authority {
+                RoutineCreationAuthority::User => Actor::User,
+                RoutineCreationAuthority::Lead { run, fence } => {
+                    super::team_composition::validate_lead_mutation(
+                        &transaction,
+                        project,
+                        Actor::Seat(fence.seat),
+                        Some((run, fence)),
+                    )?;
+                    Actor::Seat(fence.seat)
+                }
+                RoutineCreationAuthority::Seat { run, fence } => {
+                    let run_project = crate::validate_run_owner_fence(&transaction, run, fence)?;
+                    if run_project != project {
+                        return Err(StoreError::ProjectNotFound);
+                    }
+                    if input.definition.target != fence.seat {
+                        return Err(StoreError::WrongOwner);
+                    }
+                    Actor::Seat(fence.seat)
+                }
+            };
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
                 return Err(StoreError::InvalidRoutine);
             }
@@ -383,7 +429,7 @@ impl Store {
                 AggregateId::Routine(input.definition.id),
                 next_aggregate_version(&transaction, "routine", &input.definition.id.to_string())?,
                 input.command_id,
-                lead_run.map_or(Actor::User, |(_, fence)| Actor::Seat(fence.seat)),
+                actor,
                 DomainEvent::RoutineCreated {
                     definition: input.definition.clone(),
                 },
