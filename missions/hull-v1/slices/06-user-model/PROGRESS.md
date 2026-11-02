@@ -5,6 +5,7 @@ State: in progress. The user-model contract is in [docs/architecture/user-model.
 ## Built
 
 - The Learned destination is app-wide in the sidebar while its records remain project-scoped; without an active project, the entry explains why it is unavailable.
+- Learned can load evidence beyond the first page. Continuation stays bound to the same model and project; stale results are ignored, failed loads can retry, and the control disappears when the list is exhausted.
 - Versioned, project-scoped learning sources, episodes, revisions, permission state and decision lineage.
 - Fixed-high-water journal reads reject boundaries beyond the project's committed head, preventing learned cursors from advancing into future event positions.
 - Learning failure does not block the user's answer.
