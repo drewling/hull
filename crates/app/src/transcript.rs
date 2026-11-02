@@ -6,8 +6,8 @@ mod toolbar;
 mod undo;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, FollowMode, ListAlignment, ListState, Render, Task,
-    Window, div, list, prelude::*, px,
+    ClipboardItem, Context, FocusHandle, FollowMode, ListAlignment, ListState, Render,
+    StatefulInteractiveElement, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -1093,7 +1093,7 @@ fn render_block(
                         .text_color(theme.text_muted)
                         .child(role),
                 )
-                .children(message_copy),
+                .child(message_copy),
         )
         .child(content)
 }
