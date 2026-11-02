@@ -32,8 +32,15 @@ struct ProviderProfileRow {
     status: ProfileStatus,
     action_focus: FocusHandle,
     busy: bool,
-    feedback: Option<(&'static str, bool)>,
+    feedback: Option<ProfileFeedback>,
     observation_revision: u64,
+}
+
+#[derive(Clone, Copy)]
+struct ProfileFeedback {
+    message: &'static str,
+    is_error: bool,
+    retry_sign_in: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +54,16 @@ enum ProfileStatus {
 enum ProfileAction {
     SignIn,
     SignOut,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProfileActionKind {
+    Loading,
+    SignOut,
+    RetryStatus,
+    TryAgain,
+    SignIn,
+    Disabled,
 }
 
 impl ProviderProfiles {
@@ -141,13 +158,13 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(LABEL_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Provider sign-in"),
+                    .child("Providers"),
             )
             .child(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Manage saved OAuth credentials for configured provider profiles."),
+                    .child("Sign in to use your subscription."),
             );
 
         if self.data.is_none() {
@@ -317,7 +334,7 @@ impl ProviderProfiles {
                     .reconnect_provider(route_id.clone())
                     .await
                     .map(reconnect_message)
-                    .map_err(|_| "Sign-in failed. Check provider setup and try again."),
+                    .map_err(|_| "Sign in failed. Check provider setup."),
                 ProfileAction::SignOut => data
                     .logout_provider(route_id.clone())
                     .await
@@ -342,7 +359,11 @@ impl ProviderProfiles {
                 };
                 let row = &mut view.provider_profiles.rows[index];
                 row.busy = false;
-                row.feedback = Some((message, is_error));
+                row.feedback = Some(ProfileFeedback {
+                    message,
+                    is_error,
+                    retry_sign_in: is_error && matches!(action, ProfileAction::SignIn),
+                });
                 view.provider_profiles.observe_row(index, generation, cx);
                 cx.notify();
                 true
@@ -376,18 +397,7 @@ fn render_profile_row(
         row.status,
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
     );
-    let is_signed_out = matches!(
-        row.status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
-    );
-    let can_retry = matches!(
-        row.status,
-        ProfileStatus::Unavailable
-            | ProfileStatus::Observed(
-                OAuthCredentialObservationState::LookupUnavailable { .. }
-                    | OAuthCredentialObservationState::Uninspectable { .. }
-            )
-    );
+    let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
     let now = chrono::Utc::now().timestamp();
     let (status_label, status_tip) = status_presentation(row.status, now);
     let status_label = if row.busy {
@@ -400,8 +410,8 @@ fn render_profile_row(
         status_label
     };
 
-    let action = if row.busy || matches!(row.status, ProfileStatus::Checking) {
-        Button::new(format!("{row_id}-action"))
+    let action = match action_kind {
+        ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
             .label(if row.busy {
                 if is_saved {
                     "Signing out…"
@@ -414,54 +424,58 @@ fn render_profile_row(
             .small()
             .outline()
             .disabled(true)
-            .track_focus(&action_focus)
-    } else if is_saved {
-        let restore_focus = action_focus.clone();
-        Button::new(format!("{row_id}-action"))
-            .label("Sign out")
-            .small()
-            .ghost()
-            .tooltip("Removes saved credentials for this route from this Mac")
-            .track_focus(&action_focus)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.provider_profiles.start_action(
-                    index,
-                    ProfileAction::SignOut,
-                    restore_focus.clone(),
-                    cx,
-                );
-            }))
-    } else if is_signed_out {
-        let restore_focus = action_focus.clone();
-        Button::new(format!("{row_id}-action"))
-            .label("Sign in")
-            .small()
-            .primary()
-            .track_focus(&action_focus)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.provider_profiles.start_action(
-                    index,
-                    ProfileAction::SignIn,
-                    restore_focus.clone(),
-                    cx,
-                );
-            }))
-    } else if can_retry {
-        Button::new(format!("{row_id}-action"))
+            .track_focus(&action_focus),
+        ProfileActionKind::SignOut => {
+            let restore_focus = action_focus.clone();
+            Button::new(format!("{row_id}-action"))
+                .label("Sign out")
+                .small()
+                .ghost()
+                .tooltip("Removes saved credentials for this route from this Mac")
+                .track_focus(&action_focus)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_profiles.start_action(
+                        index,
+                        ProfileAction::SignOut,
+                        restore_focus.clone(),
+                        cx,
+                    );
+                }))
+        }
+        ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
             .label("Retry")
             .small()
             .ghost()
             .track_focus(&action_focus)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.provider_profiles.observe_row_from_action(index, cx);
-            }))
-    } else {
-        Button::new(format!("{row_id}-action"))
+            })),
+        kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
+            let restore_focus = action_focus.clone();
+            Button::new(format!("{row_id}-action"))
+                .label(if kind == ProfileActionKind::TryAgain {
+                    "Try again"
+                } else {
+                    "Sign in"
+                })
+                .small()
+                .primary()
+                .track_focus(&action_focus)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_profiles.start_action(
+                        index,
+                        ProfileAction::SignIn,
+                        restore_focus.clone(),
+                        cx,
+                    );
+                }))
+        }
+        ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
             .label("Sign in")
             .small()
             .outline()
             .disabled(true)
-            .track_focus(&action_focus)
+            .track_focus(&action_focus),
     };
 
     let status_line = if matches!(row.status, ProfileStatus::Checking) && !row.busy {
@@ -531,20 +545,55 @@ fn render_profile_row(
                         .child(row.label.clone()),
                 )
                 .child(status_line)
-                .children(row.feedback.map(|(message, is_error)| {
+                .children(row.feedback.map(|feedback| {
                     div()
                         .text_size(px(META_SIZE))
-                        .text_color(if is_error {
+                        .text_color(if feedback.is_error {
                             theme.status_error
                         } else {
                             theme.status_running
                         })
-                        .child(message)
+                        .child(feedback.message)
                 })),
         )
         .child(action);
 
     theme.list_row(content.id(row_id), false).into_any_element()
+}
+
+fn profile_action_kind(
+    status: ProfileStatus,
+    busy: bool,
+    feedback: Option<ProfileFeedback>,
+) -> ProfileActionKind {
+    if busy || matches!(status, ProfileStatus::Checking) {
+        ProfileActionKind::Loading
+    } else if matches!(
+        status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
+    ) {
+        ProfileActionKind::SignOut
+    } else if matches!(
+        status,
+        ProfileStatus::Unavailable
+            | ProfileStatus::Observed(
+                OAuthCredentialObservationState::LookupUnavailable { .. }
+                    | OAuthCredentialObservationState::Uninspectable { .. }
+            )
+    ) {
+        ProfileActionKind::RetryStatus
+    } else if matches!(
+        status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
+    ) {
+        if feedback.is_some_and(|feedback| feedback.retry_sign_in) {
+            ProfileActionKind::TryAgain
+        } else {
+            ProfileActionKind::SignIn
+        }
+    } else {
+        ProfileActionKind::Disabled
+    }
 }
 
 fn provider_label(provider: AuthProvider) -> &'static str {
@@ -629,6 +678,29 @@ mod tests {
         assert_eq!(
             status_presentation(status, 1_000).0,
             "Signed in · renews automatically"
+        );
+    }
+
+    #[test]
+    fn failed_sign_in_retries_without_replacing_status_retry() {
+        let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
+        let failed_sign_in = Some(ProfileFeedback {
+            message: "Sign in failed. Check provider setup.",
+            is_error: true,
+            retry_sign_in: true,
+        });
+
+        assert_eq!(
+            profile_action_kind(signed_out, false, failed_sign_in),
+            ProfileActionKind::TryAgain
+        );
+        assert_eq!(
+            profile_action_kind(signed_out, false, None),
+            ProfileActionKind::SignIn
+        );
+        assert_eq!(
+            profile_action_kind(ProfileStatus::Unavailable, false, failed_sign_in),
+            ProfileActionKind::RetryStatus
         );
     }
 }
