@@ -475,48 +475,7 @@ fn parse_additional_context(output: Option<Value>) -> Result<Option<String>, &'s
 }
 
 pub(crate) fn session_start_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
-    let ToolOutcome::Success { content } = outcome else {
-        return Err("hook process did not exit successfully");
-    };
-    let text = content
-        .iter()
-        .find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .ok_or("hook process returned no output")?;
-    let stdout = text
-        .strip_prefix("stdout:\n")
-        .ok_or("hook process output could not be read")?
-        .split_once("\nstderr:\n")
-        .map_or_else(
-            || text.strip_prefix("stdout:\n").unwrap_or(text),
-            |(stdout, _)| stdout,
-        );
-    let value: Value = serde_json::from_str(stdout.trim())
-        .map_err(|_| "hook process output was not valid JSON")?;
-    let Some(output) = value.get("hookSpecificOutput") else {
-        return Ok(None);
-    };
-    if output
-        .get("hookEventName")
-        .and_then(Value::as_str)
-        .ok_or("hook output did not identify its event")?
-        != HookEvent::SessionStart.as_str()
-    {
-        return Err("hook output used an unsupported event contract");
-    }
-    let Some(context) = output.get("additionalContext") else {
-        return Ok(None);
-    };
-    let context = context
-        .as_str()
-        .ok_or("additionalContext must be text")?
-        .trim();
-    if context.len() > 32 * 1024 {
-        return Err("additionalContext exceeded the size limit");
-    }
-    Ok((!context.is_empty()).then(|| context.to_owned()))
+    parse_additional_context(parse_event_output(outcome, HookEvent::SessionStart)?)
 }
 
 pub(crate) fn redact_hook_outcome(mut outcome: ToolOutcome) -> ToolOutcome {
