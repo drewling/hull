@@ -927,6 +927,25 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
         }
     );
     assert!(replay.occurrence.finished_at.is_some());
+    let project = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(
+        fixture.store.list_routines(project, 0, 1).unwrap().routines[0].last_run,
+        Some(RoutineLastRun {
+            project,
+            routine: fixture.input.routine,
+            occurrence: replay.occurrence.id,
+            task: replay.occurrence.task.unwrap(),
+            obligation: replay.occurrence.obligation.unwrap(),
+            run,
+            state: RoutineLastRunState::Uncertain,
+            at: replay.occurrence.finished_at.unwrap(),
+        })
+    );
 
     let due = fixture
         .store
@@ -989,6 +1008,12 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         assert_eq!(
             listed.routines[0].last_run,
             Some(RoutineLastRun {
+                project,
+                routine: fixture.input.routine,
+                occurrence: replay.occurrence.id,
+                task: replay.occurrence.task.unwrap(),
+                obligation: replay.occurrence.obligation.unwrap(),
+                run,
                 state: if run_state == RunState::Completed {
                     RoutineLastRunState::Ok
                 } else {
@@ -1290,6 +1315,48 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
     assert!(matches!(
         fixture.run_now(occurrence_collision),
         Err(StoreError::RoutineRunIdentifierConflict)
+    ));
+}
+
+#[test]
+fn routine_run_admissions_reject_missing_task_or_obligation_identity() {
+    let fixture = fixture();
+
+    let mut missing_task = fixture.input.clone();
+    missing_task.occurrence.task = None;
+    assert!(matches!(
+        fixture.run_now(missing_task),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let mut missing_obligation = fixture.input.clone();
+    missing_obligation.occurrence.obligation = None;
+    assert!(matches!(
+        fixture.run_now(missing_obligation),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let due = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .1
+        .definition
+        .next_due
+        .unwrap();
+    let mut missing_scheduled_task = scheduled_input(&fixture, due.clone(), Timestamp::now());
+    missing_scheduled_task.occurrence.task = None;
+    assert!(matches!(
+        fixture.admit_scheduled(missing_scheduled_task),
+        Err(StoreError::InvalidRoutine)
+    ));
+
+    let mut missing_scheduled_obligation = scheduled_input(&fixture, due, Timestamp::now());
+    missing_scheduled_obligation.occurrence.obligation = None;
+    assert!(matches!(
+        fixture.admit_scheduled(missing_scheduled_obligation),
+        Err(StoreError::InvalidRoutine)
     ));
 }
 
