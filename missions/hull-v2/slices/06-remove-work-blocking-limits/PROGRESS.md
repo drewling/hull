@@ -18,6 +18,8 @@ Batch 4 remains open: registered subprocess stdin honors its host-selected per-r
 
 The recovery/admission gate remains process-local to retained Store instances. `Store::open` now derives its exclusive sidecar coordinator lock from the canonical database path, including existing and dangling symlinks; subprocess regressions cover both alias forms. This closes the symlink lock-bypass case only. Hard-link WAL/SHM sidecar safety, path-replacement races, crash survivors and escaped subprocess descendants remain unproven. Do not claim complete crash-safe or restart-safe recovery, or that an owner fence alone proves workers stopped. Preserve real late receipts and uncertain send/write outcomes.
 
+The pending-snapshot preservation cut fails startup closed before run interruption and prevents recovery admission from reopening while snapshots remain pending. It does not restore or discard snapshots or provide a recovery override. Transcript Undo and the Runtime CLI's ordinary undo path require project admission, so neither is reachable for this blocked state. No supported operator-facing recovery path is verified; a project may remain unavailable indefinitely. Do not delete Store or project state. Automatic rollback, backup cleanup ownership, and fencing of independent processes or escaped workers remain unresolved in the coupled recovery work; this cut closes no Slice 06 proof box.
+
 ## Open gaps
 
 All four SPEC proof boxes remain open. Finish each batch's representative acceptance and integrated review without weakening identity, cancellation, paging, replay or persistence safeguards. A package test or Runtime-only result is not slice-wide acceptance.
