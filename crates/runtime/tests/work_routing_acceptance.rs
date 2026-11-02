@@ -10,12 +10,13 @@ use std::{
 
 use futures_util::stream;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
-    ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DeliveryPolicy, Message, MessageId,
-    MissionId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SliceId,
-    SourceRevision, TaskId, Timestamp, ViewAvailability,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId,
+    ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
+    DecisionValue, DeliveryPolicy, Message, MessageId, MissionId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
@@ -23,13 +24,14 @@ use hull_providers::{
     Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WorkExecutionInputV1,
+    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
+    WakeDispatchOutcome, WorkExecutionInputV1,
     cli::{self, CliCommand, parse_args},
     lifecycle::IdlePolicy,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
-    CreateWorkInput, QueueItemState, Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateMissionInput,
+    CreateSliceInput, CreateWorkInput, DecisionInboxFilter, QueueItemState, Store,
 };
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -190,6 +192,64 @@ fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Valu
 }
 
 struct AcceptanceProvider(Arc<AtomicUsize>, CapturedRequests);
+
+struct AskUserProvider(Arc<AtomicUsize>);
+
+impl Provider for AskUserProvider {
+    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let call = self.0.fetch_add(1, Ordering::SeqCst);
+        let has_ask_user = request
+            .tools()
+            .iter()
+            .any(|schema| schema.name == "project.ask_user");
+        Box::pin(async move {
+            assert!(
+                has_ask_user,
+                "Runtime must expose its built-in Ask User tool"
+            );
+            if call == 0 {
+                let provider_call_id = ProviderCallId::new("ask-user-generate-call").unwrap();
+                let arguments = serde_json::json!({
+                    "question": "Should the task continue?",
+                    "options": ["Continue", "Stop"]
+                });
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                Ok(Box::pin(stream::iter([
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "project.ask_user".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "project.ask_user".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            } else {
+                Ok(Box::pin(stream::iter([
+                    Ok(ProviderEvent::TextDelta(
+                        "Continued after the user answered.".into(),
+                    )),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            }
+        })
+    }
+}
 
 impl Provider for AcceptanceProvider {
     fn capabilities(&self, _: &Route) -> CapabilityAvailability {
@@ -817,5 +877,256 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .expect("hull run should dispatch the committed continuation wake");
     run.abort();
     let _ = run.await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation() {
+    let directory = TempDir::new().unwrap();
+    let artifacts = directory.path().join("artifacts");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider_id = ProviderId::from("ask-user-generate-provider");
+    let route_id = RouteId::from("ask-user-generate-route");
+    let route = Route::new(
+        route_id.clone(),
+        provider_id.clone(),
+        "https://example.invalid",
+        "ask-user-generate-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    let runtime = Runtime::new(
+        store.clone(),
+        &artifacts,
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Ask User fake provider".into(),
+            adapter: Arc::new(AskUserProvider(calls.clone())),
+        }],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Ask User Generate proof".into(),
+            root: Some(project_root),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Proof worker".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    let obligation = QueueItemId::new();
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Continue after an answer".into(),
+                outcome: "The user answer is applied once".into(),
+                done_condition: "One continuation run completes".into(),
+                first_obligation: obligation,
+                owner,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    let input = WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Ask before continuing.".into(),
+            }],
+        )],
+    };
+    let input_bytes = serde_json::to_vec(&input).unwrap();
+    let mut work_input = artifact(project, "work/continuation-input.json", &input_bytes);
+    work_input.media_type = Some("application/json".into());
+    persist_artifact(&artifacts, &work_input, &input_bytes);
+    runtime
+        .submit(RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            actor: Actor::User,
+            expected_revision: 0,
+            input: work_input,
+        })
+        .await
+        .unwrap();
+
+    let command_id = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let message_id = MessageId::new();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/ask-user-generate.toml").unwrap(),
+        ContentHash::sha256(b"Ask User Generate route revision"),
+    );
+    let generate = || RuntimeCommand::Generate {
+        command_id,
+        run,
+        attempt,
+        task,
+        scope: Scope::new(project, None, None).unwrap(),
+        owner,
+        route: route_id.clone(),
+        route_source: route_source.clone(),
+        messages: vec![Message::new(
+            message_id,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Ask the user, then continue.".into(),
+            }],
+        )],
+        effort: None,
+        max_output_tokens: Some(64),
+    };
+    runtime.submit(generate()).await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let decision = &inbox.decisions[0];
+    let decision_id = decision.request.id;
+    assert_eq!(decision.source_run, Some(run));
+    assert_eq!(decision.request.origin.task, Some(task));
+    let source_obligation = decision
+        .request
+        .origin
+        .obligation
+        .expect("Ask User must retain the work obligation that started Generate");
+    let work = store.work_snapshot(project, task, 10).unwrap();
+    let source = work
+        .obligations
+        .iter()
+        .find(|item| item.id == source_obligation)
+        .expect("the decision obligation must belong to the generated task");
+    assert!(
+        source
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|reason| { reason.contains(&decision.request.id.to_string()) })
+    );
+
+    runtime.submit(generate()).await.unwrap();
+    let replayed_inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(replayed_inbox.decisions.len(), 1);
+    assert_eq!(replayed_inbox.decisions[0].request.id, decision_id);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let decision = &replayed_inbox.decisions[0].request;
+    runtime
+        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision: decision.id,
+                expected_revision: decision.revision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: decision.response_options[0].id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Continue".into()),
+                },
+                proposal: None,
+                model_proposal: None,
+                note: None,
+            },
+            fence: None,
+            continuation_wake: Some(WakeId::new()),
+        }))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                DecisionInboxFilter::WaitingOnYou,
+                None,
+                10,
+            )
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+
+    let now = Timestamp::now();
+    let wakes = runtime.pending_wakes_due(project, now, 10).await.unwrap();
+    assert_eq!(wakes.len(), 1);
+    let wake = wakes.into_iter().next().unwrap();
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "ask-user-generate-proof".into(),
+            now,
+            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+            route: Some(route_id),
+            route_source: Some(route_source),
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        WakeDispatchOutcome::Dispatched { wake: dispatched, .. } if dispatched == wake.id
+    ));
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
