@@ -7,6 +7,15 @@
 //! the declared boundary; it does not select the chronological split or prove
 //! D7 acceptance. Production proposal APIs and the accepted labeler call are
 //! not available yet, so no accuracy or baseline score is computed.
+//!
+//! The local-data test is ignored in routine test runs. Invoke it explicitly,
+//! and only after the holdout split is frozen, with:
+//!
+//! ```text
+//! HULL_SLICE06_EVAL_DATASET=/path/to/authorized/holdout.jsonl \
+//! HULL_SLICE06_EVAL_HOLDOUT_START="${FROZEN_HOLDOUT_START:?set from frozen manifest}" \
+//! cargo test -p hull-runtime --test user_model_learning -- --ignored --exact local_owner_holdout_dataset_emits_aggregates_only_when_configured
+//! ```
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -153,6 +162,7 @@ fn aggregate_summary(aggregate: &Aggregate) -> String {
 }
 
 #[test]
+#[ignore = "private holdout validation must be explicitly invoked after the split is frozen"]
 fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
     let Some(path) = std::env::var_os("HULL_SLICE06_EVAL_DATASET") else {
         eprintln!(
