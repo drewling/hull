@@ -93,19 +93,12 @@ pub(crate) async fn handoff_work(
         Ok(_) => return handoff_rejected(),
         Err(error) => return command_failure(error),
     };
-    let mut active = snapshot.obligations.iter().filter(|obligation| {
-        obligation.owner == context.run.owner.seat && obligation.state == QueueItemState::Pending
-    });
-    let Some(source) = active.next().map(|obligation| obligation.id) else {
+    let call_uuid = call.id().as_uuid();
+    let successor = QueueItemId::from_uuid(call_uuid);
+    let Some(source) = handoff_source(&snapshot, context.run.owner.seat, successor) else {
         return handoff_rejected();
     };
-    if active.next().is_some() {
-        return handoff_rejected();
-    }
-
-    let call_uuid = call.id().as_uuid();
     let task = context.run.task;
-    let successor = QueueItemId::from_uuid(call_uuid);
     let to_owner = arguments.to_owner;
     let from_owner = context.run.owner.seat;
     let fence = context.run.owner;
@@ -132,6 +125,29 @@ pub(crate) async fn handoff_work(
         },
         Err(error) => command_failure(error),
     }
+}
+
+fn handoff_source(
+    snapshot: &hull_store::WorkSnapshot,
+    owner: SeatId,
+    successor: QueueItemId,
+) -> Option<QueueItemId> {
+    if let Some(prior) = snapshot.obligations.iter().find_map(|obligation| {
+        let handoff = obligation.handoff.as_ref()?;
+        (obligation.id == successor
+            && handoff.task == snapshot.task
+            && handoff.successor == successor
+            && handoff.from_owner == owner)
+            .then_some(handoff.source)
+    }) {
+        return Some(prior);
+    }
+
+    let mut active = snapshot.obligations.iter().filter(|obligation| {
+        obligation.owner == owner && obligation.state == QueueItemState::Pending
+    });
+    let source = active.next()?.id;
+    active.next().is_none().then_some(source)
 }
 
 fn invalid_arguments() -> ToolOutcome {
@@ -165,5 +181,189 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         _ => ToolOutcome::Unknown {
             reason: "handoff outcome is uncertain; read project work before retrying".into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{
+        AttemptId, EffectId, EventCursor, ProjectId, RunContext, RunId, Scope, TaskId, Timestamp,
+        ToolCallId,
+    };
+    use hull_store::{CreateWorkInput, Store};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One real tool invocation sequence proves exact replay and changed-payload conflict after source closure."
+    )]
+    async fn tool_retry_replays_receipt_and_rejects_changed_payload() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        let target = SeatId::new();
+        let changed_target = SeatId::new();
+        let source = QueueItemId::new();
+        store
+            .create_project(CommandId::new(), project, "Handoff replay")
+            .unwrap();
+        for (seat, name) in [
+            (owner, "Owner"),
+            (target, "Target"),
+            (changed_target, "Changed target"),
+        ] {
+            store
+                .create_seat(CommandId::new(), project, seat, name, "worker")
+                .unwrap();
+        }
+        store
+            .create_work(CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Retry work".into(),
+                outcome: "One successor".into(),
+                done_condition: "One wake".into(),
+                first_obligation: source,
+                owner,
+                source_revision: None,
+            })
+            .unwrap();
+
+        let operation = store.begin_project_operation(project).unwrap();
+        let fence = store
+            .acquire_owner(
+                owner,
+                "handoff-retry-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
+                &operation.as_ref(),
+            )
+            .unwrap()
+            .fence;
+        let runtime = Runtime::new(
+            store.clone(),
+            directory.path().to_path_buf(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let context = ToolExecutionContext {
+            run: RunContext::new(
+                RunId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                Vec::new(),
+            ),
+            attempt: AttemptId::new(),
+            effect: EffectId::new(),
+        };
+        let call_id = ToolCallId::new();
+        let call = ToolCall::new(
+            call_id,
+            "project.handoff_work",
+            json!({
+                "to_owner": target.to_string(),
+                "summary": "The first pass found the key issue.",
+                "next_action": "Implement the smallest safe fix.",
+                "evidence": []
+            }),
+        )
+        .unwrap();
+
+        let first = handoff_work(
+            &runtime,
+            context.clone(),
+            &call,
+            CancellationToken::new(),
+            operation.as_ref(),
+        )
+        .await;
+        assert!(
+            matches!(&first, ToolOutcome::Success { .. }),
+            "first handoff result: {first:?}"
+        );
+        let successor = QueueItemId::from_uuid(call_id.as_uuid());
+        let after_first = runtime.work_snapshot(project, task, 8).await.unwrap();
+        assert!(after_first.obligations.iter().any(|obligation| {
+            obligation.id == source
+                && obligation.state == QueueItemState::HandedOff
+                && obligation.successor == Some(successor)
+        }));
+
+        let replay = handoff_work(
+            &runtime,
+            context.clone(),
+            &call,
+            CancellationToken::new(),
+            operation.as_ref(),
+        )
+        .await;
+        assert!(
+            matches!(&first, ToolOutcome::Success { .. }),
+            "first handoff result: {first:?}"
+        );
+        assert_eq!(replay, first);
+
+        let before_conflict = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .events
+            .len();
+        let changed_call = ToolCall::new(
+            call_id,
+            "project.handoff_work",
+            json!({
+                "to_owner": changed_target.to_string(),
+                "summary": "The first pass found the key issue.",
+                "next_action": "Implement the smallest safe fix.",
+                "evidence": []
+            }),
+        )
+        .unwrap();
+        let conflict = handoff_work(
+            &runtime,
+            context,
+            &changed_call,
+            CancellationToken::new(),
+            operation.as_ref(),
+        )
+        .await;
+        assert!(matches!(
+            conflict,
+            ToolOutcome::Error { ref code, .. } if code == "handoff_rejected"
+        ));
+        assert_eq!(
+            runtime
+                .events_after(project, EventCursor::ZERO)
+                .await
+                .unwrap()
+                .events
+                .len(),
+            before_conflict
+        );
+        assert_eq!(
+            runtime
+                .pending_wakes_due(project, Timestamp::from_utc(chrono::Utc::now()), 8)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let snapshot = runtime.work_snapshot(project, task, 8).await.unwrap();
+        assert_eq!(snapshot.obligations.len(), 2);
+        assert!(snapshot.obligations.iter().any(|obligation| {
+            obligation.id == successor
+                && obligation.owner == target
+                && obligation.state == QueueItemState::Pending
+        }));
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
