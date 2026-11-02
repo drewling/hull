@@ -22,7 +22,7 @@ State: in progress.
 - Verify provider fallback through real App and CLI entrypoints with controlled failures, distinct attempts and no replay after uncertain effects. Preserve drafts and explain when no safe alternate exists.
 - Complete mission-cost acceptance in the running release app across direct and slice work: exclude unrelated work and duplicate reports while including distinct billed attempts; verify complete, partial, unknown and mixed-currency states, known values with unknown status, positive sub-cent values, and attempt-start refresh. Automated selected-mission tests and app compilation pass, but visual and end-to-end acceptance remain unproven.
 - Release-app takeover, handback, typing guard and held-message replay remain unproven. App sidebar rendering of confirmed pod membership and the combined end-to-end proof remain open.
-- Seat-owned routine create/cancel, interval schedules, mission and agent wake semantics, and restart/replay behavior remain unproven. The own-routine list subproof is implemented and covered by a focused ownership-filter test, but broader acceptance remains open.
+- The own-routine list subproof is implemented and covered by a focused ownership-filter test. Seat-owned routine cancellation now has Store coverage for ownership, replay and single-event attribution, plus fake-provider Runtime dispatch coverage for privacy against foreign or missing routines, own-seat cancellation, persistence and no work dispatch. Real-model acceptance in the running App for the seat-owned create/list/cancel journey, interval schedules, mission and agent wake semantics, and lifecycle behavior beyond the focused cancellation replay test remains open.
 
 ## Next
 

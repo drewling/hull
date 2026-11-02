@@ -8,9 +8,9 @@ use hull_core::{
 };
 use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
-    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory,
-    SetRoutinePausedInput,
+    CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput, EditRoutineInput,
+    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
 use std::{
     fs,
@@ -587,6 +587,22 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         let receipt = self
             .store_call(move |store| store.delete_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
+    }
+
+    /// Soft-deletes a routine after Store atomically confirms it is targeted to this seat.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or Store rejects the ownership or revision.
+    pub(crate) async fn delete_own_routine(
+        &self,
+        input: DeleteOwnRoutineInput,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let receipt = self
+            .store_call(move |store| store.delete_own_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(receipt)

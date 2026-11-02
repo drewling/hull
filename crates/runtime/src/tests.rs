@@ -64,6 +64,8 @@ mod prompt_context;
 mod repeated_tool_failure;
 #[path = "tests/route_access.rs"]
 mod route_access;
+#[path = "tests/routine_cancellation.rs"]
+mod routine_cancellation;
 #[path = "tests/scheduler_clock.rs"]
 mod scheduler_clock;
 #[path = "tests/seat_credentials.rs"]
