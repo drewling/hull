@@ -199,7 +199,7 @@ fn mission_usage_header(
             Tooltip::new("Includes this mission and its slices.").build(window, cx)
         })
         .child(usage_content);
-    let usage_row = if show_retry {
+    if show_retry {
         let weak = shell.clone();
         h_flex()
             .items_center()
@@ -219,8 +219,7 @@ fn mission_usage_header(
             .into_any_element()
     } else {
         tooltip_usage.into_any_element()
-    };
-    usage_row
+    }
 }
 
 fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
