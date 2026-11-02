@@ -79,13 +79,5 @@ path = "tests/runtime_restart_acceptance.rs"
 name = "mcp_stdio_acceptance"
 path = "tests/mcp_stdio_acceptance.rs"
 
-[[test]]
-name = "live_provider_cli"
-path = "tests/live_provider_cli.rs"
-
-[[test]]
-name = "live_seat_work_flow"
-path = "tests/live_seat_work_flow.rs"
-
 [lints]
 workspace = true

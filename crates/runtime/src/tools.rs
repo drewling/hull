@@ -292,10 +292,19 @@ pub(crate) enum ToolBackend {
     ProjectListSeats {
         project: ProjectId,
     },
+    ProjectListMissions {
+        project: ProjectId,
+    },
     ProjectReadSeatPlan {
         project: ProjectId,
     },
     ProjectCreateRoutine {
+        project: ProjectId,
+    },
+    ProjectListOwnRoutines {
+        project: ProjectId,
+    },
+    ProjectCancelOwnRoutine {
         project: ProjectId,
     },
     BoundedProcess {
@@ -327,6 +336,7 @@ impl ToolBackend {
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectListMissions { project }
             | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
@@ -334,14 +344,13 @@ impl ToolBackend {
     }
 }
 
-const MAX_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PROCESS_INPUT_BYTES: usize = 64 * 1024;
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PROCESS_ARGUMENT_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessLimits {
     pub timeout: Duration,
+    /// Maximum stdin bytes accepted for this registered process.
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
 }
@@ -369,8 +378,11 @@ impl ToolRegistration {
             | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
+            | ToolBackend::ProjectListOwnRoutines { project }
+            | ToolBackend::ProjectCancelOwnRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -776,6 +788,52 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers a bounded read-only listing of routines targeted to the calling seat.
+    #[must_use]
+    pub fn project_list_own_routines(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.list_own_routines",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "offset": {
+                        "type": "integer",
+                        "description": "Optional project-list offset from the previous page response."
+                    }
+                },
+                "required": [],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectListOwnRoutines { project },
+            schema,
+        }
+    }
+
+    /// Registers cancellation of a routine targeted to the calling seat.
+    #[must_use]
+    pub fn project_cancel_own_routine(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.cancel_own_routine",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "routine_id": {
+                        "type": "string",
+                        "description": "ID of a routine targeted to your seat."
+                    }
+                },
+                "required": ["routine_id"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCancelOwnRoutine { project },
+            schema,
+        }
+    }
+
     /// Registers a read-only, project-scoped seat roster for the designated project lead.
     #[must_use]
     pub fn project_list_seats(project: ProjectId) -> Self {
@@ -791,6 +849,23 @@ impl ToolRegistration {
         Self {
             backend: ToolBackend::ProjectListSeats { project },
             schema,
+        }
+    }
+
+    /// Registers the current project's mission and slice tree for its lead.
+    #[must_use]
+    pub fn project_list_missions(project: ProjectId) -> Self {
+        Self {
+            backend: ToolBackend::ProjectListMissions { project },
+            schema: schema(
+                "project.list_missions",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }),
+            ),
         }
     }
 
@@ -893,11 +968,11 @@ impl ToolRegistration {
     /// Registers one explicitly host-authorized command with fixed arguments.
     ///
     /// The model supplies only bounded stdin data. It cannot select an executable, add
-    /// arguments, alter environment variables, or choose a working directory. `timeout` and
-    /// byte limits are additionally capped by Runtime hard limits.
-    /// On Unix, Runtime kills the owned process group and bounds the final output drain. A
-    /// descendant that calls `setsid` and escapes that group may outlive the timeout; Runtime
-    /// reports an uncertain effect rather than treating that execution as successful.
+    /// arguments, alter environment variables, or choose a working directory. Runtime enforces
+    /// the selected stdin limit and fixed arguments, and enforces the registration's timeout and
+    /// output bound. On Unix, Runtime kills the owned process group and bounds the final output
+    /// drain. A descendant that calls `setsid` and escapes that group may outlive the timeout.
+    /// Runtime reports an uncertain effect rather than treating that execution as successful.
     ///
     /// # Errors
     ///
@@ -915,9 +990,10 @@ impl ToolRegistration {
         if !root.is_dir()
             || !valid_tool_name(tool_name)
             || limits.timeout.is_zero()
-            || limits.timeout > MAX_PROCESS_TIMEOUT
+            || tokio::time::Instant::now()
+                .checked_add(limits.timeout)
+                .is_none()
             || limits.max_input_bytes == 0
-            || limits.max_input_bytes > MAX_PROCESS_INPUT_BYTES
             || limits.max_output_bytes == 0
             || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
             || fixed_args.iter().any(|arg| arg.contains('\0'))

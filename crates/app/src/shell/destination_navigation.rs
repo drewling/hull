@@ -101,6 +101,8 @@ impl AppShell {
 
         let was_active = self.destination == AppDestination::HullConversation;
         if let Some(view) = &self.hull_conversation {
+            let command_source = self.runtime_data.clone();
+            view.update(cx, |view, cx| view.set_command_source(command_source, cx));
             if !was_active || created {
                 view.update(cx, |view, cx| view.set_active(true, cx));
             }

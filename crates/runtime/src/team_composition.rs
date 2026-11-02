@@ -60,6 +60,37 @@ pub(super) async fn list_project_seats(
     }
 }
 
+pub(super) async fn list_project_missions(
+    runtime: &Runtime,
+    project: ProjectId,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let snapshot = match runtime.project_mission_snapshot(project).await {
+        Ok(snapshot) if snapshot.project == project => snapshot,
+        Ok(_) | Err(_) => {
+            return ToolOutcome::Error {
+                code: "project_missions_unavailable".into(),
+                message: "the current project missions are unavailable".into(),
+            };
+        }
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    match serde_json::to_string(&snapshot) {
+        Ok(text) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        Err(_) => ToolOutcome::Error {
+            code: "project_missions_unavailable".into(),
+            message: "the current project missions could not be encoded".into(),
+        },
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadSeatPlanArguments {

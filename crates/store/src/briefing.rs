@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, BriefingCursor, BriefingItem, BriefingKind, BriefingPage,
-    BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
+    Actor, ArtifactRef, BriefingCursor, BriefingIncomplete, BriefingItem, BriefingKind,
+    BriefingPage, BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -118,7 +118,10 @@ impl Store {
                 after,
                 input.limit.saturating_add(1),
             );
-            for project in &projects {
+            let mut fully_scanned_projects = Vec::new();
+            let mut incomplete = None;
+            'project_scan: for (project_index, project) in projects.iter().enumerate() {
+                let mut blocker_project_scanned_through = None;
                 let mut statement = transaction.prepare(
                     "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
                 )?;
@@ -143,7 +146,21 @@ impl Store {
                     let payload_bytes = usize::try_from(payload_bytes)
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
                     if payload_bytes > MAX_EVENT_PAYLOAD_BYTES {
-                        return Err(StoreError::LimitExceeded);
+                        let blocked_cursor = u64::try_from(stored_cursor)
+                            .map(EventCursor::new)
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                        incomplete = Some(BriefingIncomplete {
+                            blocked_project: *project,
+                            blocked_cursor,
+                            payload_bytes,
+                            payload_limit_bytes: MAX_EVENT_PAYLOAD_BYTES,
+                            blocker_project_scanned_through,
+                            fully_scanned_projects,
+                            projects_not_fully_scanned: projects[project_index..].to_vec(),
+                            tool_activity_may_be_incomplete: true,
+                            additional_items_omitted: false,
+                        });
+                        break 'project_scan;
                     }
                     let payload = payload.ok_or(StoreError::LimitExceeded)?;
                     let envelope: EventEnvelope = serde_json::from_str(&payload)
@@ -154,8 +171,10 @@ impl Store {
                     {
                         return Err(StoreError::MalformedRecord);
                     }
+                    blocker_project_scanned_through = Some(envelope.cursor);
                     projection.push(&transaction, envelope)?;
                 }
+                fully_scanned_projects.push(*project);
             }
             let mut candidates: Vec<_> = projection.finish().into_iter()
                 .filter(|candidate| {
@@ -165,22 +184,25 @@ impl Store {
                         && candidate.envelope.cursor <= high_water
                 })
                 .collect();
-            candidates.sort_by_key(|candidate| candidate.envelope.cursor);
             let has_more = candidates.len() > input.limit;
             candidates.truncate(input.limit);
+            if let Some(incomplete) = &mut incomplete {
+                incomplete.additional_items_omitted = has_more;
+            }
             projection::attach_tool_activity(
                 &transaction,
                 &projects,
                 start,
                 high_water,
                 &mut candidates,
+                incomplete.as_ref(),
             )?;
             for candidate in &candidates {
                 if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
                     return Err(StoreError::LimitExceeded);
                 }
             }
-            let next = if has_more {
+            let next = if has_more && incomplete.is_none() {
                 let last_cursor = candidates.last().ok_or(StoreError::MalformedRecord)?.envelope.cursor;
                 Some(encode_page_cursor(&BriefingCursorClaims {
                     schema: BRIEFING_CURSOR_SCHEMA,
@@ -209,7 +231,13 @@ impl Store {
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
-            Ok(BriefingPage { interval: input.interval, high_water, items, next })
+            Ok(BriefingPage {
+                interval: input.interval,
+                high_water,
+                items,
+                next,
+                incomplete,
+            })
         })
     }
 }
@@ -462,6 +490,105 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    #[test]
+    fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("briefing-oversized-event.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let mut projects = [ProjectId::new(), ProjectId::new()];
+        projects.sort_unstable();
+        let [blocked_project, unscanned_project] = projects;
+        for project in projects {
+            store
+                .create_project(CommandId::new(), project, "overflow test")
+                .unwrap();
+        }
+
+        let owner = SeatId::new();
+        let fence = acquire_test_owner(&store, blocked_project, owner, "briefing-overflow-test");
+        let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        complete_work(&store, completed_task, completed_item, owner, fence);
+        let _later_work = create_work(&store, blocked_project, owner);
+
+        let oversized_bytes = MAX_EVENT_PAYLOAD_BYTES + 1;
+        let oversized_payload = format!("\"{}\"", "x".repeat(oversized_bytes - 2));
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let blocked_cursor: i64 = connection
+            .query_row(
+                "SELECT cursor FROM events WHERE project_id=?1 ORDER BY cursor DESC LIMIT 1",
+                [blocked_project.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        connection
+            .execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE events SET payload=?1 WHERE project_id=?2 AND cursor=?3",
+                params![
+                    oversized_payload,
+                    blocked_project.to_string(),
+                    blocked_cursor
+                ],
+            )
+            .unwrap();
+        drop(connection);
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: projects.to_vec(),
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert!(page.items.iter().any(|item| {
+            item.kind == BriefingKind::WorkCompleted && item.task == Some(completed_task)
+        }));
+        assert!(page.next.is_none());
+        let encoded = serde_json::to_value(&page).unwrap();
+        assert!(encoded["next"].is_null());
+        assert_eq!(
+            encoded["incomplete"]["blocked_project"],
+            blocked_project.to_string()
+        );
+        assert_eq!(encoded["incomplete"]["payload_bytes"], oversized_bytes);
+        let incomplete = page
+            .incomplete
+            .expect("oversized event marks the scan incomplete");
+        assert_eq!(incomplete.blocked_project, blocked_project);
+        assert_eq!(
+            incomplete.blocked_cursor.get(),
+            u64::try_from(blocked_cursor).unwrap()
+        );
+        assert_eq!(incomplete.payload_bytes, oversized_bytes);
+        assert_eq!(incomplete.payload_limit_bytes, MAX_EVENT_PAYLOAD_BYTES);
+        assert!(
+            incomplete
+                .blocker_project_scanned_through
+                .is_some_and(|cursor| { cursor < incomplete.blocked_cursor })
+        );
+        assert_eq!(incomplete.fully_scanned_projects, Vec::<ProjectId>::new());
+        assert_eq!(
+            incomplete.projects_not_fully_scanned,
+            vec![blocked_project, unscanned_project]
+        );
+        assert!(!incomplete.additional_items_omitted);
     }
 
     fn start_activity_run(

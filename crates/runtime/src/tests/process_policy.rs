@@ -123,6 +123,7 @@ async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
+            tool_name: "shell",
             arguments: serde_json::json!({
                 "command": "sleep 41 && command -v sh > shell-path-proof.txt && printf 'ran in project' > shell-proof.txt && pwd"
             }),
@@ -210,6 +211,7 @@ async fn project_shell_runs_pwd_and_relative_paths_from_saved_seat_directory() {
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_result.clone(),
+            tool_name: "shell",
             arguments: serde_json::json!({"command": command}),
             fragment: serde_json::json!({"command": command}).to_string(),
         }),

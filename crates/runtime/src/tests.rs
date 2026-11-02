@@ -64,6 +64,8 @@ mod prompt_context;
 mod repeated_tool_failure;
 #[path = "tests/route_access.rs"]
 mod route_access;
+#[path = "tests/routine_cancellation.rs"]
+mod routine_cancellation;
 #[path = "tests/scheduler_clock.rs"]
 mod scheduler_clock;
 #[path = "tests/seat_credentials.rs"]
@@ -285,6 +287,7 @@ struct TurnLimitProvider {
 struct ConfigurableToolProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
+    tool_name: &'static str,
     arguments: serde_json::Value,
     fragment: String,
 }
@@ -663,17 +666,25 @@ impl Provider for ConfigurableToolProvider {
                 ])) as ProviderStream);
             }
             let provider_call_id = ProviderCallId::new("file-call-1").unwrap();
+            let Some(name) = request
+                .tools()
+                .iter()
+                .find(|tool| tool.name == self.tool_name)
+                .map(|tool| tool.name.clone())
+            else {
+                return Err(ProviderError::Transient);
+            };
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::ToolCallStarted {
                     index: 0,
                     provider_call_id: provider_call_id.clone(),
-                    name: request.tools()[0].name.clone(),
+                    name: name.clone(),
                 }),
                 Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
                 Ok(ProviderEvent::ToolCallComplete {
                     index: 0,
                     provider_call_id,
-                    name: request.tools()[0].name.clone(),
+                    name,
                     arguments,
                 }),
                 Ok(ProviderEvent::Usage(TokenUsage {
@@ -1846,6 +1857,19 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
         })
         .await
         .unwrap();
+
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
+        .as_utc()
+        .to_rfc3339();
+    database
+        .execute(
+            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+            params![expired_at, seat.to_string()],
+        )
+        .unwrap();
+    assert_eq!(database.changes(), 1);
+    drop(database);
 
     let reconciliation = runtime.reconcile_startup(project, 17).await;
     assert!(matches!(
