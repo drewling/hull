@@ -287,29 +287,16 @@ async fn execute_todo_action(
     let is_page_read = arguments.action == "read_page";
     let page_cursor = arguments.cursor;
     let result = match arguments.action.as_str() {
-        "read" => {
-            if arguments.cursor.is_some() {
+        "read" | "read_page" => {
+            if arguments.action == "read" && arguments.cursor.is_some() {
                 return Ok(tool_error(
                     "invalid_arguments",
                     "A todo read cursor can only be used with the read_page action.",
                 ));
             }
-            run_todo_store_call(
-                store_workers,
-                store,
-                project_operation.clone(),
-                run,
-                cancellation,
-                move |store: Store| {
-                    store
-                        .get_seat_todo_plan(actor, &[], project, seat)
-                        .map_err(RuntimeError::Store)
-                },
-            )
-            .await
-        }
-        "read_page" => {
-            if arguments.expected_revision.is_some() || arguments.items.is_some() {
+            if arguments.action == "read_page"
+                && (arguments.expected_revision.is_some() || arguments.items.is_some())
+            {
                 return Ok(tool_error(
                     "invalid_arguments",
                     "A paged todo read accepts only its action and optional continuation cursor.",
@@ -380,6 +367,16 @@ async fn execute_todo_action(
         TodoStoreCall::Cancelled => return Ok(ToolOutcome::Cancelled),
         TodoStoreCall::Completed(result) => result,
     };
+    todo_store_call_outcome(result, is_page_read, project, seat, page_cursor)
+}
+
+fn todo_store_call_outcome(
+    result: Result<TodoPlan, RuntimeError>,
+    is_page_read: bool,
+    project: ProjectId,
+    seat: SeatId,
+    page_cursor: Option<TodoReadCursor>,
+) -> Result<ToolOutcome, ToolFailure> {
     match result {
         Err(RuntimeError::ShuttingDown) => Ok(tool_error(
             "runtime_unavailable",
@@ -387,7 +384,7 @@ async fn execute_todo_action(
         )),
         Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
         Err(_) => Err(ToolFailure),
-        Ok(plan) if is_page_read => match todo_plan_page(plan, project, seat, page_cursor) {
+        Ok(plan) if is_page_read => match todo_plan_page(&plan, project, seat, page_cursor) {
             Ok(page) => match serde_json::to_string(&page) {
                 Ok(text) => Ok(ToolOutcome::Success {
                     content: vec![ContentBlock::Text { text }],
@@ -415,7 +412,7 @@ async fn execute_todo_action(
 }
 
 fn todo_plan_page(
-    plan: TodoPlan,
+    plan: &TodoPlan,
     project: ProjectId,
     seat: SeatId,
     cursor: Option<TodoReadCursor>,
@@ -656,7 +653,7 @@ mod tests {
             .map(|item| item.id.to_string())
             .collect::<Vec<_>>();
 
-        let first_page = todo_plan_page(plan.clone(), project, seat, None).unwrap();
+        let first_page = todo_plan_page(&plan, project, seat, None).unwrap();
         assert_eq!(first_page.items.len(), SAVED_PLAN_ITEM_WINDOW);
         assert_eq!(first_page.offset, 0);
         let encoded = serde_json::to_value(&first_page).unwrap();
@@ -674,7 +671,7 @@ mod tests {
             .collect::<Vec<_>>();
         let mut cursor = Some(first_cursor);
         while let Some(next_cursor) = cursor {
-            let page = todo_plan_page(plan.clone(), project, seat, Some(next_cursor)).unwrap();
+            let page = todo_plan_page(&plan, project, seat, Some(next_cursor)).unwrap();
             assert_eq!(page.offset, seen_ids.len());
             assert!(page.items.len() <= SAVED_PLAN_ITEM_WINDOW);
             seen_ids.extend(page.items.iter().map(|item| item.id.to_string()));
@@ -687,7 +684,7 @@ mod tests {
             ..plan.clone()
         };
         assert!(matches!(
-            todo_plan_page(changed_plan, project, seat, Some(first_cursor)),
+            todo_plan_page(&changed_plan, project, seat, Some(first_cursor)),
             Err(TodoReadPageError::StaleCursor)
         ));
 
@@ -696,7 +693,7 @@ mod tests {
             ..first_cursor
         };
         assert!(matches!(
-            todo_plan_page(plan, project, seat, Some(foreign_cursor)),
+            todo_plan_page(&plan, project, seat, Some(foreign_cursor)),
             Err(TodoReadPageError::CursorScope)
         ));
     }
