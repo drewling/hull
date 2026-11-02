@@ -214,26 +214,23 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
         .store
         .create_routine_for_seat(input.clone(), run, fence)
         .unwrap();
+    drop(fixture.operation);
+    drop(fixture.store);
+    let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(
-        fixture
-            .store
-            .create_routine_for_seat(input, run, fence)
-            .unwrap(),
-        created
-    );
-    assert_eq!(
-        fixture
-            .store
+        reopened
             .routine(project, routine)
             .unwrap()
             .unwrap()
-            .definition
-            .target,
-        fence.seat
+            .definition,
+        definition
+    );
+    assert_eq!(
+        reopened.create_routine_for_seat(input, run, fence).unwrap(),
+        created
     );
     assert!(
-        fixture
-            .store
+        reopened
             .events_after(project, hull_core::EventCursor::ZERO, 10_000)
             .unwrap()
             .events
@@ -246,8 +243,7 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
     );
 
     let other_seat = SeatId::new();
-    fixture
-        .store
+    reopened
         .create_seat(CommandId::new(), project, other_seat, "Other", "worker")
         .unwrap();
     let mut foreign_definition = definition.clone();
@@ -261,7 +257,7 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
         *routine = foreign_definition.id;
     }
     assert!(matches!(
-        fixture.store.create_routine_for_seat(
+        reopened.create_routine_for_seat(
             CreateRoutineInput {
                 command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
@@ -273,9 +269,9 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
         Err(StoreError::WrongOwner)
     ));
 
-    advance_owner_generation(&fixture.store, fence.seat);
+    advance_owner_generation(&reopened, fence.seat);
     assert!(matches!(
-        fixture.store.create_routine_for_seat(
+        reopened.create_routine_for_seat(
             CreateRoutineInput {
                 command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
