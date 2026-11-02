@@ -68,7 +68,7 @@ fn runtime_bootstrap_condition(
                 shell
                     .runtime_bootstrap_task
                     .as_ref()
-                    .map_or(true, |task| task.is_ready())
+                    .is_none_or(gpui::Task::is_ready)
                     && predicate(shell)
             });
             if reached {
@@ -79,7 +79,7 @@ fn runtime_bootstrap_condition(
             futures_util::pin_mut!(notification);
             futures_util::select! {
                 _ = notification => {},
-                _ = timeout => return false,
+                () = timeout => return false,
             }
         }
     })
