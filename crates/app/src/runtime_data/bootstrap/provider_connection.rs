@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hull_runtime::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
+    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
 use super::RuntimeHostData;
@@ -21,12 +21,40 @@ impl RuntimeHostData {
     }
 
     /// Lists supported provider login choices from the current host route configuration.
-    #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
+    #[allow(
+        dead_code,
+        reason = "Consumed by provider recovery and the Settings providers UI"
+    )]
     pub(crate) fn provider_connection_options(
         &self,
     ) -> Result<Vec<ProviderConnectionOption>, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         self.runtime.provider_connection_options(&data_dir)
+    }
+
+    /// Reads one profile's local credential state without refreshing or exposing credentials.
+    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
+    pub(crate) async fn observe_provider_profile_credentials(
+        &self,
+        option: ProviderConnectionOption,
+    ) -> Result<hull_runtime::auth::OAuthProfileCredentialObservation, ProviderConnectionError>
+    {
+        let data_dir = self.provider_data_dir()?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        Ok(self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .observe_provider_profile_credentials(&data_dir, &option)
+                    .await
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?)
     }
 
     /// Completes provider login while preserving in-flight Runtime operations and project state.
@@ -45,6 +73,48 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 runtime.connect_provider(&data_dir, route_id).await
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+    }
+
+    /// Reconnects a configured provider profile without changing route selection or defaults.
+    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
+    pub(crate) async fn reconnect_provider(
+        &self,
+        route_id: RouteId,
+    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+        let data_dir = self.provider_data_dir()?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.reconnect_provider(&data_dir, route_id).await
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+    }
+
+    /// Signs out only the chosen profile and leaves default route selection unchanged.
+    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
+    pub(crate) async fn logout_provider(
+        &self,
+        route_id: RouteId,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = self.provider_data_dir()?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.logout_provider(&data_dir, route_id).await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
