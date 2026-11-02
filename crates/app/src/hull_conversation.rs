@@ -418,6 +418,9 @@ impl HullConversationView {
                 .insert(previous, std::mem::take(&mut self.streaming_text));
         }
         self.streaming_command = Some(command);
+        if let Some(state) = cx.try_global::<crate::quit_warning::QuitWarningState>() {
+            state.set_response_active(true);
+        }
         self.streaming_text.clear();
         self.stream_sequence = 0;
         self.stream_generation = self.stream_generation.wrapping_add(1);
@@ -616,6 +619,9 @@ impl HullConversationView {
         }
         self.replace_turn(turn);
         if self.streaming_command == Some(command) {
+            if let Some(state) = cx.try_global::<crate::quit_warning::QuitWarningState>() {
+                state.set_response_active(false);
+            }
             self.streaming_command = None;
             self.stream_sequence = 0;
             self.stop_requested_for = None;

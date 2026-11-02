@@ -47,7 +47,7 @@ impl Store {
             }
 
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context
                  FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
                  AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
                  AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4",
@@ -72,12 +72,13 @@ impl Store {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
                     ))
                 },
             )?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason, continuation_context) = row?;
                 wakes.push(WakeIntent {
                     id: parse_id(&id)?,
                     project: parse_id(&project)?,
@@ -91,6 +92,7 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                    continuation_context,
                 });
             }
             let next_cursor = (wakes.len() > limit).then(|| wakes[limit - 1].id);
@@ -106,11 +108,11 @@ impl Store {
     /// Returns an error if the database is unavailable or a persisted wake is malformed.
     pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL ORDER BY rowid")?;
-            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?)))?;
+            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL ORDER BY rowid")?;
+            let rows = statement.query_map([project.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,i64>(5)?,row.get::<_,i64>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?)))?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason, continuation_context) = row?;
                 wakes.push(WakeIntent {
                     id: parse_id(&id)?,
                     project: parse_id(&project)?,
@@ -122,6 +124,7 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                    continuation_context,
                 });
             }
             Ok(wakes)
@@ -143,7 +146,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context
                  FROM wake_intents WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
@@ -160,6 +163,7 @@ impl Store {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
                     ))
                 },
             )?;
@@ -168,7 +172,7 @@ impl Store {
                 if wakes.len() == limit {
                     return Err(StoreError::LimitExceeded);
                 }
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason, continuation_context) = row?;
                 let stop_reason = stop_reason
                     .map(|value| parse_wake_stop_reason(&value))
                     .transpose()?;
@@ -183,6 +187,7 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason,
+                    continuation_context,
                 });
             }
             Ok(wakes)
@@ -205,7 +210,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context
                  FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
                  AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3",
             )?;
@@ -227,12 +232,13 @@ impl Store {
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
                     ))
                 },
             )?;
             let mut wakes = Vec::new();
             for row in rows {
-                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason) = row?;
+                let (id, project, task, target, state, attempts, revision, next_attempt_at, last_failure, stop_reason, continuation_context) = row?;
                 if wakes.len() == limit {
                     return Err(StoreError::LimitExceeded);
                 }
@@ -247,6 +253,7 @@ impl Store {
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
+                    continuation_context,
                 });
             }
             Ok(wakes)

@@ -1096,6 +1096,57 @@ mod tests {
             Some(source_obligation),
             "the Inbox decision must retain the source obligation verified for this attempt"
         );
+        let work = store
+            .work_snapshot(project, inbox.decisions[0].request.origin.task.unwrap(), 10)
+            .unwrap();
+        let source = work
+            .obligations
+            .iter()
+            .find(|item| item.id == source_obligation)
+            .unwrap();
+        assert!(
+            source.blocked_reason.as_deref().is_some_and(|reason| {
+                reason.contains(&inbox.decisions[0].request.id.to_string())
+            })
+        );
+        let question = &inbox.decisions[0].request;
+        let wake = WakeId::new();
+        store
+            .answer_decision(hull_store::AnswerDecisionInput {
+                answer: hull_core::DecisionAnswer {
+                    decision: question.id,
+                    expected_revision: question.revision,
+                    command: CommandId::new(),
+                    actor: Actor::User,
+                    origin: hull_core::AnswerOrigin::Manual,
+                    selected_option: question.response_options[0].id,
+                    payload: hull_core::DecisionResponsePayload::Choose {
+                        value: hull_core::DecisionValue::Text("Apply".to_owned()),
+                    },
+                    proposal: None,
+                    model_proposal: None,
+                    note: None,
+                },
+                fence: None,
+                continuation_wake: Some(wake),
+            })
+            .unwrap();
+        let wakes = store.pending_wakes(project).unwrap();
+        let continuation_wakes = wakes
+            .iter()
+            .filter(|pending| pending.id == wake)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            continuation_wakes.len(),
+            1,
+            "one answer creates one continuation wake"
+        );
+        let answer_context = continuation_wakes[0]
+            .continuation_context
+            .as_deref()
+            .unwrap();
+        assert!(answer_context.contains("Which change?"));
+        assert!(answer_context.contains("Apply"));
         assert!(matches!(
             store.run_source_obligation(run_id, AttemptId::new(), owner),
             Err(error) if error.is_kind(&StoreError::AttemptNotFound)

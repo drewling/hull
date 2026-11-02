@@ -503,11 +503,12 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         invalid_cursor_result["next_cursor"],
         serde_json::Value::Null
     );
-    assert!(
+    assert_eq!(
         invalid_cursor_result["messages"]
             .as_array()
             .unwrap()
-            .is_empty()
+            .as_slice(),
+        &[] as &[serde_json::Value]
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();

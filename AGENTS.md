@@ -24,8 +24,8 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
-4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge compatible and dependent PRs in batches.
-5. Run tests and strict Clippy on the resulting staging head without merging during the run. Advance `main` only by fast-forwarding a green staging commit. Staging PRs use merge commits or rebase, never squash.
+4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge each PR independently; do not batch merges.
+5. Before merging each PR, integrate the current `staging` head into its branch and run `cargo fmt --check`, strict workspace Clippy (`-D warnings`), and existing tests on that integrated tree. Advance `main` only by fast-forwarding the matching verified green `staging` commit. If merging changes the tested tree, validate the actual staging tree before promotion. Staging PRs use merge commits or rebase, never squash.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check queue ownership and pickup when it matters to the work.
@@ -45,7 +45,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Building
 
 - `dev` and `staging` use separate `CARGO_TARGET_DIR`s (for example, `~/.hull-target-dev` and `~/.hull-target-staging`) and may build in parallel. Do not build a separate app per PR; use the shared `dev` build for UI review and screenshots.
-- Run tests and strict Clippy once on each staging head, not per PR. If a change breaks staging, revert or drop it from staging, then validate the new head.
+- If a change breaks staging, revert or drop it from staging, then validate the new head.
 - Native launches and the shared dev build use the normal Hull data directory, so sign-ins and keys persist. There is no real user data to protect yet, so a scratch `--data-dir` is optional, for tests that need a clean state. Revisit this rule when Hull leaves alpha. Preserve scratch native data; close your own proof apps when capture finishes.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild.
 - If sccache fails, prefix the Cargo command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example, `CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app`). Keep the selected `CARGO_TARGET_DIR` set.
@@ -61,14 +61,15 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- Keep each PR cohesive. Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
+- Keep each PR to one behavior change and aim for about 300 changed lines. Include only safety fixes needed for that behavior. Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build, not a per-PR app build.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
-- Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. The reviewer pushes back on complexity without a clear reason. Never trade away reliability on data-loss or send paths.
+- Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
+- Record findings outside the current PR scope as unchecked items in the relevant SPEC instead of expanding the PR.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
-- Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence. Main-lead checks both.
+- Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence.
 - Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.

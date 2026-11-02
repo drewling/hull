@@ -29,9 +29,9 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 
 ## Day-one basics check (design, 2026-11-02)
 
-Source search of `crates/app/src` at staging, plus the shared-dev frames viewed so far. Items are inferred source-search gaps, not live-validated. Confirm each against the running app before building. Checked in source and left off: Hull chat already has a Stop flow ("Stopping response…") and a Copy button on each completed reply. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
+Initial source-search items were inferred gaps, not live-validated. Confirm each remaining item against the running app before building. Checked in source and left off: Hull chat already has a Stop flow ("Stopping response…") and a Copy button on each completed reply. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
 
-- [ ] Stop a running turn from the seat view (inferred: no stop control found in seat view source, Hull chat has one). Zed agent panel, Claude Code, ChatGPT.
+- [x] Stop a running turn from the seat view. Implemented with a Stop button and Escape targeting the active RunId; the focused integration test exercises Escape. Native visual and mouse acceptance remains open. Zed agent panel, Claude Code, ChatGPT.
 - [ ] Copy from seat view messages and copy a code block (inferred: Hull chat copies a completed reply, seat view and code blocks show no copy in source). ChatGPT, Claude Code, Zed agent panel.
 - [ ] Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
 - [ ] Find in the chat (Cmd-F). No chat search found. Zed, Claude Code transcript.
@@ -45,7 +45,7 @@ Source search of `crates/app/src` at staging, plus the shared-dev frames viewed 
 ## Proposed simpler first view
 
 - **Project Home:** Lead with one Active work list for what is happening and needs attention. Remove the separate Seats and Seat plans lists from the first view; keep access to seats in the sidebar and seat plans from their relevant seat or work detail. Preserve existing information and actions, including loading, empty and error states, rather than deleting the underlying capabilities.
-- **Mission usage:** Put cost and token usage on one compact line instead of two. Keep currencies distinct and retain estimate, partial and unknown labels. Mission cost remains available as required by GOAL.md.
+- **Mission usage:** Before: separate `Cost est. $0.012` and `Tokens est. 2,760` lines. After: one muted line, `Cost est. $0.012 · Tokens est. 2,760`. Keep currencies distinct and retain estimate, partial and unknown labels, for example `Cost unknown · Tokens est. 2,760` or `Cost at least $0.012 · Tokens unknown`. Never replace unknown with zero. Mission cost remains available as required by GOAL.md.
 - **Palette no match:** Remove the redundant Clear search row. Keep one concise no-match message and the existing footer's keyboard guidance; the user can edit or clear the query normally. Do not hide errors or recovery actions in other palette states.
 
 ## Settings > Providers (App gap, design 2026-11-02)

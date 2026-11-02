@@ -1015,6 +1015,7 @@ mod tests {
                  ALTER TABLE seats DROP COLUMN working_directory_path;
                  ALTER TABLE seats DROP COLUMN working_directory_revision;
                  ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
                  PRAGMA user_version=42;",
             )
             .unwrap();
