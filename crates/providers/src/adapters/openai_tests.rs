@@ -694,6 +694,12 @@ async fn duplicate_response_call_ids_report_bounded_protocol_context() {
         json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"duplicate","name":"two"}}),
     ].into_iter().map(|event| sse(&event)).collect::<String>();
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
     let adapter = OpenAiAdapter::new(
         ProviderId::from("openai"),
         endpoint.clone(),
@@ -701,7 +707,14 @@ async fn duplicate_response_call_ids_report_bounded_protocol_context() {
     );
     let stream = adapter
         .stream(
-            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            ProviderRequest::new(
+                RunId::new(),
+                AttemptId::new(),
+                route(endpoint, "openai"),
+                vec![text(Role::User, "hi")],
+                vec![schema("one"), schema("two")],
+                Some(128),
+            ),
             CancellationToken::new(),
         )
         .await
