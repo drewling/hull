@@ -9,6 +9,7 @@ use hull_store::{CreateDecisionForRunInput, ProjectOperationRef, Store, StoreErr
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -59,12 +60,14 @@ struct StrictArtifactRef {
 struct AskUserTool {
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    artifact_root: PathBuf,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    artifact_root: PathBuf,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -142,6 +145,7 @@ pub(super) fn tool_registration(
     Ok(ToolRegistration::new(Arc::new(AskUserTool {
         store,
         store_workers,
+        artifact_root,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -186,6 +190,7 @@ impl RuntimeTool for AskUserTool {
             }
         };
         let store_workers = self.store_workers.clone();
+        let artifact_root = self.artifact_root.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -204,7 +209,21 @@ impl RuntimeTool for AskUserTool {
                     "The question or its supported references are invalid.",
                 ));
             };
-            let Ok(request) = build_decision_request(&context, call.id(), arguments) else {
+            let run = context.run.run;
+            let Ok(run_artifacts) = load_run_artifacts_for_run(
+                store_workers.clone(),
+                store.clone(),
+                operation.clone(),
+                run,
+                artifact_root,
+            )
+            .await
+            else {
+                return Ok(unknown_outcome());
+            };
+            let Ok(request) =
+                build_decision_request(&context, call.id(), arguments, &run_artifacts)
+            else {
                 return Ok(tool_error(
                     "invalid_arguments",
                     "The question or its supported references are invalid.",
@@ -273,6 +292,7 @@ fn build_decision_request(
     context: &ToolExecutionContext,
     call_id: ToolCallId,
     arguments: AskUserArguments,
+    run_artifacts: &[ArtifactRef],
 ) -> Result<DecisionRequest, ()> {
     if arguments.question.trim().is_empty()
         || arguments.question.chars().any(char::is_control)
@@ -291,8 +311,8 @@ fn build_decision_request(
     let mut review_links = Vec::new();
     let mut evidence = Vec::new();
     let mut referenced_paths = HashSet::new();
-    // URL and project-file references stay inert until explicit activation. Artifact selectors
-    // must match a source pinned by this run, so model-supplied metadata never becomes evidence.
+    // Artifact selectors must match a canonical image reference in this run's committed
+    // transcript. The model-supplied hash is only a selector, never persisted as authority.
     for reference in arguments.references {
         match reference {
             ReviewReferenceInput::Url { target, label } => {
@@ -309,9 +329,7 @@ fn build_decision_request(
                 if !referenced_paths.insert(artifact.path.as_str().to_owned()) {
                     return Err(());
                 }
-                let source = context
-                    .run
-                    .sources
+                let source = run_artifacts
                     .iter()
                     .find(|source| {
                         source.path == artifact.path && source.content_hash == artifact.content_hash
@@ -320,7 +338,7 @@ fn build_decision_request(
                 let trusted = ArtifactRef {
                     path: source.path.clone(),
                     content_hash: source.content_hash.clone(),
-                    media_type: None,
+                    media_type: source.media_type.clone(),
                 };
                 review_links.push(ReviewLink::Artifact {
                     label,
@@ -392,6 +410,42 @@ fn build_decision_request(
     Ok(request)
 }
 
+async fn load_run_artifacts(
+    artifact_root: PathBuf,
+    records: Vec<hull_core::TranscriptRecord>,
+) -> Result<Vec<ArtifactRef>, ()> {
+    tokio::task::spawn_blocking(move || {
+        let mut messages = Vec::with_capacity(records.len());
+        for record in records {
+            let message = crate::transcript_artifacts::read_transcript(
+                &artifact_root.join(record.artifact.path.as_str()),
+                &record.artifact.content_hash,
+            )
+            .map_err(|_| ())?;
+            messages.push(message);
+        }
+        Ok(crate::transcript_artifacts::image_artifacts(&messages))
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+async fn load_run_artifacts_for_run(
+    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store: Arc<Mutex<Option<Store>>>,
+    operation: ProjectOperationRef,
+    run: hull_core::RunId,
+    artifact_root: PathBuf,
+) -> Result<Vec<ArtifactRef>, ()> {
+    let records = store_workers
+        .call_for_run(store, operation, run, move |store| {
+            store.transcripts_for_run(run).map_err(RuntimeError::Store)
+        })
+        .await
+        .map_err(|_| ())?;
+    load_run_artifacts(artifact_root, records).await
+}
+
 fn store_error(error: &StoreError) -> ToolOutcome {
     if error.is_kind(&StoreError::StaleFence)
         || error.is_kind(&StoreError::WrongOwner)
@@ -441,9 +495,9 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 mod tests {
     use super::*;
     use hull_core::{
-        ArtifactRef, AttemptId, AttemptRouteSnapshot, EffectId, Generation, ProjectId,
-        ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-        Timestamp, WakeId,
+        ArtifactRef, AttemptId, AttemptRouteSnapshot, EffectId, Generation, Message, MessageId,
+        ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
+        SourceRevision, TaskId, Timestamp, ToolResult, WakeId,
     };
     use hull_store::{CreateProjectLeadWorkInput, CreateWorkInput};
     use serde_json::json;
@@ -647,42 +701,48 @@ mod tests {
     }
 
     #[test]
-    fn ask_user_request_is_stable_and_keeps_artifact_links_ordered_and_pinned() {
+    fn ask_user_request_is_stable_and_keeps_run_artifact_links_ordered() {
         let call_id = ToolCallId::new();
         let context = context(call_id);
+        let run_artifacts = vec![ArtifactRef {
+            path: ProjectRelativePath::new("outputs/diagram.png").unwrap(),
+            content_hash: ContentHash::sha256(b"canonical image bytes"),
+            media_type: Some("image/png".to_owned()),
+        }];
         let arguments = serde_json::from_value::<AskUserArguments>(json!({
             "question": "Which change should be applied?",
             "options": ["Apply the patch", "Leave files unchanged"],
             "references": [
                 {"kind": "url", "target": "https://example.test/review", "label": "Review"},
                 {"kind": "artifact", "label": "Pinned instructions", "artifact": {
-                    "path": "instructions.md",
-                    "content_hash": ContentHash::sha256(b"pinned instructions").to_string()
+                    "path": "outputs/diagram.png",
+                    "content_hash": ContentHash::sha256(b"canonical image bytes").to_string()
                 }},
                 {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"}
             ]
         }))
         .unwrap();
-        let first = build_decision_request(&context, call_id, arguments).unwrap();
+        let first = build_decision_request(&context, call_id, arguments, &run_artifacts).unwrap();
         let replay_arguments = serde_json::from_value::<AskUserArguments>(json!({
             "question": "Which change should be applied?",
             "options": ["Apply the patch", "Leave files unchanged"],
             "references": [
                 {"kind": "url", "target": "https://example.test/review", "label": "Review"},
                 {"kind": "artifact", "label": "Pinned instructions", "artifact": {
-                    "path": "instructions.md",
-                    "content_hash": ContentHash::sha256(b"pinned instructions").to_string()
+                    "path": "outputs/diagram.png",
+                    "content_hash": ContentHash::sha256(b"canonical image bytes").to_string()
                 }},
                 {"kind": "project_file", "target": "docs/plan.md", "label": "Plan"}
             ]
         }))
         .unwrap();
-        let replay = build_decision_request(&context, call_id, replay_arguments).unwrap();
+        let replay =
+            build_decision_request(&context, call_id, replay_arguments, &run_artifacts).unwrap();
         assert_eq!(first, replay);
         let trusted_artifact = ArtifactRef {
-            path: ProjectRelativePath::new("instructions.md").unwrap(),
-            content_hash: ContentHash::sha256(b"pinned instructions"),
-            media_type: None,
+            path: ProjectRelativePath::new("outputs/diagram.png").unwrap(),
+            content_hash: ContentHash::sha256(b"canonical image bytes"),
+            media_type: Some("image/png".to_owned()),
         };
         assert_eq!(first.evidence, vec![trusted_artifact.clone()]);
         assert_eq!(first.review_links.len(), 3);
@@ -705,7 +765,7 @@ mod tests {
         .unwrap();
         assert_ne!(
             first,
-            build_decision_request(&context, call_id, changed).unwrap(),
+            build_decision_request(&context, call_id, changed, &run_artifacts).unwrap(),
             "the stable replay identity must not make a changed request look identical"
         );
     }
@@ -740,8 +800,13 @@ mod tests {
         }))
         .unwrap();
         assert!(
-            build_decision_request(&context(ToolCallId::new()), ToolCallId::new(), duplicate)
-                .is_err()
+            build_decision_request(
+                &context(ToolCallId::new()),
+                ToolCallId::new(),
+                duplicate,
+                &[]
+            )
+            .is_err()
         );
 
         let unpinned_artifact = serde_json::from_value::<AskUserArguments>(json!({
@@ -757,7 +822,8 @@ mod tests {
             build_decision_request(
                 &context(ToolCallId::new()),
                 ToolCallId::new(),
-                unpinned_artifact
+                unpinned_artifact,
+                &[],
             )
             .is_err()
         );
@@ -769,8 +835,13 @@ mod tests {
         }))
         .unwrap();
         assert!(
-            build_decision_request(&context(ToolCallId::new()), ToolCallId::new(), invalid_url)
-                .is_err()
+            build_decision_request(
+                &context(ToolCallId::new()),
+                ToolCallId::new(),
+                invalid_url,
+                &[]
+            )
+            .is_err()
         );
     }
 
@@ -779,6 +850,7 @@ mod tests {
         let registration = tool_registration(
             Arc::new(Mutex::new(None)),
             Arc::new(crate::store_workers::StoreWorkerPool::new(1)),
+            PathBuf::new(),
         )
         .unwrap();
         let crate::tools::ToolBackend::Host(tool) = registration.backend else {
@@ -831,10 +903,61 @@ mod tests {
     async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
         let directory = TempDir::new().unwrap();
         let (store, project, run, attempt, operation) = authorized_run_fixture(&directory);
+        let artifact_bytes = b"canonical image bytes";
+        let artifact_path = ProjectRelativePath::new("outputs/diagram.png").unwrap();
+        std::fs::create_dir_all(directory.path().join("outputs")).unwrap();
+        std::fs::write(
+            directory.path().join(artifact_path.as_str()),
+            artifact_bytes,
+        )
+        .unwrap();
+        let image_artifact = ArtifactRef {
+            path: artifact_path,
+            content_hash: ContentHash::sha256(artifact_bytes),
+            media_type: Some("image/png".to_owned()),
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                Some(EffectId::new()),
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Image {
+                        artifact: image_artifact.clone(),
+                    }],
+                },
+            ))],
+        );
+        let transcript_bytes = serde_json::to_vec(&message).unwrap();
+        let transcript_path =
+            ProjectRelativePath::new(format!("{project}/transcripts/{}-seed-0.json", run.run))
+                .unwrap();
+        std::fs::create_dir_all(directory.path().join(format!("{project}/transcripts"))).unwrap();
+        std::fs::write(
+            directory.path().join(transcript_path.as_str()),
+            &transcript_bytes,
+        )
+        .unwrap();
+        store
+            .commit_transcript(
+                CommandId::new(),
+                run.run,
+                ArtifactRef {
+                    path: transcript_path,
+                    content_hash: ContentHash::sha256(&transcript_bytes),
+                    media_type: Some("application/json".to_owned()),
+                },
+                0,
+                run.owner,
+                &operation.as_ref(),
+            )
+            .unwrap();
 
         let shared_store = Arc::new(Mutex::new(Some(store.clone())));
         let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
-        let registration = tool_registration(shared_store, workers).unwrap();
+        let registration =
+            tool_registration(shared_store, workers, directory.path().to_path_buf()).unwrap();
         let crate::tools::ToolBackend::Host(tool) = registration.backend else {
             panic!("ask-user registration must be a Runtime-owned host tool");
         };
@@ -842,7 +965,14 @@ mod tests {
         let call = ToolCall::new(
             call_id,
             TOOL_NAME,
-            json!({"question":"Which change?", "options":["Apply", "Decline"]}),
+            json!({
+                "question":"Which change?",
+                "options":["Apply", "Decline"],
+                "references":[{"kind":"artifact", "label":"Output", "artifact":{
+                    "path": image_artifact.path,
+                    "content_hash": image_artifact.content_hash
+                }}]
+            }),
         )
         .unwrap();
         let run_id = run.run;
@@ -893,6 +1023,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
+        assert_eq!(inbox.decisions[0].source_run, Some(run_id));
+        let artifact_link = inbox.decisions[0].request.review_links[0].clone();
+        let runtime = crate::Runtime::new(
+            store.clone(),
+            directory.path().to_path_buf(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let read_context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
+        assert!(matches!(
+            runtime
+                .authorized_review_link_activation(
+                    &read_context,
+                    project,
+                    inbox.decisions[0].request.id,
+                    &artifact_link,
+                )
+                .await
+                .unwrap(),
+            Some(crate::ReviewLinkActivation::FilePreview { content, media_type: Some(media_type), .. })
+                if content == artifact_bytes && media_type == "image/png"
+        ));
+        let ReviewLink::Artifact { label, target } = &artifact_link else {
+            panic!("the ask-user artifact link must remain an artifact link");
+        };
+        let tampered_link = ReviewLink::Artifact {
+            label: label.clone(),
+            target: ArtifactRef {
+                path: target.path.clone(),
+                content_hash: ContentHash::sha256(b"tampered selector"),
+                media_type: target.media_type.clone(),
+            },
+        };
+        assert!(
+            runtime
+                .authorized_review_link_activation(
+                    &read_context,
+                    project,
+                    inbox.decisions[0].request.id,
+                    &tampered_link,
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+        std::fs::write(
+            directory.path().join("outputs/diagram.png"),
+            b"changed bytes",
+        )
+        .unwrap();
+        assert!(
+            runtime
+                .authorized_review_link_activation(
+                    &read_context,
+                    project,
+                    inbox.decisions[0].request.id,
+                    &artifact_link,
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
         let source_obligation = store.run_source_obligation(run_id, attempt, owner).unwrap();
         assert_eq!(
             inbox.decisions[0].request.origin.obligation,

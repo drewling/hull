@@ -193,6 +193,7 @@ impl Runtime {
         tools.push(ask_user::tool_registration(
             store.clone(),
             store_workers.clone(),
+            artifact_root.clone(),
         )?);
         tools.push(todo::tool_registration(
             store.clone(),

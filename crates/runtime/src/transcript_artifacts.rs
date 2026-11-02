@@ -2,8 +2,8 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId,
-    ProjectRelativePath, RunId, TranscriptRecord,
+    ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, OwnerFence, ProjectId,
+    ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
 };
 use hull_store::ProjectOperationRef;
 use std::{
@@ -116,12 +116,47 @@ fn transcript_read_cause(error: impl std::error::Error + Send + Sync + 'static) 
     RuntimeError::TranscriptReadCause(Box::new(error))
 }
 
-fn read_transcript(path: &Path, expected_hash: &ContentHash) -> Result<Message, RuntimeError> {
+pub(super) fn read_transcript(
+    path: &Path,
+    expected_hash: &ContentHash,
+) -> Result<Message, RuntimeError> {
     let bytes = fs::read(path).map_err(transcript_read_cause)?;
     if &ContentHash::sha256(&bytes) != expected_hash {
         return Err(RuntimeError::TranscriptRead);
     }
     serde_json::from_slice(&bytes).map_err(transcript_read_cause)
+}
+
+pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
+    fn collect(blocks: &[ContentBlock], artifacts: &mut Vec<ArtifactRef>) {
+        for block in blocks {
+            let artifact = match block {
+                ContentBlock::Image { artifact } => Some(artifact),
+                ContentBlock::ToolResult(result) => {
+                    if let ToolOutcome::Success { content } = result.outcome() {
+                        collect(content, artifacts);
+                    }
+                    None
+                }
+                ContentBlock::Text { .. } | ContentBlock::ToolCall(_) => None,
+            };
+            if let Some(artifact) = artifact
+                && !artifacts.iter().any(|existing| {
+                    existing.path == artifact.path && existing.content_hash == artifact.content_hash
+                })
+            {
+                artifacts.push(artifact.clone());
+            }
+        }
+    }
+
+    let mut artifacts = Vec::new();
+    for message in messages {
+        if matches!(message.role(), Role::User | Role::Tool) {
+            collect(message.content(), &mut artifacts);
+        }
+    }
+    artifacts
 }
 
 pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
@@ -844,13 +879,48 @@ fn write_artifact_unrestricted(final_path: &Path, bytes: &[u8]) -> Result<(), Ru
 #[cfg(test)]
 mod tests {
     use super::{
-        read_private_artifact_beneath_with, read_transcript, write_artifact,
+        image_artifacts, read_private_artifact_beneath_with, read_transcript, write_artifact,
         write_private_artifact_beneath_after_publish,
         write_private_artifact_beneath_before_publish, write_private_artifact_beneath_with,
     };
     use crate::RuntimeError;
-    use hull_core::{ContentHash, Message, ProjectRelativePath};
+    use hull_core::{
+        ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
+        ToolCallId, ToolOutcome, ToolResult,
+    };
     use std::{error::Error, fs};
+
+    #[test]
+    fn image_artifact_evidence_ignores_assistant_authored_refs() {
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("outputs/diagram.png").unwrap(),
+            content_hash: ContentHash::sha256(b"image"),
+            media_type: Some("image/png".to_owned()),
+        };
+        let assistant = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Image {
+                artifact: artifact.clone(),
+            }],
+        );
+        assert!(image_artifacts(&[assistant]).is_empty());
+
+        let tool = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Image {
+                        artifact: artifact.clone(),
+                    }],
+                },
+            ))],
+        );
+        assert_eq!(image_artifacts(&[tool]), vec![artifact]);
+    }
 
     #[test]
     fn artifact_io_failure_retains_source_and_public_message() {
