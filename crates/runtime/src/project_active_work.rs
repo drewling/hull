@@ -1,4 +1,6 @@
-use super::{PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError};
+use super::{
+    PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
+};
 use hull_core::{
     EventCursor, ExecutionState, ProjectId, SeatId, SeatViewSnapshot, TaskId, Timestamp,
     ViewAvailability,
@@ -19,6 +21,9 @@ pub struct ProjectActiveWorkItem {
     pub task: TaskId,
     pub title: String,
     pub scope: ViewAvailability<hull_core::Scope>,
+    /// Persisted cancellation declaration, separate from execution and pending-obligation facts.
+    #[serde(default)]
+    pub cancellation: Option<WorkCancellationRecord>,
     /// Seats whose active execution is observed in this Runtime process.
     /// A non-empty list preserves positive observations even when other seats are unknown.
     pub observed_active_seat_ids: ViewAvailability<Vec<SeatId>>,
@@ -138,6 +143,7 @@ fn project_active_work_snapshot_from_seat_source(
                 task: candidate.task,
                 title: candidate.title,
                 scope: candidate.scope,
+                cancellation: candidate.cancellation,
                 observed_active_seat_ids: observed_active.seat_ids,
                 observed_active_seat_ids_coverage: observed_active.coverage,
                 recorded_running_seat_ids: recorded_running.seat_ids,
@@ -327,6 +333,7 @@ mod tests {
                 task,
                 title: "Ship feature".to_owned(),
                 scope: ViewAvailability::Available(Scope::new(project, None, None).unwrap()),
+                cancellation: None,
                 pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                     count: 1,
                     owner_seat_ids: vec![seat],
@@ -402,6 +409,7 @@ mod tests {
                 task,
                 title: "Ship feature".to_owned(),
                 scope: ViewAvailability::Unknown,
+                cancellation: None,
                 pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                     count: 1,
                     owner_seat_ids: vec![seat],
@@ -487,6 +495,7 @@ mod tests {
                 task,
                 title: "Ship feature".to_owned(),
                 scope: ViewAvailability::Unknown,
+                cancellation: None,
                 pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                     count: 1,
                     owner_seat_ids: vec![local_seat],
@@ -560,6 +569,7 @@ mod tests {
                     task,
                     title: "Ship feature".to_owned(),
                     scope: ViewAvailability::Unavailable,
+                    cancellation: None,
                     pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                         count: 1,
                         owner_seat_ids: vec![seat],
@@ -617,6 +627,7 @@ mod tests {
                     task,
                     title: "Ship feature".to_owned(),
                     scope: ViewAvailability::Unavailable,
+                    cancellation: None,
                     pending_obligations: ViewAvailability::Available(PendingWorkObligations {
                         count: 1,
                         owner_seat_ids: vec![owner],

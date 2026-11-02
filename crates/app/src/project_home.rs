@@ -2275,6 +2275,7 @@ mod tests {
                 task,
                 title: title.to_owned(),
                 scope: ViewAvailability::Unknown,
+                cancellation: None,
                 observed_active_seat_ids: match &seat_snapshot {
                     ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
                     ViewAvailability::Unknown => ViewAvailability::Unknown,
