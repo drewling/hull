@@ -1,17 +1,15 @@
 use super::{
-    DeliveryPolicy, EnsureNativeSeatInput, EnsureNativeSeatReceipt, EventCursor,
-    MAX_SEAT_VIEW_LIMIT, ProjectId, RunId, SeatAttention, SeatId, Store, StoreError,
-    StoredNativeSeatReceipt, Timestamp, Transaction, TransactionBehavior, ViewAvailability,
-    create_native_assistant, current_event_cursor, ensure_project_active, params, parse_id,
-    parse_policy, parse_seat_lifecycle_state, payload_hash, replay_receipt, run_projection,
-    save_receipt, timestamp_text,
+    DeliveryPolicy, EnsureNativeSeatInput, EnsureNativeSeatReceipt, MAX_SEAT_VIEW_LIMIT, ProjectId,
+    RunId, SeatAttention, SeatId, Store, StoreError, StoredNativeSeatReceipt, Timestamp,
+    Transaction, TransactionBehavior, ViewAvailability, create_native_assistant,
+    ensure_project_active, params, parse_id, parse_policy, parse_seat_lifecycle_state,
+    payload_hash, replay_receipt, run_projection, save_receipt, timestamp_text,
 };
 use hull_core::SeatLifecycleState;
 use rusqlite::OptionalExtension;
 
 #[derive(Clone, Debug)]
 struct StartRoster {
-    cursor: EventCursor,
     seats: Vec<StartSeat>,
 }
 
@@ -30,7 +28,7 @@ impl Store {
     /// The selected seat is stored in the existing receipt JSON payload and returned on replay.
     ///
     /// # Errors
-    /// Returns an error for an unavailable or changed roster, an ineligible explicit seat, a
+    /// Returns an error for an unavailable roster, an ineligible explicit seat, a
     /// blocked project policy, a conflicting command receipt, or persistence failure.
     pub fn ensure_native_seat_for_start(
         &self,
@@ -55,9 +53,6 @@ impl Store {
             ensure_project_active(&transaction, input.project)?;
 
             let roster = start_roster_in_transaction(&transaction, input.project)?;
-            if roster.cursor != input.expected_cursor {
-                return Err(StoreError::RevisionConflict);
-            }
             let selected = select_seat_for_start(&roster.seats, input.explicitly_selected)?;
             let (seat, created, cursor) = if let Some(seat) = selected {
                 (seat, false, None)
@@ -96,7 +91,6 @@ fn start_roster_in_transaction(
     transaction: &Transaction<'_>,
     project: ProjectId,
 ) -> Result<StartRoster, StoreError> {
-    let cursor = current_event_cursor(transaction, project)?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM seats WHERE project_id=?1",
         [project.to_string()],
@@ -116,7 +110,7 @@ fn start_roster_in_transaction(
         let seat = parse_id::<SeatId>(&row?)?;
         seats.push(project_start_seat(transaction, project, seat)?);
     }
-    Ok(StartRoster { cursor, seats })
+    Ok(StartRoster { seats })
 }
 
 fn project_start_seat(
@@ -144,11 +138,7 @@ fn project_start_seat(
         )
         .optional()?
         .flatten();
-    let desired_policy = policy
-        .as_deref()
-        .map(parse_policy)
-        .transpose()?
-        .or(Some(DeliveryPolicy::Automatic));
+    let desired_policy = policy.as_deref().map(parse_policy).transpose()?;
     Ok(StartSeat {
         seat,
         lifecycle,
