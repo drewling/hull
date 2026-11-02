@@ -128,6 +128,98 @@ fn bounded_title(title: &str, max_chars: usize) -> String {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelOwnRoutineArguments {
+    routine_id: RoutineId,
+}
+
+pub(crate) async fn cancel_own_routine(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine cancellation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<CancelOwnRoutineArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_routine_cancellation".into(),
+            message: "routine cancellation requires one routine ID".into(),
+        };
+    };
+    let project = context.run.scope.project();
+    let seat = context.run.owner.seat;
+    let item = match runtime.routine(project, arguments.routine_id).await {
+        Ok(Some(item)) if item.definition.target == seat => item,
+        Ok(_) => return own_routine_not_found(),
+        Err(_) => {
+            return ToolOutcome::Unknown {
+                reason: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
+            };
+        }
+    };
+    if item.deleted_at.is_some() {
+        return cancelled_routine(arguments.routine_id, true);
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "routine cancellation did not start; no change was applied".into(),
+        };
+    }
+    let input = hull_store::DeleteOwnRoutineInput {
+        command_id: CommandId::from_uuid(call.id().as_uuid()),
+        project,
+        seat,
+        run: context.run.run,
+        fence: context.run.owner,
+        routine: arguments.routine_id,
+        expected_revision: item.definition.revision,
+    };
+    match runtime.delete_own_routine(input).await {
+        Ok(_) => cancelled_routine(arguments.routine_id, false),
+        Err(crate::RuntimeError::Store(hull_store::StoreError::RoutineNotFound)) => {
+            own_routine_not_found()
+        }
+        Err(crate::RuntimeError::Store(hull_store::StoreError::RevisionConflict)) => {
+            ToolOutcome::Error {
+                code: "routine_changed".into(),
+                message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),
+            }
+        }
+        Err(_) => ToolOutcome::Unknown {
+            reason: "routine cancellation was not confirmed; check your routine list before retrying".into(),
+        },
+    }
+}
+
+fn own_routine_not_found() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "routine_not_found_or_not_owned".into(),
+        message: "no routine targeted to your seat matches that ID; no change was made".into(),
+    }
+}
+
+fn cancelled_routine(routine: RoutineId, already_cancelled: bool) -> ToolOutcome {
+    let status = if already_cancelled {
+        "was already canceled"
+    } else {
+        "is canceled"
+    };
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: format!(
+                "Routine {routine} {status}. No further scheduled runs will be admitted. Work already admitted or running is not interrupted."
+            ),
+        }],
+    }
+}
+
 pub(crate) async fn create_routine(
     runtime: &Runtime,
     context: ToolExecutionContext,
