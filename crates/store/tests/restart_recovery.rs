@@ -645,6 +645,13 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
     let store = Store::open(&database).unwrap();
     drop(store);
     let migrated = rusqlite::Connection::open(&database).unwrap();
+    assert_version_eight_migration_preserved_data(&migrated);
+    migrated
+        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
+        .unwrap();
+}
+
+fn assert_version_eight_migration_preserved_data(migrated: &rusqlite::Connection) {
     let version: i64 = migrated
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -677,9 +684,6 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
         })
         .unwrap();
     assert_eq!(foreign_key_violations, 0);
-    migrated
-        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
-        .unwrap();
 }
 
 #[test]

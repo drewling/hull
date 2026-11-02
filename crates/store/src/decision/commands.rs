@@ -7,9 +7,10 @@ use super::{
 };
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, AttemptState, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, Generation,
-    ModelProposalContent, ModelProposalStatus, ModelScope, OwnerFence, RunState, Timestamp,
+    Actor, AggregateId, AnswerOrigin, AttemptState, CommandId, DecisionHopState,
+    DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
+    EventCursor, Generation, ModelProposalContent, ModelProposalStatus, ModelScope, OwnerFence,
+    RunState, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -838,22 +839,8 @@ impl Store {
             } else {
                 None
             };
-            let revision = snapshot
-                .request
-                .revision
-                .next()
-                .ok_or(StoreError::LimitExceeded)?;
-            snapshot.request.state = DecisionState::Cancelled;
-            snapshot.request.current_hop = None;
-            for hop in &mut snapshot.request.route {
-                if matches!(
-                    hop.state,
-                    DecisionHopState::Current | DecisionHopState::Waiting
-                ) {
-                    hop.state = DecisionHopState::Superseded;
-                }
-            }
-            snapshot.request.revision = revision;
+            cancel_decision_snapshot(&mut snapshot)?;
+            let revision = snapshot.request.revision;
             let cursor = crate::append_event(
                 &transaction,
                 &snapshot.request.scope,
@@ -869,55 +856,13 @@ impl Store {
             save_snapshot(&transaction, &snapshot, cursor)?;
             let mut last = cursor;
             if resolves_block {
-                let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
-                let wake = input.continuation_wake.ok_or(StoreError::InvalidDecision)?;
-                let changed = transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=NULL,version=version+1
-                     WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
-                    params![
-                        pin.item.to_string(), pin.task.to_string(),
-                        i64::try_from(pin.queue_version).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                        pin.owner.to_string(),
-                    ],
-                )?;
-                if changed != 1 {
-                    return Err(StoreError::DecisionBlockerChanged);
-                }
-                let queue_version = crate::next_aggregate_version(
+                last = append_cancelled_block_wake(
                     &transaction,
-                    "queue_item",
-                    &pin.item.to_string(),
-                )?;
-                crate::append_event(
-                    &transaction,
-                    &snapshot.request.scope,
-                    AggregateId::QueueItem(pin.item),
-                    queue_version,
+                    &snapshot,
                     input.command_id,
                     input.actor,
-                    DomainEvent::ObligationUnblocked {
-                        task: pin.task,
-                        item: pin.item,
-                    },
-                )?;
-                transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
-                    params![
-                        wake.to_string(),
-                        snapshot.request.scope.project().to_string(),
-                        pin.task.to_string(),
-                        pin.owner.to_string(),
-                        continuation_context,
-                    ],
-                )?;
-                last = crate::append_event(
-                    &transaction,
-                    &snapshot.request.scope,
-                    AggregateId::Task(pin.task),
-                    crate::next_aggregate_version(&transaction, "task", &pin.task.to_string())?,
-                    input.command_id,
-                    input.actor,
-                    DomainEvent::WakeRequested { wake, task: pin.task },
+                    input.continuation_wake,
+                    continuation_context.as_deref(),
                 )?;
             }
             let receipt = CommitReceipt {
@@ -932,6 +877,90 @@ impl Store {
             Ok(receipt)
         })
     }
+}
+
+fn cancel_decision_snapshot(snapshot: &mut DecisionSnapshot) -> Result<(), StoreError> {
+    let revision = snapshot
+        .request
+        .revision
+        .next()
+        .ok_or(StoreError::LimitExceeded)?;
+    snapshot.request.state = DecisionState::Cancelled;
+    snapshot.request.current_hop = None;
+    for hop in &mut snapshot.request.route {
+        if matches!(
+            hop.state,
+            DecisionHopState::Current | DecisionHopState::Waiting
+        ) {
+            hop.state = DecisionHopState::Superseded;
+        }
+    }
+    snapshot.request.revision = revision;
+    Ok(())
+}
+
+fn append_cancelled_block_wake(
+    transaction: &rusqlite::Transaction<'_>,
+    snapshot: &DecisionSnapshot,
+    command_id: CommandId,
+    actor: Actor,
+    wake: Option<WakeId>,
+    continuation_context: Option<&str>,
+) -> Result<EventCursor, StoreError> {
+    let pin = snapshot
+        .blocker_pin
+        .ok_or(StoreError::DecisionBlockerChanged)?;
+    let wake = wake.ok_or(StoreError::InvalidDecision)?;
+    let changed = transaction.execute(
+        "UPDATE queue_items SET blocked_reason=NULL,version=version+1
+         WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
+        params![
+            pin.item.to_string(),
+            pin.task.to_string(),
+            i64::try_from(pin.queue_version)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+            pin.owner.to_string(),
+        ],
+    )?;
+    if changed != 1 {
+        return Err(StoreError::DecisionBlockerChanged);
+    }
+    let queue_version =
+        crate::next_aggregate_version(transaction, "queue_item", &pin.item.to_string())?;
+    crate::append_event(
+        transaction,
+        &snapshot.request.scope,
+        AggregateId::QueueItem(pin.item),
+        queue_version,
+        command_id,
+        actor,
+        DomainEvent::ObligationUnblocked {
+            task: pin.task,
+            item: pin.item,
+        },
+    )?;
+    transaction.execute(
+        "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
+        params![
+            wake.to_string(),
+            snapshot.request.scope.project().to_string(),
+            pin.task.to_string(),
+            pin.owner.to_string(),
+            continuation_context,
+        ],
+    )?;
+    crate::append_event(
+        transaction,
+        &snapshot.request.scope,
+        AggregateId::Task(pin.task),
+        crate::next_aggregate_version(transaction, "task", &pin.task.to_string())?,
+        command_id,
+        actor,
+        DomainEvent::WakeRequested {
+            wake,
+            task: pin.task,
+        },
+    )
 }
 
 fn decision_answer_context(

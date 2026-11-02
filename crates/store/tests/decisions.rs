@@ -13,6 +13,18 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+#[derive(serde::Serialize)]
+struct LegacyCancelPayload<'a> {
+    kind: &'static str,
+    data: (
+        DecisionId,
+        DecisionRevision,
+        Actor,
+        Option<OwnerFence>,
+        &'a str,
+    ),
+}
+
 fn assert_answered_snapshot_serialization(events: &[hull_core::EventEnvelope]) {
     let snapshot = events.iter().find_map(|event| {
         if let hull_core::DomainEvent::DecisionAnswered { snapshot, .. } = &event.event {
@@ -1012,17 +1024,6 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         continuation_wake: None,
     };
     let receipt = store.cancel_decision(cancel.clone()).unwrap();
-    #[derive(serde::Serialize)]
-    struct LegacyCancelPayload<'a> {
-        kind: &'static str,
-        data: (
-            DecisionId,
-            DecisionRevision,
-            Actor,
-            Option<OwnerFence>,
-            &'a str,
-        ),
-    }
     let legacy_hash = ContentHash::sha256(
         &serde_json::to_vec(&LegacyCancelPayload {
             kind: "cancel_decision",
