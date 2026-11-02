@@ -43,7 +43,7 @@ impl Store {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let lock_path = coordinator_lock_path(&path);
+        let lock_path = coordinator_lock_path(&path)?;
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -88,10 +88,59 @@ impl Store {
     }
 }
 
-fn coordinator_lock_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
+fn coordinator_lock_path(path: &Path) -> Result<PathBuf, std::io::Error> {
+    let canonical_path = canonical_database_path(path, 0)?;
+    let mut name = canonical_path.into_os_string();
     name.push(".lock");
-    PathBuf::from(name)
+    Ok(PathBuf::from(name))
+}
+
+fn canonical_database_path(path: &Path, symlink_depth: usize) -> Result<PathBuf, std::io::Error> {
+    const MAX_SYMLINK_DEPTH: usize = 40;
+    if symlink_depth > MAX_SYMLINK_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "database path exceeds the supported symlink depth",
+        ));
+    }
+
+    let absolute_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    match std::fs::canonicalize(&absolute_path) {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::symlink_metadata(&absolute_path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    let target = std::fs::read_link(&absolute_path)?;
+                    let target = if target.is_absolute() {
+                        target
+                    } else {
+                        absolute_path
+                            .parent()
+                            .unwrap_or(&absolute_path)
+                            .join(target)
+                    };
+                    canonical_database_path(&target, symlink_depth + 1)
+                }
+                Ok(_) => Err(error),
+                Err(metadata_error) if metadata_error.kind() == std::io::ErrorKind::NotFound => {
+                    let file_name = absolute_path.file_name().ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "database path must name a file",
+                        )
+                    })?;
+                    let parent = absolute_path.parent().unwrap_or(&absolute_path);
+                    Ok(std::fs::canonicalize(parent)?.join(file_name))
+                }
+                Err(metadata_error) => Err(metadata_error),
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), StoreError> {
