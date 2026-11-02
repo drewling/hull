@@ -13,6 +13,7 @@ State: in progress.
 - Runtime and Store expose mission-scoped recorded usage across direct and slice work, with currency-separated amounts and incomplete coverage. The App's selected-mission header shows cost and tokens separately, preserves known values when status is unknown, labels partial and estimated amounts, and refreshes when scoped attempts start or usage is recorded. Focused app tests cover stale refreshes, partial/unknown amounts and sub-cent costs; visual acceptance remains open.
 - Store persists durable run-bound ask-user decisions, validates the exact active run/attempt and owner fence before replay, and binds command receipts to both IDs. Runtime integration remains pending.
 - New Work streams provisional output and preserves authored work through restart/recovery. Seat control holds accepted delivery until handback, then replays it once.
+- Runtime exposes `project.list_own_routines`, which returns a bounded page of non-deleted routines targeted to the calling seat, including saved schedule and next-run details. Listing is read-only; seat-owned creation, cancellation, interval schedules and restart/replay acceptance remain open.
 
 ## Acceptance gaps
 
@@ -21,7 +22,7 @@ State: in progress.
 - Verify provider fallback through real App and CLI entrypoints with controlled failures, distinct attempts and no replay after uncertain effects. Preserve drafts and explain when no safe alternate exists.
 - Complete mission-cost acceptance in the running release app across direct and slice work: exclude unrelated work and duplicate reports while including distinct billed attempts; verify complete, partial, unknown and mixed-currency states, known values with unknown status, positive sub-cent values, and attempt-start refresh. Automated selected-mission tests and app compilation pass, but visual and end-to-end acceptance remain unproven.
 - Release-app takeover, handback, typing guard and held-message replay remain unproven. App sidebar rendering of confirmed pod membership and the combined end-to-end proof remain open.
-- Seat-owned routine create/list/cancel, mission and agent wake semantics, and restart/replay behavior remain unproven.
+- Seat-owned routine create/cancel, interval schedules, mission and agent wake semantics, and restart/replay behavior remain unproven. The own-routine list subproof is implemented and covered by a focused ownership-filter test, but broader acceptance remains open.
 
 ## Next
 
