@@ -881,6 +881,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
@@ -1082,18 +1083,18 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
         }))
         .await
         .unwrap();
-    assert!(
-        store
-            .decision_inbox_page(
-                Actor::User,
-                &[project],
-                DecisionInboxFilter::WaitingOnYou,
-                None,
-                10,
-            )
-            .unwrap()
-            .decisions
-            .is_empty()
+    let answered_inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(
+        answered_inbox.decisions,
+        [] as [hull_core::DecisionSnapshot; 0]
     );
 
     let now = Timestamp::now();
@@ -1120,12 +1121,12 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
         outcome,
         WakeDispatchOutcome::Dispatched { wake: dispatched, .. } if dispatched == wake.id
     ));
-    assert!(
+    assert_eq!(
         runtime
             .pending_wakes_due(project, Timestamp::now(), 10)
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        [] as [hull_runtime::WakeIntent; 0]
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
