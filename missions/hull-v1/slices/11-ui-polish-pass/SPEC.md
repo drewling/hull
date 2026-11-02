@@ -26,3 +26,20 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 - [ ] Every screen has a side-by-side comparison with its closest reference, and the gaps are on the PROGRESS running list with owners.
 - [ ] Designer click-through of every screen in light and dark at both widths finds nothing left on the running list that a user of those apps would notice.
 - [ ] Review approved, merged to main.
+
+## Day-one basics check (design, 2026-11-02)
+
+Source search of `crates/app/src` at staging, plus the shared-dev frames viewed so far. A basic is listed only when the search found no implementation. Confirm each against the running app before building. Reference column names the app Tayo compares against, not a copied design. Slash and skill autocomplete is tracked in slice 01. Provider sign-in is tracked in the Settings > Providers request.
+
+- [ ] Stop a running seat turn from the chat (Stop button in the composer, Escape). No stop control found in seat view or Hull chat. Zed agent panel, Claude Code, ChatGPT.
+- [ ] Copy a message and copy a code block from the chat. Only the context inspector copies today. ChatGPT, Claude Code, Zed agent panel.
+- [ ] Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
+- [ ] Find in the chat (Cmd-F). No chat search found. Zed, Claude Code transcript.
+- [ ] OS notification when a decision needs you while Hull is in the background. No notification path found. Slack, Linear, Conductor.
+- [ ] Project menu "Open in Finder" (ia.md lists it). The #1003 menu has Rename, Move and Archive only. Zed, Conductor.
+- [ ] Retry or edit-and-resend a failed or last user message. No resend path found. ChatGPT, Claude Code.
+- [ ] Update check and version in About. About exists, no update check found. Zed, Linear.
+- [ ] Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
+- [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
+
+Over-complicated, candidates to remove after Tayo agrees: Project Home stacks Active work, Seats and Seat plans, three lists for one question ("what is happening"). Mission scope shows both cost and tokens as separate lines, where one line would do. The palette no-match state carries a "Clear search" row plus a footer, where the footer alone is enough.
