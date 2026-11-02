@@ -45,8 +45,8 @@ For a Runtime-backed Recently done capture, seed a fresh scratch project with ac
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 mkdir -p "$SCRATCH_ROOT"
 RECENTLY_DONE_DATA=$(mktemp -d "$SCRATCH_ROOT/project-home-recently-done.XXXXXX")
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --recently-done-fixture "$RECENTLY_DONE_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+cargo run -p hull-runtime --example capture_seed -- --recently-done-fixture "$RECENTLY_DONE_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-light" light 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-dark" dark 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-narrow" light 760x480 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
@@ -75,7 +75,7 @@ For typed review-link rows and bounded in-app previews, seed a fresh Runtime-bac
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 REVIEW_LINK_DATA=$(mktemp -d "$SCRATCH_ROOT/inbox-review-links.XXXXXX")
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
+cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
 HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
 ```
 
@@ -87,8 +87,8 @@ For a Runtime-backed project sidebar capture with two pods, assigned and unassig
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 SIDEBAR_DATA="$SCRATCH_ROOT/sidebar-runtime"
 mkdir -p "$SIDEBAR_DATA"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --sidebar-fixture "$SIDEBAR_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+cargo run -p hull-runtime --example capture_seed -- --sidebar-fixture "$SIDEBAR_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
 # This scenario clicks the second slice, re-focuses its sidebar row after the scope transition, presses Left to focus its parent mission, then Enter.
@@ -103,8 +103,8 @@ For the revoked default-lead recovery state, seed a separate scratch project wit
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 LEAD_DATA="$SCRATCH_ROOT/revoked-lead-runtime"
 mkdir -p "$LEAD_DATA"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --revoked-lead-fixture "$LEAD_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+cargo run -p hull-runtime --example capture_seed -- --revoked-lead-fixture "$LEAD_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
 ```
@@ -116,8 +116,8 @@ For a pathless Project Home, seed a real Runtime project with no saved root, the
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 ROOTLESS_DATA=$(mktemp -d "$SCRATCH_ROOT/rootless-project-home.XXXXXX")
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --rootless-project-fixture "$ROOTLESS_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+cargo run -p hull-runtime --example capture_seed -- --rootless-project-fixture "$ROOTLESS_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-light" light 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-dark" dark 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
 ```
@@ -134,12 +134,12 @@ UNDO_SUCCESS_DARK=$(mktemp -d "$SCRATCH_ROOT/undo-success-dark.XXXXXX")
 UNDO_CONFLICT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict.XXXXXX")
 UNDO_CONFLICT_LIGHT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict-light.XXXXXX")
 UNDO_RUNNING=$(mktemp -d "$SCRATCH_ROOT/undo-running.XXXXXX")
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS_DARK"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT_LIGHT"
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
-CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app
+cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
+cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS_DARK"
+cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
+cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT_LIGHT"
+cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
+CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-light" light 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS"
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-dark" dark 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS_DARK"
 HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict-light" light 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT_LIGHT"
