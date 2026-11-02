@@ -1079,6 +1079,18 @@ mod tests {
     use std::sync::{Arc, Barrier};
     use tempfile::TempDir;
 
+    fn remove_delivery_control(store: &Store, project: ProjectId, seat: SeatId) {
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
     fn intent(store: &Store, operation: &ProjectOperationRef, id: CommandId, text: &str) {
         store
             .begin_routine_send(
@@ -1472,6 +1484,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, seat, "lead", "lead")
             .unwrap();
+        remove_delivery_control(&store, project, seat);
         store
             .create_task(
                 CommandId::new(),
@@ -1707,6 +1720,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, seat, "lead", "lead")
             .unwrap();
+        remove_delivery_control(&store, project, seat);
         store
             .create_task(
                 CommandId::new(),
