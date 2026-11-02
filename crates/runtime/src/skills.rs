@@ -191,9 +191,10 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
-    /// Returns the number of skills omitted from the registry.
+    /// Returns the number of skills excluded by a registry entry-count limit.
     ///
-    /// Discovery currently retains every valid skill, so this is always zero.
+    /// No such limit is currently applied, so this returns zero. This does not indicate whether
+    /// filesystem discovery was complete; use [`Self::diagnostics`] for incomplete scans.
     #[must_use]
     pub const fn omitted(&self) -> usize {
         0
