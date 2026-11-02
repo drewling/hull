@@ -4,8 +4,8 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingItem, BriefingKind,
-    EventCursor, PresenceMode, SetPresenceInput,
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingIncomplete, BriefingItem,
+    BriefingKind, EventCursor, PresenceMode, SetPresenceInput,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -32,6 +32,7 @@ pub(super) struct AwayUiState {
     context: Option<DecisionReadContext>,
     items: Vec<BriefingItem>,
     next: Option<BriefingCursor>,
+    briefing_incomplete: Option<BriefingIncomplete>,
     page_loading: bool,
     briefing_error: Option<String>,
     open_after_return: bool,
@@ -90,6 +91,7 @@ fn should_mark_snapshot_seen(
         && away.context.is_some()
         && !away.page_loading
         && away.briefing_error.is_none()
+        && away.briefing_incomplete.is_none()
         && (!away.items.is_empty() || away.next.is_some())
 }
 
@@ -113,6 +115,7 @@ impl AwayUiState {
         self.context = None;
         self.items.clear();
         self.next = None;
+        self.briefing_incomplete = None;
         self.page_loading = false;
         self.briefing_error = None;
         self.open_after_return = false;
@@ -632,6 +635,7 @@ impl AppShell {
                         shell.away.context = None;
                         shell.away.items.clear();
                         shell.away.next = None;
+                        shell.away.briefing_incomplete = None;
                         shell.away.clear_return_intent();
                     }
                     Err(_error) => {
@@ -694,7 +698,10 @@ impl AppShell {
                 match result {
                     Ok((context, page)) => {
                         let snapshot = (page.interval, page.high_water);
-                        let has_activity = !page.items.is_empty() || page.next.is_some();
+                        let has_activity = !page.items.is_empty()
+                            || page.next.is_some()
+                            || page.incomplete.is_some();
+                        let incomplete = page.incomplete;
                         if let Some(context) = context {
                             shell.away.context = Some(context);
                         }
@@ -703,7 +710,12 @@ impl AppShell {
                             shell.away.snapshot_high_water = Some(snapshot);
                         }
                         shell.away.items.extend(page.items);
-                        shell.away.next = page.next;
+                        shell.away.next = if incomplete.is_some() {
+                            None
+                        } else {
+                            page.next
+                        };
+                        shell.away.briefing_incomplete = incomplete;
                         shell.away.briefing_error = None;
                         if shell
                             .away
@@ -791,13 +803,9 @@ impl AppShell {
             self.away.items.clear();
             self.away.next = None;
         }
-        self.load_away_briefing(
-            data,
-            interval,
-            self.away.next.clone(),
-            !self.away.items.is_empty(),
-            cx,
-        );
+        let cursor = self.away.next.clone();
+        let append = cursor.is_some();
+        self.load_away_briefing(data, interval, cursor, append, cx);
         cx.notify();
     }
 
@@ -984,6 +992,60 @@ impl AppShell {
         for item in &self.away.items {
             let project = briefing_project_destination(item.project, &self.project_items);
             content = content.child(briefing_item(item, theme, shell, long_reference, project));
+        }
+        if let Some(incomplete) = &self.away.briefing_incomplete {
+            let mut message = format!(
+                "An event payload of {} bytes exceeds the {}-byte limit in project {} at cursor {}. Readable results from the scanned scope are shown. {} projects were fully scanned and {} were not fully scanned. No safe continuation is available.",
+                incomplete.payload_bytes,
+                incomplete.payload_limit_bytes,
+                incomplete.blocked_project,
+                incomplete.blocked_cursor.get(),
+                incomplete.fully_scanned_projects.len(),
+                incomplete.projects_not_fully_scanned.len(),
+            );
+            let unscanned_projects = incomplete
+                .projects_not_fully_scanned
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            message.push_str(&format!(
+                " Not fully scanned project IDs: {unscanned_projects}."
+            ));
+            if incomplete.additional_items_omitted {
+                message.push_str(
+                    " The page limit also hides additional results from the readable scope.",
+                );
+            }
+            if incomplete.tool_activity_may_be_incomplete {
+                message.push_str(" Tool activity summaries may also be incomplete.");
+            }
+            let mut notice = div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .pt(px(spacing::MD))
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_waiting)
+                .child("Briefing is incomplete.")
+                .child(message);
+            if self.away.briefing_error.is_none() {
+                notice = notice.child(
+                    Button::new("away-briefing-retry-incomplete")
+                        .label(if self.away.page_loading {
+                            "Retrying…"
+                        } else {
+                            "Retry from beginning"
+                        })
+                        .small()
+                        .ghost()
+                        .disabled(self.away.page_loading)
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.retry_away_briefing(cx);
+                        })),
+                );
+            }
+            content = content.child(notice);
         }
         if self.away.briefing_error.is_some() {
             let message = if self.away.items.is_empty() {
@@ -1308,6 +1370,37 @@ mod tests {
             Some("Visible project")
         );
         assert!(briefing_project_destination(unrelated_project, &projects).is_none());
+    }
+
+    #[test]
+    fn incomplete_briefing_snapshot_is_not_marked_seen() {
+        let project = hull_core::ProjectId::new();
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(42));
+        let away = AwayUiState {
+            context: Some(DecisionReadContext::for_local_user(vec![project]).unwrap()),
+            next: Some(BriefingCursor::from_encoded(
+                "unsafe-continuation".to_owned(),
+            )),
+            briefing_incomplete: Some(BriefingIncomplete {
+                blocked_project: project,
+                blocked_cursor: EventCursor::new(43),
+                payload_bytes: 2,
+                payload_limit_bytes: 1,
+                blocker_project_scanned_through: Some(EventCursor::new(42)),
+                fully_scanned_projects: Vec::new(),
+                projects_not_fully_scanned: vec![project],
+                tool_activity_may_be_incomplete: true,
+                additional_items_omitted: false,
+            }),
+            snapshot_high_water: Some(snapshot),
+            ..AwayUiState::default()
+        };
+
+        assert!(!should_mark_snapshot_seen(
+            AppDestination::AwayBriefing,
+            snapshot,
+            &away
+        ));
     }
 
     #[test]

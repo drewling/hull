@@ -19,8 +19,8 @@ pub mod workflows;
 
 pub use away::{
     AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingCursor,
-    BriefingItem, BriefingKind, BriefingPage, BriefingPageInput, InvalidAwayPolicyRevision,
-    PresenceMode, SetPresenceInput,
+    BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage, BriefingPageInput,
+    InvalidAwayPolicyRevision, PresenceMode, SetPresenceInput,
 };
 pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{

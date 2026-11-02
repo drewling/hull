@@ -314,6 +314,7 @@ pub(super) fn attach_tool_activity(
     start: EventCursor,
     high_water: EventCursor,
     candidates: &mut [Candidate],
+    incomplete: Option<&super::BriefingIncomplete>,
 ) -> Result<(), StoreError> {
     let runs: BTreeSet<_> = candidates
         .iter()
@@ -325,16 +326,29 @@ pub(super) fn attach_tool_activity(
     let mut activity: BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>> =
         runs.iter().map(|run| (*run, BTreeMap::new())).collect();
     let start = super::to_i64(start)?;
-    let high_water = super::to_i64(high_water)?;
     let max_payload = i64::try_from(super::MAX_EVENT_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
 
     for project in projects {
+        let project_high_water = match incomplete {
+            Some(incomplete) if incomplete.blocked_project == *project => {
+                incomplete.blocker_project_scanned_through
+            }
+            Some(incomplete) if incomplete.fully_scanned_projects.contains(project) => {
+                Some(high_water)
+            }
+            Some(_) => None,
+            None => Some(high_water),
+        };
+        let Some(project_high_water) = project_high_water else {
+            continue;
+        };
+        let project_high_water = super::to_i64(project_high_water)?;
         let mut statement = transaction.prepare(
             "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
         )?;
         let rows = statement.query_map(
-            params![project.to_string(), start, high_water, max_payload],
+            params![project.to_string(), start, project_high_water, max_payload],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
