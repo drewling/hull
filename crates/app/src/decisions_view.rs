@@ -194,7 +194,12 @@ impl DecisionsView {
         project_scope: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        if self.project_scope == project_scope {
+        let filter_changed =
+            project_scope.is_some() && self.state.filter != DecisionInboxFilter::WaitingOnYou;
+        if project_scope.is_some() {
+            self.state.change_filter(DecisionInboxFilter::WaitingOnYou);
+        }
+        if self.project_scope == project_scope && !filter_changed {
             return;
         }
 

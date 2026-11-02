@@ -197,13 +197,13 @@ impl AppShell {
             && self.inbox.is_none()
             && let Some(data) = self.runtime_data.clone()
         {
-            let filter = if self.capture_answered {
+            let project_scope = self.destination.project_inbox_scope();
+            let filter = if self.capture_answered && project_scope.is_none() {
                 hull_runtime::DecisionInboxFilter::Answered
             } else {
                 hull_runtime::DecisionInboxFilter::WaitingOnYou
             };
             let capture_retry_proposal = self.capture_retry_proposal;
-            let project_scope = self.destination.project_inbox_scope();
             let inbox = cx.new(|cx| {
                 let mut view = match project_scope {
                     Some(project) => crate::decisions_view::DecisionsView::new_scoped(

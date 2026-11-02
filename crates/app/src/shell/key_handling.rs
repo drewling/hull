@@ -53,30 +53,8 @@ impl AppShell {
             window.prevent_default();
             return;
         }
-        if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
-            let offset = self.ui.loading_scroll_handle.offset();
-            let max_offset = self.ui.loading_scroll_handle.max_offset();
-            let page_height = self.ui.loading_scroll_handle.bounds().size.height;
-            match normalized_key.as_str() {
-                "pagedown" => {
-                    self.ui.loading_scroll_handle.set_offset(gpui::point(
-                        offset.x,
-                        (offset.y - page_height).max(-max_offset.y),
-                    ));
-                    window.prevent_default();
-                    cx.notify();
-                    return;
-                }
-                "pageup" => {
-                    self.ui
-                        .loading_scroll_handle
-                        .set_offset(gpui::point(offset.x, (offset.y + page_height).min(px(0.))));
-                    window.prevent_default();
-                    cx.notify();
-                    return;
-                }
-                _ => {}
-            }
+        if self.handle_loading_scroll_key(&normalized_key, window, cx) {
+            return;
         }
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
@@ -116,6 +94,31 @@ impl AppShell {
             window.prevent_default();
             cx.notify();
         }
+    }
+
+    fn handle_loading_scroll_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.snapshot.screen != crate::fixtures::AppScreen::Loading {
+            return false;
+        }
+
+        let offset = self.ui.loading_scroll_handle.offset();
+        let max_offset = self.ui.loading_scroll_handle.max_offset();
+        let page_height = self.ui.loading_scroll_handle.bounds().size.height;
+        let next_offset = match key {
+            "pagedown" => gpui::point(offset.x, (offset.y - page_height).max(-max_offset.y)),
+            "pageup" => gpui::point(offset.x, (offset.y + page_height).min(px(0.))),
+            _ => return false,
+        };
+
+        self.ui.loading_scroll_handle.set_offset(next_offset);
+        window.prevent_default();
+        cx.notify();
+        true
     }
 
     fn away_content_owns_enter(
