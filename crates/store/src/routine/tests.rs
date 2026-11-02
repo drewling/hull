@@ -183,6 +183,107 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
     (outcome, run, owner.fence)
 }
 
+#[test]
+fn seat_created_routines_require_the_current_owner_and_replay_safely() {
+    let fixture = fixture();
+    let (_, run, fence) = start_routine_run(&fixture, "own-routine-create");
+    let (project, existing) = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap();
+    let routine = RoutineId::new();
+    let at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
+    let mut definition = existing.definition;
+    definition.id = routine;
+    definition.recurrence = Recurrence::OneOff { at };
+    definition.next_due = Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff {
+            routine,
+            revision: RoutineRevision::FIRST,
+            at,
+        },
+        resolved_at: Some(at),
+    });
+    let input = CreateRoutineInput {
+        command_id: CommandId::new(),
+        scheduled_at: Timestamp::now(),
+        definition: definition.clone(),
+    };
+    let created = fixture
+        .store
+        .create_routine_for_seat(input.clone(), run, fence)
+        .unwrap();
+    drop(fixture.operation);
+    drop(fixture.store);
+    let reopened = Store::open(&fixture.database).unwrap();
+    assert_eq!(
+        reopened
+            .routine(project, routine)
+            .unwrap()
+            .unwrap()
+            .definition,
+        definition
+    );
+    assert_eq!(
+        reopened.create_routine_for_seat(input, run, fence).unwrap(),
+        created
+    );
+    assert!(
+        reopened
+            .events_after(project, hull_core::EventCursor::ZERO, 10_000)
+            .unwrap()
+            .events
+            .iter()
+            .any(|event| event.actor == Actor::Seat(fence.seat)
+                && matches!(
+                    &event.event,
+                    DomainEvent::RoutineCreated { definition } if definition.id == routine
+                ))
+    );
+
+    let other_seat = SeatId::new();
+    reopened
+        .create_seat(CommandId::new(), project, other_seat, "Other", "worker")
+        .unwrap();
+    let mut foreign_definition = definition.clone();
+    foreign_definition.id = RoutineId::new();
+    foreign_definition.target = other_seat;
+    if let Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff { routine, .. },
+        ..
+    }) = &mut foreign_definition.next_due
+    {
+        *routine = foreign_definition.id;
+    }
+    assert!(matches!(
+        reopened.create_routine_for_seat(
+            CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
+                definition: foreign_definition,
+            },
+            run,
+            fence,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+
+    advance_owner_generation(&reopened, fence.seat);
+    assert!(matches!(
+        reopened.create_routine_for_seat(
+            CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
+                definition,
+            },
+            run,
+            fence,
+        ),
+        Err(StoreError::StaleFence)
+    ));
+}
+
 fn advance_owner_generation(store: &Store, seat: SeatId) {
     store
         .with_connection(|connection| {

@@ -535,6 +535,28 @@ impl Runtime {
         Ok(receipt)
     }
 
+    pub(crate) async fn create_routine_for_seat(
+        &self,
+        mut input: CreateRoutineInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
+        self.verify_routine_payload(
+            input.definition.scope.project(),
+            input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
+        )
+        .await?;
+        let receipt = self
+            .store_call(move |store| store.create_routine_for_seat(input, run, fence))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
+    }
+
     /// Persists a new immutable routine revision after validating its pinned work payload.
     ///
     /// # Errors
