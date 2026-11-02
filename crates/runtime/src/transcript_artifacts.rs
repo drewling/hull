@@ -159,10 +159,6 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
     artifacts
 }
 
-pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
-    write_artifact_unrestricted(final_path, bytes)
-}
-
 /// Publish an immutable private artifact below an artifact root without resolving any
 /// user-replaceable path component after it has been opened.
 pub(crate) fn write_private_artifact_beneath(
@@ -842,7 +838,7 @@ mod checkpoint_artifact {
     }
 }
 
-fn write_artifact_unrestricted(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
     let parent = final_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
     fs::create_dir_all(parent).map_err(artifact_write_cause)?;
     if final_path.exists() {
@@ -904,7 +900,7 @@ mod tests {
                 artifact: artifact.clone(),
             }],
         );
-        assert!(image_artifacts(&[assistant]).is_empty());
+        assert_eq!(image_artifacts(&[assistant]), Vec::<ArtifactRef>::new());
 
         let tool = Message::new(
             MessageId::new(),

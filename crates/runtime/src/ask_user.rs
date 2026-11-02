@@ -900,6 +900,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This integration regression exercises ask-user dispatch, canonical artifact authorization, and tamper rejection as one real flow."
+    )]
     async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
         let directory = TempDir::new().unwrap();
         let (store, project, run, attempt, operation) = authorized_run_fixture(&directory);
