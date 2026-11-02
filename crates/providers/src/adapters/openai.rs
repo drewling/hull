@@ -77,6 +77,24 @@ impl OpenAiAdapter {
         )
     }
 
+    /// Creates an API-key adapter with configured connection and optional read-idle timeouts.
+    #[must_use]
+    pub fn new_with_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            base_url,
+            OpenAiCredentials::ApiKey(credentials),
+            connect_timeout,
+            idle_timeout,
+        )
+    }
+
     /// Creates an adapter that uses Hull's validated `ChatGPT` plan session.
     /// The adapter is pinned to `OpenAI`'s public Responses API and disables response storage.
     #[must_use]
@@ -105,6 +123,23 @@ impl OpenAiAdapter {
             "https://api.openai.com/v1",
             OpenAiCredentials::Siwc(sessions),
             DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
+    /// Creates a SIWC adapter with configured connection and optional read-idle timeouts.
+    #[must_use]
+    pub fn with_siwc_and_timeouts(
+        provider_id: ProviderId,
+        sessions: Arc<OpenAiSiwcSessionManager>,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_timeouts(
+            provider_id,
+            "https://api.openai.com/v1",
+            OpenAiCredentials::Siwc(sessions),
+            connect_timeout,
             idle_timeout,
         )
     }
