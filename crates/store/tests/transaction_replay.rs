@@ -133,7 +133,10 @@ fn version_53_upgrade_preserves_wake_continuation_context() {
         .iter()
         .find(|candidate| candidate.id == wake)
         .expect("pending wake remains after upgrade");
-    assert_eq!(preserved.continuation_context.as_deref(), Some(continuation_context));
+    assert_eq!(
+        preserved.continuation_context.as_deref(),
+        Some(continuation_context)
+    );
     drop(migrated);
 
     let verification = rusqlite::Connection::open(&database).unwrap();

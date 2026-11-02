@@ -1103,8 +1103,8 @@ fn write_temporary_at(
     bytes: &[u8],
     permissions: Option<&Permissions>,
 ) -> Result<PathBuf, ApplyPatchError> {
-    let (mut file, default_permissions) = create_private_temp_file(path)
-        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    let (mut file, default_permissions) =
+        create_private_temp_file(path).map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let result = (|| {
         file.write_all(bytes)?;
         file.set_permissions(permissions.cloned().unwrap_or(default_permissions))?;
