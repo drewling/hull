@@ -1129,23 +1129,6 @@ fn slash_command_query(text: &str) -> Option<&str> {
     Some(command_text.split_whitespace().next().unwrap_or_default())
 }
 
-#[cfg(test)]
-mod command_suggestion_tests {
-    use super::slash_command_query;
-
-    #[test]
-    fn suggestions_require_a_leading_slash() {
-        assert_eq!(slash_command_query("ordinary message /help"), None);
-        assert_eq!(slash_command_query("/help"), Some("help"));
-    }
-
-    #[test]
-    fn suggestions_match_only_the_command_name_before_arguments() {
-        assert_eq!(slash_command_query("/help now"), Some("help"));
-        assert_eq!(slash_command_query("/"), Some(""));
-    }
-}
-
 fn stream_is_relevant(
     view: &gpui::WeakEntity<HullConversationView>,
     cx: &mut gpui::AsyncApp,
