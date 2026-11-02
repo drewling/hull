@@ -688,7 +688,7 @@ async fn empty_tool_arguments_complete_as_empty_object() {
 }
 
 #[tokio::test]
-async fn duplicate_response_call_ids_fail_as_protocol_error() {
+async fn duplicate_response_call_ids_report_bounded_protocol_context() {
     let body = [
         json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"duplicate","name":"one"}}),
         json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"duplicate","name":"two"}}),
@@ -708,11 +708,61 @@ async fn duplicate_response_call_ids_fail_as_protocol_error() {
         .expect("stream opens");
     let events = stream.collect::<Vec<_>>().await;
     server.join().expect("fixture joins");
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, Err(ProviderError::Protocol)))
+    let error = events
+        .iter()
+        .find_map(|event| event.as_ref().err())
+        .expect("duplicate call id must fail the stream");
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = error else {
+        panic!("stream protocol failure should include bounded context");
+    };
+    assert_eq!(diagnostic.http_status, Some(200));
+    assert_eq!(diagnostic.event_type, "response.output_item.added");
+    assert_eq!(diagnostic.open_tool_blocks, 1);
+    assert_eq!(
+        diagnostic.event_types.as_ref(),
+        &["response.output_item.added", "response.output_item.added"][..]
     );
+}
+
+#[tokio::test]
+async fn unknown_response_error_reports_only_allowlisted_diagnostic_values() {
+    let body = sse(&json!({
+        "type":"response.failed",
+        "response":{"error":{
+            "code":"secret-shaped-unrecognized-code",
+            "message":"private provider body text"
+        }}
+    }));
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    let error = events
+        .iter()
+        .find_map(|event| event.as_ref().err())
+        .expect("unrecognized response error must fail the stream");
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = error else {
+        panic!("unrecognized response error should include bounded context");
+    };
+    assert_eq!(diagnostic.http_status, Some(200));
+    assert_eq!(diagnostic.event_type, "response.failed");
+    assert_eq!(diagnostic.error_type, Some("other"));
+    let safe_diagnostic = error.to_string();
+    assert!(!safe_diagnostic.contains("secret-shaped-unrecognized-code"));
+    assert!(!safe_diagnostic.contains("private provider body text"));
 }
 
 #[tokio::test]
@@ -786,7 +836,13 @@ async fn cross_host_redirect_is_not_followed() {
             .contains("authorization: bearer fixture-key")
     );
     assert!(original.contains("private prompt"));
-    assert!(matches!(result, Err(ProviderError::Protocol)));
+    match result {
+        Err(ProviderError::ProtocolDiagnostic { diagnostic, .. }) => {
+            assert_eq!(diagnostic.http_status, Some(307));
+            assert_eq!(diagnostic.event_type, "http_response");
+        }
+        _ => panic!("redirect response should retain safe HTTP protocol context"),
+    }
     std::thread::sleep(Duration::from_millis(100));
     no_request(&target);
 }
