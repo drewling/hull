@@ -1270,41 +1270,48 @@ mod tests {
     }
 
     #[test]
-    fn third_file_install_failure_restores_the_first_two_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
-        std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
-        std::fs::write(root.join("three.txt"), b"before three\n").unwrap();
-        let files = BTreeMap::from([
-            ("one.txt".to_owned(), b"before one\n".to_vec()),
-            ("two.txt".to_owned(), b"before two\n".to_vec()),
-            ("three.txt".to_owned(), b"before three\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** Update File: three.txt\n@@\n-before three\n+after three\n*** End Patch";
-        let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
-        let mut staged = stage_patch(root, changes).unwrap();
+    fn install_failure_restores_changes_at_every_file_boundary() {
+        for failed_index in 0..3 {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
+            std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
+            std::fs::write(root.join("three.txt"), b"before three\n").unwrap();
+            let files = BTreeMap::from([
+                ("one.txt".to_owned(), b"before one\n".to_vec()),
+                ("two.txt".to_owned(), b"before two\n".to_vec()),
+                ("three.txt".to_owned(), b"before three\n".to_vec()),
+            ]);
+            let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** Update File: three.txt\n@@\n-before three\n+after three\n*** End Patch";
+            let changes =
+                validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
+            let mut staged = stage_patch(root, changes).unwrap();
 
-        let result = install_staged_patch(&mut staged, |index, change| {
-            if index == 2 {
-                Err(())
-            } else {
-                install_one(change)
-            }
-        });
+            let failure = install_staged_patch(&mut staged, |index, change| {
+                if index == failed_index {
+                    // Model an install that changed the target but failed before reporting success,
+                    // such as a parent-directory sync error after the rename.
+                    install_one(change)?;
+                    Err(())
+                } else {
+                    install_one(change)
+                }
+            })
+            .unwrap_err();
 
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read(root.join("one.txt")).unwrap(),
-            b"before one\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("two.txt")).unwrap(),
-            b"before two\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("three.txt")).unwrap(),
-            b"before three\n"
-        );
+            assert!(failure.rollback_failed_paths.is_empty());
+            assert_eq!(
+                std::fs::read(root.join("one.txt")).unwrap(),
+                b"before one\n"
+            );
+            assert_eq!(
+                std::fs::read(root.join("two.txt")).unwrap(),
+                b"before two\n"
+            );
+            assert_eq!(
+                std::fs::read(root.join("three.txt")).unwrap(),
+                b"before three\n"
+            );
+        }
     }
 }
