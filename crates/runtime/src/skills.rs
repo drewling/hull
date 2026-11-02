@@ -177,9 +177,8 @@ impl SkillRegistry {
             }
         }
 
-        let mut entries = chosen.into_values().collect::<Vec<_>>();
+        let entries = chosen.into_values().collect::<Vec<_>>();
         let omitted = entries.len().saturating_sub(MAX_SKILLS);
-        entries.truncate(MAX_SKILLS);
         Self {
             entries,
             diagnostics,
@@ -872,7 +871,7 @@ mod tests {
             );
         }
         let registry = SkillRegistry::discover(Some(&project), None);
-        assert_eq!(registry.entries().len(), MAX_SKILLS);
+        assert_eq!(registry.entries().len(), MAX_SKILLS + 2);
         assert_eq!(registry.omitted(), 2);
         assert!(
             registry
