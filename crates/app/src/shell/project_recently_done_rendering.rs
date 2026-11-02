@@ -390,6 +390,20 @@ mod tests {
     use crate::project_home::ProjectHomeSection;
     use gpui::prelude::*;
 
+    struct AppShellFocusHarness {
+        shell: gpui::Entity<crate::shell::AppShell>,
+    }
+
+    impl gpui::Render for AppShellFocusHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div().size_full().child(self.shell.clone())
+        }
+    }
+
     struct RecentlyDoneFocusHarness {
         shell: gpui::Entity<crate::shell::AppShell>,
         task: hull_core::TaskId,
@@ -743,7 +757,7 @@ mod tests {
     fn retry_keyboard_activation_keeps_recently_done_detail_open(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::AppContext as _;
+        use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
         use hull_core::{CommandId, EventCursor, ProjectId, TaskId, Timestamp};
         use hull_runtime::{
             ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDoneSnapshot,
@@ -761,7 +775,8 @@ mod tests {
             accepted_at: Timestamp::now(),
             completion: None,
         };
-        let item_for_window = item.clone();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
         let (harness, window) = test_cx.add_window_view(move |window, cx| {
             let shell = cx.new(|cx| {
                 crate::shell::AppShell::new(
@@ -785,52 +800,69 @@ mod tests {
                 let mut home = crate::project_home::ProjectHomeModel::new(selection, "Hull");
                 home.recently_done = ProjectHomeSection::Ready(ProjectRecentlyDoneSnapshot {
                     project,
-                    items: vec![item_for_window.clone()],
+                    items: vec![item.clone()],
                     has_more: false,
                     work_cursor: EventCursor::ZERO,
                 });
-                home.opened_recently_done = Some(item_for_window);
+                home.opened_recently_done = Some(item);
                 home.recently_done_detail = Some(ProjectHomeSection::Failed(
                     crate::shell::runtime_data::ProjectLoadError::ExecutorStopped,
                 ));
                 shell.project_home = Some(home);
                 shell.destination = super::super::AppDestination::ProjectHome;
             });
-            RecentlyDoneFocusHarness {
-                shell,
-                task,
-                row_focus: None,
-                detail_focus: None,
-                header_focus: None,
-                main_content_focus: None,
-            }
+            AppShellFocusHarness { shell }
         });
-
-        let (shell, detail_focus) = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let harness = harness.read(cx);
-            (
-                harness.shell.clone(),
-                harness
-                    .detail_focus
-                    .clone()
-                    .expect("Recently done detail focus handle"),
-            )
-        });
-        let retry_bounds = window
-            .debug_bounds("recently-done-retry")
-            .expect("failed detail renders its Retry button");
-        window.simulate_click(retry_bounds.center(), gpui::Modifiers::default());
+        window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert!(detail_focus.contains_focused(window, cx));
-            assert!(!detail_focus.is_focused(window));
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, cx| {
+                shell.main_content_focus.focus(window, cx);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
         });
+        let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+        let focused_control = (0..16)
+            .find_map(|_| {
+                window.simulate_keystrokes("tab");
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+                window.update(|window, cx| {
+                    let retry_is_focused = gpui_kit::base::test_support::snapshots(window)
+                        .into_iter()
+                        .any(|snapshot| {
+                            snapshot.label() == Some("Retry")
+                                && snapshot.role() == Some(gpui::Role::Button)
+                                && snapshot.focused() == Some(true)
+                        });
+                    let shell = harness.read(cx).shell.read(cx);
+                    (retry_is_focused && shell.main_content_focus.contains_focused(window, cx))
+                        .then(|| window.focused(cx))
+                        .flatten()
+                })
+            })
+            .expect("Tab reaches the genuinely focused Retry action within Project Home");
 
         for key in ["enter", "space"] {
             let previous_epoch =
                 window.update(|_, cx| shell.read(cx).recently_done_detail_request_epoch);
-            window.simulate_keystrokes(key);
+            let keystroke = Keystroke::parse(key).expect("valid keyboard activation key");
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(KeyUpEvent { keystroke });
+            window.run_until_parked();
             window.update(|window, cx| {
                 window.simulate_next_frame(cx);
                 window.draw(cx).clear(cx);
@@ -849,6 +881,7 @@ mod tests {
                     previous_epoch.wrapping_add(1),
                     "{key} attempts to load the saved work record"
                 );
+                assert_eq!(window.focused(cx).as_ref(), Some(&focused_control));
             });
         }
     }
