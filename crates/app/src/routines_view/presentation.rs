@@ -11,9 +11,15 @@ impl RoutinesView {
             .rounded_none();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
+            let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
+            let detail = self.declared_result.as_ref().filter(|detail| {
+                detail.selection == self.selection
+                    && detail.routine == routine.id
+                    && Some(detail.last_run) == last_run
+            });
             rows = rows.child(self.render_row(
                 routine,
-                self.state.last_runs.get(&routine.id).copied().flatten(),
+                detail,
                 index + 1 < row_count,
                 compact,
                 theme,
@@ -26,12 +32,13 @@ impl RoutinesView {
     fn render_row(
         &self,
         routine: &RoutineDefinition,
-        last_run: Option<hull_runtime::RoutineLastRun>,
+        detail: Option<&DeclaredResultDetail>,
         has_bottom_border: bool,
         compact: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
         let schedule_label = recurrence_label(&routine.recurrence);
         let seat = self
             .seat_names
@@ -71,8 +78,11 @@ impl RoutinesView {
             )
             .into_any_element();
         let next = self.render_next_run_cell(routine, theme, cx);
+        let result_last_run = last_run;
         let last_run = render_last_run(last_run, routine.id, compact, theme).into_any_element();
-        let actions = Self::render_routine_actions(routine, cx).into_any_element();
+        let expanded = detail.is_some();
+        let actions =
+            Self::render_routine_actions(routine, result_last_run, expanded, cx).into_any_element();
         let content = if compact {
             compact_routine_row_content(title, schedule, status, next, last_run, actions)
         } else {
@@ -84,11 +94,19 @@ impl RoutinesView {
             .min_w_0()
             .items_center()
             .px(px(if compact { spacing::SM } else { spacing::MD }))
-            .py(px(spacing::SM))
-            .when(has_bottom_border, |row| {
-                row.border_b_1().border_color(theme.border)
-            });
-        row.child(content)
+            .py(px(spacing::SM));
+        let mut item = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(has_bottom_border, |item| {
+                item.border_b_1().border_color(theme.border)
+            })
+            .child(row.child(content));
+        if let Some(detail) = detail {
+            item = item.child(self.render_declared_result_detail(routine.id, detail, theme, cx));
+        }
+        item
     }
 
     fn render_next_run_cell(
@@ -143,11 +161,124 @@ impl RoutinesView {
         }
     }
 
-    fn render_routine_actions(routine: &RoutineDefinition, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_declared_result_detail(
+        &self,
+        routine: RoutineId,
+        detail: &DeclaredResultDetail,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let last_run = detail.last_run;
+        let uncertain = last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
+        let body = match &detail.load {
+            DeclaredResultLoad::Loading => div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Loading declared result…")
+                .into_any_element(),
+            DeclaredResultLoad::Loaded(Err(_)) => div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Couldn't load declared result."),
+                )
+                .child(
+                    Button::new(format!("routine-result-retry-{routine}"))
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .accessibility_label("Retry declared result")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retry_declared_result(routine, last_run, cx);
+                        })),
+                )
+                .into_any_element(),
+            DeclaredResultLoad::Loaded(Ok(snapshot)) => {
+                let completion = snapshot.completion.as_ref().map(|completion| {
+                    (
+                        completion.result.as_str(),
+                        completion.source_item,
+                        completion.source_run,
+                    )
+                });
+                match declared_result_value(
+                    self.selection.project(),
+                    routine,
+                    detail.last_run,
+                    snapshot.scope.project(),
+                    snapshot.task,
+                    completion,
+                ) {
+                    DeclaredResultValue::Text(result) => div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text)
+                        .child(result)
+                        .into_any_element(),
+                    DeclaredResultValue::NoDeclaration => div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("No declared result for this run.")
+                        .into_any_element(),
+                    DeclaredResultValue::DifferentSource => div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("The saved result belongs to a different run.")
+                        .into_any_element(),
+                    DeclaredResultValue::BindingMismatch => div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("No result is linked to this routine run.")
+                        .into_any_element(),
+                }
+            }
+        };
+        div()
+            .id(format!("routine-result-detail-{routine}"))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .bg(theme.surface)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child("Declared result"),
+                    )
+                    .when(uncertain, |header| {
+                        header.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_waiting)
+                                .child("Outcome uncertain"),
+                        )
+                    }),
+            )
+            .child(body)
+    }
+
+    fn render_routine_actions(
+        routine: &RoutineDefinition,
+        last_run: Option<hull_runtime::RoutineLastRun>,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let routine_for_pause = routine.clone();
         let routine_for_delete = routine.clone();
         let routine_for_edit = routine.clone();
         let routine_for_run = routine.clone();
+        let routine_id = routine.id;
         let pause_handler = Rc::new(
             cx.listener(move |this, _, _, cx| this.pause_or_resume(&routine_for_pause, cx)),
         );
@@ -163,6 +294,25 @@ impl RoutinesView {
             .items_center()
             .justify_end()
             .gap(px(spacing::XS))
+            .child(
+                Button::new(format!("routine-result-{routine_id}"))
+                    .label("Declared result")
+                    .small()
+                    .ghost()
+                    .disabled(last_run.is_none())
+                    .toggled(expanded)
+                    .accessibility_label(if expanded {
+                        "Hide declared result"
+                    } else {
+                        "Show declared result"
+                    })
+                    .when(last_run.is_none(), |button| {
+                        button.tooltip("No completed routine run yet")
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_declared_result(routine_id, last_run, cx);
+                    })),
+            )
             .child(
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
@@ -1220,6 +1370,7 @@ where
     let state = match last_run.state {
         hull_runtime::RoutineLastRunState::Ok => "Succeeded",
         hull_runtime::RoutineLastRunState::Failed => "Failed",
+        hull_runtime::RoutineLastRunState::Uncertain => "Outcome uncertain",
     };
     let formatted = format_local_timestamp(last_run.at, now, timezone);
     (
@@ -1235,6 +1386,13 @@ fn render_last_run(
     theme: &Theme,
 ) -> impl IntoElement {
     let failed = last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
+    let uncertain =
+        last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Uncertain);
+    let run_label = if uncertain {
+        "Latest run"
+    } else {
+        "Last confirmed run"
+    };
     let (label, full_tooltip) = last_run_display(last_run, Timestamp::now(), &chrono::Local);
     div()
         .id(format!("routine-last-run-{routine_id}"))
@@ -1252,7 +1410,7 @@ fn render_last_run(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
-                .child("Last run"),
+                .child(run_label),
         )
         .when(compact, |element| {
             element.child(
@@ -1268,6 +1426,8 @@ fn render_last_run(
                 .text_size(px(META_SIZE))
                 .text_color(if failed {
                     theme.status_error
+                } else if uncertain {
+                    theme.status_waiting
                 } else {
                     theme.text_muted
                 })
