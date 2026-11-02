@@ -91,6 +91,7 @@ fn project_home_active_work_row(
     );
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
+    let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = if status == "Running locally" {
         theme.status_running
     } else {
@@ -151,8 +152,30 @@ fn project_home_active_work_row(
                         .child(pending)
                         .child("·")
                         .child(running),
-                ),
+                )
+                .when_some(cancellation_declaration, |details, declaration| {
+                    details.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(declaration),
+                    )
+                }),
         )
+}
+
+fn cancellation_declaration_label(
+    cancellation: Option<&hull_runtime::WorkCancellationRecord>,
+) -> Option<String> {
+    let record = cancellation.filter(|record| record.current)?;
+    let reason = record.reason.trim();
+    Some(if reason.is_empty() {
+        "Cancellation declared".to_owned()
+    } else {
+        format!("Cancellation declared: {reason}")
+    })
 }
 
 fn project_recovery_issue_for_item(
@@ -344,7 +367,9 @@ fn running_seats_label(
 mod tests {
     use super::*;
     use crate::shell::runtime_data::ProjectRecoveryIssue;
-    use hull_core::{SeatId, TaskId, ViewAvailability};
+    use hull_core::{
+        Actor, AttemptId, QueueItemId, RunId, SeatId, TaskId, Timestamp, ViewAvailability,
+    };
 
     fn pending_item(
         running_seats: ViewAvailability<Vec<SeatId>>,
@@ -353,6 +378,7 @@ mod tests {
             task: TaskId::new(),
             title: "Continue project work".to_owned(),
             scope: ViewAvailability::Unknown,
+            cancellation: None,
             observed_active_seat_ids: running_seats,
             observed_active_seat_ids_coverage: ViewAvailability::Available(()),
             recorded_running_seat_ids: ViewAvailability::Available(Vec::new()),
@@ -431,6 +457,47 @@ mod tests {
                 &item.recorded_running_seat_ids_coverage,
             ),
             "Recorded run status unknown"
+        );
+    }
+
+    #[test]
+    fn cancellation_declaration_keeps_pending_and_execution_facts_separate() {
+        let seat = SeatId::new();
+        let item = hull_runtime::ProjectActiveWorkItem {
+            cancellation: Some(hull_runtime::WorkCancellationRecord {
+                revision: 7,
+                reason: "The requested scope is no longer needed".to_owned(),
+                actor: Actor::User,
+                declared_at: Timestamp::now(),
+                source_item: QueueItemId::new(),
+                source_run: RunId::new(),
+                source_attempt: AttemptId::new(),
+                evidence: Vec::new(),
+                current: true,
+            }),
+            ..pending_item(ViewAvailability::Available(vec![seat]))
+        };
+
+        assert_eq!(
+            cancellation_declaration_label(item.cancellation.as_ref()),
+            Some("Cancellation declared: The requested scope is no longer needed".to_owned())
+        );
+        assert_eq!(
+            active_work_status_label(&item, None, false),
+            "Running locally"
+        );
+        assert_eq!(
+            pending_obligations_label(&item.pending_obligations),
+            "1 pending obligation"
+        );
+        assert_eq!(
+            running_seats_label(
+                &item.observed_active_seat_ids,
+                &item.observed_active_seat_ids_coverage,
+                &item.recorded_running_seat_ids,
+                &item.recorded_running_seat_ids_coverage,
+            ),
+            "1 locally active seat"
         );
     }
 

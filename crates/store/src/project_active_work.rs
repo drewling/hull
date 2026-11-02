@@ -1,6 +1,7 @@
+use super::work_snapshot::load_cancellation;
 use super::{
-    EventCursor, ProjectId, Scope, SeatId, Store, StoreError, TaskId, current_cursor, parse_id,
-    validate_project_exists,
+    EventCursor, ProjectId, Scope, SeatId, Store, StoreError, TaskId, WorkCancellationRecord,
+    current_cursor, parse_id, validate_project_exists,
 };
 use hull_core::ViewAvailability;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -22,6 +23,9 @@ pub struct ProjectActiveWorkCandidate {
     pub title: String,
     /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
     pub scope: ViewAvailability<Scope>,
+    /// Persisted cancellation declaration read with the rest of this page.
+    #[serde(default)]
+    pub cancellation: Option<WorkCancellationRecord>,
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
 }
 
@@ -37,9 +41,9 @@ pub struct ProjectActiveWorkPage {
 impl Store {
     /// Reads project tasks with a pending obligation or a persisted running run, bounded to eight.
     ///
-    /// Scope and pending-obligation facts, the candidate page, and `work_cursor` are read in one
-    /// SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable scope rather
-    /// than an inferred project-only scope. `has_more` indicates another matching candidate.
+    /// Scope, cancellation, and pending-obligation facts, the candidate page, and `work_cursor` are
+    /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
+    /// scope rather than an inferred project-only scope. `has_more` indicates another candidate.
     ///
     /// # Errors
     /// Returns an error if the project is missing, the database cannot be read, or persisted
@@ -80,11 +84,13 @@ impl Store {
             for (task_text, title) in task_rows.into_iter().take(MAX_PROJECT_ACTIVE_WORK_ITEMS) {
                 let task = parse_id::<TaskId>(&task_text)?;
                 let scope = load_scope(&transaction, project, task)?;
+                let cancellation = load_cancellation(&transaction, task)?;
                 let pending_obligations = load_pending_obligations(&transaction, task)?;
                 items.push(ProjectActiveWorkCandidate {
                     task,
                     title,
                     scope,
+                    cancellation,
                     pending_obligations: ViewAvailability::Available(pending_obligations),
                 });
             }

@@ -4,6 +4,8 @@
 
 Shared row, focus and theme components and several Inbox, Learned, Settings and sidebar improvements are in place. Project Home mission usage now puts cost and tokens on one muted line, with explicit unknown, partial and estimated labels; focused formatter tests pass. This scoped implementation does not close the Project Home comparison or whole-app acceptance below. Slice 11 is not accepted. Earlier captures and simulated states do not prove the whole running app.
 
+Project Home Active work now shows a current persisted cancellation declaration and its reason on a separate metadata line. Pending obligations and observed or recorded execution facts remain unchanged. Store integration coverage confirms cancelled work with an outstanding obligation stays in Active work. Native visual proof for this row is pending QA release of the live normal Store.
+
 The project menu offers Open in Finder for a persisted project root and disables it for legacy projects without one. Opening the correct folder, keyboard access and visual states still need a signed running-app check.
 
 The quit warning is scoped to the active Hull chat response state. It guards Cmd-Q/menu Quit and platform close requests on both the main and About windows, without claiming partial-output persistence or resumption. A two-window GPUI regression covers main and About close requests; native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
