@@ -6,6 +6,7 @@ build = "build.rs"
 rust-version.workspace = true
 
 [dependencies]
+libc.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.9" }
 # Only for the offscreen-capture feature, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.9", optional = true }
