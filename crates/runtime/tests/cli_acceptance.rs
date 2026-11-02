@@ -20,7 +20,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, Message,
     MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
-    SourceRevision, TaskId, ViewAvailability,
+    SourceRevision, TaskId, TranscriptCursor, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -453,7 +453,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         project,
         &directory.path().join("artifacts"),
         &CliCommand::SeatTranscript {
-            seat: seat_argument,
+            seat: seat_argument.clone(),
             cursor: None,
         },
     )
@@ -463,6 +463,51 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         serde_json::to_string(&transcript)
             .unwrap()
             .contains("CLI e2e response")
+    );
+
+    let transcript_run: RunId = serde_json::from_value(transcript["run"].clone()).unwrap();
+    let snapshot_cursor: EventCursor =
+        serde_json::from_value(transcript["snapshot_cursor"].clone()).unwrap();
+    let high_water_sequence = transcript["high_water_sequence"].as_u64().unwrap();
+    let invalid_cursor = TranscriptCursor::new(
+        project,
+        transcript_run,
+        Some(high_water_sequence + 1),
+        high_water_sequence,
+        snapshot_cursor,
+    );
+    let invalid_cursor_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "transcript".into(),
+        "--cursor".into(),
+        serde_json::to_string(&invalid_cursor).unwrap(),
+    ])
+    .unwrap();
+    let invalid_cursor_result = cli::execute(
+        &reopened,
+        project,
+        &directory.path().join("artifacts"),
+        &invalid_cursor_command.command,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        invalid_cursor_result["partial_error"],
+        "transcript_cursor_invalid"
+    );
+    assert!(invalid_cursor_result["restart_required"].as_bool().unwrap());
+    assert_ne!(invalid_cursor_result["has_more"], true);
+    assert!(!invalid_cursor_result["complete"].as_bool().unwrap());
+    assert_eq!(
+        invalid_cursor_result["next_cursor"],
+        serde_json::Value::Null
+    );
+    assert!(
+        invalid_cursor_result["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();

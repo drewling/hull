@@ -60,7 +60,7 @@ pub(super) async fn transcript(
                     TRANSCRIPT_PAGE_BYTES,
                 )
                 .await
-                .map_err(CliError::from)
+                .map_err(|error| classify_transcript_page_error(&error))
         },
         initial_cursor,
         Some(1),
@@ -96,8 +96,9 @@ pub(super) async fn transcript(
             && scan.partial_error.is_none(),
         "cancelled": scan.cancelled,
         "partial_error": scan.partial_error,
-        "restart_required": (scan.cancelled || scan.partial_error.is_some())
-            && scan.snapshot_cursor.is_none(),
+        "restart_required": scan.restart_required
+            || ((scan.cancelled || scan.partial_error.is_some())
+                && scan.snapshot_cursor.is_none()),
         "snapshot_cursor": scan.snapshot_cursor,
         "high_water_sequence": scan.high_water_sequence,
         "scanned_range": scanned_range,
@@ -132,6 +133,22 @@ struct TranscriptScan {
     high_water_sequence: Option<u64>,
     cancelled: bool,
     partial_error: Option<&'static str>,
+    restart_required: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TranscriptPageError {
+    InvalidCursor,
+    Unavailable,
+}
+
+fn classify_transcript_page_error(error: &crate::RuntimeError) -> TranscriptPageError {
+    match error {
+        crate::RuntimeError::Store(hull_store::StoreError::InvalidTranscriptCursor) => {
+            TranscriptPageError::InvalidCursor
+        }
+        _ => TranscriptPageError::Unavailable,
+    }
 }
 
 async fn collect_transcript_pages<F, Fut>(
@@ -142,7 +159,7 @@ async fn collect_transcript_pages<F, Fut>(
 ) -> Result<TranscriptScan, CliError>
 where
     F: FnMut(Option<TranscriptCursor>) -> Fut,
-    Fut: Future<Output = Result<crate::TranscriptContentPage, CliError>>,
+    Fut: Future<Output = Result<crate::TranscriptContentPage, TranscriptPageError>>,
 {
     let mut cursor = initial_cursor;
     let mut blocks = Vec::new();
@@ -150,6 +167,7 @@ where
     let mut high_water_sequence = initial_cursor.map(TranscriptCursor::high_water_sequence);
     let mut cancelled = false;
     let mut partial_error = None;
+    let mut restart_required = false;
     let mut pages_read = 0;
 
     loop {
@@ -160,9 +178,20 @@ where
             }
             page = fetch_page(cursor) => page,
         };
-        let Ok(page) = result else {
-            partial_error = Some("transcript_page_unavailable");
-            break;
+        let page = match result {
+            Ok(page) => page,
+            Err(TranscriptPageError::InvalidCursor) => {
+                partial_error = Some("transcript_cursor_invalid");
+                restart_required = true;
+                cursor = None;
+                snapshot_cursor = None;
+                high_water_sequence = None;
+                break;
+            }
+            Err(TranscriptPageError::Unavailable) => {
+                partial_error = Some("transcript_page_unavailable");
+                break;
+            }
         };
 
         if let Some(expected_snapshot) = snapshot_cursor {
@@ -202,6 +231,7 @@ where
         high_water_sequence,
         cancelled,
         partial_error,
+        restart_required,
     })
 }
 
@@ -221,7 +251,7 @@ pub(super) async fn pipe_assistant_transcript(
                     TRANSCRIPT_PAGE_BYTES,
                 )
                 .await
-                .map_err(CliError::from)
+                .map_err(|error| classify_transcript_page_error(&error))
         },
         None,
         None,
