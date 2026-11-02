@@ -747,13 +747,7 @@ fn load_host_provider_routes_with_sources(
                                 stream_idle_timeout,
                             ))
                         }
-                        Some(_) => Arc::new(OpenAiAdapter::new_with_idle_timeout(
-                            provider_id.clone(),
-                            entry.endpoint.clone(),
-                            Arc::new(UnavailableCredentials),
-                            stream_idle_timeout,
-                        )),
-                        None => Arc::new(OpenAiAdapter::new_with_idle_timeout(
+                        _ => Arc::new(OpenAiAdapter::new_with_idle_timeout(
                             provider_id.clone(),
                             entry.endpoint.clone(),
                             Arc::new(UnavailableCredentials),
