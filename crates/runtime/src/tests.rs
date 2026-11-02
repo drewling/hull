@@ -1831,6 +1831,8 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
         .await
         .unwrap();
 
+    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+
     assert!(matches!(
         runtime.reconcile_startup(project, 32).await,
         Err(RuntimeError::StartupReconciliationRequired)
