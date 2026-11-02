@@ -5,7 +5,9 @@ State: in progress. The user-model contract is in [docs/architecture/user-model.
 ## Built
 
 - The Learned destination is app-wide in the sidebar while its records remain project-scoped; without an active project, the entry explains why it is unavailable.
-- Versioned, project-scoped learning sources, episodes, revisions, permission state and decision lineage. Learning failure does not block the user's answer.
+- Versioned, project-scoped learning sources, episodes, revisions, permission state and decision lineage.
+- Fixed-high-water journal reads reject boundaries beyond the project's committed head, preventing learned cursors from advancing into future event positions.
+- Learning failure does not block the user's answer.
 - Read-only local import preview supports text, Markdown and versioned JSONL. Structured decisions are explicit opt-in, start unselected, and are rechecked before atomic adoption; plain text remains preview-only.
 - Forgetting removes source episodes and dependent retained revisions while marking the source removed. User-authored adoption remains distinct from imported attribution.
 - Grounded proposals flow to the existing Inbox for review. Provider output cannot answer or approve on the user's behalf; manual answer remains available.
