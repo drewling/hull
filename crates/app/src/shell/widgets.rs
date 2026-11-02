@@ -310,6 +310,7 @@ pub(super) fn sidebar(
             snapshot,
             status_unconfirmed,
             &unconfirmed_seat_ids,
+            selected_project.is_some(),
             theme,
             selection,
             shell,
@@ -725,6 +726,7 @@ pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
     unconfirmed_seat_ids: &[String],
+    learned_available: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -776,14 +778,18 @@ pub(super) fn narrow_sidebar(
             "Routines",
             shell.clone(),
             AppDestination::Routines,
+            true,
+            None,
         ))
         .child(rail_destination_button(
             &theme,
-            destination == AppDestination::UserModel,
+            learned_available && destination == AppDestination::UserModel,
             IconName::CircleUser,
             "What Hull has learned",
             shell.clone(),
             AppDestination::UserModel,
+            learned_available,
+            Some("Select a project to view what Hull has learned"),
         ))
         .child(narrow_rail_seat_list(
             statuses,
@@ -928,6 +934,8 @@ pub(super) fn rail_destination_button(
     label: &'static str,
     shell: gpui::WeakEntity<AppShell>,
     destination: AppDestination,
+    available: bool,
+    unavailable_tooltip: Option<&'static str>,
 ) -> impl IntoElement {
     let theme = *theme;
     div()
@@ -954,13 +962,19 @@ pub(super) fn rail_destination_button(
             .justify_center()
             .accessibility_label(label)
             .tooltip(label)
+            .when(!available, |row| {
+                row.opacity(0.5)
+                    .tooltip(unavailable_tooltip.unwrap_or(label))
+            })
             .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
             .on_click(move |_, window, cx| {
-                let _ = shell.update(cx, |shell, cx| match destination {
-                    AppDestination::Routines => shell.open_routines(window, cx),
-                    AppDestination::UserModel => shell.open_user_model(window, cx),
-                    _ => {}
-                });
+                if available {
+                    let _ = shell.update(cx, |shell, cx| match destination {
+                        AppDestination::Routines => shell.open_routines(window, cx),
+                        AppDestination::UserModel => shell.open_user_model(window, cx),
+                        _ => {}
+                    });
+                }
             }),
         )
 }
