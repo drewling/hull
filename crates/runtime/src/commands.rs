@@ -229,8 +229,7 @@ impl CommandRegistry {
             }
         }
 
-        let mut entries = chosen.into_values().collect::<Vec<_>>();
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        let entries = chosen.into_values().collect::<Vec<_>>();
         Self {
             entries,
             diagnostics,
