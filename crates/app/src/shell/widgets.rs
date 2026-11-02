@@ -310,6 +310,7 @@ pub(super) fn sidebar(
             snapshot,
             status_unconfirmed,
             &unconfirmed_seat_ids,
+            selected_project.is_some(),
             theme,
             selection,
             shell,
@@ -345,12 +346,6 @@ pub(super) fn sidebar(
                 width,
                 selection,
             ));
-        if !projects
-            .iter()
-            .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
-        {
-            sidebar = sidebar.child(loading_sidebar(theme, selection, &shell));
-        }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
             .child(inbox_row(
@@ -412,6 +407,12 @@ pub(super) fn sidebar(
             ));
     }
     sidebar = sidebar
+        .child(super::sidebar_rendering::project_navigation_rows(
+            theme,
+            &shell,
+            selection,
+            selected_project.is_some(),
+        ))
         .child(div().flex_1())
         .child(away_sidebar_row(
             theme,
@@ -721,10 +722,15 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
     count == crate::decisions::InboxCountState::Failed
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keeps compact sidebar state, project availability, callbacks, and row elements explicit without a one-use context wrapper."
+)]
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
     unconfirmed_seat_ids: &[String],
+    learned_available: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -776,14 +782,16 @@ pub(super) fn narrow_sidebar(
             "Routines",
             shell.clone(),
             AppDestination::Routines,
+            None,
         ))
         .child(rail_destination_button(
             &theme,
-            destination == AppDestination::UserModel,
+            learned_available && destination == AppDestination::UserModel,
             IconName::CircleUser,
             "What Hull has learned",
             shell.clone(),
             AppDestination::UserModel,
+            (!learned_available).then_some("Select a project to view what Hull has learned"),
         ))
         .child(narrow_rail_seat_list(
             statuses,
@@ -928,7 +936,9 @@ pub(super) fn rail_destination_button(
     label: &'static str,
     shell: gpui::WeakEntity<AppShell>,
     destination: AppDestination,
+    unavailable_tooltip: Option<&'static str>,
 ) -> impl IntoElement {
+    let available = unavailable_tooltip.is_none();
     let theme = *theme;
     div()
         .h(px(SEAT_ROW_HEIGHT))
@@ -954,13 +964,19 @@ pub(super) fn rail_destination_button(
             .justify_center()
             .accessibility_label(label)
             .tooltip(label)
+            .when(!available, |row| {
+                row.opacity(0.5)
+                    .tooltip(unavailable_tooltip.unwrap_or(label))
+            })
             .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
             .on_click(move |_, window, cx| {
-                let _ = shell.update(cx, |shell, cx| match destination {
-                    AppDestination::Routines => shell.open_routines(window, cx),
-                    AppDestination::UserModel => shell.open_user_model(window, cx),
-                    _ => {}
-                });
+                if available {
+                    let _ = shell.update(cx, |shell, cx| match destination {
+                        AppDestination::Routines => shell.open_routines(window, cx),
+                        AppDestination::UserModel => shell.open_user_model(window, cx),
+                        _ => {}
+                    });
+                }
             }),
         )
 }
@@ -993,14 +1009,6 @@ pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement
                     window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
                 }),
         )
-}
-
-pub(super) fn loading_sidebar(
-    theme: &Theme,
-    selection: &SidebarSelection,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    super::sidebar_rendering::project_navigation_rows(theme, shell, selection)
 }
 
 fn loading_main(
@@ -1121,12 +1129,31 @@ pub(super) fn main_region(
     snapshot: &AppSnapshot,
     theme: &Theme,
     loading_scroll_handle: &gpui::ScrollHandle,
+    project_notice: Option<&str>,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
-        AppScreen::NoProject => {
-            empty_state("No project open", "Open a folder to see its seats.", theme)
-        }
+        AppScreen::NoProject => empty_state(
+            "No project open",
+            "Choose a folder to add a project.",
+            theme,
+        )
+        .child(
+            Button::new("empty-open-folder")
+                .label("Open folder")
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.create_project_from_picker(cx);
+                })),
+        )
+        .when_some(project_notice, |state, notice| {
+            state.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(notice.to_owned()),
+            )
+        }),
         AppScreen::Loading => {
             div()
                 .flex_1()

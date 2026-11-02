@@ -126,6 +126,11 @@ pub(super) fn project_scope_view(
             );
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, theme, shell));
+            if let Some(slices) =
+                super::project_scope_slices::project_scope_slices(model, scope, theme, shell)
+            {
+                content = content.child(slices);
+            }
         }
         content.child(
             div()
@@ -176,26 +181,16 @@ fn mission_usage_header(
             model.project == scope.project() && model.mission_usage_mission == scope.mission()
         })
         .map(|model| &model.mission_usage);
-    let (cost_content, token_line, show_retry) = match usage {
+    let (usage_content, show_retry) = match usage {
         Some(ProjectHomeSection::Ready(usage)) => {
             let summary = crate::project_home::mission_usage_summary(usage);
-            (
-                summary.cost_line.into_any_element(),
-                summary.token_line,
-                false,
-            )
+            (summary.compact_line().into_any_element(), false)
         }
-        Some(ProjectHomeSection::Failed(_)) => {
-            ("Cost unavailable".into_any_element(), " ".to_owned(), true)
-        }
-        Some(ProjectHomeSection::Loading) | None => (
-            "Loading cost…".into_any_element(),
-            "Loading tokens…".to_owned(),
-            false,
-        ),
+        Some(ProjectHomeSection::Failed(_)) => ("Usage unavailable".into_any_element(), true),
+        Some(ProjectHomeSection::Loading) | None => ("Loading usage…".into_any_element(), false),
     };
-    let tooltip_cost = h_flex()
-        .id("mission-usage-cost")
+    let tooltip_usage = h_flex()
+        .id("mission-usage-summary")
         .items_center()
         .min_h(px(CONTROL_HEIGHT_SM))
         .text_size(px(META_SIZE))
@@ -203,13 +198,13 @@ fn mission_usage_header(
         .tooltip(|window, cx| {
             Tooltip::new("Includes this mission and its slices.").build(window, cx)
         })
-        .child(cost_content);
-    let cost_row = if show_retry {
+        .child(usage_content);
+    if show_retry {
         let weak = shell.clone();
         h_flex()
             .items_center()
             .gap(px(spacing::XXS))
-            .child(tooltip_cost)
+            .child(tooltip_usage)
             .child(
                 Button::new("mission-usage-retry")
                     .label("Retry")
@@ -223,20 +218,8 @@ fn mission_usage_header(
             )
             .into_any_element()
     } else {
-        tooltip_cost.into_any_element()
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXS))
-        .child(cost_row)
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(token_line),
-        )
-        .into_any_element()
+        tooltip_usage.into_any_element()
+    }
 }
 
 fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {

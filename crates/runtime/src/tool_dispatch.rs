@@ -657,6 +657,8 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, cancellation.clone()).await
+        } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
+            team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
             team_composition::read_project_seat_plan(
                 self,
@@ -1156,6 +1158,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectHandoffWork { project }
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectListSeats { project }
+    | ToolBackend::ProjectListMissions { project }
     | ToolBackend::ProjectReadSeatPlan { project }
     | ToolBackend::ProjectCreateRoutine { project }
     | ToolBackend::ProjectListOwnRoutines { project }
@@ -1210,6 +1213,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectHandoffWork { .. }
         | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectListSeats { .. }
+        | ToolBackend::ProjectListMissions { .. }
         | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::ProjectListOwnRoutines { .. }

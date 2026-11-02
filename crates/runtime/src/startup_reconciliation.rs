@@ -115,6 +115,9 @@ impl Runtime {
                 store.startup_recovery_snapshot(project, max_records, max_records)
             })
             .await?;
+        let now = chrono::Utc::now();
+        ensure_no_live_owner_for_running_runs(&snapshot, now)?;
+
         if !snapshot.staged_writes.is_empty() {
             let Some(root) = self.project_write_root(project)? else {
                 return Err(RuntimeError::StartupReconciliationRequired);
@@ -132,6 +135,7 @@ impl Runtime {
             })
             .await?;
         let now = chrono::Utc::now();
+        ensure_no_live_owner_for_running_runs(&snapshot, now)?;
         let interrupted_runs = snapshot
             .runs
             .iter()
@@ -151,20 +155,12 @@ impl Runtime {
             // not exclude independently opened Stores or prove that a persisted external worker in
             // another process is no longer live. Those remain separate recovery limitations.
             let owner_seat = run.context.owner.seat;
-            let (fence, holder) = if let Some(owner) = snapshot
+            let (fence, holder) = if snapshot
                 .owners
                 .iter()
-                .find(|owner| owner.fence.seat == owner_seat && owner.expires_at.as_utc() > now)
+                .any(|owner| owner.fence.seat == owner_seat && owner.expires_at.as_utc() > now)
             {
-                let owns_running_attempt = snapshot.attempts.iter().any(|attempt| {
-                    attempt.run == run_id
-                        && attempt.state == AttemptState::Running
-                        && attempt.owner == owner.fence
-                });
-                if !owns_running_attempt {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-                (owner.fence, format!("hull-runtime:{run_id}"))
+                return Err(RuntimeError::StartupReconciliationRequired);
             } else {
                 let expires_at =
                     Timestamp::from_utc(now + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
@@ -265,5 +261,25 @@ impl Runtime {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         Ok(roots.into_iter().next())
+    }
+}
+
+fn ensure_no_live_owner_for_running_runs(
+    snapshot: &hull_store::StartupRecoverySnapshot,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), RuntimeError> {
+    let has_live_owner = snapshot
+        .runs
+        .iter()
+        .filter(|run| matches!(run.state, RunState::Running | RunState::Uncertain))
+        .any(|run| {
+            snapshot.owners.iter().any(|owner| {
+                owner.fence.seat == run.context.owner.seat && owner.expires_at.as_utc() > now
+            })
+        });
+    if has_live_owner {
+        Err(RuntimeError::StartupReconciliationRequired)
+    } else {
+        Ok(())
     }
 }
