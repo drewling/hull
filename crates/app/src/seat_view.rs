@@ -1553,7 +1553,7 @@ mod tests {
             ViewAvailability::Available(None)
         ));
         assert!(matches!(
-            stopped.seats[0].current_task,
+            &stopped.seats[0].current_task,
             ViewAvailability::Available(Some(current_task)) if current_task.id == task
         ));
         let existing_conversation = store
