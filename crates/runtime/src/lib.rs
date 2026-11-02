@@ -232,6 +232,8 @@ use hull_providers::{
 #[cfg(test)]
 use hull_store::GeneratePayloadHashV1;
 #[cfg(test)]
+use hull_store::PatchRecoveryWrite;
+#[cfg(test)]
 use hull_store::{HumanControlLease, SeatLifecycleState};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeState, WakeStopReason};
 #[cfg(test)]

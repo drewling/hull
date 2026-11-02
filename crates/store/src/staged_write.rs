@@ -458,6 +458,7 @@ impl Store {
         let batch_size = i64::try_from(writes.len())
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let empty_hash = ContentHash::sha256(b"");
+        let stage = stage_directory(&root, true)?;
         let mut seen = std::collections::HashSet::with_capacity(writes.len());
         for write in writes {
             if !seen.insert(write.path.as_str()) {
@@ -473,7 +474,6 @@ impl Store {
                 return Err(StoreError::RecoveryRequired);
             }
         }
-        let stage = stage_directory(&root, true)?;
         File::open(stage)?.sync_all()?;
 
         self.with_connection(|connection| {
