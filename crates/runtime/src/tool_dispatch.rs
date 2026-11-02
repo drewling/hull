@@ -1026,12 +1026,6 @@ impl Runtime {
                 message: "expected content hash is invalid".into(),
             };
         };
-        if file_contents.len() > MAX_PROJECT_FILE_BYTES {
-            return ToolOutcome::Error {
-                code: "file_too_large".into(),
-                message: "project file exceeds the write limit".into(),
-            };
-        }
         let bytes = file_contents.into_bytes();
         match self
             .write_project_file_for_turn(
@@ -1230,10 +1224,7 @@ fn validate_tool_backend(
         return Err(RuntimeError::InvalidToolArguments);
     }
     if is_write && !matches!(backend, ToolBackend::ProjectEdit { .. }) {
-        if call.arguments()["content"]
-            .as_str()
-            .is_none_or(|content| content.len() > MAX_PROJECT_FILE_BYTES)
-        {
+        if call.arguments()["content"].as_str().is_none() {
             return Err(RuntimeError::InvalidToolArguments);
         }
         let expected_hash = &call.arguments()["expected_hash"];
