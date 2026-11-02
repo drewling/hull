@@ -54,7 +54,7 @@ if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" 
   exit 7
 fi
 SIGNATURE_DETAILS=$(codesign -dv --verbose=4 "$BIN" 2>&1 || true)
-if ! grep -Fq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
+if ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
    ! grep -Fq 'Authority=Apple Development:' <<<"$SIGNATURE_DETAILS"; then
   echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
   exit 7

@@ -188,6 +188,7 @@ class DevelopmentSigning(unittest.TestCase):
   -dv)
     case "$SIGNATURE_MODE" in
       adhoc) echo 'Identifier=com.hull.desktop.app' >&2; echo 'Signature=adhoc' >&2 ;;
+      suffix) echo 'Identifier=com.hull.desktop.app.other' >&2; echo 'Authority=Apple Development: Test' >&2 ;;
       wrong) echo 'Identifier=com.hull.desktop.dev' >&2; echo 'Authority=Apple Development: Test' >&2 ;;
       valid) echo 'Identifier=com.hull.desktop.app' >&2; echo 'Authority=Apple Development: Test' >&2 ;;
     esac
@@ -196,7 +197,7 @@ esac''',
         )
 
         capture = SCRIPTS / "ui-capture" / "capture.sh"
-        for mode in ("invalid", "adhoc", "wrong"):
+        for mode in ("invalid", "adhoc", "wrong", "suffix"):
             with self.subTest(signature_mode=mode):
                 marker.unlink(missing_ok=True)
                 env = dict(self.env)
