@@ -81,6 +81,7 @@ impl Provider for TeamCompositionProvider {
                         | "project.list_seats"
                         | "project.list_missions"
                         | "project.create_mission"
+                        | "project.create_slice"
                         | "project.read_seat_plan"
                 )
             }) {
@@ -187,6 +188,29 @@ fn created_pod_ids(request: &ProviderRequest) -> Vec<String> {
         .collect()
 }
 
+fn created_mission_id(request: &ProviderRequest) -> Option<String> {
+    request
+        .messages()
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+                    ContentBlock::Text { text } => text
+                        .strip_prefix("Created mission ")
+                        .and_then(|text| text.strip_suffix('.'))
+                        .map(str::to_owned),
+                    _ => None,
+                }),
+                ToolOutcome::Error { .. }
+                | ToolOutcome::Denied { .. }
+                | ToolOutcome::Unknown { .. }
+                | ToolOutcome::Cancelled => None,
+            },
+            _ => None,
+        })
+}
+
 fn project_roster_result(request: &ProviderRequest) -> Option<serde_json::Value> {
     request
         .messages()
@@ -251,23 +275,32 @@ fn tool_response(
                 "project.create_mission",
                 serde_json::json!({"name": "Roadmap"}),
             ),
-            3 => (
+            3 => {
+                let Some(mission_id) = created_mission_id(request) else {
+                    return Err(ProviderError::Transient);
+                };
+                (
+                    "project.create_slice",
+                    serde_json::json!({"mission_id": mission_id, "name": "Planning"}),
+                )
+            }
+            4 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Builders"}),
             ),
-            4 => (
+            5 => (
                 "project.rename_pod",
                 serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
             ),
-            5 => (
+            6 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Reviewers"}),
             ),
-            6 => (
+            7 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
             ),
-            7 => (
+            8 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
@@ -313,6 +346,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_list_seats(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_create_mission(project),
+        ToolRegistration::project_create_slice(project),
         ToolRegistration::project_read_seat_plan(project),
     ]
 }
@@ -340,7 +374,7 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         saw_denied_result,
         saw_team_schema: saw_team_schema.clone(),
         saw_project_roster: saw_project_roster.clone(),
-        finish_after: 9,
+        finish_after: 10,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
@@ -434,6 +468,8 @@ async fn assert_project_mission_created(
     let missions = runtime.project_mission_snapshot(project).await.unwrap();
     assert_eq!(missions.missions.len(), 1);
     assert_eq!(missions.missions[0].name, "Roadmap");
+    assert_eq!(missions.missions[0].slices.len(), 1);
+    assert_eq!(missions.missions[0].slices[0].name, "Planning");
     let other_missions = runtime
         .project_mission_snapshot(other_project)
         .await
@@ -500,6 +536,19 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
     let registration = ToolRegistration::project_create_mission(project);
     assert_eq!(registration.project_scope(), Some(project));
     assert_eq!(registration.backend.requires_project_lead(), Some(project));
+
+    let registration = ToolRegistration::project_create_slice(project);
+    assert_eq!(registration.schema().name, "project.create_slice");
+    assert_eq!(registration.project_scope(), Some(project));
+    assert_eq!(registration.backend.requires_project_lead(), Some(project));
+    assert_eq!(
+        registration.schema().schema["required"],
+        serde_json::json!(["mission_id", "name"])
+    );
+    assert!(crate::tool_schema::tool_arguments_match(
+        &registration.schema().schema,
+        &serde_json::json!({"mission_id": mission.to_string(), "name": "New slice"})
+    ));
 
     let registration = ToolRegistration::project_list_missions(project);
     assert_eq!(registration.project_scope(), Some(project));
@@ -646,7 +695,7 @@ async fn assert_team_composition_outputs(
         ["Platform", "Reviewers"]
     );
     assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 10);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 11);
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_team_schema.load(Ordering::SeqCst));
     assert!(saw_project_roster.load(Ordering::SeqCst));
@@ -683,7 +732,7 @@ fn assert_team_snapshots_preserve_runtime_ownership(
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 10);
+    assert_eq!(observations.len(), 11);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0].seat, seat);

@@ -1,8 +1,8 @@
 use super::{
     Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
-    CommitReceipt, CreateMissionInput, CreatePodInput, ManualAnswerLearningStatus, ModelScope,
-    OwnerFence, ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SetSeatPodInput, StoreError, TaskId, workflows,
+    CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
+    ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId, RenamePodInput, RunId, Runtime,
+    RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
@@ -19,6 +19,16 @@ impl Runtime {
         fence: OwnerFence,
     ) -> Result<CommitReceipt, RuntimeError> {
         self.store_call(move |store| store.create_mission_for_lead(input, run, fence))
+            .await
+    }
+
+    pub(super) async fn create_slice_for_lead(
+        &self,
+        input: CreateSliceInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.create_slice_for_lead(input, run, fence))
             .await
     }
 
