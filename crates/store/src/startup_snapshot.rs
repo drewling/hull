@@ -247,6 +247,12 @@ impl Store {
             let owners = load_recovery_owners(&transaction, &project_text)?;
             let staged_writes =
                 load_pending_staged_writes(&transaction, project, max_pending_staged_writes)?;
+            let pending_patch_batches: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1
+                 AND state='pending' AND recovery_batch_id IS NOT NULL)",
+                [&project_text],
+                |row| row.get(0),
+            )?;
             let pending_project_mutation_snapshots: bool = transaction.query_row(
                 "SELECT EXISTS(
                      SELECT 1 FROM project_mutation_snapshots s
@@ -265,6 +271,7 @@ impl Store {
                 owners,
                 staged_writes,
                 pending_project_mutation_snapshots,
+                pending_patch_batches,
             })
         })
     }
@@ -563,7 +570,8 @@ fn load_pending_staged_writes(
     let mut statement = transaction.prepare(
         "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
          FROM staged_writes s JOIN runs r ON r.id=s.run_id
-         WHERE s.project_id=?1 AND s.state='pending' ORDER BY s.rowid LIMIT ?2",
+         WHERE s.project_id=?1 AND s.state='pending' AND s.recovery_batch_id IS NULL
+         ORDER BY s.rowid LIMIT ?2",
     )?;
     let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
         Ok((

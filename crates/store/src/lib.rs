@@ -67,6 +67,7 @@ mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod staged_write;
+pub use staged_write::PatchRecoveryWrite;
 pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
@@ -226,7 +227,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 52;
+pub const CURRENT_SCHEMA_VERSION: i64 = 53;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -735,6 +736,7 @@ pub struct StartupRecoverySnapshot {
     pub owners: Vec<OwnerLease>,
     pub staged_writes: Vec<PendingStagedWrite>,
     pub pending_project_mutation_snapshots: bool,
+    pub pending_patch_batches: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

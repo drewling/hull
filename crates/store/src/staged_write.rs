@@ -2,10 +2,11 @@ use super::execution::validate_operation_run;
 use super::recovery_gate::{ProjectOperationRef, RecoveryRef};
 use super::{
     Actor, AggregateId, CommandId, ContentHash, DomainEvent, FileWriteConflictReason,
-    FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath, RunContext,
-    RunId, Scope, SeatId, StagedWriteRecord, Store, StoreError, Timestamp, append_event,
-    ensure_no_project_human_control, load_run_context, parse_id, payload_hash, replay_receipt,
-    save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
+    FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectMutationAfterImage,
+    ProjectRelativePath, RunContext, RunId, Scope, SeatId, StagedWriteRecord, Store, StoreError,
+    Timestamp, append_event, ensure_no_project_human_control, load_run_context, parse_id,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner,
+    validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -14,6 +15,27 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub mod portable_source_write;
+
+/// One path's expected before and after state in a durable multi-file patch journal.
+#[derive(Clone, Debug)]
+pub struct PatchRecoveryWrite {
+    pub command_id: CommandId,
+    pub path: ProjectRelativePath,
+    pub before_hash: Option<ContentHash>,
+    pub after_hash: Option<ContentHash>,
+}
+
+struct PatchBatchRow {
+    command_id: CommandId,
+    run: RunId,
+    root_identity: String,
+    path: ProjectRelativePath,
+    before_hash: Option<ContentHash>,
+    after_hash: ContentHash,
+    after_exists: bool,
+    batch_size: usize,
+    tool_round: i64,
+}
 
 pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
     let root = fs::canonicalize(path)
@@ -178,6 +200,7 @@ pub(super) fn preserve_original(
             .open(&backup)?;
         created_backup = true;
         let hash = copy_and_hash(&mut source, &mut destination)?;
+        fs::set_permissions(&backup, fs::metadata(target)?.permissions())?;
         destination.sync_all()?;
         Ok(hash)
     })();
@@ -230,6 +253,43 @@ fn copy_and_hash(
         digest.update(&buffer[..read]);
     }
     content_hash(digest.finalize())
+}
+
+fn restore_patch_backup(
+    root: &Path,
+    command_id: CommandId,
+    target: &Path,
+    expected_hash: &ContentHash,
+) -> Result<(), StoreError> {
+    let backup = backup_path(root, command_id);
+    if hash_file_if_present(&backup)?.as_ref() != Some(expected_hash) {
+        return Err(StoreError::RecoveryRequired);
+    }
+    let bytes = fs::read(&backup)?;
+    let parent = target.parent().ok_or(StoreError::InvalidStagedWritePath)?;
+    let temporary = parent.join(format!(".hull-recover-{}.tmp", CommandId::new()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(&bytes)?;
+        fs::set_permissions(&temporary, fs::metadata(&backup)?.permissions())?;
+        file.sync_all()?;
+        fs::rename(&temporary, target)?;
+        sync_parent_directory(target)?;
+        Ok::<_, StoreError>(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn sync_parent_directory(target: &Path) -> Result<(), StoreError> {
+    let parent = target.parent().ok_or(StoreError::InvalidStagedWritePath)?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 fn content_hash(digest: impl AsRef<[u8]>) -> Result<ContentHash, StoreError> {
@@ -372,6 +432,392 @@ type StagedWriteIntentRow = (
 );
 
 impl Store {
+    /// Persists a complete patch-call journal and durable before-images before target installation.
+    ///
+    /// # Errors
+    /// Returns an error when the project/run/fence is invalid, a target no longer matches its
+    /// recorded before-image, a batch is already pending, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_project_patch_batch(
+        &self,
+        batch_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        tool_round: u64,
+        writes: &[PatchRecoveryWrite],
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
+        if writes.is_empty() || writes.len() > 10_000 || tool_round == 0 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let root = canonical_project_root(project_root.as_ref())?;
+        let root_identity = root.to_string_lossy().into_owned();
+        let round = i64::try_from(tool_round)
+            .map_err(|source| StoreError::caused(StoreError::InvalidProjectMutation, source))?;
+        let batch_size = i64::try_from(writes.len())
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let empty_hash = ContentHash::sha256(b"");
+        let mut seen = std::collections::HashSet::with_capacity(writes.len());
+        for write in writes {
+            if !seen.insert(write.path.as_str()) {
+                return Err(StoreError::InvalidProjectMutation);
+            }
+            let target = checked_target_path(&root, &write.path, false)?;
+            if hash_file_if_present(&target)? != write.before_hash {
+                return Err(StoreError::RecoveryRequired);
+            }
+            if let Some(expected) = &write.before_hash
+                && !preserve_original(&root, write.command_id, &target, expected)?
+            {
+                return Err(StoreError::RecoveryRequired);
+            }
+        }
+        let stage = stage_directory(&root, true)?;
+        File::open(stage)?.sync_all()?;
+
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_fence(&transaction, fence)?;
+            validate_run_owner(&transaction, run, project, fence)?;
+            ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
+            let has_pending_batch: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if has_pending_batch {
+                return Err(StoreError::RecoveryRequired);
+            }
+            for write in writes {
+                let after_exists = write.after_hash.is_some();
+                let new_hash = write
+                    .after_hash
+                    .as_ref()
+                    .map_or_else(|| empty_hash.as_str(), ContentHash::as_str);
+                transaction.execute(
+                    "INSERT INTO staged_writes
+                     (command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
+                      recovery_batch_id,recovery_batch_size,recovery_after_exists,recovery_tool_round)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10,?11)",
+                    params![
+                        write.command_id.to_string(), project.to_string(), root_identity,
+                        run.to_string(), write.path.as_str(),
+                        write.before_hash.as_ref().map(ContentHash::as_str), new_hash,
+                        batch_id.to_string(), batch_size, after_exists, round,
+                    ],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Atomically records the final undo after-images and retires a successfully installed batch.
+    ///
+    /// # Errors
+    /// Returns an error if the fence, run, journal, snapshot paths, or durable database update is
+    /// invalid. Once database settlement commits, temporary-file cleanup is best-effort.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_project_patch_batch(
+        &self,
+        batch_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        after_images: &[ProjectMutationAfterImage],
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
+        let root = canonical_project_root(project_root.as_ref())?;
+        let rows = self.patch_batch_rows(batch_id, project)?;
+        let round = i64::try_from(tool_round)
+            .map_err(|source| StoreError::caused(StoreError::InvalidProjectMutation, source))?;
+        let row_paths = rows
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let image_paths = after_images
+            .iter()
+            .map(|image| image.path.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if rows
+            .iter()
+            .any(|row| row.run != run || row.root_identity != root.to_string_lossy())
+            || row_paths != image_paths
+        {
+            return Err(StoreError::InvalidProjectMutation);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_fence(&transaction, fence)?;
+            validate_run_owner(&transaction, run, project, fence)?;
+            let count: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending' AND recovery_tool_round=?4",
+                params![project.to_string(), run.to_string(), batch_id.to_string(), round],
+                |row| row.get(0),
+            )?;
+            if count == 0 || usize::try_from(count).ok() != Some(after_images.len()) {
+                return Err(StoreError::InvalidProjectMutation);
+            }
+            for image in after_images {
+                let changed = transaction.execute(
+                    "UPDATE project_mutation_snapshots SET after_hash=?1,state='installed'
+                     WHERE round_id=(SELECT id FROM project_mutation_rounds
+                       WHERE project_id=?2 AND seat_id=?3 AND run_id=?4 AND tool_round=?5)
+                       AND path=?6",
+                    params![image.after_hash.as_ref().map(ContentHash::as_str),
+                        project.to_string(), seat.to_string(), run.to_string(), round, image.path.as_str()],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::InvalidProjectMutation);
+                }
+            }
+            transaction.execute(
+                "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3 AND state='pending'",
+                params![project.to_string(), run.to_string(), batch_id.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })?;
+        // Settlement is already committed. Cleanup failure must not make Runtime roll back files
+        // while the undo snapshots say the batch completed.
+        let _ = Self::cleanup_patch_batch_files(&rows, &root);
+        Ok(())
+    }
+
+    /// Retires a batch after Runtime has verified that every touched file is back in its before state.
+    ///
+    /// # Errors
+    /// Returns an error if recovery authorization, target state, or database retirement fails.
+    pub fn retire_project_patch_batch(
+        &self,
+        batch_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        recovery: Option<&RecoveryRef>,
+    ) -> Result<(), StoreError> {
+        let _recovery_use = recovery
+            .map(|reference| reference.enter(self, project))
+            .transpose()?;
+        let rows = self.patch_batch_rows(batch_id, project)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let root = canonical_project_root(project_root.as_ref())?;
+        if rows.iter().any(|row| {
+            checked_target_path(&root, &row.path, false)
+                .and_then(|target| hash_file_if_present(&target))
+                .map_or(true, |current| current != row.before_hash)
+        }) {
+            return Err(StoreError::RecoveryRequired);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for row in &rows {
+                transaction.execute(
+                    "DELETE FROM project_mutation_snapshots WHERE state='pending' AND path=?1
+                     AND round_id=(SELECT id FROM project_mutation_rounds WHERE project_id=?2 AND run_id=?3 AND tool_round=?4)",
+                    params![row.path.as_str(), project.to_string(), run.to_string(), row.tool_round],
+                )?;
+            }
+            transaction.execute(
+                "DELETE FROM staged_writes WHERE project_id=?1 AND run_id=?2 AND recovery_batch_id=?3",
+                params![project.to_string(), run.to_string(), batch_id.to_string()],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })?;
+        let _ = Self::cleanup_patch_batch_files(&rows, &root);
+        Ok(())
+    }
+
+    /// Rolls back every pending patch batch before ordinary staged-write reconciliation.
+    ///
+    /// # Errors
+    /// Returns an error for malformed or oversized journals, targets outside the recorded before
+    /// and after states, missing/corrupt backups, filesystem failures, or invalid recovery leases.
+    pub fn recover_project_patch_batches(
+        &self,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        max_records: usize,
+        recovery: &RecoveryRef,
+    ) -> Result<usize, StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
+        if max_records == 0 || max_records > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let root = canonical_project_root(project_root.as_ref())?;
+        let mut batches = self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT recovery_batch_id FROM staged_writes
+                 WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NOT NULL
+                 ORDER BY recovery_batch_id LIMIT ?2",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    project.to_string(),
+                    i64::try_from(max_records + 1)
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
+                ],
+                |row| row.get::<_, String>(0),
+            )?;
+            let mut ids = Vec::new();
+            for row in rows {
+                if ids.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                ids.push(parse_id::<CommandId>(&row?)?);
+            }
+            Ok(ids)
+        })?;
+        let mut recovered = 0;
+        for batch_id in batches.drain(..) {
+            let rows = self.patch_batch_rows(batch_id, project)?;
+            if rows.is_empty() {
+                return Err(StoreError::MalformedRecord);
+            }
+            let first = &rows[0];
+            if rows.len() != first.batch_size
+                || rows.iter().any(|row| {
+                    row.batch_size != first.batch_size
+                        || row.run != first.run
+                        || row.root_identity != first.root_identity
+                        || row.tool_round != first.tool_round
+                })
+                || first.root_identity != root.to_string_lossy()
+            {
+                return Err(StoreError::MalformedRecord);
+            }
+            let mut targets = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let target = checked_target_path(&root, &row.path, false)?;
+                let current = hash_file_if_present(&target)?;
+                let before = current == row.before_hash;
+                let after = if row.after_exists {
+                    current.as_ref() == Some(&row.after_hash)
+                } else {
+                    current.is_none()
+                };
+                if !before && !after {
+                    return Err(StoreError::RecoveryRequired);
+                }
+                if after
+                    && !before
+                    && let Some(expected) = &row.before_hash
+                {
+                    let backup = backup_path(&root, row.command_id);
+                    if hash_file_if_present(&backup)?.as_ref() != Some(expected) {
+                        return Err(StoreError::RecoveryRequired);
+                    }
+                }
+                targets.push((target, before));
+            }
+            for (row, (target, already_before)) in rows.iter().zip(&targets) {
+                if *already_before {
+                    continue;
+                }
+                if let Some(expected) = &row.before_hash {
+                    restore_patch_backup(&root, row.command_id, target, expected)?;
+                } else {
+                    fs::remove_file(target)?;
+                    sync_parent_directory(target)?;
+                }
+            }
+            self.retire_project_patch_batch(batch_id, &root, project, first.run, Some(recovery))?;
+            recovered += 1;
+        }
+        Ok(recovered)
+    }
+
+    fn patch_batch_rows(
+        &self,
+        batch_id: CommandId,
+        project: ProjectId,
+    ) -> Result<Vec<PatchBatchRow>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT command_id,run_id,root_identity,path,expected_hash,new_hash,
+                        recovery_after_exists,recovery_batch_size,recovery_tool_round
+                 FROM staged_writes WHERE project_id=?1 AND recovery_batch_id=?2 AND state='pending'
+                 ORDER BY rowid",
+            )?;
+            let raw = statement
+                .query_map(params![project.to_string(), batch_id.to_string()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, bool>(6)?,
+                        row.get::<_, Option<i64>>(7)?,
+                        row.get::<_, Option<i64>>(8)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            raw.into_iter()
+                .map(
+                    |(
+                        command,
+                        run,
+                        root_identity,
+                        path,
+                        before,
+                        after,
+                        after_exists,
+                        size,
+                        round,
+                    )| {
+                        Ok(PatchBatchRow {
+                            command_id: parse_id(&command)?,
+                            run: parse_id(&run)?,
+                            root_identity,
+                            path: ProjectRelativePath::new(path).map_err(|source| {
+                                StoreError::caused(StoreError::MalformedRecord, source)
+                            })?,
+                            before_hash: before.map(ContentHash::new).transpose().map_err(
+                                |source| StoreError::caused(StoreError::MalformedRecord, source),
+                            )?,
+                            after_hash: ContentHash::new(after).map_err(|source| {
+                                StoreError::caused(StoreError::MalformedRecord, source)
+                            })?,
+                            after_exists,
+                            batch_size: usize::try_from(size.ok_or(StoreError::MalformedRecord)?)
+                                .map_err(|source| {
+                                StoreError::caused(StoreError::MalformedRecord, source)
+                            })?,
+                            tool_round: round.ok_or(StoreError::MalformedRecord)?,
+                        })
+                    },
+                )
+                .collect()
+        })
+    }
+
+    fn cleanup_patch_batch_files(rows: &[PatchBatchRow], root: &Path) -> Result<(), StoreError> {
+        for row in rows {
+            for path in [
+                stage_path(root, row.command_id),
+                backup_path(root, row.command_id),
+            ] {
+                if let Err(error) = fs::remove_file(path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(error.into());
+                }
+            }
+        }
+        if let Ok(directory) = stage_directory(root, false) {
+            File::open(directory)?.sync_all()?;
+        }
+        Ok(())
+    }
+
     /// Persists a write intent and its command receipt before creating the stage file.
     ///
     /// The operation reference must belong to the same project and run and remain backed by its
@@ -842,7 +1288,7 @@ impl Store {
         let _recovery_use = recovery.enter(self, project)?;
         let commands = self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT command_id FROM staged_writes WHERE project_id=?1 ORDER BY rowid",
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND recovery_batch_id IS NULL ORDER BY rowid",
             )?;
             let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
             rows.map(|row| parse_id::<CommandId>(&row?))
@@ -889,7 +1335,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
             let mut statement = transaction.prepare(
-                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' AND recovery_batch_id IS NULL ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
                 params![project.to_string(), i64::try_from(max_records + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
@@ -1392,6 +1838,127 @@ mod tests {
             store.install_staged_write(&root, command, fence, &operation),
             Err(StoreError::InvalidOperationPermit)
         ));
+    }
+
+    #[test]
+    fn patch_batch_recovery_restores_an_installed_target_after_restart_boundary() {
+        let PreparedInstall {
+            _directory: directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            ..
+        } = prepared_install();
+        let path = ProjectRelativePath::new("result.txt").expect("target path");
+        let target = root.join(path.as_str());
+        std::fs::write(&target, b"before").expect("before image");
+        let before_hash = ContentHash::sha256(b"before");
+        let after_hash = ContentHash::sha256(b"after");
+        let command = CommandId::new();
+        let batch = CommandId::new();
+        store
+            .prepare_project_patch_batch(
+                batch,
+                &root,
+                project,
+                run,
+                1,
+                &[PatchRecoveryWrite {
+                    command_id: command,
+                    path,
+                    before_hash: Some(before_hash),
+                    after_hash: Some(after_hash),
+                }],
+                fence,
+            )
+            .expect("batch journal and before image are durable");
+        std::fs::write(&target, b"after").expect("simulate installed patch");
+        drop(operation);
+        drop(permit);
+        let database = directory.path().join("store.sqlite3");
+        drop(store);
+        let store = Store::open(database).expect("store reopens after the simulated restart");
+
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("recovery lease starts")
+        else {
+            panic!("pending batch requires recovery");
+        };
+        std::fs::write(&target, b"third state").expect("simulate an unrecorded external edit");
+        assert!(matches!(
+            store.recover_project_patch_batches(&root, project, 10, &recovery.as_ref()),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert_eq!(
+            std::fs::read(&target).expect("third state remains untouched"),
+            b"third state"
+        );
+        std::fs::write(&target, b"after").expect("restore recorded after state for retry");
+        assert_eq!(
+            store
+                .recover_project_patch_batches(&root, project, 10, &recovery.as_ref())
+                .expect("installed target is rolled back"),
+            1
+        );
+        assert_eq!(std::fs::read(&target).expect("restored target"), b"before");
+    }
+
+    #[test]
+    fn concurrent_patch_batch_prepares_cannot_both_claim_the_project() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            ..
+        } = prepared_install();
+        let target = root.join("shared.txt");
+        std::fs::write(&target, b"before").expect("before image");
+        let before_hash = ContentHash::sha256(b"before");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let workers = [b"after one".as_slice(), b"after two".as_slice()].map(|after| {
+            let store = store.clone();
+            let root = root.clone();
+            let barrier = barrier.clone();
+            let write = PatchRecoveryWrite {
+                command_id: CommandId::new(),
+                path: ProjectRelativePath::new("shared.txt").expect("target path"),
+                before_hash: Some(before_hash.clone()),
+                after_hash: Some(ContentHash::sha256(after)),
+            };
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.prepare_project_patch_batch(
+                    CommandId::new(),
+                    root,
+                    project,
+                    run,
+                    1,
+                    &[write],
+                    fence,
+                )
+            })
+        });
+        let outcomes = workers.map(|worker| worker.join().expect("prepare worker finishes"));
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, Err(StoreError::RecoveryRequired)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            std::fs::read(target).expect("target remains unchanged"),
+            b"before"
+        );
     }
 
     #[test]

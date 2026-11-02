@@ -238,13 +238,14 @@ fn append_handler(
     }
     let timeout = match handler.get("timeout") {
         None => DEFAULT_HOOK_TIMEOUT,
-        Some(value) => match value.as_u64().and_then(configured_hook_timeout) {
-            Some(timeout) => timeout,
-            None => {
+        Some(value) => {
+            if let Some(timeout) = value.as_u64().and_then(configured_hook_timeout) {
+                timeout
+            } else {
                 push_diagnostic(config, source, "invalid command hook timeout was ignored");
                 return;
             }
-        },
+        }
     };
     if !seen.insert((event, matcher.clone(), command.to_owned())) {
         return;

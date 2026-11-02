@@ -115,6 +115,21 @@ impl Runtime {
                 store.startup_recovery_snapshot(project, max_records, max_records)
             })
             .await?;
+        if snapshot.pending_patch_batches {
+            let Some(root) = self.project_write_root(project)? else {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            };
+            let recovery_ref = recovery_ref.clone();
+            self.store_call(move |store| {
+                store.recover_project_patch_batches(root, project, max_records, &recovery_ref)
+            })
+            .await?;
+        }
+        let snapshot = self
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
+            .await?;
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
