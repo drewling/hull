@@ -263,6 +263,54 @@ async fn public_project_write_uses_staged_store_protocol_and_returns_before_next
     assert!(effect_settled < result);
 }
 
+#[tokio::test]
+async fn public_project_write_accepts_content_above_previous_one_mib_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let project = ProjectId::new();
+    let content = "x".repeat(1024 * 1024 + 1);
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(UndoAvailabilityProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_outcome: Arc::new(Mutex::new(None)),
+            arguments: serde_json::json!({
+                "path": "large.txt",
+                "content": content,
+                "expected_hash": null
+            }),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "write a large file",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    let written = fs::read(project_root.join("large.txt")).unwrap();
+    assert_eq!(written.len(), 1024 * 1024 + 1);
+    assert!(written.iter().all(|byte| *byte == b'x'));
+}
+
 async fn seed_project_mutation_conflict_run(
     runtime: &Runtime,
     project: ProjectId,
