@@ -421,6 +421,17 @@ impl ProjectHomeModel {
         }
     }
 
+    pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
+        match &self.needs_you {
+            ProjectHomeSection::Ready(needs_you) if needs_you.next.is_none() => {
+                self.visible_needs_you_rows().map(|rows| rows.len())
+            }
+            ProjectHomeSection::Loading
+            | ProjectHomeSection::Failed(_)
+            | ProjectHomeSection::Ready(_) => None,
+        }
+    }
+
     pub(crate) fn apply_recently_done(
         &mut self,
         result: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
