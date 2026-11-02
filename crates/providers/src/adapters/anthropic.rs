@@ -80,6 +80,24 @@ impl AnthropicAdapter {
         )
     }
 
+    /// Creates an API-key adapter with configured connection and optional read-idle timeouts.
+    #[must_use]
+    pub fn new_with_timeouts(
+        provider_id: ProviderId,
+        base_url: impl Into<String>,
+        credentials: Arc<dyn CredentialSource>,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_oauth_timeouts(
+            provider_id,
+            base_url,
+            AnthropicCredentials::ApiKey(credentials),
+            connect_timeout,
+            idle_timeout,
+        )
+    }
+
     pub(super) fn with_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
@@ -168,6 +186,23 @@ impl AnthropicAdapter {
             API_BASE_URL,
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout,
+        )
+    }
+
+    /// Creates a subscription OAuth adapter with configured connection and optional read-idle timeouts.
+    #[must_use]
+    pub fn with_subscription_oauth_and_timeouts(
+        provider_id: ProviderId,
+        sessions: Arc<AnthropicOAuthSessionManager>,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
+        Self::with_optional_oauth_timeouts(
+            provider_id,
+            API_BASE_URL,
+            AnthropicCredentials::Subscription(sessions),
+            connect_timeout,
             idle_timeout,
         )
     }
