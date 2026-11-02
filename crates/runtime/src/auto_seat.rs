@@ -7,10 +7,10 @@ use hull_core::{
 
 /// Returns seats that can receive new work, ordered by Auto-selection preference.
 ///
-/// Awake and idle-pending seats come first, followed by dormant seats, then seats whose
-/// lifecycle is unknown. Ties are stable by seat ID. Unavailable snapshots and seats that need
-/// attention other than a prior failure, are already running, or have unavailable current-run
-/// data are excluded.
+/// Automatic-policy seats come before paused-policy seats. Within each policy, awake and
+/// idle-pending seats come first, followed by dormant seats, then seats whose lifecycle is
+/// unknown. Ties are stable by seat ID. Unavailable snapshots and seats that need attention other
+/// than a prior failure, are already running, or have unavailable current-run data are excluded.
 #[must_use]
 pub fn eligible_seat_ids(snapshot: &SeatViewSnapshot) -> Vec<SeatId> {
     if !matches!(snapshot.availability, ViewAvailability::Available(())) {
@@ -26,11 +26,14 @@ pub fn eligible_seat_ids(snapshot: &SeatViewSnapshot) -> Vec<SeatId> {
     seats.into_iter().map(|(_, seat)| seat).collect()
 }
 
-fn eligible_priority(seat: &SeatView) -> Option<u8> {
+fn eligible_priority(seat: &SeatView) -> Option<(u8, u8)> {
+    let policy_priority = match &seat.delivery.desired_policy {
+        ViewAvailability::Available(DeliveryPolicy::Automatic) => 0,
+        ViewAvailability::Available(DeliveryPolicy::Paused) => 1,
+        _ => return None,
+    };
+
     if !matches!(
-        &seat.delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic | DeliveryPolicy::Paused)
-    ) || !matches!(
         seat.attention,
         SeatAttention::None
             | SeatAttention::NeedsAttention {
@@ -44,9 +47,9 @@ fn eligible_priority(seat: &SeatView) -> Option<u8> {
     match &seat.lifecycle {
         ViewAvailability::Available(
             SeatLifecycleState::Awake | SeatLifecycleState::IdlePending,
-        ) => Some(0),
-        ViewAvailability::Available(SeatLifecycleState::Dormant) => Some(1),
-        ViewAvailability::Unknown => Some(2),
+        ) => Some((policy_priority, 0)),
+        ViewAvailability::Available(SeatLifecycleState::Dormant) => Some((policy_priority, 1)),
+        ViewAvailability::Unknown => Some((policy_priority, 2)),
         ViewAvailability::Unavailable | ViewAvailability::Unsupported => None,
     }
 }
@@ -163,14 +166,19 @@ mod tests {
     }
 
     #[test]
-    fn delivery_policy_must_be_known_and_paused_seats_remain_eligible() {
+    fn automatic_seats_precede_paused_and_unknown_policy_is_excluded() {
         let paused_id = SeatId::new();
+        let automatic_id = SeatId::new();
         let unknown_id = SeatId::new();
         let mut paused = seat_view(
             paused_id,
             ViewAvailability::Available(SeatLifecycleState::Awake),
         );
         paused.delivery.desired_policy = ViewAvailability::Available(DeliveryPolicy::Paused);
+        let automatic = seat_view(
+            automatic_id,
+            ViewAvailability::Available(SeatLifecycleState::Dormant),
+        );
         let mut unknown = seat_view(
             unknown_id,
             ViewAvailability::Available(SeatLifecycleState::Awake),
@@ -181,9 +189,9 @@ mod tests {
             cursor: hull_core::EventCursor::new(0),
             observed_at: hull_core::Timestamp::now(),
             availability: ViewAvailability::Available(()),
-            seats: vec![unknown, paused],
+            seats: vec![unknown, paused, automatic],
         };
 
-        assert_eq!(eligible_seat_ids(&snapshot), vec![paused_id]);
+        assert_eq!(eligible_seat_ids(&snapshot), vec![automatic_id, paused_id]);
     }
 }
