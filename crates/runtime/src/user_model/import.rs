@@ -12,7 +12,8 @@ use thiserror::Error;
 
 pub(super) const MAX_IMPORT_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_IMPORT_ITEMS: usize = 1_000;
-pub(super) const MAX_IMPORT_FILES: usize = 5;
+/// Maximum number of selected files read by one preview or adoption call.
+pub const IMPORT_FILE_WINDOW_SIZE: usize = 5;
 const MAX_TEXT_BYTES: usize = 4 * 1024;
 const MAX_OPTION_BYTES: usize = 1024;
 const MAX_OPTIONS: usize = 16;
@@ -357,7 +358,7 @@ pub fn preview_selected_files(
     if paths.is_empty() {
         return Err(ImportParseError::EmptySelection);
     }
-    if paths.len() > MAX_IMPORT_FILES {
+    if paths.len() > IMPORT_FILE_WINDOW_SIZE {
         return Err(ImportParseError::TooManyFiles);
     }
 
