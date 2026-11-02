@@ -387,7 +387,11 @@ fn schema_49_migration_adds_cancellation_storage_without_changing_work() {
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
-        .execute_batch("DROP TABLE work_cancellations; PRAGMA user_version=49;")
+        .execute_batch(
+            "DROP TABLE work_cancellations;
+             ALTER TABLE wake_intents DROP COLUMN continuation_context;
+             PRAGMA user_version=49;",
+        )
         .unwrap();
     drop(connection);
 

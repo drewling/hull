@@ -2,8 +2,8 @@
 //! included as a child of `bootstrap` so raw Runtime and executor stay private.
 
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
-use hull_core::{Actor, CommandId, ControlHolderId, Generation, ProjectId, SeatId};
-use hull_runtime::{ControlLease, SeatControlAcquisition};
+use hull_core::{Actor, CommandId, ControlHolderId, Generation, ProjectId, RunId, SeatId};
+use hull_runtime::{ControlLease, RuntimeCommand, SeatControlAcquisition};
 
 #[derive(Clone, Copy, Debug)]
 pub struct SeatControlRequest {
@@ -15,6 +15,29 @@ pub struct SeatControlRequest {
 }
 
 impl RuntimeProjectData {
+    pub async fn cancel_run(&self, command: CommandId, run: RunId) -> Result<(), ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .submit(RuntimeCommand::Cancel {
+                        command_id: command,
+                        run,
+                    })
+                    .await
+                    .map(|_| ())
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// First takeover phase. This protects delivery but does not grant the lease.
     pub async fn request_seat_control(
         &self,

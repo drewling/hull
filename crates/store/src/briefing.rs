@@ -1,8 +1,9 @@
 use hull_core::{
-    Actor, ArtifactRef, BriefingCursor, BriefingItem, BriefingKind, BriefingPage,
-    BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
+    Actor, ArtifactRef, BriefingCursor, BriefingIncomplete, BriefingItem, BriefingKind,
+    BriefingPage, BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 
 mod projection;
 
@@ -11,8 +12,10 @@ use projection::BriefingProjection;
 use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
-const BRIEFING_CURSOR_SCHEMA: u32 = 1;
-const MAX_AUTHORIZED_PROJECTS: usize = 128;
+const BRIEFING_CURSOR_SCHEMA: u32 = 2;
+const LEGACY_BRIEFING_CURSOR_SCHEMA: u32 = 1;
+const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
+const MAX_LEGACY_AUTHORIZED_PROJECTS: usize = 128;
 const MAX_BRIEFING_PAGE_LIMIT: usize = 100;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_BRIEFING_CURSOR_BYTES: usize = 16 * 1024;
@@ -23,7 +26,10 @@ struct BriefingCursorClaims {
     schema: u32,
     interval: hull_core::AwayIntervalId,
     actor: Actor,
-    projects: Vec<hull_core::ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<hull_core::ProjectId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_scope_hash: Option<[u8; 32]>,
     start_cursor: EventCursor,
     high_water: EventCursor,
     last_cursor: EventCursor,
@@ -77,13 +83,16 @@ impl Store {
         if input.limit == 0
             || input.limit > MAX_BRIEFING_PAGE_LIMIT
             || input.authorized_projects.is_empty()
-            || input.authorized_projects.len() > MAX_AUTHORIZED_PROJECTS
         {
             return Err(StoreError::LimitExceeded);
         }
-        let mut projects = input.authorized_projects.clone();
+        let mut projects = input.authorized_projects;
         projects.sort_unstable();
         projects.dedup();
+        if projects.is_empty() || projects.len() > MAX_AUTHORIZED_PROJECTS {
+            return Err(StoreError::LimitExceeded);
+        }
+        let project_scope_hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&projects)?).into();
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -95,8 +104,22 @@ impl Store {
             let (after, high_water) = match input.cursor.as_ref() {
                 Some(cursor) => {
                     let claims = decode_page_cursor(cursor)?;
-                    if claims.schema != BRIEFING_CURSOR_SCHEMA || claims.interval != input.interval
-                        || claims.actor != input.actor || claims.projects != projects
+                    let project_scope_matches = match claims.schema {
+                        LEGACY_BRIEFING_CURSOR_SCHEMA => {
+                            claims.project_scope_hash.is_none()
+                                && claims.projects.as_ref().is_some_and(|claimed| {
+                                    claimed.len() <= MAX_LEGACY_AUTHORIZED_PROJECTS
+                                        && claimed == &projects
+                                })
+                        }
+                        BRIEFING_CURSOR_SCHEMA => {
+                            claims.projects.is_none()
+                                && claims.project_scope_hash == Some(project_scope_hash)
+                        }
+                        _ => false,
+                    };
+                    if !project_scope_matches || claims.interval != input.interval
+                        || claims.actor != input.actor
                         || claims.start_cursor != start
                         || claims.last_cursor > claims.high_water
                         || claims.high_water > committed || claims.high_water < start
@@ -118,7 +141,10 @@ impl Store {
                 after,
                 input.limit.saturating_add(1),
             );
-            for project in &projects {
+            let mut fully_scanned_projects = Vec::new();
+            let mut incomplete = None;
+            'project_scan: for (project_index, project) in projects.iter().enumerate() {
+                let mut blocker_project_scanned_through = None;
                 let mut statement = transaction.prepare(
                     "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
                 )?;
@@ -143,7 +169,21 @@ impl Store {
                     let payload_bytes = usize::try_from(payload_bytes)
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
                     if payload_bytes > MAX_EVENT_PAYLOAD_BYTES {
-                        return Err(StoreError::LimitExceeded);
+                        let blocked_cursor = u64::try_from(stored_cursor)
+                            .map(EventCursor::new)
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                        incomplete = Some(BriefingIncomplete {
+                            blocked_project: *project,
+                            blocked_cursor,
+                            payload_bytes,
+                            payload_limit_bytes: MAX_EVENT_PAYLOAD_BYTES,
+                            blocker_project_scanned_through,
+                            fully_scanned_projects,
+                            projects_not_fully_scanned: projects[project_index..].to_vec(),
+                            tool_activity_may_be_incomplete: true,
+                            additional_items_omitted: false,
+                        });
+                        break 'project_scan;
                     }
                     let payload = payload.ok_or(StoreError::LimitExceeded)?;
                     let envelope: EventEnvelope = serde_json::from_str(&payload)
@@ -154,8 +194,10 @@ impl Store {
                     {
                         return Err(StoreError::MalformedRecord);
                     }
+                    blocker_project_scanned_through = Some(envelope.cursor);
                     projection.push(&transaction, envelope)?;
                 }
+                fully_scanned_projects.push(*project);
             }
             let mut candidates: Vec<_> = projection.finish().into_iter()
                 .filter(|candidate| {
@@ -167,25 +209,30 @@ impl Store {
                 .collect();
             let has_more = candidates.len() > input.limit;
             candidates.truncate(input.limit);
+            if let Some(incomplete) = &mut incomplete {
+                incomplete.additional_items_omitted = has_more;
+            }
             projection::attach_tool_activity(
                 &transaction,
                 &projects,
                 start,
                 high_water,
                 &mut candidates,
+                incomplete.as_ref(),
             )?;
             for candidate in &candidates {
                 if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
                     return Err(StoreError::LimitExceeded);
                 }
             }
-            let next = if has_more {
+            let next = if has_more && incomplete.is_none() {
                 let last_cursor = candidates.last().ok_or(StoreError::MalformedRecord)?.envelope.cursor;
                 Some(encode_page_cursor(&BriefingCursorClaims {
                     schema: BRIEFING_CURSOR_SCHEMA,
                     interval: input.interval,
                     actor: input.actor,
-                    projects,
+                    projects: None,
+                    project_scope_hash: Some(project_scope_hash),
                     start_cursor: start,
                     high_water,
                     last_cursor,
@@ -208,7 +255,13 @@ impl Store {
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
-            Ok(BriefingPage { interval: input.interval, high_water, items, next })
+            Ok(BriefingPage {
+                interval: input.interval,
+                high_water,
+                items,
+                next,
+                incomplete,
+            })
         })
     }
 }
@@ -387,6 +440,17 @@ mod tests {
         store
             .create_project(CommandId::new(), second_project, "second")
             .unwrap();
+        let mut authorized_projects = vec![first_project];
+        for index in 0..128 {
+            let project = ProjectId::new();
+            store
+                .create_project(CommandId::new(), project, &format!("authorized-{index}"))
+                .unwrap();
+            authorized_projects.push(project);
+        }
+        authorized_projects.sort_unstable();
+        authorized_projects.dedup();
+        assert_eq!(authorized_projects.len(), 129);
 
         let owner = SeatId::new();
         let fence = acquire_test_owner(&store, first_project, owner, "briefing-test");
@@ -413,7 +477,7 @@ mod tests {
             .briefing_page(BriefingPageInput {
                 interval,
                 actor: Actor::User,
-                authorized_projects: vec![first_project],
+                authorized_projects: authorized_projects.clone(),
                 cursor: None,
                 limit: 1,
             })
@@ -424,6 +488,7 @@ mod tests {
             .next
             .clone()
             .expect("second authorized completion remains");
+        assert!(continuation.as_encoded().len() < MAX_BRIEFING_CURSOR_BYTES);
         let pinned = first.high_water;
 
         store
@@ -452,7 +517,7 @@ mod tests {
             .briefing_page(BriefingPageInput {
                 interval,
                 actor: Actor::User,
-                authorized_projects: vec![first_project],
+                authorized_projects,
                 cursor: Some(continuation),
                 limit: 1,
             })
@@ -461,6 +526,189 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    #[test]
+    fn briefing_cursor_binds_scope_and_resumes_legacy_schema() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            directory
+                .path()
+                .join("briefing-cursor-compatibility.sqlite3"),
+        )
+        .unwrap();
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "authorized")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), other_project, "other")
+            .unwrap();
+
+        let owner = SeatId::new();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-cursor-compatibility");
+        let first_work = create_work(&store, project, owner);
+        let second_work = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        complete_work(&store, first_work.0, first_work.1, owner, fence);
+        complete_work(&store, second_work.0, second_work.1, owner, fence);
+
+        let first_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 1,
+            })
+            .unwrap();
+        let continuation = first_page.next.clone().expect("second completion remains");
+        let changed_scope = store.briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![other_project],
+            cursor: Some(continuation),
+            limit: 1,
+        });
+        assert!(matches!(
+            changed_scope,
+            Err(StoreError::InvalidBriefingCursor)
+        ));
+
+        let start_cursor = store.away_interval(interval).unwrap().unwrap().start_cursor;
+        let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
+            schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
+            interval,
+            actor: Actor::User,
+            projects: Some(vec![project]),
+            project_scope_hash: None,
+            start_cursor,
+            high_water: first_page.high_water,
+            last_cursor: first_page.items[0].cursor,
+        })
+        .unwrap();
+        let legacy_resume = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: Some(legacy_cursor),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(legacy_resume.high_water, first_page.high_water);
+        assert_eq!(legacy_resume.items.len(), 1);
+        assert_eq!(legacy_resume.items[0].project, project);
+        assert!(legacy_resume.next.is_none());
+    }
+
+    #[test]
+    fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("briefing-oversized-event.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let mut projects = [ProjectId::new(), ProjectId::new()];
+        projects.sort_unstable();
+        let [blocked_project, unscanned_project] = projects;
+        for project in projects {
+            store
+                .create_project(CommandId::new(), project, "overflow test")
+                .unwrap();
+        }
+
+        let owner = SeatId::new();
+        let fence = acquire_test_owner(&store, blocked_project, owner, "briefing-overflow-test");
+        let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        complete_work(&store, completed_task, completed_item, owner, fence);
+        let _later_work = create_work(&store, blocked_project, owner);
+
+        let oversized_bytes = MAX_EVENT_PAYLOAD_BYTES + 1;
+        let oversized_payload = format!("\"{}\"", "x".repeat(oversized_bytes - 2));
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let blocked_cursor: i64 = connection
+            .query_row(
+                "SELECT cursor FROM events WHERE project_id=?1 ORDER BY cursor DESC LIMIT 1",
+                [blocked_project.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        connection
+            .execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE events SET payload=?1 WHERE project_id=?2 AND cursor=?3",
+                params![
+                    oversized_payload,
+                    blocked_project.to_string(),
+                    blocked_cursor
+                ],
+            )
+            .unwrap();
+        drop(connection);
+
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: projects.to_vec(),
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert!(page.items.iter().any(|item| {
+            item.kind == BriefingKind::WorkCompleted && item.task == Some(completed_task)
+        }));
+        assert!(page.next.is_none());
+        let encoded = serde_json::to_value(&page).unwrap();
+        assert!(encoded["next"].is_null());
+        assert_eq!(
+            encoded["incomplete"]["blocked_project"],
+            blocked_project.to_string()
+        );
+        assert_eq!(encoded["incomplete"]["payload_bytes"], oversized_bytes);
+        let incomplete = page
+            .incomplete
+            .expect("oversized event marks the scan incomplete");
+        assert_eq!(incomplete.blocked_project, blocked_project);
+        assert_eq!(
+            incomplete.blocked_cursor.get(),
+            u64::try_from(blocked_cursor).unwrap()
+        );
+        assert_eq!(incomplete.payload_bytes, oversized_bytes);
+        assert_eq!(incomplete.payload_limit_bytes, MAX_EVENT_PAYLOAD_BYTES);
+        assert!(
+            incomplete
+                .blocker_project_scanned_through
+                .is_some_and(|cursor| { cursor < incomplete.blocked_cursor })
+        );
+        assert_eq!(incomplete.fully_scanned_projects, Vec::<ProjectId>::new());
+        assert_eq!(
+            incomplete.projects_not_fully_scanned,
+            vec![blocked_project, unscanned_project]
+        );
+        assert!(!incomplete.additional_items_omitted);
     }
 
     fn start_activity_run(
@@ -1174,14 +1422,28 @@ mod tests {
         drop(connection);
 
         let store = Store::open(&database).unwrap();
-        let result = store.briefing_page(BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![project],
-            cursor: None,
-            limit: 10,
-        });
-        assert!(matches!(result, Err(StoreError::LimitExceeded)));
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(page.items, [] as [hull_core::BriefingItem; 0]);
+        assert!(page.next.is_none());
+        let incomplete = page
+            .incomplete
+            .expect("oversized event is reported as a blocker");
+        assert_eq!(incomplete.blocked_project, project);
+        assert!(incomplete.payload_bytes > incomplete.payload_limit_bytes);
+        assert_eq!(
+            incomplete.fully_scanned_projects,
+            [] as [hull_core::ProjectId; 0]
+        );
+        assert_eq!(incomplete.projects_not_fully_scanned, vec![project]);
+        assert!(incomplete.tool_activity_may_be_incomplete);
     }
 
     #[test]
@@ -1343,7 +1605,7 @@ mod tests {
             .unwrap();
         before
             .execute_batch(
-                "DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE seat_turn_limits; DROP TABLE routine_occurrences; DROP TABLE routine_revisions; DROP TABLE routines; DROP TABLE work_execution_inputs; DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_behavior_cursors; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP TABLE seat_todo_plans; DROP TABLE context_compaction_checkpoints; DROP INDEX seats_by_project_pod; ALTER TABLE seats DROP COLUMN pod_id; DROP INDEX pods_by_project_created; DROP TABLE pods; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE runs DROP COLUMN source_queue_item_id; ALTER TABLE runs DROP COLUMN current_attempt_id; ALTER TABLE work_evidence DROP COLUMN event_cursor; ALTER TABLE queue_items DROP COLUMN handoff_context_json; PRAGMA user_version=16;",
+                "DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE seat_turn_limits; DROP TABLE routine_occurrences; DROP TABLE routine_revisions; DROP TABLE routines; DROP TABLE work_execution_inputs; DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_behavior_cursors; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP TABLE seat_todo_plans; DROP TABLE context_compaction_checkpoints; DROP INDEX seats_by_project_pod; ALTER TABLE seats DROP COLUMN pod_id; DROP INDEX pods_by_project_created; DROP TABLE pods; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE runs DROP COLUMN source_queue_item_id; ALTER TABLE runs DROP COLUMN current_attempt_id; ALTER TABLE work_evidence DROP COLUMN event_cursor; ALTER TABLE queue_items DROP COLUMN handoff_context_json; ALTER TABLE wake_intents DROP COLUMN continuation_context; PRAGMA user_version=16;",
             )
             .unwrap();
         drop(before);

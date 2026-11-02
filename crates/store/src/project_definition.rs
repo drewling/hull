@@ -983,6 +983,7 @@ mod tests {
             .expect("open legacy database")
             .execute_batch(
                 "ALTER TABLE portable_project_definitions DROP COLUMN manifest_hash;
+                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
                  PRAGMA user_version=50;",
             )
             .expect("restore the pre-v51 schema shape");

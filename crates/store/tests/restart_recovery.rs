@@ -586,6 +586,14 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
                  project_id TEXT NOT NULL REFERENCES projects(id),
                  payload TEXT NOT NULL
              );
+             CREATE TABLE wake_intents(
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 task_id TEXT NOT NULL REFERENCES tasks(id),
+                 target_seat TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
+                 attempts INTEGER NOT NULL DEFAULT 0
+             );
              CREATE TABLE queue_items(
                  id TEXT PRIMARY KEY,
                  task_id TEXT NOT NULL REFERENCES tasks(id),
@@ -637,6 +645,13 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
     let store = Store::open(&database).unwrap();
     drop(store);
     let migrated = rusqlite::Connection::open(&database).unwrap();
+    assert_version_eight_migration_preserved_data(&migrated);
+    migrated
+        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
+        .unwrap();
+}
+
+fn assert_version_eight_migration_preserved_data(migrated: &rusqlite::Connection) {
     let version: i64 = migrated
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -669,9 +684,6 @@ fn version_eight_schema_migrates_runs_with_existing_attempts() {
         })
         .unwrap();
     assert_eq!(foreign_key_violations, 0);
-    migrated
-        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
-        .unwrap();
 }
 
 #[test]
