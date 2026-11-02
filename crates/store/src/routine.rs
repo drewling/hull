@@ -208,6 +208,8 @@ pub struct DeleteOwnRoutineInput {
     pub command_id: super::CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
+    pub run: RunId,
+    pub fence: OwnerFence,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
 }
@@ -650,12 +652,13 @@ impl Store {
 
     /// Soft-deletes a routine only when it is targeted to the requesting seat.
     ///
-    /// Ownership is checked inside the same transaction as the deletion. Replay identity excludes
-    /// the generated deletion time, so retrying the same command returns its original receipt.
+    /// Ownership and the admitted run owner fence are checked inside the same transaction as the
+    /// deletion. Replay identity excludes generated deletion time while including the fence, so an
+    /// exact retry returns its original receipt after ownership changes.
     ///
     /// # Errors
-    /// Returns an error when the routine is missing, belongs to another seat, has a stale
-    /// revision, or persistence fails.
+    /// Returns an error when the routine is missing, belongs to another seat, the run owner fence
+    /// is stale, the revision changed, or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
     pub fn delete_own_routine(
         &self,
@@ -666,6 +669,8 @@ impl Store {
             &(
                 input.project,
                 input.seat,
+                input.run,
+                input.fence,
                 input.routine,
                 input.expected_revision,
             ),
@@ -676,9 +681,17 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
             }
+            let run_project =
+                crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
+            if run_project != input.project {
+                return Err(StoreError::ProjectNotFound);
+            }
             let record = load_routine(&transaction, input.project, input.routine)?;
             if record.definition.target != input.seat {
                 return Err(StoreError::RoutineNotFound);
+            }
+            if input.seat != input.fence.seat {
+                return Err(StoreError::WrongOwner);
             }
             if record.deleted_at.is_some() {
                 let receipt = routine_receipt(input.command_id, None);

@@ -176,6 +176,8 @@ pub(crate) async fn cancel_own_routine(
         command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         seat,
+        run: context.run.run,
+        fence: context.run.owner,
         routine: arguments.routine_id,
         expected_revision: item.definition.revision,
     };
