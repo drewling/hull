@@ -491,44 +491,6 @@ mod tests {
         assert!(continuation.as_encoded().len() < MAX_BRIEFING_CURSOR_BYTES);
         let pinned = first.high_water;
 
-        let invalid_scope = store.briefing_page(BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: authorized_projects[..authorized_projects.len() - 1].to_vec(),
-            cursor: Some(continuation.clone()),
-            limit: 1,
-        });
-        assert!(matches!(
-            invalid_scope,
-            Err(StoreError::InvalidBriefingCursor)
-        ));
-
-        let start_cursor = store.away_interval(interval).unwrap().unwrap().start_cursor;
-        let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
-            schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
-            interval,
-            actor: Actor::User,
-            projects: Some(vec![first_project]),
-            project_scope_hash: None,
-            start_cursor,
-            high_water: pinned,
-            last_cursor: first.items[0].cursor,
-        })
-        .unwrap();
-        let legacy_resume = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![first_project],
-                cursor: Some(legacy_cursor),
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(legacy_resume.high_water, pinned);
-        assert_eq!(legacy_resume.items.len(), 1);
-        assert_eq!(legacy_resume.items[0].project, first_project);
-        assert!(legacy_resume.next.is_none());
-
         store
             .set_presence(hull_core::SetPresenceInput {
                 command_id: CommandId::new(),
@@ -564,6 +526,90 @@ mod tests {
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].project, first_project);
         assert!(second.next.is_none());
+    }
+
+    #[test]
+    fn briefing_cursor_binds_scope_and_resumes_legacy_schema() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            directory
+                .path()
+                .join("briefing-cursor-compatibility.sqlite3"),
+        )
+        .unwrap();
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "authorized")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), other_project, "other")
+            .unwrap();
+
+        let owner = SeatId::new();
+        let fence = acquire_test_owner(&store, project, owner, "briefing-cursor-compatibility");
+        let first_work = create_work(&store, project, owner);
+        let second_work = create_work(&store, project, owner);
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(hull_core::SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        complete_work(&store, first_work.0, first_work.1, owner, fence);
+        complete_work(&store, second_work.0, second_work.1, owner, fence);
+
+        let first_page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: None,
+                limit: 1,
+            })
+            .unwrap();
+        let continuation = first_page.next.clone().expect("second completion remains");
+        let changed_scope = store.briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![other_project],
+            cursor: Some(continuation),
+            limit: 1,
+        });
+        assert!(matches!(
+            changed_scope,
+            Err(StoreError::InvalidBriefingCursor)
+        ));
+
+        let start_cursor = store.away_interval(interval).unwrap().unwrap().start_cursor;
+        let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
+            schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
+            interval,
+            actor: Actor::User,
+            projects: Some(vec![project]),
+            project_scope_hash: None,
+            start_cursor,
+            high_water: first_page.high_water,
+            last_cursor: first_page.items[0].cursor,
+        })
+        .unwrap();
+        let legacy_resume = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor: Some(legacy_cursor),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(legacy_resume.high_water, first_page.high_water);
+        assert_eq!(legacy_resume.items.len(), 1);
+        assert_eq!(legacy_resume.items[0].project, project);
+        assert!(legacy_resume.next.is_none());
     }
 
     #[test]
@@ -1385,14 +1431,17 @@ mod tests {
                 limit: 10,
             })
             .unwrap();
-        assert!(page.items.is_empty());
+        assert_eq!(page.items, [] as [hull_core::BriefingItem; 0]);
         assert!(page.next.is_none());
         let incomplete = page
             .incomplete
             .expect("oversized event is reported as a blocker");
         assert_eq!(incomplete.blocked_project, project);
         assert!(incomplete.payload_bytes > incomplete.payload_limit_bytes);
-        assert!(incomplete.fully_scanned_projects.is_empty());
+        assert_eq!(
+            incomplete.fully_scanned_projects,
+            [] as [hull_core::ProjectId; 0]
+        );
         assert_eq!(incomplete.projects_not_fully_scanned, vec![project]);
         assert!(incomplete.tool_activity_may_be_incomplete);
     }
