@@ -295,6 +295,12 @@ pub(crate) enum ToolBackend {
     ProjectListMissions {
         project: ProjectId,
     },
+    ProjectCreateMission {
+        project: ProjectId,
+    },
+    ProjectCreateSlice {
+        project: ProjectId,
+    },
     ProjectReadSeatPlan {
         project: ProjectId,
     },
@@ -340,6 +346,8 @@ impl ToolBackend {
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
             | Self::ProjectListMissions { project }
+            | Self::ProjectCreateMission { project }
+            | Self::ProjectCreateSlice { project }
             | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
@@ -385,6 +393,8 @@ impl ToolRegistration {
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListMissions { project }
+            | ToolBackend::ProjectCreateMission { project }
+            | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectCreateOwnRoutine { project }
@@ -895,6 +905,46 @@ impl ToolRegistration {
                     "type": "object",
                     "properties": {},
                     "required": [],
+                    "additionalProperties": false
+                }),
+            ),
+        }
+    }
+
+    /// Registers the project-scoped mission creation command for its trusted lead.
+    #[must_use]
+    pub fn project_create_mission(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_mission",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateMission { project },
+            schema,
+        }
+    }
+
+    /// Registers the project-scoped slice creation command for its trusted lead.
+    #[must_use]
+    pub fn project_create_slice(project: ProjectId) -> Self {
+        Self {
+            backend: ToolBackend::ProjectCreateSlice { project },
+            schema: schema(
+                "project.create_slice",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
+                        "name": {"type": "string", "minLength": 1}
+                    },
+                    "required": ["mission_id", "name"],
                     "additionalProperties": false
                 }),
             ),

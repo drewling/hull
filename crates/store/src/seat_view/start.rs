@@ -216,3 +216,145 @@ fn project_has_active_human_control(
         )
         .map_err(StoreError::from)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::CommandId;
+    use rusqlite::Connection;
+    use std::{
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread,
+        time::Duration,
+    };
+    use tempfile::TempDir;
+
+    struct BusyGate {
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+        released: AtomicBool,
+    }
+
+    static BUSY_GATE: Mutex<Option<BusyGate>> = Mutex::new(None);
+
+    fn pause_on_first_busy(_retry_count: i32) -> bool {
+        let gate = BUSY_GATE.lock().unwrap();
+        let gate = gate.as_ref().expect("busy gate installed");
+        if gate.released.load(Ordering::Acquire) {
+            return true;
+        }
+        let _ = gate.entered.send(());
+        if gate.resume.recv().is_err() {
+            return false;
+        }
+        gate.released.store(true, Ordering::Release);
+        true
+    }
+
+    #[test]
+    fn start_uses_roster_committed_while_immediate_transaction_waits_and_replays_receipt() {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Start transaction race")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Existing", "assistant")
+            .unwrap();
+
+        let writer = Connection::open(&database).unwrap();
+        writer
+            .execute(
+                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
+                params![project.to_string(), seat.to_string()],
+            )
+            .unwrap();
+        let mut writer = writer;
+        let transaction = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let changed = transaction
+            .execute(
+                "UPDATE seat_delivery_controls SET desired_policy='automatic' WHERE project_id=?1 AND seat_id=?2",
+                params![project.to_string(), seat.to_string()],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        *BUSY_GATE.lock().unwrap() = Some(BusyGate {
+            entered: entered_tx,
+            resume: resume_rx,
+            released: AtomicBool::new(false),
+        });
+        store
+            .inner
+            .connection
+            .lock()
+            .unwrap()
+            .busy_handler(Some(pause_on_first_busy))
+            .unwrap();
+
+        let command_id = CommandId::new();
+        let candidate = SeatId::new();
+        let input = EnsureNativeSeatInput {
+            command_id,
+            project,
+            candidate,
+            explicitly_selected: None,
+        };
+        let start_store = store.clone();
+        let start = thread::spawn(move || start_store.ensure_native_seat_for_start(input));
+
+        // The callback fires only after SQLite reports this Store connection is blocked by the
+        // writer's IMMEDIATE transaction. Commit the changed policy before allowing it to retry.
+        let reached_busy_handler = entered_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        let commit = transaction.commit();
+        let _ = resume_tx.send(());
+        let receipt = start.join().unwrap().unwrap();
+        commit.unwrap();
+        assert!(
+            reached_busy_handler,
+            "Store did not reach SQLite writer contention"
+        );
+
+        assert_eq!(receipt.command_id, command_id);
+        assert_eq!(receipt.seat, seat);
+        assert!(!receipt.created);
+        assert_eq!(
+            store.seat_view_snapshot(project, 100).unwrap().seats.len(),
+            1
+        );
+
+        let changed = Connection::open(&database)
+            .unwrap()
+            .execute(
+                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
+                params![project.to_string(), seat.to_string()],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        let replayed = store
+            .ensure_native_seat_for_start(EnsureNativeSeatInput {
+                command_id,
+                project,
+                candidate,
+                explicitly_selected: None,
+            })
+            .unwrap();
+        assert_eq!(replayed, receipt);
+        assert_eq!(
+            store.seat_view_snapshot(project, 100).unwrap().seats.len(),
+            1
+        );
+        *BUSY_GATE.lock().unwrap() = None;
+    }
+}

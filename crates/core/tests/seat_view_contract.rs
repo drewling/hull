@@ -102,6 +102,7 @@ fn seat_usage_labels_partial_totals_and_preserves_mixed_cost_metadata() {
         status: UsageStatus::Estimated,
         token_coverage: UsageCoverage::Complete,
         tokens: Some(hull_core::TokenUsage::default()),
+        total_tokens: Some(0),
         cost_coverage: UsageCoverage::Partial,
         costs: vec![
             CostAmount {
@@ -118,10 +119,16 @@ fn seat_usage_labels_partial_totals_and_preserves_mixed_cost_metadata() {
 
     let value = serde_json::to_value(&usage).unwrap();
     assert_eq!(value["token_coverage"], "complete");
+    assert_eq!(value["total_tokens"], 0);
     assert_eq!(value["cost_coverage"], "partial");
     assert_eq!(value["costs"].as_array().unwrap().len(), 2);
     assert_eq!(value["catalog_revisions"].as_array().unwrap().len(), 2);
 
     let decoded: SeatUsage = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, usage);
+
+    let mut legacy_value = serde_json::to_value(&usage).unwrap();
+    legacy_value.as_object_mut().unwrap().remove("total_tokens");
+    let legacy_decoded: SeatUsage = serde_json::from_value(legacy_value).unwrap();
+    assert_eq!(legacy_decoded.total_tokens, None);
 }

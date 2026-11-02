@@ -2,7 +2,7 @@
 //! reach the control the body actually draws (Retry or Import), never a
 //! belief list that is not on screen.
 
-use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
+use super::{BeliefRowId, EvidencePageState, ImportPanelState, ModelScope, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
 use gpui::{
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
@@ -14,6 +14,8 @@ use hull_core::{
     ModelRevision, ModelSourceId, ProjectRelativePath, RunId, SourceRevision, Timestamp,
     UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
+use hull_runtime::EvidencePageCursor;
+use hull_runtime::IMPORT_FILE_WINDOW_SIZE;
 
 const SHOW_ALL_BELIEF_INDEX: usize = 12;
 
@@ -86,6 +88,25 @@ fn fixture() -> Fixture {
         executor,
         data,
     }
+}
+
+fn decision_files(fixture: &Fixture, count: usize) -> Vec<std::path::PathBuf> {
+    (0..count)
+        .map(|index| {
+            let path = fixture
+                .root
+                .path()
+                .join(format!("decision-{index}.jsonl"));
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"schema_version":1,"decision_id":"test-{index}","situation":"Decision {index}","options":["first","second"],"selection_or_correction":"first"}}"#
+                ),
+            )
+            .expect("write local import fixture");
+            path
+        })
+        .collect()
 }
 
 fn open_page<'a>(
@@ -847,6 +868,228 @@ fn keyboard_scope_change_discards_selected_import_preview(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.paths = paths.clone();
+            view.preview_import_page(0, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading && view.import_panel.preview.is_some()
+    });
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let preview = view
+                .import_panel
+                .preview
+                .as_ref()
+                .expect("first page preview");
+            assert_eq!(view.import_panel.paths, paths);
+            assert_eq!(view.import_panel.page_index, 0);
+            assert_eq!(preview.sources().len(), IMPORT_FILE_WINDOW_SIZE);
+            assert_eq!(
+                preview.sources()[0].candidates()[0].situation(),
+                "Decision 0"
+            );
+            assert_eq!(
+                preview.sources()[IMPORT_FILE_WINDOW_SIZE - 1].candidates()[0].situation(),
+                format!("Decision {}", IMPORT_FILE_WINDOW_SIZE - 1)
+            );
+            let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
+            view.toggle_import_candidate(0, candidate_id.clone(), cx);
+            view.select_all_import_candidates(cx);
+            assert!(view.import_panel.selected.is_empty());
+
+            // Even a stale or synthetic selection cannot bypass the read-only boundary.
+            view.import_panel.selected.insert((0, candidate_id));
+            view.adopt_selected_import(cx);
+            assert!(!view.activity.is_busy());
+            assert!(view.import_panel.error.is_none());
+            view.import_panel.selected.clear();
+            view.preview_import_page(1, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        let preview = view
+            .import_panel
+            .preview
+            .as_ref()
+            .expect("last page preview");
+        assert_eq!(view.import_panel.paths, paths);
+        assert_eq!(view.import_panel.page_index, 1);
+        assert_eq!(preview.sources().len(), 1);
+        assert_eq!(
+            preview.sources()[0].candidates()[0].situation(),
+            format!("Decision {IMPORT_FILE_WINDOW_SIZE}")
+        );
+        assert!(view.import_panel.selected.is_empty());
+    });
+}
+
+#[gpui::test]
+fn five_file_import_preview_retains_selection_and_adoption_flow(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE);
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.paths = paths.clone();
+            view.preview_import_page(0, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading && view.import_panel.preview.is_some()
+    });
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let preview = view
+                .import_panel
+                .preview
+                .as_ref()
+                .expect("five-file preview");
+            assert_eq!(view.import_panel.paths, paths);
+            assert_eq!(preview.sources().len(), IMPORT_FILE_WINDOW_SIZE);
+            let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
+            view.toggle_import_candidate(0, candidate_id, cx);
+            assert_eq!(view.import_panel.selected.len(), 1);
+            view.select_all_import_candidates(cx);
+            assert_eq!(view.import_panel.selected.len(), IMPORT_FILE_WINDOW_SIZE);
+        });
+    });
+}
+
+#[gpui::test]
+fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.paths = paths.clone();
+            view.preview_import_page(0, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 0
+    });
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let next_page = window
+        .debug_bounds("user-model-import-next-page")
+        .expect("first page shows navigation to the next page");
+    window.simulate_click(next_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.preview = None;
+            view.import_panel.error = Some("Could not preview this page. Try again.".into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let previous_page = window
+        .debug_bounds("user-model-import-previous-page")
+        .expect("navigation remains available after a page error");
+    window
+        .debug_bounds("user-model-import-retry-page")
+        .expect("failed page has a retry action");
+    window.simulate_click(previous_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 0
+    });
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let next_page = window
+        .debug_bounds("user-model-import-next-page")
+        .expect("the previous-page control returns to the first page");
+    window.simulate_click(next_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+
+    // Runtime file-read and parse failures are per-source preview results. Inject the
+    // view's whole-page error state here so the same live Runtime can still verify retry.
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.preview = None;
+            view.import_panel.error = Some("Could not preview this page. Try again.".into());
+            cx.notify();
+        });
+    });
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let retry_page = window
+        .debug_bounds("user-model-import-retry-page")
+        .expect("failed page has a retry action");
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_eq!(view.import_panel.paths, paths);
+        assert_eq!(view.import_panel.page_index, 1);
+        assert!(view.import_panel.preview.is_none());
+        assert!(view.import_panel.error.is_some());
+    });
+    window.simulate_click(retry_page.center(), gpui::Modifiers::default());
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 1
+    });
+}
+
+#[gpui::test]
 fn reload_clears_import_picker_and_preview_loading_state(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
@@ -869,6 +1112,69 @@ fn reload_clears_import_picker_and_preview_loading_state(test_cx: &mut gpui::Tes
         });
     });
     wait_until(&host, window, |view| !view.loading);
+}
+
+#[gpui::test]
+fn evidence_continuation_loads_an_empty_page_and_hides_when_exhausted(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    let view = window.update(|_, cx| host.read(cx).view.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            install_show_all_belief(view);
+            let scope = view.scope.clone();
+            let bundle = view.bundle.as_mut().expect("loaded user model");
+            bundle.evidence.episodes.clear();
+            bundle.evidence.next = Some(EvidencePageCursor {
+                model: bundle.snapshot.model,
+                scope,
+                high_water: bundle.evidence.high_water,
+                after: None,
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, _| {
+            let max_offset = view.scroll_handle.max_offset();
+            view.scroll_handle
+                .set_offset(gpui::point(gpui::px(0.0), -max_offset.y));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    assert!(
+        window
+            .debug_bounds("user-model-evidence-next-button")
+            .is_some()
+    );
+
+    window.update(|_, cx| {
+        view.update(cx, UserModelView::load_more_evidence);
+    });
+
+    wait_until(&host, window, |view| {
+        view.evidence_page != EvidencePageState::Loading
+            && view
+                .bundle
+                .as_ref()
+                .is_some_and(|bundle| bundle.evidence.next.is_none())
+    });
+
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_ne!(view.evidence_page, EvidencePageState::Failed);
+        let evidence = &view.bundle.as_ref().expect("loaded user model").evidence;
+        assert_eq!(evidence.episodes, Vec::new());
+        assert!(evidence.next.is_none());
+    });
+    assert!(
+        window
+            .debug_bounds("user-model-evidence-next-anchor")
+            .is_none()
+    );
 }
 
 /// Waits for the view's Runtime-backed load, which completes off the

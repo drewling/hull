@@ -17,15 +17,15 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 
 ## Mini-requirements
 
-1. **Screen by screen, side by side.** For each screen (sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette, onboarding), the designer puts a window-only capture next to the closest reference and names the biggest gaps: spacing, type, density, motion, empty and error states, keyboard feel.
-2. **Fix the biggest gaps first.** The running list in PROGRESS is ordered by how much each gap hurts first use, with an owner per item. Small consistency items (corner radii, icon glyphs, alignment) ride along with the screen they belong to.
-3. **Whole-app click-through.** The designer walks every screen in light and dark at 900 and 1280 wide once, by mouse and keyboard, and the result is a short list of anything left. Captures are window-only, never full-screen.
+1. **Make every screen feel finished.** Check the sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette and onboarding against the closest reference where useful. Fix visible gaps in spacing, type, density, motion, empty and error states, and keyboard feel.
+2. **Fix the biggest gaps first.** Prioritize what hurts first use. Small consistency fixes ride along with the affected screen.
+3. **Keep interaction usable.** Check light and dark, compact and wide windows, mouse and keyboard as relevant to the change. Captures are window-only, never full-screen.
 
 ## Proof contract
 
-- [ ] Every screen has a side-by-side comparison with its closest reference, and the gaps are on the PROGRESS running list with owners.
-- [ ] Designer click-through of every screen in light and dark at both widths finds nothing left on the running list that a user of those apps would notice.
-- [ ] Review approved, merged to main.
+- [ ] Every screen is usable and polished in light and dark, at compact and wide window sizes, by mouse and keyboard. Fix remaining user-visible gaps.
+
+Dropped: separate proof boxes for a comparison inventory, a prescribed click-through matrix and review/merge bookkeeping. Use the existing design and review workflow without making those artifacts product work.
 
 ## Day-one basics check (design, 2026-11-02)
 
@@ -59,9 +59,9 @@ Sign in to use your subscription.
  Anthropic           Not signed in                                  [Sign in]
 ```
 
-- [ ] Each provider row shows name, a muted status line and one right-aligned action. Signed in: success dot, "Signed in", and "Access token expires in 3 h" only when the expiry is known (relative time via `format.rs`, absolute time in a tooltip). Action: ghost "Sign out". Not signed in: "Not signed in", primary "Sign in".
-- [ ] An expired access token is not an expired session. Show "renews automatically". Show "Needs sign in again" in the waiting colour only after a real refresh failure, with primary "Sign in".
-- [ ] Signing in uses the existing flow and shows "Waiting for browser" with a spinner and "Cancel". Failure is an inline "Sign in failed. <short reason>" with "Try again". Signing out shows "Signing out…", needs no confirm, and the tooltip says "Removes saved credentials from this Mac".
-- [ ] Loading shows a skeleton status line with the action disabled, never "Not signed in" as a default. `LookupUnavailable` or `Uninspectable` shows "Couldn't check sign-in status" with ghost "Retry". No tokens, account ids or secrets appear.
-- [ ] Keyboard: Tab reaches each row action, Enter activates it, focus returns to the action after sign in or out. Both themes, 900 and 1280 wide, status line truncates and the action stays right-aligned.
-- [ ] Evidence: running-app light and dark frames of the empty (both not signed in) and signed-in states, plus loading and error if a fixture exists. Unshown states stay ungraded.
+- [ ] Group rows by provider. Show one row for each configured OAuth route/profile. When multiple exist for one provider, label them distinctly with safe display labels such as "Default route" and "Route 2" in configuration order. Never render route IDs, provider IDs, account identifiers or secrets. Each row's sign-in, status retry and sign-out operation must target only that row's explicit route. Do not infer a route from provider name or silently act on every profile.
+- [ ] Each route row shows a muted status line and one right-aligned action. `SavedSession`: success dot, "Signed in", and "Access token expires in 3 h" only when expiry is known and in the future (relative time via `format.rs`, absolute time in a tooltip). An already-expired access token still means the saved session is present: show "Signed in · renews automatically" and keep the Sign out action. `NoSavedSession`: "Not signed in" and primary "Sign in". Never infer "Needs sign in again" from local expiry; no durable real-refresh-failure signal exists in the current Runtime contract.
+- [ ] Signing in uses the existing flow and shows "Waiting for browser" with a spinner and disabled action. Do not show Cancel because the existing operation cannot be cancelled safely. Failure is an inline "Sign in failed. <short reason>" with "Try again". Signing out shows "Signing out…", needs no confirm, and the tooltip says "Removes saved credentials for this route from this Mac".
+- [ ] Loading shows a skeleton status line with the action disabled, never "Not signed in" as a default. `LookupUnavailable` or `Uninspectable` shows "Couldn't check sign-in status" with ghost "Retry". A failed status lookup must not be presented as a signed-out session. No tokens, route IDs, provider IDs, account identifiers or secrets appear.
+- [ ] Keyboard: Tab reaches each route action, Enter activates it, focus returns to the same row action after sign in or out. Both themes, 900 and 1280 wide, status line truncates and the action stays right-aligned. Multiple routes remain distinguishable without exposing their configured identifiers.
+- [ ] Evidence: running-app light and dark frames of the empty (both not signed in) and signed-in states, plus multiple-route, loading and error states if a fixture exists. Unshown states stay ungraded.
