@@ -17,6 +17,7 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
+- Provider sub-audit (2026-11-03): removed `provider_trait_is_object_safe` from `crates/providers/src/lib.rs`. Runtime already compiles multiple `dyn Provider` uses, so the compile-time mirror added no coverage. No send, draft-persistence, restart-replay, or redaction tests were removed; provider routing, auth, streaming, and concurrency coverage remains. Item 1's Runtime audit remains with core-impl-3.
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; #1223 removed 811 lines from `away.rs`; #1280 merged, #1284 open)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
