@@ -378,7 +378,6 @@ fn user_model_tab_order_runs_forward_and_back_across_controls_and_beliefs() {
         UserModelTabStop::Learn,
         UserModelTabStop::Suggest,
         UserModelTabStop::Update,
-        UserModelTabStop::Import,
         UserModelTabStop::Beliefs,
     ];
     for pair in forward.windows(2) {
