@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::spinner::Spinner;
@@ -30,7 +30,7 @@ pub(super) struct ProviderProfiles {
 
 struct ProviderProfileRow {
     option: ProviderConnectionOption,
-    label: String,
+    label: Option<String>,
     status: ProfileStatus,
     action_focus: FocusHandle,
     busy: bool,
@@ -101,22 +101,18 @@ impl ProviderProfiles {
             let count = seen.entry(option.provider_name).or_default();
             *count += 1;
             let ordinal = *count;
-            let label = if totals
+            let multiple = totals
                 .get(option.provider_name)
                 .copied()
                 .unwrap_or_default()
-                > 1
-            {
+                > 1;
+            let label = multiple.then(|| {
                 if option.selected {
                     "Default route".to_owned()
                 } else {
                     format!("Route {ordinal}")
                 }
-            } else if option.selected {
-                "Default route".to_owned()
-            } else {
-                "Route 1".to_owned()
-            };
+            });
             let previous = previous_rows
                 .iter()
                 .find(|row| row.option.route_id == option.route_id);
@@ -436,16 +432,14 @@ fn render_profile_row(
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XXXS))
-                .when(is_saved, |content| {
-                    content.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(row.label.clone()),
-                    )
-                })
+                .children(row.label.clone().map(|label| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(label)
+                }))
                 .child(status_line)
                 .children(row.feedback.map(|feedback| {
                     div()
