@@ -55,7 +55,7 @@ pub enum RuntimeCommand {
         project: ProjectId,
         task: TaskId,
         title: String,
-        queue_item: QueueItemId,
+        queue_item: Option<QueueItemId>,
         owner: SeatId,
         input: ArtifactRef,
     },
