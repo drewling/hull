@@ -171,7 +171,6 @@ impl Runtime {
             .len();
         self.wait_for_store_calls().await;
         self.inner.shell_tasks.shutdown().await;
-        self.shutdown_terminals().await?;
         self.close_host_mcp_sessions().await?;
         let store = self
             .inner

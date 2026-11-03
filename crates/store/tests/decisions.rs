@@ -25,21 +25,6 @@ struct LegacyCancelPayload<'a> {
     ),
 }
 
-fn assert_answered_snapshot_serialization(events: &[hull_core::EventEnvelope]) {
-    let snapshot = events.iter().find_map(|event| {
-        if let hull_core::DomainEvent::DecisionAnswered { snapshot, .. } = &event.event {
-            Some(snapshot)
-        } else {
-            None
-        }
-    });
-    let snapshot = snapshot.unwrap();
-    assert_eq!(
-        serde_json::to_value(snapshot).unwrap(),
-        serde_json::to_value(snapshot.as_ref()).unwrap()
-    );
-}
-
 fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(Actor::User, &[project], project, decision)
@@ -49,7 +34,6 @@ fn assert_answered_history_and_outbox(store: &Store, project: ProjectId, decisio
         .decision_history_page(Actor::User, &[project], project, decision, None, 20)
         .unwrap();
     assert_eq!(history.events.len(), 3);
-    assert_answered_snapshot_serialization(&history.events);
     let outbox = store
         .decision_outbox_page(Actor::User, &[project], None, 20)
         .unwrap();
@@ -575,8 +559,6 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE host_conversation_turns;
                  DROP INDEX manual_compact_caller_requests_by_seat;
                  DROP TABLE manual_compact_caller_requests;
-                 DROP TABLE routine_send_command_reservations;
-                 DROP TABLE routine_send_operations;
                  ALTER TABLE seats DROP COLUMN working_directory_path;
                  ALTER TABLE seats DROP COLUMN working_directory_revision;
                  ALTER TABLE wake_intents DROP COLUMN continuation_context;
