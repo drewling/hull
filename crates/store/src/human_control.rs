@@ -151,9 +151,7 @@ impl Store {
             let _operation_use = operation.enter(self, project)?;
             transition()
         } else {
-            if !std::sync::Arc::ptr_eq(&self.inner, &operation.inner)
-                || operation.project() != project
-            {
+            if operation.project() != project {
                 return Err(StoreError::InvalidOperationPermit);
             }
             let mut gate = self.lock_recovery_gate()?;
