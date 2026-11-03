@@ -1,6 +1,6 @@
 # Conventions
 
-These conventions apply to new and touched code. Keep public names stable unless a change intentionally replaces the API. PR CI checks formatting; full Clippy and tests are available by manual CI dispatch. See [AGENTS.md](../AGENTS.md) for local workflow and quality requirements.
+These conventions apply to new and touched code. Keep public names stable unless a change intentionally replaces the API. PR CI checks formatting. Every push to `staging` runs full Clippy and tests. See [AGENTS.md](../AGENTS.md) for local workflow and quality requirements.
 
 ## Naming
 
