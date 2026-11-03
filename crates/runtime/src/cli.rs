@@ -955,6 +955,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compact_cli_recovers_reopened_project_before_acquiring_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+        let (runtime, reopened_project) = open_runtime(directory.path()).await.unwrap();
+        assert_eq!(reopened_project, project);
+        let (owner, holder) = seat_send::acquire_compact_owner(
+            &runtime,
+            project,
+            seat,
+            CommandId::new(),
+            Timestamp::now(),
+        )
+        .await
+        .expect("compact startup recovery should open the project before owner admission");
+        runtime.release_owner(project, owner, holder).await.unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
         let data_dir = tempfile::tempdir().unwrap();
         let launch_directory = env::current_dir().unwrap();
