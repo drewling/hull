@@ -22,6 +22,8 @@ struct TeamCompositionProvider {
     other_project_seat: Option<SeatId>,
     worker_lookup_missions: bool,
     worker_create_mission: bool,
+    worker_create_seat: bool,
+    create_seat_on_invocation: Option<usize>,
 }
 
 impl Provider for TeamCompositionProvider {
@@ -49,6 +51,8 @@ impl Provider for TeamCompositionProvider {
         let other_project_seat = self.other_project_seat;
         let worker_lookup_missions = self.worker_lookup_missions;
         let worker_create_mission = self.worker_create_mission;
+        let worker_create_seat = self.worker_create_seat;
+        let create_seat_on_invocation = self.create_seat_on_invocation;
         let finish_after = self.finish_after;
         Box::pin(async move {
             let runtime = runtime
@@ -81,6 +85,7 @@ impl Provider for TeamCompositionProvider {
                         | "project.list_seats"
                         | "project.list_missions"
                         | "project.create_mission"
+                        | "project.create_seat"
                         | "project.create_slice"
                         | "project.read_seat_plan"
                 )
@@ -128,6 +133,8 @@ impl Provider for TeamCompositionProvider {
                 &request,
                 worker_lookup_missions,
                 worker_create_mission,
+                worker_create_seat,
+                create_seat_on_invocation,
             )
         })
     }
@@ -233,12 +240,15 @@ fn project_roster_result(request: &ProviderRequest) -> Option<serde_json::Value>
         })
 }
 
+#[allow(clippy::too_many_lines)]
 fn tool_response(
     invocation: usize,
     seat: SeatId,
     request: &ProviderRequest,
     worker_lookup_missions: bool,
     worker_create_mission: bool,
+    worker_create_seat: bool,
+    create_seat_on_invocation: Option<usize>,
 ) -> Result<ProviderStream, ProviderError> {
     let pod_ids = created_pod_ids(request);
     let listing_seats = invocation == 0
@@ -253,6 +263,11 @@ fn tool_response(
             .any(|tool| tool.name == "project.list_seats");
     let (name, arguments) = if listing_seats {
         ("project.list_seats", serde_json::json!({}))
+    } else if worker_turn && worker_create_seat {
+        (
+            "project.create_seat",
+            serde_json::json!({"name": "Worker-created", "instructions": "Do unauthorized work."}),
+        )
     } else if worker_turn && worker_create_mission {
         (
             "project.create_mission",
@@ -308,6 +323,17 @@ fn tool_response(
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
+            9 => (
+                "project.set_seat_pod",
+                serde_json::json!({"seat": seat.to_string(), "pod": null}),
+            ),
+            _ if create_seat_on_invocation == Some(invocation) => (
+                "project.create_seat",
+                serde_json::json!({
+                    "name": "Analyst",
+                    "instructions": "Inspect the queue and report readiness."
+                }),
+            ),
             _ => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": null}),
@@ -343,6 +369,7 @@ fn text_response() -> ProviderStream {
 
 fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
     vec![
+        ToolRegistration::project_create_seat(project),
         ToolRegistration::project_create_pod(project),
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
@@ -356,7 +383,8 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
 }
 
 #[tokio::test]
-async fn designated_lead_can_create_rename_and_assign_project_pods() {
+#[allow(clippy::too_many_lines)]
+async fn designated_lead_can_create_seat_and_manage_project_pods() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -378,7 +406,7 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         saw_denied_result,
         saw_team_schema: saw_team_schema.clone(),
         saw_project_roster: saw_project_roster.clone(),
-        finish_after: 10,
+        finish_after: 11,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
@@ -386,6 +414,8 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         other_project_seat: Some(other_project_seat),
         worker_lookup_missions: false,
         worker_create_mission: false,
+        worker_create_seat: false,
+        create_seat_on_invocation: Some(10),
         saw_plan_data: saw_plan_data.clone(),
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -503,17 +533,22 @@ async fn assert_project_mission_created(
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_seat_lookup() {
-    assert_worker_lookup_denied(false, false).await;
+    assert_worker_lookup_denied(false, false, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_mission_lookup() {
-    assert_worker_lookup_denied(true, false).await;
+    assert_worker_lookup_denied(true, false, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_mission_creation() {
-    assert_worker_lookup_denied(false, true).await;
+    assert_worker_lookup_denied(false, true, false).await;
+}
+
+#[tokio::test]
+async fn worker_cannot_dispatch_project_seat_creation() {
+    assert_worker_lookup_denied(false, false, true).await;
 }
 
 #[tokio::test]
@@ -607,7 +642,11 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
     assert_eq!(tree["missions"], serde_json::json!([]));
 }
 
-async fn assert_worker_lookup_denied(worker_lookup_missions: bool, worker_create_mission: bool) {
+async fn assert_worker_lookup_denied(
+    worker_lookup_missions: bool,
+    worker_create_mission: bool,
+    worker_create_seat: bool,
+) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
@@ -646,6 +685,8 @@ async fn assert_worker_lookup_denied(worker_lookup_missions: bool, worker_create
         other_project_seat: None,
         worker_lookup_missions,
         worker_create_mission,
+        worker_create_seat,
+        create_seat_on_invocation: None,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
     assert_cancelled_seat_plan_read(&runtime, project, worker).await;
@@ -721,7 +762,33 @@ async fn assert_team_composition_outputs(
         ["Platform", "Reviewers"]
     );
     assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 11);
+    assert_eq!(roster.seats.len(), 2);
+    let analyst = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Analyst")
+        .unwrap();
+    let snapshot = runtime.snapshot(project).await.unwrap();
+    let task = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.title == "Initial seat instructions")
+        .unwrap();
+    assert_eq!(task.queue_items.first().unwrap().owner, analyst.id);
+    let input = runtime
+        .task_execution_input(project, task.id)
+        .await
+        .unwrap();
+    assert!(input.messages.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::Text { text }
+                    if text == "Inspect the queue and report readiness."
+            )
+        })
+    }));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 12);
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_team_schema.load(Ordering::SeqCst));
     assert!(saw_project_roster.load(Ordering::SeqCst));
@@ -758,14 +825,29 @@ fn assert_team_snapshots_preserve_runtime_ownership(
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 11);
+    assert_eq!(observations.len(), 12);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0].seat, seat);
     assert!(expected_leases.iter().any(|lease| lease.fence.seat == seat));
-    assert!(observations.iter().all(|(owners, leases, lifecycle)| {
-        owners == expected_owners && leases == expected_leases && lifecycle == expected_lifecycle
-    }));
+    assert!(
+        observations[..11]
+            .iter()
+            .all(|(owners, leases, lifecycle)| {
+                owners == expected_owners
+                    && leases == expected_leases
+                    && lifecycle == expected_lifecycle
+            })
+    );
+    let (owners, leases, lifecycle) = observations.last().unwrap();
+    assert_eq!(owners, expected_owners);
+    assert_eq!(leases, expected_leases);
+    assert_eq!(lifecycle.len(), expected_lifecycle.len() + 1);
+    assert!(
+        expected_lifecycle
+            .iter()
+            .all(|record| lifecycle.contains(record))
+    );
 }
 
 async fn verify_team_composition_replay_and_reopen(
