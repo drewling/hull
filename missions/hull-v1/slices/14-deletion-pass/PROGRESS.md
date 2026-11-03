@@ -41,4 +41,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Reco
 ## Open PRs
 
 - #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
-- Store mirror-test cut, core-impl-2: removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
+- #1223 removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
