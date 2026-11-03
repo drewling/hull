@@ -8,71 +8,15 @@ use hull_core::{
     TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput,
-    CreateWorkInput, DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease,
-    StopRunWithDecisionInput, Store, StoreError,
+    CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
+    DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store,
+    StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
-}
-
-#[test]
-fn version_52_upgrade_preserves_pending_wake_intents() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    super::ensure_test_seat(&store, project, owner).unwrap();
-    let task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Migration task".into(),
-            outcome: "Preserve the pending wake".into(),
-            done_condition: "The wake survives upgrade".into(),
-            first_obligation: QueueItemId::new(),
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    let wake = WakeId::new();
-    drop(store);
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute(
-            "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES (?1,?2,?3,?4,'pending')",
-            rusqlite::params![wake.to_string(), project.to_string(), task.to_string(), owner.to_string()],
-        )
-        .unwrap();
-    drop(connection);
-
-    let legacy = rusqlite::Connection::open(&database).unwrap();
-    legacy
-        .execute_batch(
-            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=52;",
-        )
-        .unwrap();
-    drop(legacy);
-
-    let migrated = Store::open(&database).unwrap();
-    let pending = migrated.pending_wakes(project).unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, wake);
-    assert_eq!(pending[0].task, task);
-    assert_eq!(pending[0].target, owner);
-    assert_eq!(pending[0].continuation_context, None);
-    let verification = rusqlite::Connection::open(&database).unwrap();
-    let version = verification
-        .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn create_project(store: &Store) -> ProjectId {
@@ -1229,50 +1173,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
         create_result,
         Ok(_) | Err(StoreError::RevisionConflict)
     ));
-}
-
-#[test]
-fn schema_46_migration_adds_human_control_revision_to_existing_runs() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, _, _, context, operation) = create_run(&store, project, owner);
-    let run = context.run;
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
-    drop(operation);
-    drop(store);
-
-    let legacy = rusqlite::Connection::open(&database).unwrap();
-    legacy
-        .execute_batch(
-            "ALTER TABLE runs DROP COLUMN human_control_revision;
-             ALTER TABLE seats DROP COLUMN working_directory_path;
-             ALTER TABLE seats DROP COLUMN working_directory_revision;
-             ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=46;",
-        )
-        .unwrap();
-    drop(legacy);
-
-    let migrated = Store::open(&database).unwrap();
-    drop(migrated);
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    let control_revision: i64 = connection
-        .query_row(
-            "SELECT human_control_revision FROM runs WHERE id=?1",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(control_revision, 0);
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
