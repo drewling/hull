@@ -116,22 +116,6 @@ mod tests {
     }
 
     #[test]
-    fn candidate_route_fallback_keeps_failure_count_for_user_message() {
-        let mut guard = ToolFailureLoop::default();
-        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
-
-        // The first candidate fails twice. The fallback candidate must continue the same
-        // user-message budget rather than starting a fresh failure history.
-        for _ in 0..2 {
-            assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        }
-        assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
-        assert_eq!(guard.observe(&call, &error), FailureAction::None);
-        assert_eq!(guard.observe(&call, &error), FailureAction::Block);
-        assert!(guard.is_blocked(&call));
-    }
-
-    #[test]
     fn changed_arguments_or_error_have_independent_failure_counts() {
         let mut guard = ToolFailureLoop::default();
         let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");

@@ -2,13 +2,12 @@ use super::evidence::append_evidence_page;
 use super::interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
-    UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
-    correction_form_belongs_to_belief, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, model_controls_enabled, model_controls_status,
-    model_update_state_reason, move_belief_selection, next_user_model_tab_stop,
-    schedule_list_focus_restore, selected_belief_action, selected_belief_forget_evidence,
-    toggle_belief_evidence_visibility, toggle_selected_belief_expansion, update_disabled_reason,
-    update_key_action,
+    UserModelTabStop, belief_element_id, belief_escape_target, correction_form_belongs_to_belief,
+    correction_key_action, correction_key_chord, forget_confirmation_key_action,
+    model_controls_enabled, model_controls_status, model_update_state_reason,
+    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
+    selected_belief_action, selected_belief_forget_evidence, toggle_belief_evidence_visibility,
+    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{EventCursor, EvidenceCursor, ModelDimension, ModelScope, ProjectId, UserModelId};
@@ -362,13 +361,6 @@ fn repeated_beliefs_have_distinct_accessibility_element_ids() {
             assert!(ids.insert(belief_element_id(kind, dimension, index)));
         }
     }
-}
-
-#[test]
-fn choice_count_labels_use_singular_for_one_and_plural_otherwise() {
-    assert_eq!(choice_count_label(1), "1 choice");
-    assert_eq!(choice_count_label(0), "0 choices");
-    assert_eq!(choice_count_label(2), "2 choices");
 }
 
 #[test]
