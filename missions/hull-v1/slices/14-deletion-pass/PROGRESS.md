@@ -47,5 +47,6 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 
 ## Open PRs
 
+- #1227 deletes the Store routine-send ledger, removing 3,073 net lines. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
 - #1223 removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1222 deletes 411 lines and adds 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
