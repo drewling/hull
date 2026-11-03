@@ -42,7 +42,6 @@ pub struct ProjectOperationPermit {
 /// it before doing work, and the resulting guard remains counted through that call.
 #[derive(Clone)]
 pub struct ProjectOperationRef {
-    pub(crate) inner: Arc<StoreInner>,
     project: ProjectId,
     pub(crate) token: u64,
 }
@@ -67,23 +66,19 @@ pub enum RecoveryStart {
 pub struct RecoveryLease {
     inner: Arc<StoreInner>,
     project: ProjectId,
-    token: u64,
     active: bool,
 }
 
 /// A non-owning reference used by individual recovery Store calls.
 #[derive(Clone)]
 pub struct RecoveryRef {
-    inner: Arc<StoreInner>,
     project: ProjectId,
-    token: u64,
 }
 
 /// A counted use of the recovery lease for one Store call.
 pub struct RecoveryUse {
     inner: Arc<StoreInner>,
     project: ProjectId,
-    token: u64,
     active: bool,
 }
 
@@ -113,7 +108,6 @@ pub(crate) struct OperationState {
 }
 
 pub(crate) struct RecoveryState {
-    token: u64,
     in_flight: usize,
     owner_live: bool,
 }
@@ -240,7 +234,6 @@ impl Store {
             // admission. Do not turn a concurrent request into an accidental recovery barrier.
             return Ok(RecoveryStart::AlreadyReady);
         }
-        let token = gate.next_token()?;
         let state = gate.projects.entry(project).or_default();
         state.admission = AdmissionState::Closing;
         if state.recovery.is_some() {
@@ -250,14 +243,12 @@ impl Store {
             return Err(StoreError::RecoveryBlocked);
         }
         state.recovery = Some(RecoveryState {
-            token,
             in_flight: 0,
             owner_live: true,
         });
         Ok(RecoveryStart::Lease(RecoveryLease {
             inner: Arc::clone(&self.inner),
             project,
-            token,
             active: true,
         }))
     }
@@ -268,12 +259,9 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::RecoveryBlocked`] while any operation/use remains active or the
-    /// durable state is not safe to dispatch, [`StoreError::InvalidRecoveryLease`] for a stale or
-    /// foreign lease, or a database/lock error.
+    /// durable state is not safe to dispatch, [`StoreError::InvalidRecoveryLease`] when no live
+    /// recovery is registered for the project, or a database/lock error.
     pub fn finish_project_recovery(&self, mut lease: RecoveryLease) -> Result<(), StoreError> {
-        if !Arc::ptr_eq(&self.inner, &lease.inner) {
-            return Err(StoreError::InvalidRecoveryLease);
-        }
         let mut gate = self.lock_recovery_gate()?;
         let state = gate
             .projects
@@ -282,7 +270,7 @@ impl Store {
         let recovery = state
             .recovery
             .as_ref()
-            .filter(|recovery| recovery.token == lease.token && recovery.owner_live)
+            .filter(|recovery| recovery.owner_live)
             .ok_or(StoreError::InvalidRecoveryLease)?;
         if recovery.in_flight != 0 || !state.operations.is_empty() {
             return Err(StoreError::RecoveryBlocked);
@@ -310,9 +298,6 @@ impl Store {
         mut permit: ProjectOperationPermit,
     ) -> Result<(), StoreError> {
         let result = (|| {
-            if !Arc::ptr_eq(&self.inner, &permit.inner) {
-                return Err(StoreError::InvalidOperationPermit);
-            }
             let mut gate = self.lock_recovery_gate()?;
             let state = gate
                 .projects
@@ -401,7 +386,6 @@ impl ProjectOperationPermit {
     #[must_use]
     pub fn as_ref(&self) -> ProjectOperationRef {
         ProjectOperationRef {
-            inner: Arc::clone(&self.inner),
             project: self.project,
             token: self.token,
         }
@@ -462,9 +446,6 @@ impl ProjectOperationPermit {
     /// or [`StoreError::InvalidOperationPermit`] if this permit was bound to a run or is stale.
     pub fn complete_without_generation(mut self, store: &Store) -> Result<(), StoreError> {
         let result = (|| {
-            if !Arc::ptr_eq(&self.inner, &store.inner) {
-                return Err(StoreError::InvalidOperationPermit);
-            }
             let mut gate = store.lock_recovery_gate()?;
             let operation = gate
                 .projects
@@ -502,7 +483,7 @@ impl ProjectOperationPermit {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidOperationPermit`] if the Store, bound run, or operation state
+    /// Returns [`StoreError::InvalidOperationPermit`] if the bound run or operation state
     /// does not match. Returns [`StoreError::InvalidTransition`] if the requested attempt already
     /// exists, [`StoreError::OperationNotQuiescent`] if the run is active, or
     /// [`StoreError::RecoveryBlocked`] if a staged install remains pending.
@@ -513,9 +494,6 @@ impl ProjectOperationPermit {
         attempt: hull_core::AttemptId,
     ) -> Result<(), StoreError> {
         let result = (|| {
-            if !Arc::ptr_eq(&self.inner, &store.inner) {
-                return Err(StoreError::InvalidOperationPermit);
-            }
             let mut gate = store.lock_recovery_gate()?;
             let operation = gate
                 .projects
@@ -627,8 +605,8 @@ impl ProjectOperationRef {
     ///
     /// Returns [`StoreError::InvalidOperationPermit`] for a stale reference or
     /// [`StoreError::Poisoned`] if the gate lock is poisoned.
-    pub fn require_recovery(&self) -> Result<(), StoreError> {
-        let mut gate = lock_inner_gate(&self.inner)?;
+    pub fn require_recovery(&self, store: &Store) -> Result<(), StoreError> {
+        let mut gate = store.lock_recovery_gate()?;
         let removable = {
             let state = gate
                 .projects
@@ -667,10 +645,11 @@ impl ProjectOperationRef {
     /// stale, or it is already bound to another run.
     pub(crate) fn bind_generation(
         &self,
+        store: &Store,
         run: hull_core::RunId,
         attempt: hull_core::AttemptId,
     ) -> Result<(), StoreError> {
-        let mut gate = lock_inner_gate(&self.inner)?;
+        let mut gate = store.lock_recovery_gate()?;
         let operation = gate
             .projects
             .get_mut(&self.project)
@@ -694,15 +673,14 @@ impl ProjectOperationRef {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidOperationPermit`] when the reference belongs to another
-    /// Store/project or its owner has been abandoned, and [`StoreError::Poisoned`] if the gate
-    /// mutex is poisoned.
+    /// Returns [`StoreError::InvalidOperationPermit`] when the project differs or its owner has
+    /// been abandoned, and [`StoreError::Poisoned`] if the gate mutex is poisoned.
     pub fn enter(
         &self,
         store: &Store,
         project: ProjectId,
     ) -> Result<ProjectOperationUse, StoreError> {
-        if !Arc::ptr_eq(&self.inner, &store.inner) || project != self.project {
+        if project != self.project {
             return Err(StoreError::InvalidOperationPermit);
         }
         let mut gate = store.lock_recovery_gate()?;
@@ -717,7 +695,7 @@ impl ProjectOperationRef {
             .checked_add(1)
             .ok_or(StoreError::RecoveryTokenExhausted)?;
         Ok(ProjectOperationUse {
-            inner: Arc::clone(&self.inner),
+            inner: Arc::clone(&store.inner),
             project,
             token: self.token,
             active: true,
@@ -731,16 +709,13 @@ impl ProjectOperationRef {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidOperationPermit`] for a foreign, abandoned, or differently
-    /// bound run, and [`StoreError::Poisoned`] if the gate mutex is poisoned.
+    /// Returns [`StoreError::InvalidOperationPermit`] for an abandoned or differently bound run,
+    /// and [`StoreError::Poisoned`] if the gate mutex is poisoned.
     pub fn enter_run(
         &self,
         store: &Store,
         run: hull_core::RunId,
     ) -> Result<ProjectOperationUse, StoreError> {
-        if !Arc::ptr_eq(&self.inner, &store.inner) {
-            return Err(StoreError::InvalidOperationPermit);
-        }
         let mut gate = store.lock_recovery_gate()?;
         let operation = gate
             .projects
@@ -760,7 +735,7 @@ impl ProjectOperationRef {
             .checked_add(1)
             .ok_or(StoreError::RecoveryTokenExhausted)?;
         Ok(ProjectOperationUse {
-            inner: Arc::clone(&self.inner),
+            inner: Arc::clone(&store.inner),
             project: self.project,
             token: self.token,
             active: true,
@@ -812,9 +787,7 @@ impl RecoveryLease {
     #[must_use]
     pub fn as_ref(&self) -> RecoveryRef {
         RecoveryRef {
-            inner: Arc::clone(&self.inner),
             project: self.project,
-            token: self.token,
         }
     }
 
@@ -824,8 +797,8 @@ impl RecoveryLease {
     /// # Errors
     ///
     /// Returns [`StoreError::RecoveryBlocked`] if operations remain active or durable state is
-    /// unsafe, [`StoreError::InvalidRecoveryLease`] if this lease is stale or belongs to another
-    /// Store, or a database/lock error.
+    /// unsafe, [`StoreError::InvalidRecoveryLease`] if no live recovery is registered for the
+    /// project, or a database/lock error.
     pub fn finish(self, store: &Store) -> Result<(), StoreError> {
         store.finish_project_recovery(self)
     }
@@ -836,11 +809,10 @@ impl RecoveryRef {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidRecoveryLease`] when the reference belongs to another
-    /// Store/project or its lease has been abandoned, and [`StoreError::Poisoned`] if the gate
-    /// mutex is poisoned.
+    /// Returns [`StoreError::InvalidRecoveryLease`] when the project has no live recovery, and
+    /// [`StoreError::Poisoned`] if the gate mutex is poisoned.
     pub fn enter(&self, store: &Store, project: ProjectId) -> Result<RecoveryUse, StoreError> {
-        if !Arc::ptr_eq(&self.inner, &store.inner) || project != self.project {
+        if project != self.project {
             return Err(StoreError::InvalidRecoveryLease);
         }
         let mut gate = store.lock_recovery_gate()?;
@@ -848,16 +820,15 @@ impl RecoveryRef {
             .projects
             .get_mut(&project)
             .and_then(|state| state.recovery.as_mut())
-            .filter(|recovery| recovery.token == self.token && recovery.owner_live)
+            .filter(|recovery| recovery.owner_live)
             .ok_or(StoreError::InvalidRecoveryLease)?;
         recovery.in_flight = recovery
             .in_flight
             .checked_add(1)
             .ok_or(StoreError::RecoveryTokenExhausted)?;
         Ok(RecoveryUse {
-            inner: Arc::clone(&self.inner),
+            inner: Arc::clone(&store.inner),
             project,
-            token: self.token,
             active: true,
         })
     }
@@ -871,7 +842,6 @@ impl RecoveryUse {
         if let Ok(mut gate) = lock_inner_gate(&self.inner)
             && let Some(state) = gate.projects.get_mut(&self.project)
             && let Some(recovery) = state.recovery.as_mut()
-            && recovery.token == self.token
         {
             recovery.in_flight = recovery.in_flight.saturating_sub(1);
             if !recovery.owner_live && recovery.in_flight == 0 {
@@ -897,9 +867,7 @@ impl Drop for RecoveryLease {
             && let Some(state) = gate.projects.get_mut(&self.project)
         {
             state.admission = AdmissionState::Closing;
-            if let Some(recovery) = state.recovery.as_mut()
-                && recovery.token == self.token
-            {
+            if let Some(recovery) = state.recovery.as_mut() {
                 recovery.owner_live = false;
                 if recovery.in_flight == 0 {
                     state.recovery = None;
@@ -1026,7 +994,7 @@ mod tests {
             .expect("concurrent Store call enters before cutoff");
 
         reference
-            .require_recovery()
+            .require_recovery(&store)
             .expect("uncertain operation closes admission");
         assert!(matches!(
             reference.enter(&store, project),
@@ -1071,7 +1039,7 @@ mod tests {
         drop(permit);
 
         assert!(matches!(
-            reference.bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new()),
+            reference.bind_generation(&store, hull_core::RunId::new(), hull_core::AttemptId::new()),
             Err(StoreError::InvalidOperationPermit)
         ));
         assert!(matches!(
