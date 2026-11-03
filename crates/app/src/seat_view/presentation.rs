@@ -211,7 +211,6 @@ impl SeatView {
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
-            Some(self.seat.display_name.clone()),
             self.role.clone(),
             Some(self.data.project_name().to_owned()),
             self.model_label().map(str::to_owned),
@@ -463,8 +462,8 @@ impl SeatView {
             show_schedule: false,
             show_routine: false,
             routine_selected: false,
-            project: self.data.project_name().to_owned(),
-            seat: self.seat.display_name.clone(),
+            project: None,
+            seat: None,
             model: model_picker.label(),
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
