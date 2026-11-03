@@ -51,4 +51,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 - #1223 removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1222 deletes 411 lines and adds 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
 - #1232 deletes 34 lines and adds 11, for 23 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
-- Pending PR deletes the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`, net -100 lines. Current-schema replay and transaction behavior tests remain.
+- #1237 deletes the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`, net -100 lines. Current-schema replay and transaction behavior tests remain.
