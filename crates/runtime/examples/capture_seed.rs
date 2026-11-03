@@ -15,10 +15,9 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
     LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
-    ModelSource, ModelSourceId, PodId, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink,
-    Role, RunContext, RunId, Scope, SeatId, SliceId, SourcePermissions, SourceRevision,
-    SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
-    UserModelProposalId, UserModelRevisionId,
+    ModelSource, PodId, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext,
+    RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -694,49 +693,43 @@ async fn prepare_proposal_fixture(
         .await?;
     let model = model_snapshot.model;
     let scope = ModelScope::Project(project);
-
-    for index in [1, 9, 10] {
-        seed_answered_example(runtime, &questions[index].0).await?;
-    }
-
-    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     runtime
         .set_user_model_controls(
             CommandId::new(),
             model,
             scope.clone(),
-            snapshot.state_revision,
+            model_snapshot.state_revision,
             LearningControls::new(true, true),
         )
         .await?;
-    // Register early so answer-time preparation is idempotent and does not stale
-    // the proposal's model/source pins.
-    runtime
-        .prepare_manual_answer_learning(project, CommandId::new())
+    // Register before the fixture answers so cursor ingestion only sees answers
+    // committed after the source checkpoint.
+    let first_answer_command = CommandId::new();
+    let registration = runtime
+        .prepare_manual_answer_learning(project, first_answer_command)
         .await?
         .ok_or("capture proposal fixture needs manual-answer learning enabled")?;
-    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
-    let source = ModelSource::new(
-        ModelSourceId::new(),
-        scope.clone(),
-        SourceRevision::new(
-            ProjectRelativePath::new("decision-journal.jsonl")?,
-            ContentHash::sha256(b"explicit capture fixture journal source"),
-        ),
-        "decision-journal-v1".into(),
-        SourcePermissions::new(true, true),
-        SourceStatus::Active,
-        Timestamp::now(),
-    )?;
+
+    for index in [1, 9, 10] {
+        let command = if index == 1 {
+            first_answer_command
+        } else {
+            CommandId::new()
+        };
+        seed_answered_example(runtime, &questions[index].0, command).await?;
+    }
+
+    let model_snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     ingest_fixture_answers(
         runtime,
-        model,
-        scope.clone(),
-        source.clone(),
-        model_snapshot.event_cursor,
-        snapshot.state_revision,
+        registration.model,
+        registration.scope.clone(),
+        registration.source.clone(),
+        model_snapshot.state_revision,
     )
     .await?;
+
+    let source = registration.source;
     let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     let seat = questions[0].1;
     let task = TaskId::new();
@@ -798,25 +791,23 @@ async fn ingest_fixture_answers(
     model: hull_core::UserModelId,
     scope: ModelScope,
     source: ModelSource,
-    mut after: hull_core::EventCursor,
     mut expected_state: hull_core::ModelStateRevision,
 ) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let progress = runtime
-            .ingest_user_behavior(
+            .ingest_user_behavior_from_cursor_through(
                 CommandId::new(),
                 model,
                 scope.clone(),
                 source.clone(),
-                after,
                 expected_state,
                 100,
+                None,
             )
             .await?;
         if progress.recorded == 0 {
             return Ok(());
         }
-        after = progress.next_cursor;
         expected_state = progress.state_revision;
     }
 }
@@ -824,13 +815,14 @@ async fn ingest_fixture_answers(
 async fn seed_answered_example(
     runtime: &Runtime,
     example: &DecisionRequest,
+    command: CommandId,
 ) -> Result<(), Box<dyn std::error::Error>> {
     runtime
         .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: example.id,
                 expected_revision: DecisionRevision::new(2)?,
-                command: CommandId::new(),
+                command,
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,
                 selected_option: example.response_options[0].id,
