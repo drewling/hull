@@ -452,6 +452,10 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps the full root-recovery lifecycle in one end-to-end test"
+    )]
     async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");
         let data_dir = temp.path().join("data");
