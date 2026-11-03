@@ -64,7 +64,6 @@ opaque_id!(
     UserModelId,
     UserModelRevisionId,
     AwayIntervalId,
-    TerminalSessionId,
     TodoItemId,
 );
 
