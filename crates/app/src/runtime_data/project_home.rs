@@ -537,9 +537,11 @@ mod tests {
             .project_roster(secondary_project, 1)
             .await
             .expect("the original project remains registered");
+        let canonical_secondary_root =
+            fs::canonicalize(&secondary_root).expect("restored project root canonicalizes");
         assert_eq!(
             recovered_roster.project.root.as_deref(),
-            Some(secondary_root.as_path())
+            Some(canonical_secondary_root.as_path())
         );
         assert!(
             !data
