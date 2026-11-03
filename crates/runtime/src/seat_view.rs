@@ -2,7 +2,7 @@ use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
     DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliverySource, Message, ProjectId, QuiescenceState,
-    RunId, Scope, SeatControlOutcome, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
+    Role, RunId, Scope, SeatControlOutcome, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
     TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_providers::RouteId;
@@ -48,6 +48,14 @@ pub struct TranscriptContentPage {
     pub high_water_sequence: Option<u64>,
     pub blocks: Vec<TranscriptMessageBlock>,
     pub next_cursor: Option<TranscriptCursor>,
+}
+
+/// One seat run and its original user prompt, when the task has a pinned input artifact.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeatTranscriptRun {
+    pub run: RunId,
+    pub task: TaskId,
+    pub user_messages: Vec<Message>,
 }
 
 /// Explicit selection of a held message for a new Generate command. Call only after an
@@ -157,6 +165,62 @@ pub struct SeatControlAcquisition {
 }
 
 impl Runtime {
+    /// Lists a seat's runs newest first with each task's original user input.
+    ///
+    /// Each task input is attached only to its oldest run, so retries do not duplicate the prompt
+    /// when consumers prepend older runs. The returned run IDs use the existing per-run
+    /// [`Runtime::transcript_content_page`] cursor and paging contract.
+    ///
+    /// # Errors
+    /// Returns an error if the project/seat is absent or any pinned task-input artifact is missing,
+    /// corrupt, malformed, or outside the project's artifact namespace.
+    pub async fn seat_transcript_runs(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Vec<SeatTranscriptRun>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let sources = self
+            .store_call(move |store| store.seat_transcript_run_sources(project, seat))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            let mut seen_tasks = std::collections::HashSet::new();
+            let mut runs = Vec::with_capacity(sources.len());
+            for source in sources {
+                let user_messages = if seen_tasks.insert(source.task) {
+                    source
+                        .input
+                        .map(|input| {
+                            crate::workflows::read_work_execution_input(
+                                &artifact_root,
+                                project,
+                                &input,
+                            )
+                        })
+                        .transpose()?
+                        .map_or_else(Vec::new, |input| {
+                            input
+                                .messages
+                                .into_iter()
+                                .filter(|message| message.role() == Role::User)
+                                .collect()
+                        })
+                } else {
+                    Vec::new()
+                };
+                runs.push(SeatTranscriptRun {
+                    run: source.run,
+                    task: source.task,
+                    user_messages,
+                });
+            }
+            runs.reverse();
+            Ok(runs)
+        })
+        .await
+    }
+
     /// Atomically retains a user message or admits its Generate command.
     ///
     /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
