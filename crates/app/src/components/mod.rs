@@ -1,4 +1,5 @@
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
+use gpui_component::h_flex;
 
 mod copy_button;
 mod list_state;
