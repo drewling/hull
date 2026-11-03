@@ -1315,13 +1315,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_streaming_body_cap_matches_the_oversize_fixture() {
+    async fn fetch_output_budget_truncates_a_twenty_thousand_token_fixture() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
         ))
         .unwrap();
         let expected = fixture["expected"]["truncated"].as_bool().unwrap();
         assert!(expected);
+        assert!(
+            fixture["expected"]["truncation_is_reported"]
+                .as_bool()
+                .unwrap()
+        );
+        assert_eq!(
+            fixture["expected"]["target"].as_str(),
+            Some("near-20000-tokens")
+        );
+        let generator = &fixture["request"]["response"]["body_generator"];
+        assert!(generator["estimated_tokens"].as_u64().unwrap() > 20_000);
+        let repeated_text = generator["text"].as_str().unwrap();
+        assert!(!repeated_text.is_empty());
+        let target_bytes = super::MAX_OUTPUT_BYTES + 1;
+        let repeat_count = target_bytes.div_ceil(repeated_text.len());
+        let body = repeated_text.repeat(repeat_count);
+        assert!(body.len() > super::MAX_OUTPUT_BYTES);
+        assert!(body.len() < super::MAX_BODY_BYTES);
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -1329,11 +1348,10 @@ mod tests {
             read_request(&mut stream).await;
             let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
             stream.write_all(header).await.unwrap();
-            let chunk = vec![b'x'; 64 * 1024];
-            for _ in 0..40 {
+            for chunk in body.as_bytes().chunks(64 * 1024) {
                 let prefix = format!("{:x}\r\n", chunk.len());
                 if stream.write_all(prefix.as_bytes()).await.is_err()
-                    || stream.write_all(&chunk).await.is_err()
+                    || stream.write_all(chunk).await.is_err()
                     || stream.write_all(b"\r\n").await.is_err()
                 {
                     break;
@@ -1351,6 +1369,7 @@ mod tests {
         server.await.unwrap();
         assert_eq!(result.truncated, expected);
         assert!(result.markdown.len() <= super::MAX_OUTPUT_BYTES);
+        assert!(result.markdown.contains(repeated_text));
     }
 
     #[tokio::test]
