@@ -240,6 +240,7 @@ fn project_roster_result(request: &ProviderRequest) -> Option<serde_json::Value>
         })
 }
 
+#[allow(clippy::too_many_lines)]
 fn tool_response(
     invocation: usize,
     seat: SeatId,
@@ -382,6 +383,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn designated_lead_can_create_seat_and_manage_project_pods() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

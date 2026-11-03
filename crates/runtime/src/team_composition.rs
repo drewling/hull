@@ -304,6 +304,35 @@ pub(super) async fn create_seat(
         }
     }
 
+    let task = match create_first_instruction_work(
+        runtime,
+        project,
+        seat,
+        run,
+        fence,
+        call_uuid,
+        arguments.instructions,
+    )
+    .await
+    {
+        Ok(task) => task,
+        Err(outcome) => return outcome,
+    };
+
+    success(format!(
+        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
+    ))
+}
+
+async fn create_first_instruction_work(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    fence: OwnerFence,
+    call_uuid: uuid::Uuid,
+    instructions: String,
+) -> Result<TaskId, ToolOutcome> {
     let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
     let task_command = CommandId::from_uuid(uuid::Uuid::new_v5(
         &call_uuid,
@@ -316,13 +345,10 @@ pub(super) async fn create_seat(
     let message = Message::new(
         MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
         Role::User,
-        vec![ContentBlock::Text {
-            text: arguments.instructions,
-        }],
+        vec![ContentBlock::Text { text: instructions }],
     );
-    let scope = match Scope::new(project, None, None) {
-        Ok(scope) => scope,
-        Err(_) => return invalid_seat_arguments(),
+    let Ok(scope) = Scope::new(project, None, None) else {
+        return Err(invalid_seat_arguments());
     };
     let work = runtime
         .create_project_lead_work(
@@ -345,14 +371,11 @@ pub(super) async fn create_seat(
         )
         .await;
     if work.is_err() {
-        return ToolOutcome::Unknown {
+        return Err(ToolOutcome::Unknown {
             reason: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
-        };
+        });
     }
-
-    success(format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
-    ))
+    Ok(task)
 }
 
 #[derive(Deserialize)]
