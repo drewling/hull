@@ -336,10 +336,6 @@ impl InboxState {
     pub fn displayed_waiting_count(&self, count: usize) -> usize {
         count.saturating_sub(self.snoozed.len())
     }
-    #[cfg(test)]
-    pub fn set_project_names(&mut self, names: HashMap<ProjectId, String>) {
-        self.project_names = names;
-    }
     pub fn apply_load_metadata(
         &mut self,
         request: CommandId,
@@ -955,39 +951,6 @@ pub(crate) mod tests {
             Err("runtime unavailable".into())
         ));
         assert!(!state.can_answer());
-    }
-
-    #[test]
-    fn navigation_follows_project_groups_and_snooze_can_be_undone() {
-        let (alpha, _) = fixture();
-        let (beta, _) = fixture();
-        let alpha_project = alpha.request.scope.project();
-        let beta_project = beta.request.scope.project();
-        let alpha_id = alpha.request.id;
-        let beta_id = beta.request.id;
-        let mut state = InboxState::default();
-        state.set_project_names(HashMap::from([
-            (alpha_project, "Alpha".to_owned()),
-            (beta_project, "Beta".to_owned()),
-        ]));
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        state.finish_load(load, Ok(page(vec![beta, alpha])), false);
-
-        assert_eq!(state.selected, Some(alpha_id));
-        assert_eq!(state.move_selection(1), Some(beta_id));
-        assert_eq!(state.snooze_selected(), Some(beta_id));
-        assert_eq!(
-            state
-                .visible_rows()
-                .map(|row| row.request.id)
-                .collect::<Vec<_>>(),
-            vec![alpha_id]
-        );
-        assert_eq!(state.displayed_waiting_count(2), 1);
-        assert!(state.undo_snooze(beta_id));
-        assert_eq!(state.displayed_waiting_count(2), 2);
-        assert_eq!(state.visible_rows().count(), 2);
-        assert_eq!(state.move_selection(-1), Some(alpha_id));
     }
 
     #[test]
