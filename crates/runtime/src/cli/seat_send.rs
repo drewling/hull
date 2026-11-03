@@ -352,7 +352,7 @@ pub(super) async fn send(
                 .chars()
                 .take(160)
                 .collect(),
-            queue_item: hull_core::QueueItemId::new(),
+            queue_item: None,
             owner: seat_id,
             input,
         })
