@@ -12,8 +12,14 @@ PR #1073 adds project-scoped slash suggestions to the Hull composer. With no act
 
 Running evidence (3 Nov 2026, debug build of `4a5f7982` with offscreen capture, scratch data dir seeded from this slice's fixtures; shots are not committed). Palette: searching "review" lists `/review-diff` (project command, also defined elsewhere) and `/twg-code-review` (user skill). A no-match search shows "No matches" with Clear search. A "19 definitions skipped" row shows paths. Enter on `/review-diff` opens New Work prefilled. CLI with Haiku low: `/review-diff check auth` stored the original message plus a labelled `hull-command` layer with `$ARGUMENTS` replaced and `@context.md` inlined, and the seat loaded the skill and ran a tool. Defects found: typed arguments land before the prefilled command (`check auth/review-diff`), and Enter on the skipped-definitions row opens no paths view. App path: Cmd+Enter in New Work sent `/review-diff check auth`, showed 'Run started', and the work list titled the task with the command (the run later failed with no reason shown, reported to ui-impl-2). Live refresh: a command file added while the app ran appeared on the next palette open. With the project root missing, the palette dropped project commands silently and kept user skills (no hint). Not shown: palette Retry row in a real full registry error (unit test only).
 
+## Current evidence
+
+The CLI `seat send` regression now records that an admitted custom command's labelled expansion and original text remain in the durable task-input artifact. Malformed command content is rejected before provider dispatch, and a follow-up request contains the authored message ID once. The focused Runtime test passes. This does not verify that the message appears in the durable transcript page or prove the App path; the Slice 01 proof contract remains open.
+
 ## Open gaps
 
+
+- Prove CLI-authored input is visible in the durable transcript page and verify the matching App path. The current Runtime check proves the task-input artifact and follow-up request only; it does not prove transcript-page visibility or App behavior.
 - Prove skill and command invocation through the running app, including failed-load recovery, with the same project fixture used by CLI. Source and test evidence above do not satisfy this running-App proof.
 - Complete remaining built-in operation dispatch and cross-surface parsing/argument proof. `/undo` now dispatches to the existing CLI seat operation; `/clear` and `/model` remain unavailable here, `/init` is preview-only, and this increment does not prove app dispatch or full operation support.
 

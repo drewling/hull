@@ -7,6 +7,7 @@ use hull_core::{
 };
 use hull_store::ProjectOperationRef;
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::Write,
     path::Path,
@@ -42,12 +43,16 @@ impl Runtime {
                 }
             }
             let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
-            Ok(history
-                .into_iter()
-                .filter(|message| !matches!(message.role(), hull_core::Role::System))
-                .filter(|message| !crate::prompt_context::is_instruction_warning(message))
-                .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
-                .collect())
+            Ok(unique_messages_by_id(
+                history
+                    .into_iter()
+                    .filter(|message| !matches!(message.role(), hull_core::Role::System))
+                    .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+                    .filter(|message| {
+                        !crate::hook_runtime::is_hook_audit_message(message, &hook_calls)
+                    })
+                    .collect(),
+            ))
         })
         .await
     }
@@ -145,6 +150,14 @@ impl Runtime {
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)?
     }
+}
+
+pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
+    let mut seen = HashSet::new();
+    messages
+        .into_iter()
+        .filter(|message| seen.insert(message.id()))
+        .collect()
 }
 
 pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
