@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::components::section_heading;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
 pub(super) fn render_model_proposal(
@@ -293,30 +294,21 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
     } else {
         "Suggested by Hull"
     };
-    let mut heading = div().flex().items_center().justify_between().gap_2().child(
+    let trailing = current.then(|| {
         div()
-            .flex_1()
-            .min_w_0()
+            .h(px(ICON_SIZE))
+            .flex()
+            .items_center()
+            .px_1()
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
             .text_size(px(META_SIZE))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .child(attribution),
-    );
-    if current {
-        heading = heading.child(
-            div()
-                .h(px(ICON_SIZE))
-                .flex()
-                .items_center()
-                .px_1()
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Unevaluated"),
-        );
-    }
-    heading
+            .text_color(theme.text_muted)
+            .child("Unevaluated")
+            .into_any_element()
+    });
+    section_heading(attribution, trailing, theme)
 }
 
 fn render_evidence(
