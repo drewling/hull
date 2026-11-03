@@ -26,9 +26,9 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 
 - [ ] 11. Decisions view, ui-impl-2 (3k)
 - [ ] 12. User model, core-app-split (4k)
-- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [ ] 13. Briefing, away, startup snapshot, core-qa (4k; active after reassignment from core-impl-2. Initial away change removes a redundant full-journal duplicate-interval pre-scan; briefing and snapshot review remains.)
 - [ ] 14. Project home and events, ui-impl (2k)
-- [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
+- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net)
 - [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
 
 ## Batch 3 (est. lines)
@@ -53,6 +53,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 - #1225 deleted the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs`. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
 - #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
 - #1243 deleted 197 lines from `crates/store/tests/user_model.rs` by removing schema 17, 37, and 42 migration-only tests. Schema 43 cursor-preservation coverage remains.
+- #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
 
 ## Open PRs
 
@@ -60,7 +61,6 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 - #1247 removes 104 test lines: the 28-line failed-pending private-helper mirror test, two coordinator-focused tests from `runtime/src/tests.rs`, and a private stale-cursor assertion duplicated by `legacy_cursor_returns_actionable_restart_error`. The public failed-pending route and actionable cursor error remain, along with directory pagination, path binding, symlink, send, draft, restart/replay, redaction, and data-loss protections. On the refreshed PR head, `cargo fmt --all -- --check`, strict Runtime Clippy, and `cargo test --locked -p hull-runtime` passed (735 passed, 3 ignored across targets).
 - #1249 removes 45 lines from `crates/providers/src/adapters/openai_tests.rs`. The deleted test duplicated the non-alias check covered by `openai_tool_wire_names_round_trip_without_aliasing`, which also verifies response mapping from `hull_612e62` back to `a.b`.
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
-
 ## Read-only store audit (2026-11-03)
 
 - Retain migration coverage for schema 8 run/attempt/transcript continuity and foreign-key integrity; schema 9 unknown project creation time; schema 10 roster/event cursor continuity; schema 13 event-row and sequence conversion; schema 31 lifecycle backfill; schema 43 behavior cursor; schema 47 pending staged-write identity and hashes; schema 49 work obligations; and schema 51 delivery policy and cursor. Each protects distinct persisted-state behavior.
