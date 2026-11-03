@@ -10,4 +10,6 @@ PR #1097 merged as `3a0c55c5`: startup preserves work with an unexpired persiste
 
 ## Open gaps
 
+- [ ] A second CLI process cannot open the Store while a `hull seat send` runs, so `hull seat stop` fails and the CLI has no cancel. Ctrl-C kills the CLI and leaves the task shown as running. Recover or settle it on next start (found 3 Nov 2026 in the Slice 03 cancel check).
+
 All SPEC proof boxes remain open. No live two-host, staffing, repair, restart, recovery, or undo proof exists. Preserve uncertain-effect and send idempotency; do not infer success from a launch request.

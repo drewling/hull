@@ -153,8 +153,8 @@ pub(crate) use receipts::{
     replay_receipt, replay_receipt_with_legacy_hash, save_receipt, save_routine_receipt,
 };
 pub use recovery_gate::{
-    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
-    ProjectWorkerRef, RecoveryLease, RecoveryRef, RecoveryStart, RecoveryUse,
+    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, RecoveryLease, RecoveryRef,
+    RecoveryStart, RecoveryUse,
 };
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
