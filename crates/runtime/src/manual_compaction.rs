@@ -299,6 +299,7 @@ impl Runtime {
         let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
         let history = history
             .into_iter()
+            .filter(|message| message.role() != hull_core::Role::System)
             .filter(|message| !crate::prompt_context::is_instruction_warning(message))
             .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
             .collect::<Vec<_>>();
