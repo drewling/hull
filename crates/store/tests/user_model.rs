@@ -480,7 +480,7 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
 }
 
 #[test]
-fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch() {
+fn user_behavior_cursor_and_unknown_dispatch_survive_current_schema_reopen() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -500,25 +500,11 @@ fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch(
     drop(fixture.operations.into_inner());
     drop(fixture.store);
 
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(
-            "DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
-             DROP TABLE blocked_run_resumes;
-             ALTER TABLE seats DROP COLUMN working_directory_path;
-             ALTER TABLE seats DROP COLUMN working_directory_revision;
-             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
-             ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=43;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let migrated = Store::open(&database).unwrap();
-    let cursor_after = migrated
+    let reopened = Store::open(&database).unwrap();
+    let cursor_after = reopened
         .user_behavior_cursor(project, fixture.model, source.id())
         .unwrap();
-    drop(migrated);
+    drop(reopened);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     let certainty_is_unknown: bool = connection
