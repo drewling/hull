@@ -68,29 +68,6 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
     manager
 }
 
-#[tokio::test]
-async fn manager_removes_scoped_lock_root_when_dropped() {
-    let sessions = manager(
-        Arc::new(MemoryStore::default()),
-        Url::parse("https://example.invalid/token").expect("token URL"),
-    );
-    let lock_root = sessions.lock_root.clone();
-    let lock = OAuthFileLock::acquire(&lock_root, "anthropic", "cleanup-proof")
-        .await
-        .expect("create test lock");
-    drop(lock);
-    assert!(
-        std::fs::read_dir(&lock_root)
-            .expect("scoped lock root exists")
-            .next()
-            .is_some()
-    );
-
-    drop(sessions);
-
-    assert!(!lock_root.exists(), "scoped lock root is removed on drop");
-}
-
 fn manager_with_lock_root(
     store: Arc<MemoryStore>,
     token: Url,

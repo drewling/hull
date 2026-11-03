@@ -1,7 +1,0 @@
-# Open the active Builder via keyboard navigation and capture its read-only transcript.
-shot base
-enter
-sleep:1200
-click:1248,65
-sleep:400
-shot undo-running-disabled

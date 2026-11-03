@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines (merged PRs #1219, #1222, and #1223). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, #1237, #1243, and this Area 19 PR). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -15,7 +15,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
-- [ ] 5. Crash-recovery coordination, core-impl (5k)
+- [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
 - [ ] 7. Routine send stages then routine editor, core-store-split then core-lint-and-panics (4.5k)
 - [ ] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4k)
@@ -29,16 +29,16 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
 - [ ] 14. Project home and events, ui-impl (2k)
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net)
-- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+- [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1268; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
 
 ## Batch 3 (est. lines)
 
 - [ ] 17. Recently done, ui-impl-2 (1.8k)
 - [ ] 18. Schema migrations, core-impl-2 (0.9k)
-- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
-- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
 - [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
 
 ## Merged PRs
@@ -48,12 +48,20 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1227 deleted 3,096 lines and added 23, for 3,073 net lines removed. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
 - #1232 deleted 34 lines and added 12, for 22 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
-- #1237 deleted the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`, net 100 lines. Current-schema replay and transaction behavior tests remain.
+- #1237 deleted 103 lines and added 3, for 100 net lines removed, by dropping the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`. Current-schema replay and transaction behavior tests remain.
 - #1224 changed 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributed 1,477 deletions and 56 additions). It deleted Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final head `0edd13e` passed Rust CI.
 - #1225 deleted the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs`. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
+- #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
+- #1243 deleted 197 lines from `crates/store/tests/user_model.rs` by removing schema 17, 37, and 42 migration-only tests. Schema 43 cursor-preservation coverage remains.
+- #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
 
 ## Open PRs
 
+- Item 24 follow-up (current change) removes the App-only transcript Undo confirmation, toolbar/overflow and palette action, focus bindings, Runtime App wrappers, and the 961-line `transcript/undo.rs` implementation. Runtime and Store undo support remain intact. It also removes the retired Undo capture scenarios and their `capture_seed` fixture path. This change removes 1,489 lines and adds 75 (1,414 net). Retained behavior coverage includes `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, and `search_result_copy_redacts_untrusted_urls_and_keeps_status_details` / `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview` / `tool_error_copy_redacts_embedded_web_urls`. App tests: 559 passed, 3 ignored; formatting, strict App Clippy, and strict `hull-runtime` `capture_seed` example Clippy passed.
+- #1249 removes 45 lines from `crates/providers/src/adapters/openai_tests.rs`. The deleted test duplicated the non-alias check covered by `openai_tool_wire_names_round_trip_without_aliasing`, which also verifies response mapping from `hull_612e62` back to `a.b`.
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
-- #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
-- #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
+## Read-only store audit (2026-11-03)
+
+- Retain migration coverage for schema 8 run/attempt/transcript continuity and foreign-key integrity; schema 9 unknown project creation time; schema 10 roster/event cursor continuity; schema 13 event-row and sequence conversion; schema 31 lifecycle backfill; schema 43 behavior cursor; schema 47 pending staged-write identity and hashes; schema 49 work obligations; and schema 51 delivery policy and cursor. Each protects distinct persisted-state behavior.
+- Low-risk deletion candidate for a later single-file change: `project_mutation.rs::schema_36_migrates_staged_writes_with_undo_marker` builds an empty current-schema database, removes the marker column, sets version 36, then checks only that migration restores the column. It contains no historical staged-write rows; current-schema tests cover the marker's behavior. No test source was changed in this audit.
+- The `transactions.rs` “usage upgrades” match is current behavior, not schema migration coverage. Next: review schema-36 removal as its own focused change, preserving the current-schema undo behavior tests.

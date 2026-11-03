@@ -1074,55 +1074,6 @@ impl RuntimeProjectData {
             .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
     }
 
-    pub(crate) async fn latest_project_undo_file_count(
-        &self,
-        seat: SeatId,
-    ) -> Result<Option<usize>, String> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return Err("Runtime is busy. Try again when it is ready.".into());
-            }
-            ReadAdmission::Closed => {
-                return Err("Runtime stopped. Reopen the project and try again.".into());
-            }
-        };
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .latest_project_undo_file_count(project, seat)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-            .await
-            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
-    }
-
-    pub(crate) async fn undo_latest_project_turn(
-        &self,
-        seat: SeatId,
-    ) -> Result<hull_runtime::ProjectUndoResult, String> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or_else(|| "Runtime stopped. Reopen the project and try again.".to_owned())?;
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .undo_latest_project_turn(project, seat, PathBuf::new())
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-            .await
-            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
-    }
-
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
         let base_runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();

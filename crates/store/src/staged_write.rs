@@ -825,8 +825,8 @@ impl Store {
     }
 
     /// Reconciles all writes for the project and returns their command/path-correlated outcomes.
-    /// The recovery reference must belong to the active project recovery lease and is counted for
-    /// the complete scan and install loop.
+    /// A live recovery must be registered for the project. The use is counted for the complete
+    /// scan and install loop.
     ///
     /// # Errors
     ///

@@ -898,7 +898,6 @@ mod tests {
             .unwrap();
         let run = authority.run;
         let fence = authority.fence;
-        drop(authority.operation_ref);
         drop(authority.operation);
         drop(store);
         let store = Store::open(&store_path).unwrap();
@@ -1034,7 +1033,6 @@ mod tests {
 
         let run = authority.run;
         let fence = authority.fence;
-        drop(authority.operation_ref);
         drop(authority.operation);
         drop(store);
         let store = Store::open(&store_path).unwrap();
