@@ -1,0 +1,19 @@
+{
+  "scenario": "rate-limit-default-cooldown-without-retry-after",
+  "request": {
+    "method": "POST",
+    "url": "https://api.exa.ai/search",
+    "response": {
+      "status": 429,
+      "reason": "Too Many Requests",
+      "headers": {},
+      "body": "rate limited"
+    }
+  },
+  "expected": {
+    "first_attempt": "rate_limited",
+    "next_attempt": "rate_limited_cooldown",
+    "requests_made": 1,
+    "default_cooldown_seconds": 60
+  }
+}

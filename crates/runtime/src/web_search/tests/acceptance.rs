@@ -36,7 +36,7 @@ struct HttpResponse {
     status: u16,
     reason: &'static str,
     content_type: &'static str,
-    headers: &'static str,
+    headers: String,
     body: String,
 }
 
@@ -97,14 +97,28 @@ async fn read_request(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn response(status: u16, reason: &'static str, headers: &'static str, body: &str) -> HttpResponse {
+fn response(status: u16, reason: &'static str, headers: &str, body: &str) -> HttpResponse {
     HttpResponse {
         status,
         reason,
         content_type: "application/json",
-        headers,
+        headers: headers.to_owned(),
         body: body.to_owned(),
     }
+}
+
+fn rate_limit_response(fixture: &Value, headers: &str) -> HttpResponse {
+    assert_eq!(fixture["reason"].as_str(), Some("Too Many Requests"));
+    response(
+        u16::try_from(fixture["status"].as_u64().unwrap()).unwrap(),
+        "Too Many Requests",
+        headers,
+        fixture["body"].as_str().unwrap(),
+    )
+}
+
+fn fixture_request_count(expected: &Value) -> usize {
+    usize::try_from(expected["requests_made"].as_u64().unwrap()).unwrap()
 }
 
 fn html_response(body: &str) -> HttpResponse {
@@ -112,7 +126,7 @@ fn html_response(body: &str) -> HttpResponse {
         status: 200,
         reason: "OK",
         content_type: "text/html; charset=utf-8",
-        headers: "",
+        headers: String::new(),
         body: body.to_owned(),
     }
 }
@@ -139,16 +153,23 @@ fn loopback_search_tool(providers: Vec<SearchProvider>) -> WebSearchTool {
 
 #[tokio::test]
 async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../missions/hull-v2/slices/03-web-search/fixtures/rate-limit-retry-after.json"
+    ))
+    .unwrap();
+    let response_fixture = &fixture["request"]["response"];
+    let expected = &fixture["expected"];
+    let retry_after = response_fixture["headers"]["retry-after"].as_str().unwrap();
+    assert_eq!(
+        retry_after.parse::<u64>().unwrap(),
+        expected["retry_after_seconds"].as_u64().unwrap()
+    );
+    let headers = format!("Retry-After: {retry_after}\r\n");
     let exa = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
     let exa_server = tokio::spawn(serve_responses(
         exa,
-        vec![response(
-            429,
-            "Too Many Requests",
-            "Retry-After: 3600\r\n",
-            "provider key must not enter diagnostics",
-        )],
+        vec![rate_limit_response(response_fixture, &headers)],
     ));
 
     let tavily = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -176,16 +197,12 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
             tavily_endpoint,
         ),
     ]);
+    let cancellation = CancellationToken::new();
 
     let first = tool
-        .search(
-            "bounded test query".to_owned(),
-            4,
-            &CancellationToken::new(),
-            None,
-        )
+        .search("bounded test query".to_owned(), 4, &cancellation, None)
         .await
-        .unwrap_or_else(|_| panic!("first loopback search should return a bounded result"));
+        .unwrap_or_else(|_| panic!("first loopback search returns a bounded result"));
     assert_eq!(first.status, "partial");
     assert_eq!(first.attempts[0].provider, "duckduckgo");
     let exa_attempt = first
@@ -193,18 +210,16 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
         .iter()
         .find(|attempt| attempt.provider == "exa")
         .unwrap_or_else(|| panic!("Exa fallback attempt should be reported"));
-    assert_eq!(exa_attempt.reason, "rate_limited");
+    assert_eq!(
+        exa_attempt.reason,
+        expected["first_attempt"].as_str().unwrap()
+    );
     assert_eq!(first.results[0].provider, "tavily");
 
     let second = tool
-        .search(
-            "repeat query".to_owned(),
-            4,
-            &CancellationToken::new(),
-            None,
-        )
+        .search("repeat query".to_owned(), 4, &cancellation, None)
         .await
-        .unwrap_or_else(|_| panic!("fallback loopback search should return a bounded result"));
+        .unwrap_or_else(|_| panic!("fallback loopback search returns a bounded result"));
     assert_eq!(second.status, "partial");
     assert_eq!(second.attempts[0].provider, "duckduckgo");
     let exa_attempt = second
@@ -212,13 +227,16 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
         .iter()
         .find(|attempt| attempt.provider == "exa")
         .unwrap_or_else(|| panic!("Exa cooldown attempt should be reported"));
-    assert_eq!(exa_attempt.reason, "rate_limited_cooldown");
+    assert_eq!(
+        exa_attempt.reason,
+        expected["next_attempt"].as_str().unwrap()
+    );
     assert_eq!(second.results[0].provider, "tavily");
     let diagnostics = serde_json::to_string(&(&first.attempts, &second.attempts)).unwrap();
     assert!(!diagnostics.contains("fixture-secret"));
 
     let exa_requests = exa_server.await.unwrap();
-    assert_eq!(exa_requests.len(), 1, "a cooling route is not retried");
+    assert_eq!(exa_requests.len(), fixture_request_count(expected));
     assert!(exa_requests[0].starts_with("POST / HTTP/1.1"));
     assert!(
         exa_requests[0]
@@ -232,6 +250,75 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
         request.starts_with("post / http/1.1")
             && request.contains("authorization: bearer tavily-fixture-secret")
     }));
+}
+
+#[tokio::test]
+async fn search_429_without_retry_after_uses_default_cooldown_without_hot_retry() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../missions/hull-v2/slices/03-web-search/fixtures/rate-limit-no-retry-after.json"
+    ))
+    .unwrap();
+    let response_fixture = &fixture["request"]["response"];
+    let expected = &fixture["expected"];
+    assert!(response_fixture["headers"].as_object().unwrap().is_empty());
+    assert_eq!(expected["default_cooldown_seconds"].as_u64(), Some(60));
+
+    let exa = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
+    let exa_server = tokio::spawn(serve_responses(
+        exa,
+        vec![rate_limit_response(response_fixture, "")],
+    ));
+    let tool = loopback_search_tool(vec![search_provider(
+        ProviderKind::Exa,
+        "exa-default-cooldown-secret",
+        exa_endpoint,
+    )]);
+
+    let first = tool
+        .search(
+            "first rate-limit query".to_owned(),
+            4,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the rate-limited route should return a structured outcome"));
+    let first_attempt = first
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "exa")
+        .unwrap_or_else(|| panic!("the first Exa attempt should be reported"));
+    assert_eq!(
+        first_attempt.reason,
+        expected["first_attempt"].as_str().unwrap()
+    );
+
+    let second = tool
+        .search(
+            "immediate repeat query".to_owned(),
+            4,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the cooling route should return a structured outcome"));
+    let second_attempt = second
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "exa")
+        .unwrap_or_else(|| panic!("the Exa cooldown attempt should be reported"));
+    assert_eq!(
+        second_attempt.reason,
+        expected["next_attempt"].as_str().unwrap()
+    );
+
+    let requests = exa_server.await.unwrap();
+    assert_eq!(
+        requests.len(),
+        fixture_request_count(expected),
+        "the default cooldown prevents an immediate provider retry"
+    );
 }
 
 #[tokio::test]
