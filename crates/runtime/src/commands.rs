@@ -18,7 +18,6 @@ const MAX_COMMAND_BYTES: u64 = 128 * 1024;
 const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
 // Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
 const MAX_COMMAND_METADATA_READ_BYTES: u64 = 8 * 1024 + 3;
-const MAX_CONTEXT_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
@@ -988,7 +987,11 @@ fn read_bounded(path: &Path, limit: u64) -> Result<String, CommandError> {
     if !metadata.file_type().is_file() || metadata.len() > limit {
         return Err(CommandError::TooLarge);
     }
-    let bytes = fs::read(path).map_err(|_| CommandError::Read)?;
+    let file = File::open(path).map_err(|_| CommandError::Read)?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| CommandError::Read)?;
     if bytes.len() as u64 > limit {
         return Err(CommandError::TooLarge);
     }
@@ -1034,13 +1037,27 @@ fn expand_context_files(body: &str, project_root: Option<&Path>) -> Result<Strin
             reference_end -= last.len_utf8();
         };
         let reference = &after[..reference_end];
-        let contents = read_bounded(&canonical, MAX_CONTEXT_FILE_BYTES)?;
-        output.push_str("\n<context-file path=");
-        output.push_str(&serde_json::to_string(reference).map_err(|_| CommandError::ContextFile)?);
-        output.push_str(">\n");
+        let opening = format!(
+            "\n<context-file path={}>\n",
+            serde_json::to_string(reference).map_err(|_| CommandError::ContextFile)?
+        );
+        let closing = "\n</context-file>\n";
+        let remaining_body = &after[reference_end..];
+        let reserved = output
+            .len()
+            .checked_add(opening.len())
+            .and_then(|length| length.checked_add(closing.len()))
+            .and_then(|length| length.checked_add(remaining_body.len()))
+            .ok_or(CommandError::TooLarge)?;
+        let remaining = MAX_CONTEXT_BYTES
+            .checked_sub(reserved)
+            .ok_or(CommandError::TooLarge)?;
+        let remaining = u64::try_from(remaining).map_err(|_| CommandError::TooLarge)?;
+        let contents = read_bounded(&canonical, remaining)?;
+        output.push_str(&opening);
         output.push_str(&contents);
-        output.push_str("\n</context-file>\n");
-        pending = &after[reference_end..];
+        output.push_str(closing);
+        pending = remaining_body;
         if output.len().saturating_add(pending.len()) > MAX_CONTEXT_BYTES {
             return Err(CommandError::TooLarge);
         }
