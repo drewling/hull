@@ -1188,8 +1188,9 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         runtime
             .pending_wakes_due(project, Timestamp::now(), 8)
             .await
-            .unwrap(),
-        Vec::new()
+            .unwrap()
+            .len(),
+        0
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let transcript = cli::execute(

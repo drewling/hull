@@ -375,7 +375,6 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     ));
     assert_eq!(history[1].task, task);
     assert_eq!(history[1].user_messages, authored.messages);
-
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
