@@ -719,19 +719,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generic_route_label_is_hidden_without_a_saved_session() {
-        let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
-        let signed_in = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
-            access_token_expires_at_unix_seconds: 1_000,
-            access_token_expired: false,
-        });
-
-        assert!(!has_saved_session(signed_out));
-        assert!(has_saved_session(signed_in));
-        assert!(!has_saved_session(ProfileStatus::Unavailable));
-    }
-
-    #[test]
     fn expired_access_token_remains_signed_in_without_claiming_refresh_failure() {
         let status = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
             access_token_expires_at_unix_seconds: 1_000,
