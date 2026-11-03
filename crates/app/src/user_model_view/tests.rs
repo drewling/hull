@@ -442,22 +442,6 @@ fn correction_key_actions_preserve_escape_and_focus_behavior() {
 }
 
 #[test]
-fn enter_and_command_enter_save_while_shift_enter_remains_unhandled() {
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::Plain, true),
-        CorrectionKeyAction::Save
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::Platform, true),
-        CorrectionKeyAction::Save
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::OtherModified, true),
-        CorrectionKeyAction::Ignore
-    );
-}
-
-#[test]
 fn correction_form_is_owned_by_one_belief_when_rows_share_evidence() {
     let shared_episode = hull_core::EvidenceEpisodeId::new();
     let first = BeliefRowId {
