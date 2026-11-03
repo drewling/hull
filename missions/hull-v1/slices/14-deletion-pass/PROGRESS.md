@@ -1,12 +1,12 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Area 3 net: 153 source lines removed across #1219/#1220; continue recording focused cuts below.
 
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
 - [ ] 2. Store mirror tests, core-impl-2 (9k)
-- [ ] 3. App mirror tests, ui-impl (8k)
+- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
@@ -23,6 +23,10 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 - [ ] Never-called `pub` items and one-impl traits, all crates
 - [ ] Error taxonomies and wrappers, all crates
 
-## Open PRs
+## Merged PRs
 
-- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1219 removed 226 lines from the red seat-detail focus-order mirror test. #1220 restored the shared fixture and normalized a portable source path, for a net 153 source lines removed across the pair.
+
+## Current cut
+
+- Remove the 87-line inbox shortcut-mapping mirror test from `decisions_view/tests.rs`. Retain the mounted keyboard path and protected user-facing behavior tests.
