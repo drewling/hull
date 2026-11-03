@@ -457,7 +457,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     )
     .await
     .unwrap();
-    assert_eq!(queued["status"], "queued");
+    assert_eq!(queued["status"], "completed");
     assert_eq!(queued["run_status"], "completed");
     assert_eq!(queued["seat"], serde_json::to_value(seat).unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -473,7 +473,8 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     )
     .await
     .unwrap();
-    assert_eq!(status["status"], "queued");
+    assert_eq!(status["status"], "completed");
+    assert_eq!(status["obligations"][0]["state"], "completed");
     assert_eq!(status["run"], queued["run"]);
     assert_eq!(status["run_status"], "completed");
     assert_eq!(status["outcome"], "A small queued task");
@@ -487,7 +488,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .unwrap();
     assert!(listed["works"].as_array().unwrap().iter().any(|work| {
         work["task"] == queued["task"]
-            && work["status"] == "queued"
+            && work["status"] == "completed"
             && work["run"] == queued["run"]
             && work["run_status"] == "completed"
     }));

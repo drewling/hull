@@ -17,13 +17,14 @@ mod hull_row;
 mod keymap;
 mod launch;
 mod list_nav;
+mod loader_motion;
+mod loader_two;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
 mod palette;
 mod panic_log;
 mod project_home;
-pub mod provider_usage;
 mod quit_warning;
 mod routines_view;
 mod seat_todo_view;

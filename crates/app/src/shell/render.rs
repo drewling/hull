@@ -294,7 +294,6 @@ impl AppShell {
                     destination: self.destination,
                 },
                 cx.entity().downgrade(),
-                &self.provider_usage,
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
@@ -417,7 +416,6 @@ impl AppShell {
                     &cx.entity().downgrade(),
                     self.switcher_menu.clone(),
                 ),
-                &self.provider_usage,
             ));
         }
         body
@@ -449,6 +447,7 @@ impl AppShell {
             self.project_home.as_ref(),
             theme,
             &cx.entity().downgrade(),
+            &self.main_content_focus,
             &self.project_home_title_focus,
             window,
             cx,
