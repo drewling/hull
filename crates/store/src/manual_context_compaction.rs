@@ -503,12 +503,12 @@ mod tests {
     }
 }
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, ContentHash, ContextTranscriptSnapshot, DomainEvent,
-    EventCursor, Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, Store, StoreError,
-    Timestamp, TranscriptRecord, append_event, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt, validate_fence,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, ContentHash, ContextTranscriptSnapshot,
+    DomainEvent, EventCursor, Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, Store,
+    StoreError, Timestamp, TranscriptRecord, append_event, is_queue_less_execution_task,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
 };
-use hull_core::MessageId;
+use hull_core::{MessageId, TaskId};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -529,8 +529,34 @@ pub struct ManualContextCheckpointSourceSnapshot {
     source_run: RunId,
     source_attempt: AttemptId,
     transcript_records: Vec<TranscriptRecord>,
+    chat_history_sources: Vec<ChatHistorySource>,
     transcript_snapshot: ContextTranscriptSnapshot,
     event_cursor: EventCursor,
+}
+
+/// One completed queue-less chat task's authored input and transcript artifacts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatHistorySource {
+    task: TaskId,
+    input: ArtifactRef,
+    transcripts: Vec<TranscriptRecord>,
+}
+
+impl ChatHistorySource {
+    #[must_use]
+    pub fn task(&self) -> TaskId {
+        self.task
+    }
+
+    #[must_use]
+    pub fn input(&self) -> &ArtifactRef {
+        &self.input
+    }
+
+    #[must_use]
+    pub fn transcripts(&self) -> &[TranscriptRecord] {
+        &self.transcripts
+    }
 }
 
 impl ManualContextCheckpointSourceSnapshot {
@@ -557,6 +583,12 @@ impl ManualContextCheckpointSourceSnapshot {
     #[must_use]
     pub fn transcript_records(&self) -> &[TranscriptRecord] {
         &self.transcript_records
+    }
+
+    /// Authored messages and transcript records from completed queue-less chat tasks for this seat.
+    #[must_use]
+    pub fn chat_history_sources(&self) -> &[ChatHistorySource] {
+        &self.chat_history_sources
     }
 
     #[must_use]
@@ -777,6 +809,38 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
 }
 
 impl Store {
+    /// Returns completed queue-less chat history sources when the current task is also queue-less.
+    ///
+    /// # Errors
+    /// Returns a Store error for an invalid project/seat scope or malformed persisted artifact data.
+    pub fn completed_chat_history_sources(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        current_task: TaskId,
+    ) -> Result<Vec<ChatHistorySource>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            let current_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [current_task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if current_project.as_deref() != Some(&project.to_string())
+                || !is_queue_less_execution_task(&transaction, current_task)?
+            {
+                return Ok(Vec::new());
+            }
+            let result = load_completed_chat_history_sources(&transaction, project, seat)?;
+            transaction.commit()?;
+            Ok(result)
+        })
+    }
+
     /// Captures the latest completed run, attempt, transcript, and project cursor coherently.
     ///
     /// # Errors
@@ -815,6 +879,8 @@ impl Store {
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
             let (transcript_records, transcript_snapshot) =
                 super::context_compaction::load_transcript_source(&transaction, source_run)?;
+            let chat_history_sources =
+                load_completed_chat_history_sources(&transaction, project, seat)?;
             let cursor: i64 = transaction.query_row(
                 "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
                 [project.to_string()],
@@ -831,6 +897,7 @@ impl Store {
                 source_run,
                 source_attempt,
                 transcript_records,
+                chat_history_sources,
                 transcript_snapshot,
                 event_cursor,
             })
@@ -988,6 +1055,46 @@ impl Store {
             .collect()
         })
     }
+}
+
+fn load_completed_chat_history_sources(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Vec<ChatHistorySource>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT r.id,t.id,wi.artifact_json
+           FROM runs r
+           JOIN tasks t ON t.id=r.task_id
+           JOIN work_execution_inputs wi ON wi.task_id=t.id AND wi.project_id=r.project_id
+          WHERE r.project_id=?1 AND r.owner_seat=?2
+            AND r.state='completed'
+          ORDER BY r.rowid",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut sources = Vec::new();
+    let mut seen_tasks = std::collections::HashSet::new();
+    for row in rows {
+        let (run_id, task_id, artifact_json) = row?;
+        let task = parse_id::<TaskId>(&task_id)?;
+        if !seen_tasks.insert(task) || !is_queue_less_execution_task(transaction, task)? {
+            continue;
+        }
+        let run = parse_id::<RunId>(&run_id)?;
+        let (transcripts, _) = super::context_compaction::load_transcript_source(transaction, run)?;
+        sources.push(ChatHistorySource {
+            task,
+            input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
+            transcripts,
+        });
+    }
+    Ok(sources)
 }
 
 fn validate_shape(request: &ManualContextCheckpointRequest) -> Result<(), StoreError> {

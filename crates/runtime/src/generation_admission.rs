@@ -37,6 +37,7 @@ pub(super) struct PreparedGenerationAdmission {
     pub(super) admission: hull_store::GenerateAdmission,
     pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<hull_core::Message>,
+    pub(super) prior_chat_history: Vec<hull_core::Message>,
     pub(super) prior_transcript_sequence: u64,
     pub(super) operation: crate::project_operation::ProjectOperationOwner,
 }
@@ -216,6 +217,22 @@ pub(super) async fn prepare(
     };
     let operation_ref = operation.reference();
 
+    let prior_chat_history =
+        if input.safe_blocked_resume || input.retry_interrupted || input.decision_retry.is_some() {
+            Vec::new()
+        } else {
+            match runtime
+                .load_completed_chat_history(input.scope.project(), input.owner, input.task)
+                .await
+            {
+                Ok(history) => history,
+                Err(error) => {
+                    complete_operation_without_generation(runtime, &mut input).await?;
+                    return Err(error);
+                }
+            }
+        };
+
     let state_result = if input.safe_blocked_resume {
         prepare_blocked_resume_admission(
             runtime,
@@ -287,6 +304,7 @@ pub(super) async fn prepare(
             admission: state.admission,
             lease: state.lease,
             transcript_history: state.transcript_history,
+            prior_chat_history,
             prior_transcript_sequence: state.prior_transcript_sequence,
             operation,
         },
