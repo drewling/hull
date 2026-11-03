@@ -347,7 +347,6 @@ async fn recovery_rejects_portable_source_mutation(
         }
     }
     drop(operation);
-    drop(operation_ref);
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let database = Connection::open(root.path().join("store.sqlite")).unwrap();

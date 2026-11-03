@@ -993,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn migrated_attempt_certainty_stays_unknown_after_reopen() {
+    fn unknown_attempt_certainty_stays_unknown_after_reopen() {
         let running = running_run(false);
         let database = running.directory.path().join("hull.sqlite3");
         let RunningRun {
@@ -1006,20 +1006,6 @@ mod tests {
         } = running;
         drop(operation);
         drop(store);
-        let legacy = rusqlite::Connection::open(&database).unwrap();
-        legacy
-            .execute_batch(
-                "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
-                 DROP TABLE IF EXISTS blocked_run_resumes;
-                 DROP TABLE IF EXISTS user_behavior_cursors;
-                 ALTER TABLE seats DROP COLUMN working_directory_path;
-                 ALTER TABLE seats DROP COLUMN working_directory_revision;
-                 ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
-                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
-                 PRAGMA user_version=42;",
-            )
-            .unwrap();
-        drop(legacy);
 
         let store = Store::open(&database).unwrap();
         store

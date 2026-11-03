@@ -65,8 +65,9 @@ impl Store {
         if foreign_keys != 1 {
             return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
         }
+        connection.execute_batch("PRAGMA journal_mode=WAL;")?;
         let journal_mode: String =
-            connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+            connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
             return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
         }
