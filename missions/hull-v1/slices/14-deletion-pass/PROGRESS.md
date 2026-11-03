@@ -46,8 +46,10 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
 - #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
 - #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
+- #1227 deleted 3,096 lines and added 23, for 3,073 net lines removed. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
+- #1232 deleted 34 lines and added 12, for 22 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
 
 ## Open PRs
 
-- #1224 changes 25 files against current staging: 1,480 deletions and 61 additions (net 1,419 fewer lines; PTY removal contributes 1,477 deletions and 56 additions). It deletes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
-- #1226 changes 10 files against current staging: 1,392 deletions and 5 additions (net 1,387 fewer lines; 1,389 deletions are the benchmark cleanup). It removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
+- #1224 removes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Recalculate exact totals and rerun final-head validation after reconciling with staging `cd7879a2`.
+- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. Recalculate exact totals against staging after #1224 lands.
