@@ -483,7 +483,7 @@ impl ProjectOperationPermit {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidOperationPermit`] if the Store, bound run, or operation state
+    /// Returns [`StoreError::InvalidOperationPermit`] if the bound run or operation state
     /// does not match. Returns [`StoreError::InvalidTransition`] if the requested attempt already
     /// exists, [`StoreError::OperationNotQuiescent`] if the run is active, or
     /// [`StoreError::RecoveryBlocked`] if a staged install remains pending.
