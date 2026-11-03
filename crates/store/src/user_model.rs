@@ -1,7 +1,4 @@
-use super::{
-    CommitReceipt, StoreError, append_event_with_scope, current_cursor, next_aggregate_version,
-    replay_receipt, save_receipt,
-};
+use super::{CommitReceipt, StoreError, current_cursor, replay_receipt, save_receipt};
 use hull_core::{
     Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
     EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
@@ -20,8 +17,6 @@ const MIN_PAGE_LIMIT: usize = 1;
 const MAX_PAGE_LIMIT: usize = 100;
 const MIN_EVIDENCE_PAGE_BYTES: usize = 1;
 const MAX_EVIDENCE_PAGE_BYTES: usize = 1024 * 1024;
-const IMPORTED_DECISION_PARSER_VERSION: &str = "decision-jsonl-v1";
-
 const USER_MODEL_SCHEMA_VERSION: i64 = 18;
 
 /// Adds the owner/project-scoped user-model persistence tables after the A1 journal migration.
@@ -205,30 +200,6 @@ pub struct CorrectUserModelEvidenceInput {
     pub source: ModelSource,
     /// New owner-authored episode with `supersedes` set to the prior episode.
     pub episode: EvidenceEpisode,
-}
-
-/// One source and its selected imported episodes in an atomic adoption batch.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ImportedEvidenceSource {
-    /// Pinned source revision and owner permissions.
-    pub source: ModelSource,
-    /// Validated imported episodes attributed to the source records.
-    pub episodes: Vec<EvidenceEpisode>,
-}
-
-/// Owner-authorized, replay-safe adoption of one or more imported sources.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AdoptImportedEvidenceInput {
-    /// Stable idempotency identity for this exact adoption payload.
-    pub command_id: CommandId,
-    /// Model identity.
-    pub model: UserModelId,
-    /// Explicit owner-global or project scope.
-    pub scope: ModelScope,
-    /// Model state observed before preview selection.
-    pub expected_state: ModelStateRevision,
-    /// All selected source records and their adopted episodes.
-    pub sources: Vec<ImportedEvidenceSource>,
 }
 
 /// One complete replacement of the current model revision.
@@ -661,78 +632,6 @@ fn correct_evidence_hash(
     input: &CorrectUserModelEvidenceInput,
 ) -> Result<hull_core::ContentHash, super::StoreError> {
     super::payload_hash("correct_user_model_evidence", input)
-}
-
-fn imported_evidence_hash(
-    input: &AdoptImportedEvidenceInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("adopt_imported_user_model_evidence", input)
-}
-
-fn validate_imported_batch(input: &AdoptImportedEvidenceInput) -> Result<(), super::StoreError> {
-    const MAX_SOURCES: usize = 5;
-    const MAX_EPISODES: usize = 1_000;
-    const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
-    if input.sources.is_empty() || input.sources.len() > MAX_SOURCES {
-        return Err(super::StoreError::LimitExceeded);
-    }
-    let mut source_ids = BTreeSet::new();
-    let mut episode_ids = BTreeSet::new();
-    let mut total = 0usize;
-    let mut encoded_bytes = 0usize;
-    for source_batch in &input.sources {
-        let source = &source_batch.source;
-        if !source_ids.insert(source.id())
-            || source.scope() != &input.scope
-            || source.status() != SourceStatus::Active
-            || !source.permissions().learn()
-            || source.parser_version() != IMPORTED_DECISION_PARSER_VERSION
-            || source_batch.episodes.is_empty()
-        {
-            return Err(super::StoreError::UserModelNotAuthorized);
-        }
-        for episode in &source_batch.episodes {
-            total = total.saturating_add(1);
-            encoded_bytes = encoded_bytes.saturating_add(serde_json::to_vec(episode)?.len());
-            if total > MAX_EPISODES
-                || encoded_bytes > MAX_BATCH_BYTES
-                || !episode_ids.insert(episode.id())
-                || episode.scope() != &input.scope
-                || episode.source() != source.id()
-                || episode.source_revision() != source.revision()
-                || episode.actor() != Actor::System
-                || episode.trust() != EvidenceTrust::ImportedAttributed
-                || episode.origin_event().is_some()
-            {
-                return Err(super::StoreError::UserModelNotAuthorized);
-            }
-        }
-        encoded_bytes = encoded_bytes.saturating_add(serde_json::to_vec(source)?.len());
-        if encoded_bytes > MAX_BATCH_BYTES {
-            return Err(super::StoreError::LimitExceeded);
-        }
-    }
-    Ok(())
-}
-
-fn advance_n(value: u64, count: usize) -> Result<u64, super::StoreError> {
-    value
-        .checked_add(u64::try_from(count).map_err(|source| {
-            super::StoreError::caused(super::StoreError::LimitExceeded, source)
-        })?)
-        .ok_or(super::StoreError::LimitExceeded)
-}
-
-fn same_record_ignoring_timestamp(left: &str, right: &str) -> Result<bool, super::StoreError> {
-    let mut left: serde_json::Value = serde_json::from_str(left)?;
-    let mut right: serde_json::Value = serde_json::from_str(right)?;
-    if let Some(fields) = left.as_object_mut() {
-        fields.remove("recorded_at");
-    }
-    if let Some(fields) = right.as_object_mut() {
-        fields.remove("recorded_at");
-    }
-    Ok(left == right)
 }
 
 fn controls_hash(
