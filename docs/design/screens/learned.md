@@ -31,6 +31,16 @@ Any link to Settings, Shortcuts reads as text with an underline on hover, `accen
 - **Error.** "Couldn't load what Hull has learned." with ghost small Retry in place of the list.
 - **Choices unavailable / changed elsewhere.** Keep existing copy, one muted line.
 
+## Multi-page decision import
+
+**Current behavior:** selections over the Runtime's five-file preview window can be previewed page by page, but the App makes that preview read-only. The behavior below is the next target, not shipped support.
+
+- Keep the existing file range and Previous / Next controls. Selection belongs to the page and stays with that page when navigating; bind it to the file path and candidate ID, not the row position. On a fresh preview, clear choices that no longer match, and require the user to select again for changed files. Select all selects only adoptable candidates on the visible page. Navigation never adopts.
+- Replace the read-only explanation with an **Adopt selected** action scoped to the visible page. Submit only that page's paths, matching preview and selected candidate IDs in one Runtime call. Keep each call within the existing five-file window; this is a per-call bound, not a limit on the user's file selection. There is no cross-page batch or Adopt all action.
+- After Runtime confirms success, mark those candidates adopted in this import session, show the Runtime-confirmed decision count, keep the remaining pages available and refresh the model revision before another adoption. Do not clear the whole file selection after one page succeeds.
+- If a page fails, keep its selection and show that the page was not adopted. Earlier successful pages remain adopted; do not claim the whole selection was rolled back or unchanged. If a file changed since preview, require a fresh preview of that page before retrying. Never claim a page succeeded until Runtime confirms it.
+- Preserve the existing learning-off explanation, no-adoptable-candidates state, page loading, retry and keyboard navigation. Keep page status and errors visible and announced to assistive technology.
+
 ## Keyboard
 
 Up and Down move the list, Enter opens, Esc goes up one breadcrumb level, Tab reaches Update now, then list, then detail actions.
