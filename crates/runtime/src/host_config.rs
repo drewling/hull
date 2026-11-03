@@ -321,7 +321,10 @@ impl Runtime {
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
         for registration in host_tool_registrations(project, root, data_dir) {
-            if registration.project_scope() != Some(project) {
+            if registration
+                .project_scope()
+                .is_some_and(|registered_project| registered_project != project)
+            {
                 continue;
             }
             let schema = registration.schema();
@@ -1503,6 +1506,45 @@ mod tests {
             .shutdown(crate::ShutdownMode::Drain)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn project_host_context_includes_web_tools_in_provider_catalog() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(crate::RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Web tool catalog".into(),
+                root: Some(project_root),
+            })
+            .await
+            .unwrap();
+
+        runtime
+            .register_host_project_context(&data_dir, project)
+            .await
+            .unwrap();
+        {
+            let contexts = runtime.inner.project_host_contexts.read().unwrap();
+            let context = contexts.get(&project).unwrap();
+            for name in ["web_search", "web_fetch"] {
+                assert!(context.tools.contains_key(name), "missing {name}");
+            }
+        }
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     #[test]
