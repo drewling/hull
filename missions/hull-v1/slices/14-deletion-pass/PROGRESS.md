@@ -9,6 +9,11 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
 - This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
 
+## Runtime API audit (2026-11-03)
+
+- `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
+- Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
+
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
@@ -62,6 +67,8 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
 
 ## Open PRs
+
+- Runtime review-link URL projection (this PR): removes the unused URL-only projection and keeps the authorization, stale-link, and unsafe-URL cases on `authorized_review_link_activation`, the API that also handles local preview links. `cargo fmt --all -- --check`, strict Runtime Clippy, and the focused acceptance test pass (1 test).
 
 - Separate Hull chat composer draft fix (this PR, core-app-split): leaves the composer editable during startup history loading, preserves and saves edits made before loading finishes, and adds one GPUI restart regression. This remains separate from the Item 12 User Model deletion. The focused regression, formatting, and strict app Clippy pass.
 
