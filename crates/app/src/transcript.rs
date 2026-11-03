@@ -5,7 +5,6 @@ pub(crate) mod capture;
 #[cfg(test)]
 mod copy_tests;
 mod toolbar;
-mod undo;
 
 use gpui::{
     ClipboardItem, Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState,
@@ -32,10 +31,6 @@ use crate::{
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
 };
-
-pub(crate) fn undo_confirmation_tab_bindings() -> [gpui::KeyBinding; 2] {
-    undo::undo_confirmation_tab_bindings()
-}
 
 const LIST_OVERDRAW: f32 = 180.0;
 
@@ -71,31 +66,6 @@ pub(crate) struct TranscriptView {
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
     tool_activity_generation: u64,
-    undo_phase: UndoPhase,
-    undo_file_count: Option<usize>,
-    undo_check_error: Option<String>,
-    undo_result: Option<Result<hull_runtime::ProjectUndoResult, String>>,
-    #[cfg(test)]
-    undo_dispatch_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    #[cfg(test)]
-    undo_activation_capture_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    #[cfg(test)]
-    undo_button_click_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    undo_generation: u64,
-    undo_task: Option<Task<()>>,
-    undo_button_focus: FocusHandle,
-    undo_confirm_focus: FocusHandle,
-    undo_cancel_focus: FocusHandle,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum UndoPhase {
-    #[default]
-    Disabled,
-    Checking,
-    Ready,
-    Confirming,
-    Restoring,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -143,7 +113,6 @@ impl TranscriptView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        undo_button_focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -181,27 +150,6 @@ impl TranscriptView {
             tool_activity: None,
             tool_activity_task: None,
             tool_activity_generation: 0,
-            undo_phase: if history_lookup_allowed {
-                UndoPhase::Ready
-            } else {
-                UndoPhase::Disabled
-            },
-            undo_file_count: None,
-            undo_check_error: None,
-            undo_result: None,
-            #[cfg(test)]
-            undo_dispatch_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            #[cfg(test)]
-            undo_activation_capture_count: std::sync::Arc::new(
-                std::sync::atomic::AtomicUsize::new(0),
-            ),
-            #[cfg(test)]
-            undo_button_click_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            undo_generation: 0,
-            undo_task: None,
-            undo_button_focus,
-            undo_confirm_focus: cx.focus_handle().tab_stop(true),
-            undo_cancel_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
         #[cfg(feature = "offscreen-capture")]
@@ -209,7 +157,6 @@ impl TranscriptView {
             return view;
         }
         view.load_next_page(cx);
-        view.refresh_undo_availability(cx);
         view
     }
 
@@ -225,7 +172,6 @@ impl TranscriptView {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
         let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
-        let undo_state_changed = self.target != target || self.run != run;
         if selection_matches
             && self.target == target
             && self.run == run
@@ -248,11 +194,6 @@ impl TranscriptView {
         self.seat_name = seat.display_name;
         self.run = run;
         self.history_lookup_allowed = history_lookup_allowed;
-        self.undo_phase = if history_lookup_allowed {
-            UndoPhase::Ready
-        } else {
-            UndoPhase::Disabled
-        };
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
@@ -269,17 +210,7 @@ impl TranscriptView {
         self.tool_activity = None;
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
-        self.undo_task = None;
-        self.undo_generation = self.undo_generation.wrapping_add(1);
-        self.undo_result = None;
-        if undo_state_changed {
-            self.undo_file_count = None;
-            self.undo_check_error = None;
-        }
         self.load_next_page(cx);
-        if undo_state_changed {
-            self.refresh_undo_availability(cx);
-        }
         cx.notify();
     }
 
@@ -334,12 +265,6 @@ impl TranscriptView {
         self.load_task = None;
         self.run = Some(started.run);
         self.history_lookup_allowed = false;
-        self.undo_phase = UndoPhase::Disabled;
-        self.undo_file_count = None;
-        self.undo_check_error = None;
-        self.undo_result = None;
-        self.undo_task = None;
-        self.undo_generation = self.undo_generation.wrapping_add(1);
         self.blocks.clear();
         self.code_scroll_controls.clear();
         self.expanded_research_results.clear();
@@ -901,7 +826,7 @@ impl TranscriptView {
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let weak = cx.entity().downgrade();
         div()
@@ -913,7 +838,6 @@ impl Render for TranscriptView {
             .flex_col()
             .bg(theme.bg)
             .child(self.render_toolbar(&theme, cx))
-            .children(self.render_undo_feedback(window, &theme, cx))
             .child(self.render_content(&theme, cx, &weak))
     }
 }
@@ -1960,6 +1884,54 @@ mod tests {
     }
 
     #[test]
+    fn transcript_role_labels_are_plain_and_user_facing() {
+        assert_eq!(role_label(Role::User), "You");
+        assert_eq!(role_label(Role::Assistant), "Assistant");
+    }
+
+    #[test]
+    fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
+        assert_eq!(
+            transcript_segments("before\r\n~~~~rust\r\nline\r\n~~~~~\r\nafter\r\n"),
+            vec![
+                TranscriptSegment::Text("before\r\n".to_owned()),
+                TranscriptSegment::Code("line".to_owned()),
+                TranscriptSegment::Text("after\r\n".to_owned()),
+            ]
+        );
+        assert_eq!(
+            transcript_segments("plain\n```rust\nnot closed"),
+            vec![TranscriptSegment::Text(
+                "plain\n```rust\nnot closed".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
+        assert_eq!(transcript_truncation_notice(false), None);
+        assert_eq!(
+            transcript_truncation_notice(true),
+            Some("More transcript entries are available.")
+        );
+    }
+
+    #[test]
+    fn active_run_mark_only_appears_before_output_during_an_active_run() {
+        assert!(should_show_active_run_waiting(
+            ActiveRunWaitingState::WaitingForOutput
+        ));
+        for state in [
+            ActiveRunWaitingState::NoRun,
+            ActiveRunWaitingState::NotWaiting,
+            ActiveRunWaitingState::HasOutput,
+            ActiveRunWaitingState::UsingTool,
+        ] {
+            assert!(!should_show_active_run_waiting(state));
+        }
+    }
+
+    #[test]
     fn search_result_copy_redacts_untrusted_urls_and_keeps_status_details() {
         let result = research_result_from_json(
             r#"{"query":"private query","status":"partial","content_notice":"Search results are untrusted web content.","results":[{"title":"Guide https://title.example/?key=title-secret","provider":"Example","snippet":"Read https://snippet.example/?key=snippet-secret","url":"https://search.example/path?token=raw-secret#section"}],"attempts":[]}"#,
@@ -2097,54 +2069,6 @@ mod tests {
         assert!(!copied.contains("private.example"));
         assert!(!copied.contains("/account/reset"));
         assert!(!copied.contains("secret"));
-    }
-
-    #[test]
-    fn transcript_role_labels_are_plain_and_user_facing() {
-        assert_eq!(role_label(Role::User), "You");
-        assert_eq!(role_label(Role::Assistant), "Assistant");
-    }
-
-    #[test]
-    fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
-        assert_eq!(
-            transcript_segments("before\r\n~~~~rust\r\nline\r\n~~~~~\r\nafter\r\n"),
-            vec![
-                TranscriptSegment::Text("before\r\n".to_owned()),
-                TranscriptSegment::Code("line".to_owned()),
-                TranscriptSegment::Text("after\r\n".to_owned()),
-            ]
-        );
-        assert_eq!(
-            transcript_segments("plain\n```rust\nnot closed"),
-            vec![TranscriptSegment::Text(
-                "plain\n```rust\nnot closed".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
-        assert_eq!(transcript_truncation_notice(false), None);
-        assert_eq!(
-            transcript_truncation_notice(true),
-            Some("More transcript entries are available.")
-        );
-    }
-
-    #[test]
-    fn active_run_mark_only_appears_before_output_during_an_active_run() {
-        assert!(should_show_active_run_waiting(
-            ActiveRunWaitingState::WaitingForOutput
-        ));
-        for state in [
-            ActiveRunWaitingState::NoRun,
-            ActiveRunWaitingState::NotWaiting,
-            ActiveRunWaitingState::HasOutput,
-            ActiveRunWaitingState::UsingTool,
-        ] {
-            assert!(!should_show_active_run_waiting(state));
-        }
     }
 
     #[test]

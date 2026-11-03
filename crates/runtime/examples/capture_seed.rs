@@ -14,16 +14,15 @@ mod root_preflight;
 
 use futures_util::stream;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer,
-    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
-    LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
-    ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId, ProjectRelativePath, QueueItemId,
-    ReviewLink, Role, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourcePermissions,
-    SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
-    TodoStatus, UserModelProposalId, UserModelRevisionId,
+    Actor, AnswerOrigin, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
+    ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
+    DecisionValue, Generation, LearningControls, Message, MessageId, MissionId,
+    ModelProposalReplayKey, ModelScope, ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId,
+    ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId, Scope, SeatId, SliceId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -37,7 +36,7 @@ use hull_runtime::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
-    ProjectMutationAfterImage, ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
+    ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
 };
 use std::{
     fs,
@@ -58,17 +57,10 @@ const ABSTAIN_OUTPUT: &str =
     r#"{"abstain":true,"reason":"The available examples do not settle this choice yet."}"#;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum UndoFixtureMode {
-    Success,
-    Conflict,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
     Proposal { single_option: bool },
     Todo { stress: bool },
-    Undo(UndoFixtureMode),
     Approve,
     ResolveBlock,
     Sidebar,
@@ -257,14 +249,6 @@ fn parse_args(
             CaptureFixture::Todo { stress: true },
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--undo-success-fixture") => (
-            CaptureFixture::Undo(UndoFixtureMode::Success),
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--undo-conflict-fixture") => (
-            CaptureFixture::Undo(UndoFixtureMode::Conflict),
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some("--approve-fixture") => (
             CaptureFixture::Approve,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -312,7 +296,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--review-links-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--review-links-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
     );
 }
 
@@ -343,10 +327,6 @@ async fn seed(
             single_option: true
         }
     );
-    let undo_fixture = match fixture {
-        CaptureFixture::Undo(mode) => Some(mode),
-        _ => None,
-    };
     let approve_fixture = matches!(fixture, CaptureFixture::Approve);
     let resolve_block_fixture = matches!(fixture, CaptureFixture::ResolveBlock);
     fs::create_dir_all(root)?;
@@ -384,16 +364,7 @@ async fn seed(
 
     if !proposal_fixture && !resolve_block_fixture && !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(
-            &store,
-            &artifacts,
-            root,
-            project,
-            seat,
-            task,
-            todo_stress_fixture,
-            undo_fixture,
-        )?;
+        seed_transcript(&store, &artifacts, project, seat, task, todo_stress_fixture)?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -864,12 +835,10 @@ async fn seed_sidebar_fixture(
 fn seed_transcript(
     store: &Store,
     artifacts: &std::path::Path,
-    root: &std::path::Path,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
     stress_fixture: bool,
-    undo_fixture: Option<UndoFixtureMode>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = store.begin_project_operation(project)?;
     let fence = store
@@ -933,96 +902,6 @@ fn seed_transcript(
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;
-    if let Some(mode) = undo_fixture {
-        seed_undo_mutation_round(store, root, project, seat, run, fence, mode)?;
-        let attempt = AttemptId::new();
-        operation.bind_generation(run, attempt)?;
-        store.start_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "capture-only".to_owned(),
-                route: "local-undo-fixture".to_owned(),
-                model: "illustrative-sample".to_owned(),
-                source_revision,
-                credential_ref: None,
-            },
-            fence,
-            &operation.as_ref(),
-        )?;
-        store.transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Completed,
-            fence,
-            &operation.as_ref(),
-        )?;
-        store.transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        )?;
-        operation.complete_generation(store)?;
-    }
-    Ok(())
-}
-
-fn seed_undo_mutation_round(
-    store: &Store,
-    root: &std::path::Path,
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    fence: hull_core::OwnerFence,
-    mode: UndoFixtureMode,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let long_path = ProjectRelativePath::new(
-        "docs/release/notes/this-is-a-deliberately-long-path-for-the-undo-conflict-list.md",
-    )?;
-    let mut files = vec![(
-        ProjectRelativePath::new("src/worker.rs")?,
-        b"before: worker\n".as_slice(),
-        b"after: worker\n".as_slice(),
-    )];
-    if mode == UndoFixtureMode::Conflict {
-        files.push((
-            long_path.clone(),
-            b"before: release notes\n".as_slice(),
-            b"after: release notes\n".as_slice(),
-        ));
-    }
-
-    for (path, before, _) in &files {
-        let full_path = root.join(path.as_str());
-        fs::create_dir_all(
-            full_path
-                .parent()
-                .ok_or("undo fixture path has no parent")?,
-        )?;
-        fs::write(&full_path, before)?;
-        store.capture_project_mutation_before(root, project, run, seat, 1, path, fence)?;
-    }
-
-    let mut after_images = Vec::with_capacity(files.len());
-    for (path, _, after) in &files {
-        fs::write(root.join(path.as_str()), after)?;
-        after_images.push(ProjectMutationAfterImage {
-            path: path.clone(),
-            after_hash: Some(ContentHash::sha256(after)),
-        });
-    }
-    store.complete_project_mutation_snapshots(project, run, seat, 1, &after_images, fence)?;
-
-    if mode == UndoFixtureMode::Conflict {
-        fs::write(
-            root.join(long_path.as_str()),
-            b"changed by a person after the seat finished\n",
-        )?;
-    }
     Ok(())
 }
 
