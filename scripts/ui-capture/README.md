@@ -2,7 +2,18 @@
 
 Native screenshots of the built app, taken any time. The app launches in the background, its window is parked off screen, keys go to the process directly, and `screencapture -l` reads the window. It does not take focus, move the owner's windows, or wait for idle time.
 
-## Offscreen mode (preferred)
+## Shared dev build (use this first)
+
+One signed release build with the capture feature lives in `~/.hull-target-dev`. Do not build your own release binary for screenshots.
+
+```sh
+scripts/ui-capture/dev.sh build   # design-designer rebuilds after each staging merge batch
+scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
+```
+
+`shot` prints the binary SHA and mtime, then writes the PNGs. Default store is a fresh scratch dir. Pass `-- --data-dir <dir>` to use a seeded one.
+
+## Offscreen mode
 
 `HULL_CAPTURE_OFFSCREEN=1` runs the scenario inside the app against a window that is never shown, and reads each `shot` back from the renderer. Nothing depends on window placement, Spaces, focus, Accessibility permission or an unlocked screen, so the limits below do not apply. Build the app with the capture feature first:
 

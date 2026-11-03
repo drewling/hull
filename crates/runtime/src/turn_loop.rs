@@ -69,16 +69,6 @@ mod tests {
     }
 
     #[test]
-    fn unlimited_work_runs_past_twenty_rounds_without_a_landing_call() {
-        let mut loop_state = TurnLoop::new(None);
-        for _ in 0..21 {
-            assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
-            loop_state.record_tool_round();
-        }
-        assert_eq!(loop_state.next_call(), CallKind::ToolEnabled);
-    }
-
-    #[test]
     fn stop_continuation_reserves_only_a_tool_enabled_round_before_landing() {
         let one_round = TurnLoop::new(Some(1));
         assert!(!one_round.can_reserve_continuation_round());

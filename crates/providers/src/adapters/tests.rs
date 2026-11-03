@@ -87,6 +87,24 @@ fn anthropic_request_maps_effort_and_output_cap() {
 }
 
 #[test]
+fn anthropic_request_uses_a_higher_default_for_canonical_models() {
+    let mut route = route("https://api.anthropic.com".into());
+    route.model = "claude-haiku-5-5".into();
+    let input = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        route,
+        vec![text_message(Role::User, "hi")],
+        Vec::new(),
+        None,
+    );
+
+    let body = super::anthropic::request_body(&input).expect("valid Anthropic request");
+
+    assert_eq!(body["max_tokens"], 16_384);
+}
+
+#[test]
 fn anthropic_requests_enable_ephemeral_prompt_caching() {
     let input = request(
         "https://api.anthropic.com".into(),

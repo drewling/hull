@@ -1,10 +1,15 @@
 use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::{page_title, section_heading};
+use crate::components::{error_state, loading_state, page_title, section_heading};
 use gpui_component::FocusableExt;
 
+pub(super) struct ProjectHomeViewInput<'a> {
+    pub(super) model: Option<&'a ProjectHomeModel>,
+    pub(super) fallback_project_name: Option<&'a str>,
+}
+
 pub(super) fn project_home_view(
-    model: Option<&ProjectHomeModel>,
+    input: &ProjectHomeViewInput<'_>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     main_content_focus: &gpui::FocusHandle,
@@ -12,7 +17,14 @@ pub(super) fn project_home_view(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
-    let project_name = model.map_or("Project", ProjectHomeModel::project_name);
+    let ProjectHomeViewInput {
+        model,
+        fallback_project_name,
+    } = *input;
+    let project_name = model
+        .map(ProjectHomeModel::project_name)
+        .or(fallback_project_name)
+        .unwrap_or("Project");
     let new_work_shortcut = cx
         .try_global::<crate::keymap::KeymapState>()
         .and_then(|keymap| {
@@ -42,6 +54,8 @@ pub(super) fn project_home_view(
             window,
             cx,
         ));
+    } else {
+        content = content.child(loading_state("Loading project", theme));
     }
     div()
         .id("project-home-scroll")
@@ -281,14 +295,12 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
             ProjectHomeSection::Loading => metadata = metadata.child("Loading seats"),
             ProjectHomeSection::Failed(_) => metadata = metadata.child("Seat count unavailable"),
         }
-        if model.cost.coverage != ProjectCostCoverage::Unknown {
-            metadata = metadata.child(
-                h_flex()
-                    .gap(px(spacing::XXXS))
-                    .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
-                    .child(project_cost_label(model)),
-            );
-        }
+        metadata = metadata.child(
+            h_flex()
+                .gap(px(spacing::XXXS))
+                .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
+                .child(project_cost_label(model)),
+        );
         if let Some(issue) = model.recovery_issue {
             metadata = metadata.child(issue.wake_admission_message());
         }
@@ -658,15 +670,7 @@ pub(super) fn project_home_section(
 }
 
 pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
-    project_home_section(
-        title,
-        div()
-            .h(px(PROJECT_HOME_ROW_HEIGHT))
-            .w(px(180.))
-            .rounded(px(CONTROL_RADIUS))
-            .bg(theme.hover),
-        theme,
-    )
+    project_home_section(title, loading_state("Loading", theme), theme)
 }
 
 pub(super) fn project_home_error_section(
@@ -678,20 +682,15 @@ pub(super) fn project_home_error_section(
     let weak = shell.clone();
     project_home_section(
         title,
-        h_flex()
-            .gap(px(spacing::XS))
-            .text_size(px(META_SIZE))
-            .text_color(theme.text_muted)
-            .child(project_load_error_label(error))
-            .child(
-                Button::new("retry-project-home")
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, AppShell::request_project_home_load);
-                    }),
-            ),
+        error_state(
+            format!("retry-project-home-{title}"),
+            project_load_error_label(error),
+            false,
+            move |_, _, cx| {
+                let _ = weak.update(cx, AppShell::request_project_home_load);
+            },
+            theme,
+        ),
         theme,
     )
 }

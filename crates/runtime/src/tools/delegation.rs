@@ -2,7 +2,7 @@ use crate::{
     CommandId, ContentBlock, CreateWorkInput, Runtime, RuntimeError, ToolExecutionContext,
 };
 use hull_core::{
-    Message, MessageId, MissionId, QueueItemId, Role, Scope, SliceId, TaskId, ToolCall,
+    Message, MessageId, MissionId, QueueItemId, Role, Scope, SeatId, SliceId, TaskId, ToolCall,
     ToolOutcome, WakeId,
 };
 use serde::Deserialize;
@@ -31,16 +31,17 @@ pub(crate) async fn delegate_work(
             reason: "work delegation was admitted but did not start".into(),
         };
     }
-    let Ok(arguments) = serde_json::from_value::<DelegateWorkArguments>(call.arguments().clone())
-    else {
-        return invalid_arguments();
+    let arguments = match parse_arguments(call.arguments().clone()) {
+        Ok(arguments) => arguments,
+        Err(outcome) => return outcome,
     };
-    if arguments.instruction.trim().is_empty() {
-        return invalid_arguments();
-    }
     let project = context.run.scope.project();
     let Ok(scope) = Scope::new(project, arguments.mission, arguments.slice) else {
-        return invalid_arguments();
+        return invalid_arguments(
+            "mission",
+            "is invalid for the selected slice",
+            "the mission that contains the slice, or set `slice` to null",
+        );
     };
     let call_uuid = call.id().as_uuid();
     let task = TaskId::from_uuid(call_uuid);
@@ -82,10 +83,90 @@ pub(crate) async fn delegate_work(
     }
 }
 
-fn invalid_arguments() -> ToolOutcome {
+fn parse_arguments(value: serde_json::Value) -> Result<DelegateWorkArguments, ToolOutcome> {
+    const FIELDS: [(&str, &str); 7] = [
+        ("title", "a string containing the work title"),
+        ("outcome", "a string describing the intended result"),
+        (
+            "done_condition",
+            "a string describing when the work is complete",
+        ),
+        (
+            "instruction",
+            "a non-empty string with the instructions the worker should follow",
+        ),
+        (
+            "owner",
+            "the ID of an existing seat in this project as a string",
+        ),
+        (
+            "mission",
+            "a valid mission ID string, or null when no mission scope is needed",
+        ),
+        (
+            "slice",
+            "a valid slice ID string, or null when no slice scope is needed",
+        ),
+    ];
+    let Some(object) = value.as_object() else {
+        return Err(invalid_arguments(
+            "arguments",
+            "must be an object",
+            "an object containing all seven required fields",
+        ));
+    };
+
+    for (field, expected) in FIELDS {
+        if !object.contains_key(field) {
+            return Err(invalid_arguments(field, "is missing", expected));
+        }
+    }
+    if object
+        .keys()
+        .any(|field| !FIELDS.iter().any(|(known, _)| known == field))
+    {
+        return Err(invalid_arguments(
+            "arguments",
+            "contains an unsupported field",
+            "only title, outcome, done_condition, instruction, owner, mission, and slice",
+        ));
+    }
+
+    for (field, expected) in &FIELDS[..4] {
+        let Some(text) = object.get(*field).and_then(serde_json::Value::as_str) else {
+            return Err(invalid_arguments(field, "is invalid", expected));
+        };
+        if *field == "instruction" && text.trim().is_empty() {
+            return Err(invalid_arguments(field, "is invalid", expected));
+        }
+    }
+
+    let owner = &object["owner"];
+    if !owner.is_string() || serde_json::from_value::<SeatId>(owner.clone()).is_err() {
+        return Err(invalid_arguments("owner", "is invalid", FIELDS[4].1));
+    }
+    let mission = &object["mission"];
+    if !mission.is_null() && serde_json::from_value::<MissionId>(mission.clone()).is_err() {
+        return Err(invalid_arguments("mission", "is invalid", FIELDS[5].1));
+    }
+    let slice = &object["slice"];
+    if !slice.is_null() && serde_json::from_value::<SliceId>(slice.clone()).is_err() {
+        return Err(invalid_arguments("slice", "is invalid", FIELDS[6].1));
+    }
+
+    serde_json::from_value(value).map_err(|_| {
+        invalid_arguments(
+            "arguments",
+            "are invalid",
+            "all seven required fields with the documented values",
+        )
+    })
+}
+
+fn invalid_arguments(field: &str, problem: &str, expected: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_delegation".into(),
-        message: "delegation needs a title, outcome, completion condition, authored instruction, and project seat".into(),
+        message: format!("Delegation field `{field}` {problem}. Send {expected}."),
     }
 }
 
@@ -109,5 +190,27 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         _ => ToolOutcome::Unknown {
             reason: "delegation outcome is uncertain; read project work before retrying".into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_arguments;
+    use hull_core::ToolOutcome;
+
+    #[test]
+    fn invalid_delegation_result_names_the_missing_field_and_expected_value() {
+        let Err(outcome) = parse_arguments(serde_json::json!({ "title": "Example work" })) else {
+            panic!("missing delegation fields must be rejected");
+        };
+
+        let ToolOutcome::Error { code, message } = outcome else {
+            panic!("invalid delegation arguments must return a tool error");
+        };
+        assert_eq!(code, "invalid_delegation");
+        assert_eq!(
+            message,
+            "Delegation field `outcome` is missing. Send a string describing the intended result."
+        );
     }
 }
