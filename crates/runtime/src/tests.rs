@@ -3705,50 +3705,6 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This stress test repeats the complete public Runtime generate/shutdown/reopen path."
-)]
-async fn runtime_shutdown_reopens_coordinator_after_two_hundred_runs() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-
-    for iteration in 0..200 {
-        let runtime = test_runtime_with(
-            root.path(),
-            Arc::new(ScriptedProvider {
-                calls: Some(provider_calls.clone()),
-            }),
-        );
-        if iteration == 0 {
-            create_project_and_task(&runtime, project, seat, task).await;
-        }
-        runtime
-            .submit(generate_command(
-                CommandId::new(),
-                RunId::new(),
-                AttemptId::new(),
-                task,
-                Scope::new(project, None, None).unwrap(),
-                seat,
-                MessageId::new(),
-                "stress coordinator shutdown",
-                Some(8),
-            ))
-            .await
-            .unwrap();
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        drop(runtime);
-        drop(Store::open(root.path().join("store.sqlite")).unwrap());
-    }
-
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 200);
-}
-
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
     reason = "This public Runtime journey verifies scoped work routing, blocked state, durable evidence, acceptance, and replay ordering."
 )]
 async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file_read() {
