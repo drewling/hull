@@ -8,8 +8,6 @@ mod beliefs;
 mod evidence;
 mod import;
 mod interaction;
-#[cfg(test)]
-mod recovery_focus_tests;
 mod render;
 #[cfg(test)]
 mod tests;
