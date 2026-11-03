@@ -18,7 +18,8 @@ impl HullConversationView {
             .sum::<usize>()
             .clamp(MIN_COMPOSER_LINES, MAX_COMPOSER_LINES);
         let editor_height = f32::from(u16::try_from(estimated_lines).unwrap_or(10))
-            * HULL_CHAT_COMPOSER_LINE_HEIGHT;
+            * HULL_CHAT_COMPOSER_LINE_HEIGHT
+            + 4.0;
         div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))

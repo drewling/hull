@@ -612,7 +612,6 @@ impl Store {
             project_root.as_ref(),
             command_id,
             fence,
-            false,
             Some(operation),
         )
     }
@@ -622,9 +621,9 @@ impl Store {
         project_root: &Path,
         command_id: CommandId,
         fence: OwnerFence,
-        use_recorded_owner: bool,
         operation: Option<&ProjectOperationRef>,
     ) -> Result<StagedWriteRecord, StoreError> {
+        let use_recorded_owner = operation.is_none();
         let intent = self.staged_write_intent(command_id)?;
         if let Some(record) = intent.settled {
             return Ok(record);
@@ -829,44 +828,6 @@ impl Store {
         })
     }
 
-    /// Reconciles all writes for the project and returns their command/path-correlated outcomes.
-    /// A live recovery must be registered for the project. The use is counted for the complete
-    /// scan and install loop.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed store error for invalid roots, stale fences, malformed staged records, or
-    /// filesystem/database failures.
-    pub fn reconcile_staged_writes(
-        &self,
-        project_root: impl AsRef<Path>,
-        project: ProjectId,
-        fence: OwnerFence,
-        recovery: &RecoveryRef,
-    ) -> Result<Vec<StagedWriteRecord>, StoreError> {
-        let _recovery_use = recovery.enter(self, project)?;
-        let commands = self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT command_id FROM staged_writes WHERE project_id=?1 ORDER BY rowid",
-            )?;
-            let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
-            rows.map(|row| parse_id::<CommandId>(&row?))
-                .collect::<Result<Vec<_>, StoreError>>()
-        })?;
-        commands
-            .into_iter()
-            .map(|command| {
-                self.install_staged_write_internal(
-                    project_root.as_ref(),
-                    command,
-                    fence,
-                    false,
-                    None,
-                )
-            })
-            .collect()
-    }
-
     /// Reconciles only existing pending intents for a project using each run's immutable owner.
     ///
     /// This startup-recovery path does not authorize new writes and is safe after ownership
@@ -917,8 +878,7 @@ impl Store {
             if intent.project != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            match self.install_staged_write_internal(&root, command, intent.owner_fence, true, None)
-            {
+            match self.install_staged_write_internal(&root, command, intent.owner_fence, None) {
                 Ok(record) => reconciled.push(record),
                 Err(StoreError::WorkBlocked | StoreError::WrongOwner) => {}
                 Err(error) => return Err(error),

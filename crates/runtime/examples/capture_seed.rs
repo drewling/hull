@@ -5,8 +5,6 @@
 //! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
 //! the Store through the Runtime, the same path a real workspace uses.
 
-#[path = "capture_seed/recently_done.rs"]
-mod recently_done;
 #[path = "capture_seed/root_preflight.rs"]
 mod root_preflight;
 
@@ -60,7 +58,6 @@ enum CaptureFixture {
     Sidebar,
     RootlessProject,
     RevokedLead,
-    RecentlyDone,
     ReviewLinks,
 }
 
@@ -245,10 +242,6 @@ fn parse_args(
             CaptureFixture::RevokedLead,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--recently-done-fixture") => (
-            CaptureFixture::RecentlyDone,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some("--review-links-fixture") => (
             CaptureFixture::ReviewLinks,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -264,7 +257,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--review-links-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -278,9 +271,8 @@ async fn seed(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
     );
-    let recently_done_fixture = matches!(fixture, CaptureFixture::RecentlyDone);
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
-    let todo_fixture = sidebar_fixture || recently_done_fixture;
+    let todo_fixture = sidebar_fixture;
     let single_option_fixture = matches!(
         fixture,
         CaptureFixture::Proposal {
@@ -312,14 +304,6 @@ async fn seed(
     if sidebar_fixture {
         seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
     }
-    if recently_done_fixture {
-        let seat = seat_ids
-            .iter()
-            .find_map(|(name, id)| (*name == "Builder").then_some(*id))
-            .ok_or("Recently done fixture needs a Builder seat")?;
-        recently_done::seed(&runtime, &artifacts, project, seat).await?;
-    }
-
     if !proposal_fixture && !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
         seed_transcript(&store, &artifacts, project, seat, task)?;
