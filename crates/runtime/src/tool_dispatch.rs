@@ -605,6 +605,17 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectCreateSeat { project } = &registration.backend {
+            team_composition::create_seat(
+                self,
+                *project,
+                context.owner.seat,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
             team_composition::set_seat_pod(
                 self,
@@ -1211,6 +1222,7 @@ fn validate_tool_backend(
         };
     }
     if let ToolBackend::ProjectCreatePod { project }
+    | ToolBackend::ProjectCreateSeat { project }
     | ToolBackend::ProjectRenamePod { project }
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
@@ -1269,6 +1281,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
         ToolBackend::ProjectApplyPatch { .. }
         | ToolBackend::ProjectCreatePod { .. }
+        | ToolBackend::ProjectCreateSeat { .. }
         | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectUpdateLeadSeatInstructions { .. }
