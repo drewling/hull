@@ -50,12 +50,20 @@ pub(super) async fn retry(
     command: CommandId,
 ) -> Result<Value, CliError> {
     let context = DecisionReadContext::for_local_user(vec![project])?;
-    let input = runtime
+    let mut input = runtime
         .recover_compact_request(&context, project, seat, command, CancellationToken::new())
         .await?;
-    let owner = input.owner;
+    let (owner, holder) = super::seat_send::acquire_compact_owner(
+        runtime,
+        project,
+        seat,
+        command,
+        hull_core::Timestamp::now(),
+    )
+    .await?;
+    input.owner = owner;
     let result = dispatch(runtime, input).await;
-    release_owner(runtime, project, owner, &owner_holder(command)).await;
+    release_owner(runtime, project, owner, &holder).await;
     result
 }
 
