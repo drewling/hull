@@ -26,7 +26,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 
 - [ ] 11. Decisions view, ui-impl-2 (3k)
 - [ ] 12. User model, core-app-split (4k)
-- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [ ] 13. Briefing, away, startup snapshot, core-qa (4k; active after reassignment from core-impl-2. Initial away change removes a redundant full-journal duplicate-interval pre-scan; briefing and snapshot review remains.)
 - [ ] 14. Project home and events, ui-impl (2k)
 - [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
 - [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1268; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
