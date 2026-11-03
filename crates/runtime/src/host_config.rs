@@ -1507,7 +1507,13 @@ mod tests {
             .as_ref()
             .map(|paths| paths.project_root.as_path());
 
-        assert_eq!(configured_root, Some(project_root.as_path()));
+        assert_eq!(
+            configured_root
+                .map(std::fs::canonicalize)
+                .transpose()
+                .unwrap(),
+            Some(std::fs::canonicalize(&project_root).unwrap())
+        );
         opened
             .runtime
             .shutdown(crate::ShutdownMode::Drain)
