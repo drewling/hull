@@ -698,8 +698,8 @@ impl ComposerPill {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state,
-            simulated_preview: false,
-            simulated_status_external: true,
+            preview: crate::voice_controls::VoiceControlPreview::Live,
+            status_source: crate::voice_controls::VoiceStatusSource::External,
             recording_cancel_visibility: self.recording_cancel_visibility,
             status: None,
             disabled_reason: self.voice_disabled_reason.clone(),
