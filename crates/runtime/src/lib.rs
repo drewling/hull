@@ -80,7 +80,6 @@ pub mod startup_env;
 mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
-pub mod terminal;
 mod todo;
 mod todo_nudge;
 mod tool_activity;
@@ -159,10 +158,6 @@ pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
     TranscriptMessageBlock,
-};
-pub use terminal::{
-    StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
-    TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -259,7 +254,7 @@ use std::{
 #[cfg(test)]
 use std::{ffi::OsString, fs};
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
+    sync::{Mutex as AsyncMutex, Notify, broadcast},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -700,10 +695,7 @@ struct RuntimeInner {
     routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
-    terminals: Arc<terminal::TerminalRuntime>,
     shell_tasks: Arc<shell::ShellTasks>,
-    terminal_input_gate: AsyncMutex<()>,
-    terminal_input_queue: Semaphore,
     #[cfg(target_os = "macos")]
     voice: voice::VoiceRuntime,
     #[cfg(test)]
@@ -911,8 +903,6 @@ impl Runtime {
     pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let result = match command {
-            RuntimeCommand::StartTerminal(input) => self.start_terminal(input).await,
-            RuntimeCommand::StopTerminal(input) => self.stop_terminal(input).await,
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
