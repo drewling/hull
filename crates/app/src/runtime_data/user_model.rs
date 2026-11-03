@@ -10,7 +10,7 @@ use hull_runtime::{
     RemoveModelSourceInput, UserModelSnapshot,
 };
 use hull_runtime::{
-    EnsureNativeSeatForStart, EvidenceEpisodePage, ImportAdoptionSelection, ImportPreview,
+    EnsureNativeSeatForStart, EvidenceEpisodePage, ImportAdoptionPage, ImportPreview,
     RewriteUserModelInput, RewriteUserModelOutcome, RuntimeCommand, RuntimeError,
 };
 use std::path::PathBuf;
@@ -43,9 +43,7 @@ pub(crate) struct UserModelImportRequest {
     pub model: UserModelId,
     pub scope: ModelScope,
     pub expected_state: hull_core::ModelStateRevision,
-    pub paths: Vec<PathBuf>,
-    pub preview: ImportPreview,
-    pub selections: Vec<ImportAdoptionSelection>,
+    pub pages: Vec<ImportAdoptionPage>,
 }
 
 struct UserModelUpdateRequest {
@@ -213,23 +211,19 @@ impl RuntimeProjectData {
             model,
             scope,
             expected_state,
-            paths,
-            preview,
-            selections,
+            pages,
         } = request;
         let result = if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
                     runtime
-                        .adopt_user_model_import(
+                        .adopt_user_model_import_pages(
                             command_id,
                             model,
                             scope,
                             expected_state,
-                            paths,
-                            preview,
-                            selections,
+                            pages,
                         )
                         .await
                 })

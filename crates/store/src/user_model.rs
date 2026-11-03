@@ -670,8 +670,9 @@ fn imported_evidence_hash(
 }
 
 fn validate_imported_batch(input: &AdoptImportedEvidenceInput) -> Result<(), super::StoreError> {
-    const MAX_SOURCES: usize = 5;
     const MAX_EPISODES: usize = 1_000;
+    // Each imported source must carry at least one episode, so the episode bound also caps files.
+    const MAX_SOURCES: usize = MAX_EPISODES;
     const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
     if input.sources.is_empty() || input.sources.len() > MAX_SOURCES {
         return Err(super::StoreError::LimitExceeded);

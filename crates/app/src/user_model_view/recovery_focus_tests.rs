@@ -868,7 +868,7 @@ fn keyboard_scope_change_discards_selected_import_preview(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui::TestAppContext) {
+fn multi_file_import_pages_keep_selections_across_navigation(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
     let (host, window) = open_page(test_cx, &fixture.data);
@@ -907,14 +907,8 @@ fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui:
             let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
             view.toggle_import_candidate(0, candidate_id.clone(), cx);
             view.select_all_import_candidates(cx);
-            assert!(view.import_panel.selected.is_empty());
-
-            // Even a stale or synthetic selection cannot bypass the read-only boundary.
-            view.import_panel.selected.insert((0, candidate_id));
-            view.adopt_selected_import(cx);
-            assert!(!view.activity.is_busy());
-            assert!(view.import_panel.error.is_none());
-            view.import_panel.selected.clear();
+            assert_eq!(view.import_panel.selected.len(), IMPORT_FILE_WINDOW_SIZE);
+            assert_eq!(view.import_panel.adoption_pages.len(), 1);
             view.preview_import_page(1, cx);
         });
     });
@@ -925,20 +919,43 @@ fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui:
     });
 
     window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let preview = view
+                .import_panel
+                .preview
+                .as_ref()
+                .expect("last page preview");
+            assert_eq!(view.import_panel.paths, paths);
+            assert_eq!(view.import_panel.page_index, 1);
+            assert_eq!(preview.sources().len(), 1);
+            assert_eq!(
+                preview.sources()[0].candidates()[0].situation(),
+                format!("Decision {IMPORT_FILE_WINDOW_SIZE}")
+            );
+            assert_eq!(view.import_panel.selected.len(), IMPORT_FILE_WINDOW_SIZE);
+            let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
+            view.toggle_import_candidate(IMPORT_FILE_WINDOW_SIZE, candidate_id, cx);
+            assert_eq!(
+                view.import_panel.selected.len(),
+                IMPORT_FILE_WINDOW_SIZE + 1
+            );
+            assert_eq!(view.import_panel.adoption_pages.len(), 2);
+            view.preview_import_page(0, cx);
+        });
+    });
+    wait_until(&host, window, |view| {
+        !view.import_panel.loading
+            && view.import_panel.preview.is_some()
+            && view.import_panel.page_index == 0
+    });
+    window.update(|_, cx| {
         let view = host.read(cx).view.read(cx);
-        let preview = view
-            .import_panel
-            .preview
-            .as_ref()
-            .expect("last page preview");
-        assert_eq!(view.import_panel.paths, paths);
-        assert_eq!(view.import_panel.page_index, 1);
-        assert_eq!(preview.sources().len(), 1);
         assert_eq!(
-            preview.sources()[0].candidates()[0].situation(),
-            format!("Decision {IMPORT_FILE_WINDOW_SIZE}")
+            view.import_panel.selected.len(),
+            IMPORT_FILE_WINDOW_SIZE + 1
         );
-        assert!(view.import_panel.selected.is_empty());
+        assert_eq!(view.import_panel.adoption_pages.len(), 2);
     });
 }
 

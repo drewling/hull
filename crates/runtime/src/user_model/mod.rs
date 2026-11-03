@@ -18,8 +18,8 @@ use hull_store::{
 use std::{collections::BTreeSet, path::PathBuf};
 
 pub use import::{
-    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
-    ImportParseError, ImportPreview, ImportSourcePreview, parse_import_bytes,
+    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionPage, ImportAdoptionSelection, ImportCandidate,
+    ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview, parse_import_bytes,
     preview_selected_files, read_selected_file,
 };
 pub use matcher::{
@@ -147,10 +147,50 @@ impl crate::Runtime {
         preview: ImportPreview,
         selections: Vec<ImportAdoptionSelection>,
     ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+        self.adopt_user_model_import_pages(
+            command_id,
+            model,
+            scope,
+            expected_state,
+            vec![ImportAdoptionPage::new(paths, preview, selections)],
+        )
+        .await
+    }
+
+    /// Revalidates selected sources from bounded preview pages and atomically adopts them together.
+    ///
+    /// Each page retains its original paths and preview hashes. Runtime re-reads every selected
+    /// source before one Store transaction, so any stale page leaves the entire model unchanged.
+    ///
+    /// # Errors
+    /// Returns a fixed import error for changed or ineligible sources, invalid user-model input,
+    /// a Store conflict for stale state or disabled learning, or `ShuttingDown` if unavailable.
+    pub async fn adopt_user_model_import_pages(
+        &self,
+        command_id: hull_core::CommandId,
+        model: UserModelId,
+        scope: ModelScope,
+        expected_state: ModelStateRevision,
+        pages: Vec<ImportAdoptionPage>,
+    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+        if pages.is_empty() || pages.len() > import::MAX_IMPORT_ITEMS {
+            return Err(crate::RuntimeError::InvalidUserModelInput);
+        }
         let build_scope = scope.clone();
         let sources = self
             .blocking_call(move || {
-                build_import_adoption_sources(&build_scope, &paths, &preview, selections)
+                let mut total_bytes = 0usize;
+                let mut total_candidates = 0usize;
+                let mut sources = Vec::new();
+                for page in pages {
+                    sources.extend(build_import_adoption_sources(
+                        &build_scope,
+                        page,
+                        &mut total_bytes,
+                        &mut total_candidates,
+                    )?);
+                }
+                Ok(sources)
             })
             .await?;
         self.store_call(move |store| {
@@ -578,19 +618,25 @@ pub(crate) fn default_user_model_id(scope: &ModelScope) -> UserModelId {
 #[allow(clippy::too_many_lines)]
 fn build_import_adoption_sources(
     scope: &ModelScope,
-    paths: &[PathBuf],
-    preview: &ImportPreview,
-    selections: Vec<ImportAdoptionSelection>,
+    page: ImportAdoptionPage,
+    total_bytes: &mut usize,
+    total_candidates: &mut usize,
 ) -> Result<Vec<ImportedEvidenceSource>, crate::RuntimeError> {
     const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
-    if paths.len() != preview.sources().len()
+    let ImportAdoptionPage {
+        paths,
+        preview,
+        selections,
+    } = page;
+    if paths.is_empty()
+        || paths.len() > import::IMPORT_FILE_WINDOW_SIZE
+        || paths.len() != preview.sources().len()
         || selections.is_empty()
         || selections.len() > import::IMPORT_FILE_WINDOW_SIZE
     {
         return Err(crate::RuntimeError::InvalidUserModelInput);
     }
     let mut selected_indexes = BTreeSet::new();
-    let mut total_bytes = 0usize;
     let mut batches = Vec::with_capacity(selections.len());
     let recorded_at = preview.previewed_at();
     for selection in selections {
@@ -614,8 +660,8 @@ fn build_import_adoption_sources(
         }
         let bytes = read_selected_file(&paths[selection.selection_index])
             .map_err(crate::RuntimeError::UserModelImport)?;
-        total_bytes = total_bytes.saturating_add(bytes.len());
-        if total_bytes > MAX_BATCH_BYTES {
+        *total_bytes = total_bytes.saturating_add(bytes.len());
+        if *total_bytes > MAX_BATCH_BYTES {
             return Err(crate::RuntimeError::UserModelImport(
                 ImportParseError::TooManyFiles,
             ));
@@ -632,9 +678,15 @@ fn build_import_adoption_sources(
             .unwrap_or_default();
         let candidates =
             parse_import_bytes(file_name, &bytes).map_err(crate::RuntimeError::UserModelImport)?;
-        if candidates != source_preview.candidates() {
+        if source_preview.candidates().len() != selection.candidate_ids.len() {
             return Err(crate::RuntimeError::UserModelImport(
                 ImportParseError::ChangedSincePreview,
+            ));
+        }
+        *total_candidates = total_candidates.saturating_add(selection.candidate_ids.len());
+        if *total_candidates > import::MAX_IMPORT_ITEMS {
+            return Err(crate::RuntimeError::UserModelImport(
+                ImportParseError::TooManyCandidates,
             ));
         }
         let mut candidate_ids = BTreeSet::new();
@@ -647,6 +699,16 @@ fn build_import_adoption_sources(
                 .iter()
                 .find(|candidate| candidate.id() == candidate_id)
                 .ok_or(crate::RuntimeError::InvalidUserModelInput)?;
+            if source_preview
+                .candidates()
+                .iter()
+                .find(|preview_candidate| preview_candidate.id() == candidate_id)
+                != Some(candidate)
+            {
+                return Err(crate::RuntimeError::UserModelImport(
+                    ImportParseError::ChangedSincePreview,
+                ));
+            }
             let answer = candidate.selection_or_correction().ok_or_else(|| {
                 crate::RuntimeError::UserModelImport(ImportParseError::NotAdoptable)
             })?;

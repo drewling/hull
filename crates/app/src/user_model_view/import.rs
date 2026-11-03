@@ -1,12 +1,15 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Selectable, Sizable, h_flex};
 use hull_core::{CommandId, SourcePermissions};
 use hull_runtime::{
-    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection, ImportCandidate, ImportPreview,
-    ImportSourcePreview, RuntimeError,
+    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionPage, ImportAdoptionSelection, ImportCandidate,
+    ImportPreview, ImportSourcePreview, RuntimeError,
 };
 
 use crate::shell::runtime_data::user_model::UserModelImportRequest;
@@ -18,7 +21,6 @@ use super::render::setting_row;
 #[derive(Clone, Copy)]
 enum ImportCandidateMode {
     EditableStructured,
-    ReadOnlyStructured,
     PlainText,
 }
 
@@ -37,6 +39,7 @@ pub(super) struct ImportPanelState {
     pub(super) preview: Option<ImportPreview>,
     pub(super) page_index: usize,
     pub(super) selected: BTreeSet<(usize, String)>,
+    pub(super) adoption_pages: BTreeMap<usize, ImportAdoptionPage>,
     pub(super) picker_open: bool,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
@@ -173,7 +176,6 @@ impl UserModelView {
 
         self.import_panel.page_index = page_index;
         self.import_panel.preview = None;
-        self.import_panel.selected.clear();
         self.import_panel.loading = true;
         self.import_panel.error = None;
         let data = self.data.clone();
@@ -187,7 +189,37 @@ impl UserModelView {
                 }
                 view.import_panel.loading = false;
                 match result {
-                    Ok(preview) => view.import_panel.preview = Some(preview),
+                    Ok(preview) => {
+                        let page_start = page_index.saturating_mul(IMPORT_FILE_WINDOW_SIZE);
+                        let page_end = page_start
+                            .saturating_add(IMPORT_FILE_WINDOW_SIZE)
+                            .min(view.import_panel.paths.len());
+                        let page_paths = view
+                            .import_panel
+                            .paths
+                            .get(page_start..page_end)
+                            .map(<[PathBuf]>::to_vec)
+                            .unwrap_or_default();
+                        let changed = view
+                            .import_panel
+                            .adoption_pages
+                            .get(&page_index)
+                            .is_some_and(|saved| !saved.matches_page(&page_paths, &preview));
+                        if changed {
+                            view.import_panel.selected.retain(|(source_index, _)| {
+                                *source_index < page_start || *source_index >= page_end
+                            });
+                            view.import_panel.adoption_pages.remove(&page_index);
+                            view.import_panel.error = Some(
+                                "A selected file changed since this preview. Review the updated preview before adopting."
+                                    .to_owned(),
+                            );
+                        }
+                        view.import_panel.preview = Some(preview);
+                        if !changed {
+                            view.cache_current_import_page();
+                        }
+                    }
                     Err(RuntimeError::UserModelImport(error)) => {
                         view.import_panel.error = Some(error.to_string());
                     }
@@ -210,45 +242,89 @@ impl UserModelView {
         id: String,
         cx: &mut Context<Self>,
     ) {
-        if self.import_panel.paths.len() > IMPORT_FILE_WINDOW_SIZE {
-            return;
-        }
         let key = (source, id);
         if !self.import_panel.selected.remove(&key) {
             self.import_panel.selected.insert(key);
         }
+        self.cache_current_import_page();
         cx.notify();
     }
 
     pub(super) fn select_all_import_candidates(&mut self, cx: &mut Context<Self>) {
-        if self.import_panel.paths.len() > IMPORT_FILE_WINDOW_SIZE {
-            return;
-        }
         let Some(preview) = &self.import_panel.preview else {
             return;
         };
-        self.import_panel.selected = preview
-            .sources()
-            .iter()
-            .filter(|source| source.error().is_none() && source.decision_schema() == Some(1))
-            .flat_map(import_selection_keys)
-            .collect();
+        self.import_panel.selected.extend(
+            preview
+                .sources()
+                .iter()
+                .filter(|source| source.error().is_none() && source.decision_schema() == Some(1))
+                .flat_map(import_selection_keys),
+        );
+        self.cache_current_import_page();
         cx.notify();
     }
 
-    pub(super) fn adopt_selected_import(&mut self, cx: &mut Context<Self>) {
-        if self.activity.is_busy()
-            || self.import_panel.paths.len() > IMPORT_FILE_WINDOW_SIZE
-            || self.import_panel.selected.is_empty()
-        {
-            return;
-        }
-        let Some(bundle) = &self.bundle else {
+    fn cache_current_import_page(&mut self) {
+        let page_index = self.import_panel.page_index;
+        let page_start = page_index.saturating_mul(IMPORT_FILE_WINDOW_SIZE);
+        let page_end = page_start
+            .saturating_add(IMPORT_FILE_WINDOW_SIZE)
+            .min(self.import_panel.paths.len());
+        let Some(paths) = self
+            .import_panel
+            .paths
+            .get(page_start..page_end)
+            .map(<[PathBuf]>::to_vec)
+        else {
             return;
         };
         let Some(preview) = self.import_panel.preview.clone() else {
             return;
         };
+        let mut selected_by_source = BTreeMap::<usize, Vec<String>>::new();
+        for (source_index, candidate_id) in &self.import_panel.selected {
+            if (page_start..page_end).contains(source_index) {
+                selected_by_source
+                    .entry(source_index - page_start)
+                    .or_default()
+                    .push(candidate_id.clone());
+            }
+        }
+        if selected_by_source.is_empty() {
+            self.import_panel.adoption_pages.remove(&page_index);
+            return;
+        }
+        let selections = preview
+            .sources()
+            .iter()
+            .filter_map(|source| {
+                selected_by_source
+                    .remove(&source.selection_index())
+                    .map(|candidate_ids| {
+                        ImportAdoptionSelection::new(
+                            source.selection_index(),
+                            candidate_ids,
+                            SourcePermissions::new(true, true),
+                        )
+                    })
+            })
+            .collect();
+        self.import_panel.adoption_pages.insert(
+            page_index,
+            ImportAdoptionPage::new(paths, preview, selections),
+        );
+    }
+
+    pub(super) fn adopt_selected_import(&mut self, cx: &mut Context<Self>) {
+        if self.activity.is_busy() || self.import_panel.selected.is_empty() {
+            return;
+        }
+        let Some(bundle) = &self.bundle else {
+            return;
+        };
+        let model = bundle.snapshot.model;
+        let expected_state = bundle.snapshot.state_revision;
         if !bundle.snapshot.controls.learn_enabled() {
             self.import_panel.error = Some(
                 "Turn on Learn before adopting decisions. Your current model is unchanged."
@@ -257,29 +333,14 @@ impl UserModelView {
             cx.notify();
             return;
         }
-        let mut selections = Vec::new();
-        for source in preview.sources() {
-            let candidate_ids: Vec<_> = self
-                .import_panel
-                .selected
-                .iter()
-                .filter(|(source_index, _)| *source_index == source.selection_index())
-                .map(|(_, candidate_id)| candidate_id.clone())
-                .collect();
-            if !candidate_ids.is_empty() {
-                selections.push(ImportAdoptionSelection::new(
-                    source.selection_index(),
-                    candidate_ids,
-                    SourcePermissions::new(true, true),
-                ));
-            }
+        self.cache_current_import_page();
+        let pages: Vec<_> = self.import_panel.adoption_pages.values().cloned().collect();
+        if pages.is_empty() {
+            return;
         }
         let selected_count = self.import_panel.selected.len();
         let data = self.data.clone();
-        let model = bundle.snapshot.model;
-        let expected_state = bundle.snapshot.state_revision;
         let scope = self.scope.clone();
-        let paths = self.import_panel.paths.clone();
         let selection = self.selection;
         self.activity = super::interaction::UserModelActivity::Mutating;
         self.import_panel.error = None;
@@ -291,9 +352,7 @@ impl UserModelView {
                     model,
                     scope,
                     expected_state,
-                    paths,
-                    preview,
-                    selections,
+                    pages,
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -410,7 +469,6 @@ impl UserModelView {
     ) -> impl IntoElement {
         let sources = preview.sources();
         let total_files = self.import_panel.paths.len();
-        let read_only = total_files > IMPORT_FILE_WINDOW_SIZE;
         let page_start = self
             .import_panel
             .page_index
@@ -434,28 +492,23 @@ impl UserModelView {
             .bundle
             .as_ref()
             .map(|bundle| bundle.snapshot.controls.learn_enabled());
-        let rows = self.render_import_source_rows(sources, page_start, read_only, theme, cx);
-        let controls = self.render_import_controls(learning, read_only, theme, cx);
-        let mut summary_row = h_flex()
+        let rows = self.render_import_source_rows(sources, page_start, theme, cx);
+        let summary_row = h_flex()
             .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(spacing::XS))
             .text_size(px(META_SIZE))
-            .child(if read_only {
-                format!("Preview · {adoptable} structured decisions · {skipped} skipped")
-            } else {
-                format!("Preview · {adoptable} adoptable · {skipped} skipped")
-            });
-        if !read_only {
-            summary_row = summary_row.child(self.render_select_all(adoptable, cx));
-        }
+            .child(format!(
+                "Preview · {adoptable} adoptable · {skipped} skipped"
+            ))
+            .child(self.render_select_all(adoptable, cx));
         let mut preview_body = div()
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
             .child(summary_row);
-        if read_only {
+        if total_files > IMPORT_FILE_WINDOW_SIZE {
             preview_body = preview_body
                 .child(
                     div()
@@ -474,15 +527,13 @@ impl UserModelView {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(format!(
-                            "This multi-page preview is read-only. To adopt decisions, choose up to {IMPORT_FILE_WINDOW_SIZE} files in a separate import."
-                        )),
+                        .child("Selections stay checked when you move between pages."),
                 );
         }
         preview_body = preview_body.children(rows);
         preview_body =
             preview_body.children(Self::render_import_readiness(learning, adoptable, theme));
-        preview_body = preview_body.child(controls);
+        preview_body = preview_body.child(self.render_import_controls(learning, theme, cx));
         div()
             .w_full()
             .flex()
@@ -637,7 +688,6 @@ impl UserModelView {
         &self,
         sources: &[ImportSourcePreview],
         page_start: usize,
-        read_only: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -670,10 +720,10 @@ impl UserModelView {
                 continue;
             }
             let structured = source.decision_schema() == Some(1);
-            let mode = match (structured, read_only) {
-                (true, false) => ImportCandidateMode::EditableStructured,
-                (true, true) => ImportCandidateMode::ReadOnlyStructured,
-                (false, _) => ImportCandidateMode::PlainText,
+            let mode = if structured {
+                ImportCandidateMode::EditableStructured
+            } else {
+                ImportCandidateMode::PlainText
             };
             for (row_index, candidate) in source.candidates().iter().enumerate() {
                 rows.push(self.render_import_candidate(
@@ -692,7 +742,7 @@ impl UserModelView {
     fn render_select_all(&self, adoptable: usize, cx: &mut Context<Self>) -> AnyElement {
         let select_all = cx.entity().downgrade();
         Button::new("user-model-import-select-all")
-            .label("Select all")
+            .label("Select all on this page")
             .small()
             .ghost()
             .disabled(adoptable == 0 || self.activity.is_busy())
@@ -705,7 +755,6 @@ impl UserModelView {
     fn render_import_controls(
         &self,
         learning: Option<bool>,
-        read_only: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -733,7 +782,7 @@ impl UserModelView {
                     }),
             )
             .child({
-                let mut actions = h_flex().gap(px(spacing::XS)).child(
+                let actions = h_flex().gap(px(spacing::XS)).child(
                     Button::new("user-model-import-cancel")
                         .label("Cancel")
                         .small()
@@ -746,19 +795,16 @@ impl UserModelView {
                             });
                         }),
                 );
-                if !read_only {
-                    actions = actions.child(
-                        Button::new("user-model-import-adopt")
-                            .label(format!("Adopt {selected_count} selected"))
-                            .small()
-                            .disabled(!can_adopt || selected_count == 0 || self.activity.is_busy())
-                            .loading(self.activity.is_busy())
-                            .on_click(move |_, _, cx| {
-                                let _ = adopt.update(cx, UserModelView::adopt_selected_import);
-                            }),
-                    );
-                }
-                actions
+                actions.child(
+                    Button::new("user-model-import-adopt")
+                        .label(format!("Adopt {selected_count} selected"))
+                        .small()
+                        .disabled(!can_adopt || selected_count == 0 || self.activity.is_busy())
+                        .loading(self.activity.is_busy())
+                        .on_click(move |_, _, cx| {
+                            let _ = adopt.update(cx, UserModelView::adopt_selected_import);
+                        }),
+                )
             })
             .into_any_element()
     }
@@ -777,12 +823,6 @@ impl UserModelView {
             && !candidate.id().is_empty()
             && self.import_panel.selected.contains(&key);
         let label = match mode {
-            ImportCandidateMode::ReadOnlyStructured => format!(
-                "Preview only · {}\n{} · {} supporting choices",
-                candidate.situation(),
-                candidate.selection_or_correction().unwrap_or_default(),
-                candidate.options().len(),
-            ),
             ImportCandidateMode::EditableStructured => format!(
                 "{}  {}\n{} · {} supporting choices",
                 if selected { "☑" } else { "☐" },

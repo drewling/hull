@@ -80,6 +80,10 @@ name = "mcp_stdio_acceptance"
 path = "tests/mcp_stdio_acceptance.rs"
 
 [[test]]
+name = "user_model_import_multipage"
+path = "tests/user_model_import_multipage.rs"
+
+[[test]]
 name = "user_model_learning"
 path = "tests/user_model_learning.rs"
 

@@ -1,9 +1,9 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     fs::{self, File},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use hull_core::ContentHash;
@@ -145,6 +145,97 @@ impl ImportAdoptionSelection {
             candidate_ids,
             permissions,
         }
+    }
+}
+
+/// A bounded preview page and its explicit choices, ready for one atomic multi-page adoption.
+///
+/// The page keeps only selected candidates in memory. Original paths and source hashes remain
+/// attached so Runtime can re-read and verify each selected source immediately before adoption.
+#[derive(Clone)]
+pub struct ImportAdoptionPage {
+    pub(super) paths: Vec<PathBuf>,
+    pub(super) preview: ImportPreview,
+    pub(super) selections: Vec<ImportAdoptionSelection>,
+}
+
+impl ImportAdoptionPage {
+    /// Creates a page request, retaining only the candidates selected for adoption.
+    #[must_use]
+    pub fn new(
+        paths: Vec<PathBuf>,
+        mut preview: ImportPreview,
+        selections: Vec<ImportAdoptionSelection>,
+    ) -> Self {
+        let selected_by_source: BTreeMap<_, BTreeSet<_>> = selections
+            .iter()
+            .map(|selection| {
+                (
+                    selection.selection_index,
+                    selection.candidate_ids.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        for source in &mut preview.sources {
+            if let Some(selected) = selected_by_source.get(&source.selection_index) {
+                source
+                    .candidates
+                    .retain(|candidate| selected.contains(candidate.id()));
+            } else {
+                source.candidates.clear();
+            }
+        }
+        preview.candidate_count = preview
+            .sources
+            .iter()
+            .map(|source| source.candidates.len())
+            .sum();
+        Self {
+            paths,
+            preview,
+            selections,
+        }
+    }
+
+    /// Returns whether the selected sources still match a freshly loaded page.
+    #[must_use]
+    pub fn matches_page(&self, paths: &[PathBuf], preview: &ImportPreview) -> bool {
+        if self.paths != paths || self.selections.is_empty() {
+            return false;
+        }
+        self.selections.iter().all(|selection| {
+            let Some(previous) = self.preview.sources.get(selection.selection_index) else {
+                return false;
+            };
+            let Some(current) = preview.sources.get(selection.selection_index) else {
+                return false;
+            };
+            previous.selection_index == current.selection_index
+                && previous.content_hash == current.content_hash
+                && previous.parser_version == current.parser_version
+                && previous.decision_schema == current.decision_schema
+                && previous.error == current.error
+                && selection.candidate_ids.iter().all(|candidate_id| {
+                    let previous_candidate = previous
+                        .candidates()
+                        .iter()
+                        .find(|candidate| candidate.id() == candidate_id);
+                    let current_candidate = current
+                        .candidates()
+                        .iter()
+                        .find(|candidate| candidate.id() == candidate_id);
+                    previous_candidate.is_some() && previous_candidate == current_candidate
+                })
+        })
+    }
+
+    /// Returns the number of selected candidates held by this page.
+    #[must_use]
+    pub fn selected_candidate_count(&self) -> usize {
+        self.selections
+            .iter()
+            .map(|selection| selection.candidate_ids.len())
+            .sum()
     }
 }
 
