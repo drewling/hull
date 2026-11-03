@@ -29,22 +29,9 @@ const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
 const APPROX_CHARS_PER_LINE: usize = 72;
-const CHIP_LABEL_MAX_CHARS: usize = 28;
+const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
 const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
-
-fn truncate_chip_label(label: &str) -> String {
-    let mut chars = label.chars();
-    let visible = chars
-        .by_ref()
-        .take(CHIP_LABEL_MAX_CHARS)
-        .collect::<String>();
-    if chars.next().is_some() {
-        format!("{visible}…")
-    } else {
-        visible
-    }
-}
 
 fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
@@ -311,7 +298,7 @@ impl ComposerPill {
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
-            let visible_label = truncate_chip_label(&label);
+            let visible_label = crate::format::ellipsize(&label, CHIP_LABEL_MAX_CHARS);
             let key_handler = handler.clone();
             let button = Button::new(id.clone())
                 .accessibility_id(id)
@@ -1180,14 +1167,5 @@ mod tests {
         let state = presentation("Ship the feature", false, false, false, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Send work unavailable");
-    }
-
-    #[test]
-    fn long_chip_names_truncate_without_losing_short_names() {
-        assert_eq!(truncate_chip_label("Hull"), "Hull");
-        assert_eq!(
-            truncate_chip_label("Customer onboarding platform migration for the northern region"),
-            "Customer onboarding platform…"
-        );
     }
 }

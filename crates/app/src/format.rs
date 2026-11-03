@@ -28,6 +28,18 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
     format!("{}y", months / 12)
 }
 
+/// `text` cut to at most `max_chars` characters, ending in `…` when cut.
+pub(crate) fn ellipsize(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let kept = text
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect::<String>();
+    format!("{kept}…")
+}
+
 /// Relative age recalculated when the owning view renders.
 pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
     relative_age(
@@ -55,7 +67,15 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::relative_age;
+    use super::{ellipsize, relative_age};
+
+    #[test]
+    fn ellipsize_keeps_short_text_and_caps_long_text_at_the_limit() {
+        assert_eq!(ellipsize("Hull", 28), "Hull");
+        let cut = ellipsize("abcdefghijklmnopqrstuvwxyz123456789", 32);
+        assert_eq!(cut.chars().count(), 32);
+        assert!(cut.ends_with('…'));
+    }
 
     #[test]
     fn relative_age_is_compact_at_unit_boundaries() {

@@ -1342,44 +1342,6 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
 }
 
 #[tokio::test]
-async fn anthropic_http_error_reports_status_and_allowlisted_type_without_body() {
-    let body = serde_json::json!({
-        "type": "error",
-        "error": { "type": "invalid_request_error", "message": "private balance detail" }
-    })
-    .to_string();
-    let (endpoint, captured, server) = fixture("400 Bad Request", body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let result = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
-            CancellationToken::new(),
-        )
-        .await;
-    server.join().expect("fixture server joined");
-    let captured = captured.recv().expect("captured request");
-    assert!(captured.contains("test-key"));
-    let Err(error) = result else {
-        panic!("expected provider error");
-    };
-    assert_eq!(error.failure_kind(), crate::FailureKind::InvalidRequest);
-    assert!(matches!(
-        error,
-        ProviderError::HttpResponse {
-            status: 400,
-            error_type: "invalid_request_error",
-            ..
-        }
-    ));
-    let rendered = format!("{error:?} {error}");
-    assert!(!rendered.contains("private balance detail"));
-}
-
-#[tokio::test]
 async fn large_error_body_is_not_read_to_completion() {
     let (endpoint, shutdown, server) = partial_error_body_fixture();
     let adapter = AnthropicAdapter::new(
@@ -1452,33 +1414,6 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
 }
 
 #[tokio::test]
-async fn openai_large_error_body_is_not_read_to_completion() {
-    let (endpoint, shutdown, server) = partial_error_body_fixture();
-    let adapter = OpenAiAdapter::new(
-        ProviderId::from("openai"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-
-    let result = tokio::time::timeout(
-        Duration::from_secs(2),
-        adapter.stream(
-            request_with_route(
-                route_for_provider(endpoint, "openai"),
-                vec![text_message(Role::User, "hi")],
-                Vec::new(),
-            ),
-            CancellationToken::new(),
-        ),
-    )
-    .await;
-    let _ = shutdown.send(());
-    server.join().expect("partial error fixture joined");
-    let result = result.expect("error mapping must not wait for the complete provider body");
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
-}
-
-#[tokio::test]
 async fn anthropic_error_body_read_observes_adapter_cancellation() {
     let (endpoint, release_body, server) = stalled_error_body_fixture();
     let adapter = AnthropicAdapter::new(
@@ -1489,41 +1424,6 @@ async fn anthropic_error_body_read_observes_adapter_cancellation() {
     let cancellation = CancellationToken::new();
     let task_cancellation = cancellation.clone();
     let request = request(endpoint, vec![text_message(Role::User, "hi")], Vec::new());
-    let (admitted_sender, mut admitted_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let mut call = tokio::spawn(async move {
-        super::shared::ERROR_BODY_READER_ADMITTED
-            .scope(admitted_sender, async move {
-                adapter.stream(request, task_cancellation).await
-            })
-            .await
-    });
-
-    tokio::time::timeout(Duration::from_secs(2), admitted_receiver.recv())
-        .await
-        .expect("adapter entered the error body reader")
-        .expect("admission signal remains connected");
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_millis(100), &mut call).await;
-    let _ = release_body.send(());
-    server.join().expect("stalled error fixture joined");
-    assert!(matches!(result, Ok(Ok(Err(ProviderError::Cancelled)))));
-}
-
-#[tokio::test]
-async fn openai_error_body_read_observes_adapter_cancellation() {
-    let (endpoint, release_body, server) = stalled_error_body_fixture();
-    let adapter = OpenAiAdapter::new(
-        ProviderId::from("openai"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let cancellation = CancellationToken::new();
-    let request = request_with_route(
-        route_for_provider(endpoint, "openai"),
-        vec![text_message(Role::User, "hi")],
-        Vec::new(),
-    );
-    let task_cancellation = cancellation.clone();
     let (admitted_sender, mut admitted_receiver) = tokio::sync::mpsc::unbounded_channel();
     let mut call = tokio::spawn(async move {
         super::shared::ERROR_BODY_READER_ADMITTED

@@ -486,7 +486,7 @@ fn render_profile_action(
             Button::new(format!("{row_id}-action"))
                 .label("Sign out")
                 .small()
-                .ghost()
+                .outline()
                 .tooltip("Removes saved credentials for this route from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -501,7 +501,7 @@ fn render_profile_action(
         ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
             .label("Retry")
             .small()
-            .ghost()
+            .outline()
             .track_focus(action_focus)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.provider_profiles.observe_row_from_action(index, cx);
