@@ -1488,6 +1488,8 @@ mod tests {
                     project,
                     mission: MissionId::new(),
                     name: "Committed after the tree read".into(),
+                    goal: None,
+                    done_condition: None,
                 },
             }))
             .expect("mission event is committed");

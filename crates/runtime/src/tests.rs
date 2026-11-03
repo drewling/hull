@@ -3747,6 +3747,8 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
                 project,
                 mission,
                 name: "slice-mission".into(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await
