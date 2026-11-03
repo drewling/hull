@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use gpui_component::Selectable;
+use gpui_component::menu::ContextMenuExt as _;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
@@ -190,9 +191,19 @@ pub(super) fn project_list_rows(
             reorder_position,
             root: project.root.as_deref(),
         };
+        let actions = menu.actions();
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
             super::sidebar_project_menu::project_actions_button(menu, shell),
         ));
+        let weak = shell.clone();
+        let row = div()
+            .id(format!("project-row-context-menu-{project_id:?}"))
+            .w(px(sidebar_width))
+            .h(px(PROJECT_LIST_ROW_HEIGHT))
+            .child(row)
+            .context_menu(move |menu, _, _| {
+                super::sidebar_project_menu::project_actions_menu(menu, actions, weak.clone())
+            });
         rows = rows.child(row);
         if is_current_project {
             let current_home = project_home.filter(|home| home.project == project_id);
