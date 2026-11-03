@@ -125,7 +125,7 @@ const SEATS: &[(&str, &str, Option<&str>)] = &[
     (
         "Builder",
         "implementer",
-        Some("Wire the terminal tab to the PTY"),
+        Some("Resume the interrupted project task"),
     ),
     ("Reviewer", "reviewer", Some("Review the project home PR")),
     ("Designer", "designer", Some("Grade the release build")),
@@ -135,11 +135,11 @@ const SEATS: &[(&str, &str, Option<&str>)] = &[
 const TRANSCRIPT: &[(Role, &str)] = &[
     (
         Role::User,
-        "Wire the terminal tab to the PTY and keep input read-only until control is acquired.",
+        "Resume the interrupted project task after reviewing its current state.",
     ),
     (
         Role::Assistant,
-        "Reading crates/app/src/terminal.rs and the runtime terminal facade first.",
+        "Reviewing the task recovery contract and current workspace state first.",
     ),
     (
         Role::Assistant,
@@ -550,9 +550,9 @@ async fn seed_resolve_block_fixture(
                 command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None)?,
-                title: "Reconnect the Builder terminal".into(),
-                outcome: "Resume implementation after the PTY reconnects".into(),
-                done_condition: "The Builder continues with the restored terminal".into(),
+                title: "Resume the interrupted Builder task".into(),
+                outcome: "Continue implementation after seat recovery".into(),
+                done_condition: "The Builder completes the resumed task".into(),
                 first_obligation: obligation,
                 owner: seat,
                 source_revision: None,
@@ -565,7 +565,7 @@ async fn seed_resolve_block_fixture(
             MessageId::new(),
             Role::User,
             vec![ContentBlock::Text {
-                text: "Reconnect the terminal and continue the PTY integration.".into(),
+                text: "Review the interrupted task and continue implementation safely.".into(),
             }],
         )],
     };
@@ -608,7 +608,7 @@ async fn seed_resolve_block_fixture(
             item: obligation,
             expected_queue_version: 1,
             fence: owner.fence,
-            reason: Some("Waiting for the PTY session to reconnect".into()),
+            reason: Some("Waiting for the seat to become available".into()),
         })
         .await?;
     let request = resolve_block_request(project, task, obligation, seat, owner.fence.generation)?;
@@ -678,12 +678,12 @@ fn resolve_block_request(
                 task: Some(task),
                 obligation: Some(obligation),
                 scope: Scope::new(project, None, None)?,
-                summary: "Waiting for the PTY session to reconnect".into(),
+                summary: "Waiting for the seat to become available".into(),
             }],
             summary: "One blocked obligation".into(),
         },
         question_kind: DecisionQuestionKind::ResolveBlock,
-        question: "Resume the Builder once the terminal is back?".into(),
+        question: "Resume the Builder when the seat is available?".into(),
         response_options: vec![DecisionOption {
             id: DecisionOptionId::new(),
             response: DecisionResponseKind::ResolveBlock,
@@ -1032,13 +1032,13 @@ fn capture_seed_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
             .map(|index| TodoItem {
                 id: TodoItemId::new(),
                 title: match index {
-                    0 => "Define the terminal handoff contract".to_owned(),
-                    1 => "Connect the terminal tab to the project PTY".to_owned(),
-                    2 => "Verify input stays read-only before control".to_owned(),
-                    3 => "Capture terminal reconnect behavior".to_owned(),
-                    4 => "Test output retention after reconnect".to_owned(),
-                    5 => "Review how the terminal behaves when a session reconnects after a long interruption and the previous output is only partially retained".to_owned(),
-                    _ => format!("Verify terminal reconnect edge case {}", index + 1),
+                    0 => "Review the interrupted task".to_owned(),
+                    1 => "Resume work after seat recovery".to_owned(),
+                    2 => "Reconcile workspace changes".to_owned(),
+                    3 => "Confirm generated files are intact".to_owned(),
+                    4 => "Review the task outcome".to_owned(),
+                    5 => "Verify that the interrupted task can resume safely without repeating a completed operation".to_owned(),
+                    _ => format!("Review recovery edge case {}", index + 1),
                 },
                 status: match index {
                     0 => TodoStatus::Completed,
@@ -1046,32 +1046,32 @@ fn capture_seed_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
                     _ => TodoStatus::Pending,
                 },
                 blocked_reason: (index == 1)
-                    .then(|| "Waiting for the PTY session to reconnect".to_owned()),
+                    .then(|| "Waiting for the seat to become available".to_owned()),
             })
             .collect()
     } else {
         vec![
             TodoItem {
                 id: TodoItemId::new(),
-                title: "Define the terminal handoff contract".into(),
+                title: "Review the interrupted task".into(),
                 status: TodoStatus::Completed,
                 blocked_reason: None,
             },
             TodoItem {
                 id: TodoItemId::new(),
-                title: "Connect the terminal tab to the project PTY".into(),
+                title: "Resume work after seat recovery".into(),
                 status: TodoStatus::InProgress,
-                blocked_reason: Some("Waiting for the PTY session to reconnect".into()),
+                blocked_reason: Some("Waiting for the seat to become available".into()),
             },
             TodoItem {
                 id: TodoItemId::new(),
-                title: "Verify input stays read-only before control".into(),
+                title: "Reconcile workspace changes".into(),
                 status: TodoStatus::Pending,
                 blocked_reason: None,
             },
             TodoItem {
                 id: TodoItemId::new(),
-                title: "Capture terminal reconnect behavior".into(),
+                title: "Confirm generated files are intact".into(),
                 status: TodoStatus::Pending,
                 blocked_reason: None,
             },

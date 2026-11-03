@@ -10,7 +10,7 @@ A separate headless `hull` process may run the one operator for staffing, repair
 | `hull-store` | SQLite transactions, migrations, owner fences, event cursor | core | Rendering, provider calls |
 | `hull-providers` | Normalized provider requests and streams, auth, fallback, cost | core | Task routing, authorization |
 | `hull-mcp` | MCP sessions, negotiation, transports, tool descriptors | core | Execution approval, inbox policy |
-| `hull-runtime` | Seat and run supervisor, harness loop, cancellation, tool effects, PTY, command and query facade | core, store, providers, mcp | GPUI, treating UI focus as authority |
+| `hull-runtime` | Seat and run supervisor, harness loop, cancellation, tool effects, command and query facade | core, store, providers, mcp | GPUI, treating UI focus as authority |
 | `hull-app` | macOS app, GPUI views, palette, projections, OS integration | core, runtime | SQL writes, provider sessions, its own queue |
 | `hull-voice` | Local speech engine and microphone capture behind core's `Transcriber` seam | core | Agent execution, model downloads |
 
@@ -24,7 +24,6 @@ Source guides: [core](../../crates/core/README.md), [store](../../crates/store/R
 
 - [Domain](domain.md): projects required, missions and slices optional, task vs obligation, seat ownership.
 - [Durability and events](durability-and-events.md): one SQLite store is operational truth; commands, restart, effect uncertainty, cursors.
-- [Terminal](terminal.md): Runtime owns PTY transport and trusted input. The app currently has no terminal or transcript destination.
 - [Decision runtime](decision-runtime.md), [Routine scheduler](routine-scheduler.md), [User model](user-model.md), [Autonomy](autonomy.md), [Voice](voice.md).
 
 ## Rules
