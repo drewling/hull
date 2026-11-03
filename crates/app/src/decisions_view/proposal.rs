@@ -241,7 +241,8 @@ fn render_proposal_card(
         card = card.child(
             div()
                 .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.status_waiting)
                 .child(note),
         );
     }
@@ -276,6 +277,9 @@ fn render_proposal_card(
             .text_color(theme.text_muted)
             .child(answer.basis.clone()),
     );
+    if !current {
+        return card;
+    }
     if evidence.is_some() || evidence_error || !answer.evidence.is_empty() {
         card = card.child(
             div()
