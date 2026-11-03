@@ -10,7 +10,7 @@ use gpui_component::{Disableable, Sizable, tooltip::Tooltip};
 
 use super::ShortcutsView;
 use crate::{
-    components::section_heading,
+    components::settings_section_heading,
     shell::runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
@@ -173,7 +173,7 @@ impl ProviderProfiles {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(section_heading("Providers", None, theme))
+            .child(settings_section_heading("Providers", None, theme))
             .child(
                 div()
                     .text_size(px(META_SIZE))

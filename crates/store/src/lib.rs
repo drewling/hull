@@ -144,7 +144,7 @@ pub use project_recently_done::{
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
-    replay_receipt, replay_receipt_with_legacy_hash, save_receipt,
+    replay_receipt, save_receipt,
 };
 pub use recovery_gate::{
     ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, RecoveryLease, RecoveryRef,

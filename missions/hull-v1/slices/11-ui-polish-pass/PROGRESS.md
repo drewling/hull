@@ -2,7 +2,9 @@
 
 ## Current state
 
-Shared row, focus and theme components and several Inbox, Learned, Settings and sidebar improvements are in place. Project Home mission usage now puts cost and tokens on one muted line, with explicit unknown, partial and estimated labels; focused formatter tests pass. This scoped implementation does not close the Project Home comparison or whole-app acceptance below. Slice 11 is not accepted. Earlier captures and simulated states do not prove the whole running app.
+Shared row, focus and theme components and several Inbox, Learned, Settings and sidebar improvements are in place. Project Home mission usage now puts cost and tokens on one muted line, with explicit unknown, partial and estimated labels; focused formatter tests pass. This scoped implementation does not close the Project Home comparison or whole-app acceptance below. Slice 11 is not accepted.
+
+Project Home now keeps the selected title visible while loading, reports `Cost unknown` while seat data is loading, and uses shared loading/error rows. Shared-dev visual confirmation of these states is pending. Earlier captures and simulated states do not prove the whole running app.
 
 The New Work recording state now keeps its mic status indicator and Stop action while hiding only the cancel X. Escape cancellation remains available. Native visual proof for this state is pending.
 
