@@ -38,7 +38,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 - [ ] 19. Generation admission and activation, core-runtime-split (2k)
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
-- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
 - [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
 
 ## Merged PRs
