@@ -24,7 +24,7 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
 - [x] 6. Compaction checkpoint lineage, #1230, #1231, #1241 (-839 net; Store keeps expected_parent and CAS)
-- [ ] 7. Routine send ledger done (#1227, -3,073); 7b leftovers audited, 0 lines left. Routine editor remains, core-lint-and-panics
+- [x] 7. Routine send ledger done (#1227, -3,073); 7b leftovers audited, 0 lines left. Routines capture scaffolding was removed by #1218 (465 production lines deleted, 2 added). Keep mounted regression `mounted_stale_edit_refreshes_and_preserves_the_draft`: concurrent revisions cannot discard the unsaved text, target, or recurrence. No safe conflict-flow deletion is evidenced.
 - [x] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4,147 net lines removed. Deleted the obsolete F6 matrix, feature-gated proof socket, and unused standalone seeders while preserving `capture_seed`, active UI capture routes, and protected store paths. Five release samples each at 1 and 10 seats verified; median idle RSS 114,480/116,880 KiB, or 266.7 KiB per added seat. Full data and raw CSV hash are in `docs/qa/footprint-baseline.md`. `cargo fmt --all -- --check`, strict workspace Clippy, workspace all-target tests, and doc tests pass.)
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
@@ -36,8 +36,8 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - [x] 13. Briefing, away, startup snapshot: closed at 0 production lines (code is live); away test trims in #1223
   (core-qa reviewed the away change: redundant full-journal duplicate-interval pre-scan removed)
 - [ ] 14. Project home and events, ui-impl (2k)
-- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net)
-- [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
+- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
+- [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270. Current-tree review retains refresh/rotation, cross-process serialization, and secret-safe diagnostics. Coverage includes `refresh_waiter_uses_keychain_profile_rotated_by_another_process`, `separate_descriptors_serialize_on_the_same_credential_lock`, `lock_file_name_does_not_disclose_credential_reference`, and both OAuth safe-diagnostics tests. No further auth deletion is evidenced.)
 
 ## Batch 3 (est. lines)
 
