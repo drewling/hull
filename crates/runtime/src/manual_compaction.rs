@@ -151,23 +151,15 @@ impl Runtime {
             .map_err(|failure| failure.error)?;
         ensure_not_cancelled(&input.cancellation)?;
 
-        let source_run = prepared.source.source_run();
-        let scope = self
-            .store_call(move |store| {
-                store
-                    .run_record(input.project, source_run)?
-                    .map(|record| record.context.scope)
-                    .ok_or(hull_store::StoreError::RunNotFound)
-            })
+        let usage = self
+            .prepare_manual_compaction_usage(
+                input.project,
+                input.seat,
+                &prepared.source,
+                &prepared.route,
+                summary_usage,
+            )
             .await?;
-        let usage = manual_compaction_usage(
-            source_run,
-            prepared.source.source_attempt(),
-            scope,
-            input.seat,
-            &prepared.route,
-            summary_usage,
-        );
         let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
             project: input.project,
             seat: input.seat,
@@ -221,10 +213,47 @@ impl Runtime {
             .await?;
         self.store_call({
             let operation = operation.clone();
-            move |store| store.record_usage(CommandId::new(), usage, input.owner, &operation)
+            move |store| {
+                store.record_usage(
+                    CommandId::new(),
+                    usage,
+                    prepared.source.source_attempt_owner(),
+                    &operation,
+                )
+            }
         })
         .await?;
         Ok(receipt)
+    }
+
+    async fn prepare_manual_compaction_usage(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        source: &hull_store::ManualContextCheckpointSourceSnapshot,
+        route: &crate::Route,
+        tokens: Option<TokenUsage>,
+    ) -> Result<UsageRecord, RuntimeError> {
+        let run = source.source_run();
+        let scope = self
+            .store_call(move |store| {
+                store
+                    .run_record(project, run)?
+                    .map(|record| record.context.scope)
+                    .ok_or(hull_store::StoreError::RunNotFound)
+            })
+            .await?;
+        let mut usage =
+            manual_compaction_usage(run, source.source_attempt(), scope, seat, route, tokens);
+        usage
+            .route
+            .provider
+            .clone_from(&source.source_attempt_route().provider);
+        usage
+            .route
+            .model
+            .clone_from(&source.source_attempt_route().model);
+        Ok(usage)
     }
 
     async fn prepare_manual_compaction(
@@ -270,6 +299,7 @@ impl Runtime {
         let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
         let history = history
             .into_iter()
+            .filter(|message| message.role() != hull_core::Role::System)
             .filter(|message| !crate::prompt_context::is_instruction_warning(message))
             .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
             .collect::<Vec<_>>();
