@@ -1,5 +1,6 @@
 use super::*;
 use crate::seat_view::SeatViewTarget;
+use gpui::SystemNotification;
 use hull_core::{EventCursor, ViewAvailability};
 
 struct ProjectEventProjection<'a> {
@@ -14,6 +15,45 @@ struct ProjectEventProjection<'a> {
 pub(super) struct ProjectEventProgress {
     acknowledged_cursor: Option<EventCursor>,
     applied_cursor: Option<EventCursor>,
+}
+
+enum DecisionNotificationEffect {
+    Show(SystemNotification),
+    Dismiss(String),
+}
+
+fn decision_notification_effect(
+    event: &hull_core::DomainEvent,
+) -> Option<DecisionNotificationEffect> {
+    use hull_core::{Actor, DecisionHopState, DecisionState, DomainEvent};
+
+    let (snapshot, can_notify) = match event {
+        DomainEvent::DecisionCreated { snapshot }
+        | DomainEvent::DecisionRouteAdvanced { snapshot, .. } => (snapshot, true),
+        DomainEvent::DecisionAnswered { snapshot, .. } => (snapshot.as_ref(), false),
+        DomainEvent::DecisionCancelled { snapshot, .. } => (snapshot, false),
+        _ => return None,
+    };
+    let tag = format!("hull-decision-{}", snapshot.request.id);
+    let waiting_for_user = can_notify
+        && snapshot.request.state == DecisionState::Open
+        && snapshot
+            .request
+            .current_hop
+            .and_then(|hop| usize::try_from(hop).ok())
+            .and_then(|hop| snapshot.request.route.get(hop))
+            .is_some_and(|hop| hop.holder == Actor::User && hop.state == DecisionHopState::Current);
+
+    if waiting_for_user {
+        Some(DecisionNotificationEffect::Show(SystemNotification {
+            tag: tag.into(),
+            title: "Hull needs your input".into(),
+            body: "A decision is waiting for your answer. Open Hull to review it.".into(),
+            actions: Vec::new(),
+        }))
+    } else {
+        Some(DecisionNotificationEffect::Dismiss(tag))
+    }
 }
 
 impl ProjectEventProgress {
@@ -474,10 +514,45 @@ impl AppShell {
             self.apply_project_event_seat_snapshot(snapshot);
         }
 
+        for envelope in &page.events {
+            match decision_notification_effect(&envelope.event) {
+                Some(DecisionNotificationEffect::Show(notification))
+                    if window.is_window_active() =>
+                {
+                    cx.dismiss_system_notification(&notification.tag);
+                }
+                Some(DecisionNotificationEffect::Show(notification)) => {
+                    cx.show_system_notification(notification);
+                }
+                Some(DecisionNotificationEffect::Dismiss(tag)) => {
+                    cx.dismiss_system_notification(&tag);
+                }
+                None => {}
+            }
+        }
+
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
         self.refresh_model_pickers(&page.events, cx);
+        self.apply_project_event_selected_seat(
+            projection,
+            *project,
+            projection_is_current,
+            window,
+            cx,
+        );
+        cx.notify();
+        true
+    }
 
+    fn apply_project_event_selected_seat(
+        &mut self,
+        projection: &ProjectEventProjection<'_>,
+        project: ProjectId,
+        projection_is_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
             self.runtime_seats
@@ -530,7 +605,7 @@ impl AppShell {
                 })
         });
         let selected_transcript_changed = selected_run.is_some_and(|run| {
-            page.events.iter().any(|envelope| {
+            projection.page.events.iter().any(|envelope| {
                 matches!(
                     &envelope.event,
                     hull_core::DomainEvent::TranscriptCommitted { run: committed, .. }
@@ -540,12 +615,10 @@ impl AppShell {
         });
         if selected_transcript_changed
             && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
-            && target.project == *project
+            && target.project == project
         {
             view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
         }
-        cx.notify();
-        true
     }
 
     fn refresh_model_pickers(&self, events: &[hull_core::EventEnvelope], cx: &mut Context<Self>) {
@@ -591,7 +664,8 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectEventProgress, home_projection_covers_page, project_event_changes_mission_usage,
+        DecisionNotificationEffect, ProjectEventProgress, decision_notification_effect,
+        home_projection_covers_page, project_event_changes_mission_usage,
         project_event_selection_is_current,
     };
     use crate::shell::ProjectSelection;
@@ -989,6 +1063,44 @@ mod tests {
             super::project_event_decision_changes(foreign_project, &[event]),
             Vec::<DecisionId>::new()
         );
+    }
+
+    #[test]
+    fn decision_notification_effect_tracks_the_current_user_route() {
+        let mut event = inbox_decision_event(ProjectId::new());
+        let Some(DecisionNotificationEffect::Show(notification)) =
+            decision_notification_effect(&event.event)
+        else {
+            panic!("a current user decision should notify");
+        };
+        let tag = notification.tag.to_string();
+        assert_eq!(notification.title.as_ref(), "Hull needs your input");
+        assert_eq!(
+            notification.body.as_ref(),
+            "A decision is waiting for your answer. Open Hull to review it."
+        );
+        assert!(!notification.body.contains("Choose a route"));
+
+        let DomainEvent::DecisionCreated { snapshot } = &mut event.event else {
+            panic!("fixture is a decision-created event");
+        };
+        snapshot.request.route[0].holder = Actor::Seat(SeatId::new());
+        assert!(matches!(
+            decision_notification_effect(&event.event),
+            Some(DecisionNotificationEffect::Dismiss(candidate)) if candidate == tag
+        ));
+
+        let DomainEvent::DecisionCreated { snapshot } = &event.event else {
+            panic!("fixture remains a decision-created event");
+        };
+        event.event = DomainEvent::DecisionCancelled {
+            snapshot: snapshot.clone(),
+            reason: "cancelled".into(),
+        };
+        assert!(matches!(
+            decision_notification_effect(&event.event),
+            Some(DecisionNotificationEffect::Dismiss(candidate)) if candidate == tag
+        ));
     }
 
     #[test]
