@@ -1847,16 +1847,20 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptSegment,
-        append_provisional_output, apply_activity_attempt_change, message_text,
+        TranscriptView, append_provisional_output, apply_activity_attempt_change, message_text,
         research_result_for_message, research_result_from_json, role_label, safe_result_origin,
         should_show_active_run_waiting, transcript_segments, transcript_truncation_notice,
     };
     use hull_core::{
         AttemptId, ContentBlock, Message, MessageId, Role, ToolCallId, ToolOutcome, ToolResult,
     };
+
+    pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
+        view.error.is_some()
+    }
 
     #[test]
     fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
