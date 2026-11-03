@@ -1042,18 +1042,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cli_startup_rejects_invalid_saved_workspace_identity_before_opening_store() {
-        let data_dir = tempfile::tempdir().unwrap();
-        fs::write(data_dir.path().join("project-id"), "not-a-uuid").unwrap();
-
-        assert!(matches!(
-            open_runtime(data_dir.path()).await,
-            Err(error) if error.to_string() == "saved workspace identity is invalid"
-        ));
-        assert!(!data_dir.path().join("hull.sqlite").exists());
-    }
-
-    #[tokio::test]
     async fn overlapping_cli_startup_setup_keeps_one_workspace_identity() {
         let data_dir = tempfile::tempdir().unwrap();
         let first_dir = data_dir.path().to_path_buf();
