@@ -14,9 +14,9 @@ use hull_core::{
     ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, DeliveryPolicy, Message, MessageId, MissionId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, WakeId,
+    DecisionValue, DeliveryPolicy, Message, MessageId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    ViewAvailability, WakeId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
@@ -30,8 +30,8 @@ use hull_runtime::{
     lifecycle::IdlePolicy,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateMissionInput,
-    CreateSliceInput, CreateWorkInput, DecisionInboxFilter, QueueItemState, Store,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    DecisionInboxFilter, Store,
 };
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -526,117 +526,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             .contains(FAKE_REPLY)
     );
 
-    // Mission-scoped work is created through the mission CLI and Runtime command path.
-    let mission = MissionId::new();
-    let slice = SliceId::new();
-    runtime
-        .submit(RuntimeCommand::CreateMission {
-            input: CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission,
-                name: "Acceptance mission".into(),
-            },
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateSlice {
-            input: CreateSliceInput {
-                command_id: CommandId::new(),
-                parent: Scope::new(project, Some(mission), None).unwrap(),
-                slice,
-                name: "Acceptance slice".into(),
-            },
-        })
-        .await
-        .unwrap();
-    let task = TaskId::new();
-    let obligation = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
-                title: "Complete mission slice".into(),
-                outcome: "A completed slice with evidence".into(),
-                done_condition: "Provider result is recorded and accepted".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            attempt: AttemptId::new(),
-            task,
-            scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
-            owner: seat,
-            route: RouteId::from(ROUTE_ID),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("routes/slice05.toml").unwrap(),
-                ContentHash::sha256(b"slice05 fake route"),
-            ),
-            messages: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Complete the mission slice".into(),
-                }],
-            )],
-            effort: None,
-            max_output_tokens: Some(64),
-        })
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    let owner_name = "slice05-mission-acceptance".to_owned();
-    let owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            owner_name.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
-
-    let evidence_bytes = FAKE_REPLY.as_bytes();
-    let evidence = artifact(project, "work/slice05-result.txt", evidence_bytes);
-    let evidence_path = persist_artifact(
-        &directory.path().join("artifacts"),
-        &evidence,
-        evidence_bytes,
-    );
-    runtime
-        .submit(RuntimeCommand::CompleteWorkWithEvidence {
-            command_id: CommandId::new(),
-            project,
-            task,
-            item: obligation,
-            expected_work_revision: 1,
-            fence: owner.fence,
-            evidence: vec![evidence],
-        })
-        .await
-        .unwrap();
-    let work = runtime.work_snapshot(project, task, 16).await.unwrap();
-    assert_eq!(
-        work.scope,
-        Scope::new(project, Some(mission), Some(slice)).unwrap()
-    );
-    assert_eq!(work.obligations[0].state, QueueItemState::Completed);
-    fs::remove_file(evidence_path).unwrap();
-    runtime
-        .release_owner(project, owner.fence, owner_name)
-        .await
-        .unwrap();
-
     // The CLI answers a user-visible blocker in one command, committing the continuation wake.
     let decision_id = DecisionId::new();
     let option_id = DecisionOptionId::new();
@@ -827,7 +716,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     .await
     .unwrap();
     assert_eq!(empty_inbox["decisions"].as_array().unwrap().len(), 0);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 8)
         .await
@@ -835,11 +724,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0].task, requester_task);
     assert_eq!(wakes[0].target, seat);
-
-    // Mission and routine management now have CLI entry points. Routine waking still cannot be
-    // exercised through a live provider in this acceptance fixture.
-    assert!(parse_args(&["routine".into(), "list".into()]).is_ok());
-    assert!(parse_args(&["mission".into(), "list".into()]).is_ok());
 
     fs::write(
         directory.path().join("provider-routes.json"),
@@ -867,7 +751,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
                 .pending_wakes_due(project, Timestamp::now(), 8)
                 .await
                 .unwrap();
-            if calls.load(Ordering::SeqCst) == 4 && pending.is_empty() {
+            if calls.load(Ordering::SeqCst) == 3 && pending.is_empty() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

@@ -402,7 +402,7 @@ async fn legacy_task_input_remains_inspectable_when_retry_options_are_unavailabl
             project,
             task,
             title: "legacy request".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: Some(QueueItemId::new()),
             owner: seat,
             input: artifact,
         })
