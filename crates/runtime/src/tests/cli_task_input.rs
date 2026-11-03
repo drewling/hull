@@ -200,6 +200,7 @@ async fn cli_send_pins_full_input_before_route_race_and_retries_same_task_after_
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -297,10 +298,11 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
         &authored.messages[0].content()[1],
         ContentBlock::Text { text } if text == "/say Bob @notes.txt"
     ));
-    let captured = requests.lock().unwrap();
-    assert_eq!(captured.len(), 1);
-    assert!(captured[0].3.contains(&authored.messages[0]));
-    drop(captured);
+    {
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(captured[0].3.contains(&authored.messages[0]));
+    }
 
     let malformed = crate::cli::execute(
         &runtime,
@@ -340,18 +342,19 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     .await
     .unwrap();
     assert!(follow_up["completed"].as_bool().unwrap());
-    let captured = requests.lock().unwrap();
-    assert_eq!(captured.len(), 2);
-    assert_eq!(
-        captured[1]
-            .3
-            .iter()
-            .filter(|message| message.id() == authored.messages[0].id())
-            .count(),
-        1,
-        "completed history merges task input and transcript by message ID"
-    );
-    drop(captured);
+    {
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert_eq!(
+            captured[1]
+                .3
+                .iter()
+                .filter(|message| message.id() == authored.messages[0].id())
+                .count(),
+            1,
+            "completed history merges task input and transcript by message ID"
+        );
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
