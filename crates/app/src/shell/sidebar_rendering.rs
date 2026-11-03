@@ -98,6 +98,15 @@ pub(super) fn project_list_rows(
         let project_needs_you_count = project_home
             .filter(|home| home.project == project_id)
             .and_then(crate::project_home::ProjectHomeModel::exact_visible_needs_you_count);
+        let project_root_copy = project_home
+            .filter(|home| home.project == project_id)
+            .and_then(project_root_sidebar_copy);
+        let project_accessibility_label = match project_root_copy {
+            Some((message, guidance)) => {
+                format!("Project {}. {message}. {guidance}", project.name)
+            }
+            None => format!("Project {}", project.name),
+        };
         let selected = is_current_project
             && (selection.destination == super::AppDestination::ProjectHome
                 || matches!(
@@ -133,7 +142,7 @@ pub(super) fn project_list_rows(
                                 .inset(),
                             ])
                         })
-                        .accessibility_label(format!("Project {}", project.name))
+                        .accessibility_label(project_accessibility_label)
                         .child(
                             h_flex()
                                 .w_full()
@@ -363,10 +372,12 @@ fn project_sidebar_tree(
     let sidebar_seats =
         sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed, &unconfirmed_seat_ids);
 
+    let root_status = project_root_sidebar_status(home, theme);
     div()
         .w_full()
         .flex()
         .flex_col()
+        .when_some(root_status, gpui::ParentElement::child)
         .child(needs_you_sidebar_section(home, theme, shell))
         .child(mission_sidebar_section(
             window, cx, home, theme, selection, shell,
@@ -379,6 +390,59 @@ fn project_sidebar_tree(
             selection,
             shell,
         ))
+}
+
+fn project_root_sidebar_status(
+    home: &crate::project_home::ProjectHomeModel,
+    theme: &Theme,
+) -> Option<AnyElement> {
+    let (message, _) = project_root_sidebar_copy(home)?;
+
+    Some(
+        h_flex()
+            .id("project-root-sidebar-status")
+            .debug_selector(|| "project-root-sidebar-status".to_owned())
+            .role(gpui::Role::Status)
+            .w_full()
+            .h(px(SEAT_ROW_HEIGHT))
+            .pl(px(36.))
+            .gap(px(crate::sidebar::STATUS_GAP))
+            .items_center()
+            .text_size(px(LABEL_SIZE))
+            .text_color(theme.status_waiting)
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(12.))
+                    .text_color(theme.status_waiting),
+            )
+            .child(div().min_w_0().truncate().child(message))
+            .into_any_element(),
+    )
+}
+
+fn project_root_sidebar_copy(
+    home: &crate::project_home::ProjectHomeModel,
+) -> Option<(&'static str, &'static str)> {
+    use crate::shell::runtime_data::ProjectRecoveryIssue;
+
+    let copy = match home.root_recovery_issue? {
+        ProjectRecoveryIssue::MissingRoot if home.root_recovery_path.is_some() => (
+            "Project folder not found",
+            "Select the project above to open Project Home and try again.",
+        ),
+        ProjectRecoveryIssue::MissingRoot => (
+            "Project folder not saved",
+            "Select the project above to open Project Home for recovery options.",
+        ),
+        ProjectRecoveryIssue::RootUnavailable => (
+            "Project folder unavailable",
+            "Select the project above to open Project Home for recovery steps.",
+        ),
+        ProjectRecoveryIssue::ContextUnavailable | ProjectRecoveryIssue::StartupRecoveryPaused => {
+            return None;
+        }
+    };
+    Some(copy)
 }
 
 pub(super) fn sidebar_seats_for_unconfirmed_status(
