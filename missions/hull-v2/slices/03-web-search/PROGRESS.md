@@ -6,6 +6,8 @@ Shared host bootstrap registers web search and credential-free fetch for Runtime
 
 The transcript can expand and copy persisted structured search and fetch results. Displayed text and result counts are bounded, embedded URLs in untrusted text are redacted, and fetched links expose only a validated origin. Parsing tests cover the saved result states; full running-App acceptance remains open.
 
+CLI real-model run (3 Nov 2026, candidate `4a5f7982`, Haiku low, scratch data dir, no owner data touched): the seat called web search (provider `duckduckgo`, status `partial`, results marked untrusted), then `web_fetch` on the first result, and answered "Rust 1.0 was released on May 15, 2015" with the source URL. A fetch of `http://127.0.0.1:8080/` and `http://localhost/admin` returned "page could not be retrieved" and the seat reported that honestly. Not shown: the App path, configured Exa/Tavily, 429 cooldown, truncation, hostile pages, cancellation.
+
 ## Open gaps
 
 - No real-model, configured-provider or full running-App acceptance has been shown. Demonstrate a source-backed search/fetch answer through App and CLI, including missing-key and unavailable outcomes.
