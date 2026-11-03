@@ -1235,7 +1235,10 @@ impl DecisionsView {
         let Some(selected) = self.state.selected() else {
             return;
         };
-        let continuation_wake = continuation_wake(&payload, selected.blocker_pin.is_some());
+        let continuation_wake = continuation_wake(
+            &payload,
+            selected.blocker_pin.is_some() || selected.source_run.is_some(),
+        );
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: selected.request.id,
