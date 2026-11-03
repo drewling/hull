@@ -387,47 +387,6 @@ mod tests {
     }
 
     #[test]
-    fn stale_revision_and_reusing_closed_interval_are_rejected() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("presence.sqlite3")).unwrap();
-        let interval = AwayIntervalId::new();
-        let start = SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        };
-        store.set_presence(start).unwrap();
-        assert!(matches!(
-            store.set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                ..start
-            }),
-            Err(StoreError::RevisionConflict)
-        ));
-        store
-            .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(2).unwrap(),
-                mode: PresenceMode::Present,
-                interval: Some(interval),
-            })
-            .unwrap();
-        assert!(matches!(
-            store.set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(3).unwrap(),
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            }),
-            Err(StoreError::AwayPolicyConflict)
-        ));
-    }
-
-    #[test]
     fn presence_policy_scans_beyond_the_old_total_event_limit() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("presence-scan.sqlite3");

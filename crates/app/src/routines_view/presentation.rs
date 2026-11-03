@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::page_title;
+use crate::components::{empty_state_note, page_title};
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -279,16 +279,12 @@ impl RoutinesView {
                             result.into_any_element()
                         }
                     }
-                    DeclaredResultValue::NoDeclaration => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No declared result for this run.")
-                        .into_any_element(),
+                    DeclaredResultValue::NoDeclaration => {
+                        empty_state_note("No declared result for this run.", theme)
+                            .into_any_element()
+                    }
                     DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("No result is linked to this run.")
+                        empty_state_note("No result is linked to this run.", theme)
                             .into_any_element()
                     }
                 }

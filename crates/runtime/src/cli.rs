@@ -6,9 +6,9 @@ use hull_core::{
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
     MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp,
-    ViewAvailability, WakeId,
+    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
+    RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability,
+    WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -150,12 +150,6 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
-    PresenceSet {
-        mode: PresenceMode,
-    },
-    Briefing {
-        cursor: Option<String>,
-    },
     VoiceInstall,
 }
 
@@ -179,7 +173,6 @@ mod pipe;
 #[cfg(test)]
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
-mod presence;
 mod seat_send;
 mod seat_usage;
 pub use headless_keychain::{
@@ -454,9 +447,6 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutinePause { .. }
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
-        command @ (CliCommand::PresenceSet { .. } | CliCommand::Briefing { .. }) => {
-            execute_presence(runtime, project, command).await
-        }
         command @ CliCommand::InboxAnswer { .. } => {
             execute_inbox_answer(runtime, project, command).await
         }
@@ -484,20 +474,6 @@ async fn execute_inbox_answer(
             .await
         }
         _ => Err(CliError("unsupported inbox answer command dispatch".into())),
-    }
-}
-
-async fn execute_presence(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
-        CliCommand::Briefing { cursor } => {
-            presence::briefing(runtime, project, cursor.as_deref()).await
-        }
-        _ => Err(CliError("unsupported presence command dispatch".into())),
     }
 }
 

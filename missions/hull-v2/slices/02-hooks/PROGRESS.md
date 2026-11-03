@@ -10,3 +10,6 @@ User/project hook configuration, recorded SessionStart and Runtime-owned command
 - Prove cancellation, human-control fences, uncertain recovery and cross-generation retry behavior end to end.
 - Add distinct durable authority for manual PreCompact. Do not fabricate an active run or mutate a completed source.
 - Demonstrate shared App/CLI behavior and complete slice acceptance. The low-effort real-model CLI smoke is supporting evidence only; all SPEC proof boxes remain open.
+
+CLI real-model run (3 Nov 2026, staging `b59108dd0`, Haiku low, scratch store): a project `hooks.json` `UserPromptSubmit` hook exiting 2 vetoed the prompt with no model reply, and the transcript recorded the hook call, `process_exit_2` and `vetoed`. A `PreToolUse` hook matching `project.write_file` and exiting 2 denied the tool, the file was not created, and the model reported the block honestly. The matcher is an exact tool name, so `write_file` alone does not match. Not run: app path, timeout and failing-hook rerun, Stop, PreCompact. Boxes stay open.
+
