@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines (merged PRs #1219, #1222, and #1223). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Net merged so far (gh, 06:54Z): about 8.3k lines over 19 PRs, from the largest #1227 (-3,073), #1224 (-1,419), #1226 (-1,389), #1223 (-795). Open and approved PRs not counted. Record net lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -16,8 +16,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
-- [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
-- [ ] 7. Routine send stages then routine editor, core-store-split then core-lint-and-panics (4.5k)
+- [x] 6. Compaction checkpoint lineage, #1230, #1231, #1241 (-839 net; Store keeps expected_parent and CAS)
+- [ ] 7. Routine send ledger done (#1227, -3,073); 7b leftovers audited, 0 lines left. Routine editor remains, core-lint-and-panics
 - [ ] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4k)
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
@@ -26,7 +26,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 
 - [ ] 11. Decisions view, ui-impl-2 (3k)
 - [ ] 12. User model, core-app-split (4k)
-- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [x] 13. Briefing, away, startup snapshot: closed at 0 production lines (code is live); away test trims in #1223
 - [ ] 14. Project home and events, ui-impl (2k)
 - [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
 - [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
