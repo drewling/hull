@@ -105,40 +105,6 @@ impl crate::Runtime {
             .await
     }
 
-    /// Ingests at most one new committed, manually answered text choice from the project journal.
-    ///
-    /// Non-manual answers, non-text responses, and unrelated events are skipped. To keep each
-    /// evidence write independently bounded and replayable, a page containing multiple eligible
-    /// answers advances only through the first one; call again with the returned cursor to continue.
-    /// Replaying a page is deduplicated by its originating event identity.
-    ///
-    /// # Errors
-    /// Returns a Store error for invalid scope, source, cursor or stale model state, a value error
-    /// for malformed evidence, or `ShuttingDown` if the Runtime is unavailable.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn ingest_user_behavior(
-        &self,
-        command_id: hull_core::CommandId,
-        model: UserModelId,
-        scope: ModelScope,
-        source: ModelSource,
-        after: EventCursor,
-        expected_state: hull_core::ModelStateRevision,
-        limit: usize,
-    ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
-        self.ingest_user_behavior_bounded(
-            command_id,
-            model,
-            scope,
-            source,
-            after,
-            None,
-            expected_state,
-            limit,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn ingest_user_behavior_bounded(
         &self,

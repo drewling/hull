@@ -44,9 +44,8 @@ use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeP
 use crate::{
     shell::AppShell,
     theme::{
-        BODY_SIZE, DIALOG_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
-        TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH,
+        STATUS_DOT_SIZE, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -1289,7 +1288,6 @@ mod tests {
                         fixture: Some(crate::fixtures::AppSnapshot::loading(
                             "Routine conflict test".to_owned(),
                         )),
-                        provider_usage_fixture: None,
                         capture_decision: None,
                         capture_answered: false,
                     },
