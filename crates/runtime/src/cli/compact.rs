@@ -29,19 +29,15 @@ pub(super) async fn start(
     input: CompactContextInput,
     acquired_holder: Option<String>,
 ) -> Result<Value, CliError> {
-    let context = DecisionReadContext::for_local_user(vec![input.project])?;
-    if let Err(error) = runtime.remember_compact_request(&context, &input).await {
-        if let Some(holder) = acquired_holder.as_deref() {
-            release_owner(runtime, input.project, input.owner, holder).await;
-        }
-        return Err(error.into());
-    }
     let project = input.project;
     let owner = input.owner;
-    let result = dispatch(runtime, input).await;
-    if result.is_ok()
-        && let Some(holder) = acquired_holder.as_deref()
-    {
+    let result = async {
+        let context = DecisionReadContext::for_local_user(vec![project])?;
+        runtime.remember_compact_request(&context, &input).await?;
+        dispatch(runtime, input).await
+    }
+    .await;
+    if let Some(holder) = acquired_holder.as_deref() {
         release_owner(runtime, project, owner, holder).await;
     }
     result
@@ -59,9 +55,7 @@ pub(super) async fn retry(
         .await?;
     let owner = input.owner;
     let result = dispatch(runtime, input).await;
-    if result.is_ok() {
-        release_owner(runtime, project, owner, &owner_holder(command)).await;
-    }
+    release_owner(runtime, project, owner, &owner_holder(command)).await;
     result
 }
 

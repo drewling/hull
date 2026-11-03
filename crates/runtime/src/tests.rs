@@ -1152,7 +1152,7 @@ impl Provider for GatedProvider {
     }
 }
 
-fn test_runtime(root: &Path) -> Runtime {
+pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(root, Arc::new(ScriptedProvider { calls: None }))
 }
 
