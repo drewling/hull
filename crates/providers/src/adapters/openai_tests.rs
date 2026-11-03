@@ -179,6 +179,24 @@ async fn flat_response_error_event_preserves_safe_rate_limit_reason() {
 }
 
 #[test]
+fn flat_transient_error_codes_map_without_exposing_messages() {
+    for code in ["server_error", "service_unavailable"] {
+        let event = json!({
+            "type": "error",
+            "code": code,
+            "message": "private provider body text"
+        });
+
+        let error = super::map_api_error(&event);
+
+        assert_eq!(error, ProviderError::Transient, "code: {code}");
+        assert_eq!(super::safe_api_error_code(&event), code);
+        assert!(!error.to_string().contains(code));
+        assert!(!error.to_string().contains("private provider body text"));
+    }
+}
+
+#[test]
 fn openai_response_integer_overflow_retains_source_without_changing_safe_diagnostic() {
     assert_eq!(
         super::parse_input_token_count(&json!({"input_tokens": 17})),
