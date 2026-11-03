@@ -32,7 +32,7 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 
 ## Project home layout
 
-This is the target layout. The current app still has separate Seats and Seat plans sections.
+This is the current layout. Seats stay in the sidebar; plans stay with their seat or work detail.
 
 Single column, max width 880 px, centered in the main area, 24 px side padding. This is Linear's overview body without its right rail, because progress charts and activity feeds do not answer "what's stuck". The page scrolls as one, with no nested scroll areas.
 
@@ -40,7 +40,7 @@ Single column, max width 880 px, centered in the main area, 24 px side padding. 
 2. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, the proposed answer, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty.
 3. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N".
 4. **Seat and plan access.** Keep seats in the sidebar and plans in their relevant seat or work detail. Do not repeat them as separate lists on Project home.
-5. **Recently done.** A plain list of the last 5 accepted work items: title, when accepted, click opens it. Hidden when empty. No filters, no collapse.
+5. **Recently done.** A plain list of the last 5 accepted work items: title, outcome and when accepted; click opens the detail. Hidden when empty. No filters, no collapse.
 6. **Routines.** Name, schedule in words, and next run. Hidden when there are no routines. No placeholder card.
 
 Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
