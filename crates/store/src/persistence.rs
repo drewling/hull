@@ -83,7 +83,6 @@ impl Store {
                 connection: Mutex::new(connection),
                 recovery_gate: Mutex::new(super::recovery_gate::RecoveryGate::default()),
                 _coordinator_lock: lock,
-                path,
             }),
         })
     }
