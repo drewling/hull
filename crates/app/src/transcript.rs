@@ -7,9 +7,8 @@ mod copy_tests;
 mod toolbar;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState,
-    Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*,
-    px,
+    Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState, Render,
+    ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*, px,
 };
 use gpui_component::{
     Selectable, Sizable,
@@ -1000,19 +999,18 @@ fn render_block(
         |result| render_research_result_details(result, expanded, theme),
     );
     let message_target = TranscriptCopyTarget::Message(block.sequence);
-    let message_copy = transcript_copy_button(
+    let message_copy = crate::components::copy_button(
         format!("transcript-message-copy-{}", block.sequence),
-        "Copy message",
         message_copy_accessibility_label(role, block.sequence),
         body,
-        message_target,
-        weak,
-    );
-    let message_copy = transcript_copy_action(
-        message_copy,
         copied_target == Some(message_target),
         theme,
-        format!("transcript-message-copy-{}-status", block.sequence),
+        {
+            let weak = weak.clone();
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+            }
+        },
     );
     div()
         .w_full()
@@ -1496,15 +1494,19 @@ fn render_code_block(
     };
     let copied = context.copied_target == Some(target);
     let id = format!("transcript-code-copy-{sequence}-{code_index}");
-    let button = transcript_copy_button(
-        id.clone(),
-        "Copy code",
+    let copy_action = crate::components::copy_button(
+        id,
         code_copy_accessibility_label(role, code_index),
         code.clone(),
-        target,
-        context.weak,
+        copied,
+        context.theme,
+        {
+            let weak = context.weak.clone();
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
+            }
+        },
     );
-    let copy_action = transcript_copy_action(button, copied, context.theme, format!("{id}-status"));
     let scroll = context.code_scroll_controls.get(&target);
     let code_view = render_code_viewport(sequence, code_index, role, code, scroll, context);
 
@@ -1628,53 +1630,6 @@ fn next_code_scroll_offset(
         "end" => Some(leftmost),
         _ => None,
     }
-}
-
-fn transcript_copy_button(
-    id: String,
-    visible_label: &'static str,
-    accessible_label: String,
-    text: String,
-    target: TranscriptCopyTarget,
-    weak: &gpui::WeakEntity<TranscriptView>,
-) -> Button {
-    let selector = id.clone();
-    Button::new(id)
-        .debug_selector(move || selector.clone())
-        .label(visible_label)
-        .accessibility_label(accessible_label)
-        .small()
-        .ghost()
-        .on_click({
-            let weak = weak.clone();
-            move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
-            }
-        })
-}
-
-fn transcript_copy_action(
-    button: Button,
-    copied: bool,
-    theme: &Theme,
-    status_id: String,
-) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::XS))
-        .child(button)
-        .child(
-            div()
-                .id(status_id)
-                .w(px(crate::theme::META_SIZE * 4.5))
-                .whitespace_nowrap()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .role(gpui::Role::Status)
-                .child(if copied { "Copied" } else { "" }),
-        )
 }
 
 fn message_copy_accessibility_label(role: &str, sequence: u64) -> String {

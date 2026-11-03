@@ -1,7 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod compact_recovery;
-mod context_inspector;
 #[cfg(test)]
 mod local_command_tests;
 mod presentation;
@@ -60,12 +59,8 @@ struct ControlSendFeedback {
     notice: Option<String>,
 }
 
-fn unknown_run_blocks_send(
-    current_run: &ViewAvailability<Option<RunId>>,
-    message: &str,
-    recovery: bool,
-) -> bool {
-    !recovery && message.trim() != "/context" && matches!(current_run, ViewAvailability::Unknown)
+fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>, recovery: bool) -> bool {
+    !recovery && matches!(current_run, ViewAvailability::Unknown)
 }
 
 fn control_send_feedback(
@@ -153,8 +148,6 @@ pub(crate) struct SeatView {
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
-    context_inspector: Option<Entity<context_inspector::ContextInspector>>,
-    context_open: bool,
     theme: Theme,
 }
 
@@ -340,11 +333,10 @@ impl SeatView {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                 }
                 let text = raw_text.trim();
-                // A local read-only command must not take control while it is typed.
-                let starts_local_preview =
-                    "/context".starts_with(text) || compact_recovery::is_recovery_input(text);
+                // Recovery commands must not take control while they are typed.
+                let starts_recovery = compact_recovery::is_recovery_input(text);
                 if !text.is_empty()
-                    && !starts_local_preview
+                    && !starts_recovery
                     && view.control == ControlPresentation::Observing
                     && matches!(
                         &view.seat.current_task,
@@ -419,8 +411,6 @@ impl SeatView {
             provider_recovery_busy: false,
             provider_recovery_task: None,
             composer_notice: None,
-            context_inspector: None,
-            context_open: false,
             theme: *theme,
         }
     }
@@ -454,8 +444,6 @@ impl SeatView {
             self.voice_revision = 0;
             self.voice_previous_text = None;
             self.voice_inserted_text = None;
-            self.context_open = false;
-            self.context_inspector = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -938,21 +926,11 @@ impl SeatView {
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let message = self.editor.read(cx).value().trim().to_owned();
-        if message == "/context" {
-            let view = cx.entity();
-            let handle = self.window_handle;
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| {
-                    view.update(cx, |this, cx| this.open_prompt_context(window, cx));
-                });
-            });
-            return;
-        }
         if message.is_empty() || self.composer_sending || self.voice_state.is_active() {
             return;
         }
         let recovery = compact_recovery::is_explicit_recovery(&message);
-        if unknown_run_blocks_send(&self.seat.current_run, &message, recovery) {
+        if unknown_run_blocks_send(&self.seat.current_run, recovery) {
             cx.notify();
             return;
         }
@@ -1112,15 +1090,163 @@ mod tests {
         }
     }
 
+    fn send_test_fixture(
+        root: &std::path::Path,
+        executor: &tokio::runtime::Runtime,
+    ) -> (
+        Runtime,
+        RuntimeProjectData,
+        SeatViewTarget,
+        hull_core::SeatView,
+    ) {
+        let runtime = Runtime::new(
+            Store::open(root.join("hull.sqlite")).unwrap(),
+            root.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Seat view test project".into(),
+                root: Some(root.to_owned()),
+            }))
+            .unwrap();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: seat_id,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            }))
+            .unwrap();
+        let seat = executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .remove(0);
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Seat view test project",
+        );
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        (runtime, data, target, seat)
+    }
+
+    #[gpui::test]
+    fn successful_send_clears_voice_draft(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("spoken words", window, editor_cx);
+                });
+                view.composer_sending = true;
+                view.voice_state = voice::SeatVoiceState::Draft;
+                view.voice_previous_text = Some("prior draft".to_owned());
+                view.voice_inserted_text = Some("spoken words".to_owned());
+                view.apply_send_result(Err("temporary send failure".to_owned()), window, cx);
+                assert!(matches!(view.voice_state, voice::SeatVoiceState::Draft));
+                assert_eq!(view.editor.read(cx).value(), "spoken words");
+                assert_eq!(view.voice_previous_text.as_deref(), Some("prior draft"));
+                assert_eq!(view.voice_inserted_text.as_deref(), Some("spoken words"));
+
+                view.composer_sending = true;
+                view.apply_send_result(
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Compacted),
+                    window,
+                    cx,
+                );
+
+                assert_eq!(view.editor.read(cx).value(), "");
+                assert!(!view.composer_sending);
+                assert!(matches!(view.voice_state, voice::SeatVoiceState::Idle));
+                assert!(view.voice_previous_text.is_none());
+                assert!(view.voice_inserted_text.is_none());
+                assert!(view.voice_context.is_none());
+            });
+        });
+
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.seat.current_run = ViewAvailability::Unknown;
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("keep this draft", window, editor_cx);
+                });
+                view.send_message(cx);
+
+                assert_eq!(view.editor.read(cx).value(), "keep this draft");
+                assert!(!view.composer_sending);
+                assert!(view.message_task.is_none());
+            });
+        });
+
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
     #[test]
-    fn unknown_run_send_guard_allows_local_commands() {
+    fn unknown_run_send_guard_allows_only_explicit_recovery() {
         let unknown = ViewAvailability::Unknown;
-        assert!(unknown_run_blocks_send(&unknown, "plain message", false));
-        assert!(!unknown_run_blocks_send(&unknown, "/context", false));
-        assert!(!unknown_run_blocks_send(&unknown, "/compact", true));
+        assert!(unknown_run_blocks_send(&unknown, false));
+        assert!(!unknown_run_blocks_send(&unknown, true));
 
         let known = ViewAvailability::Available(None);
-        assert!(!unknown_run_blocks_send(&known, "plain message", false));
+        assert!(!unknown_run_blocks_send(&known, false));
     }
 
     #[test]
@@ -1410,17 +1536,18 @@ mod tests {
             test_cx.debug_bounds("seat-view-stop-run").is_some(),
             "an active seat run exposes its Stop control"
         );
-        super::local_command_tests::assert_preview_typing_stays_read_only(test_cx, &view).await;
+        super::local_command_tests::assert_recovery_typing_stays_read_only(test_cx, &view);
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        let after_preview = tokio_runtime
+        let after_recovery_commands = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))
             .unwrap();
         assert_eq!(
-            after_preview.seats[0].delivery.effective_guard, seat.delivery.effective_guard,
-            "preview typing and submission leave durable delivery control unchanged"
+            after_recovery_commands.seats[0].delivery.effective_guard,
+            seat.delivery.effective_guard,
+            "recovery command typing leaves durable delivery control unchanged"
         );
-        // Diverging from the local command must restore ordinary typing takeover.
-        test_cx.simulate_input("/contextual");
+        // Ordinary message typing still requests control.
+        test_cx.simulate_input("hello");
         test_cx
             .condition(&view, |view, _| {
                 view.control_request

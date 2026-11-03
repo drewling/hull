@@ -241,7 +241,7 @@ pub(super) async fn pipe_assistant_transcript(
     runtime: &Runtime,
     project: ProjectId,
     run: RunId,
-) -> Result<(String, Vec<Value>), CliError> {
+) -> Result<(String, Vec<Value>, crate::ArtifactRef), CliError> {
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
@@ -266,6 +266,7 @@ pub(super) async fn pipe_assistant_transcript(
         )));
     }
     let mut assistant_messages = Vec::new();
+    let mut answer_artifact = None;
     for block in scan.blocks {
         if block.message.role() != hull_core::Role::Assistant {
             continue;
@@ -284,6 +285,7 @@ pub(super) async fn pipe_assistant_transcript(
         }
         if !message_text.is_empty() {
             assistant_messages.push(json!({"type": "message", "text": message_text}));
+            answer_artifact = Some(block.artifact);
         }
     }
     let answer = assistant_messages
@@ -293,7 +295,9 @@ pub(super) async fn pipe_assistant_transcript(
         .and_then(|event| event["text"].as_str())
         .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?
         .to_owned();
-    Ok((answer, assistant_messages))
+    let answer_artifact = answer_artifact
+        .ok_or_else(|| CliError("the run completed without an assistant text response".into()))?;
+    Ok((answer, assistant_messages, answer_artifact))
 }
 
 #[cfg(test)]
