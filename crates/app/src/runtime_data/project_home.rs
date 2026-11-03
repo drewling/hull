@@ -537,9 +537,14 @@ mod tests {
             .project_roster(secondary_project, 1)
             .await
             .expect("the original project remains registered");
+        let recovered_root = recovered_roster
+            .project
+            .root
+            .as_deref()
+            .expect("recovered project keeps its registered root");
         assert_eq!(
-            recovered_roster.project.root.as_deref(),
-            Some(secondary_root.as_path())
+            fs::canonicalize(recovered_root).expect("recovered root resolves"),
+            fs::canonicalize(&secondary_root).expect("restored fixture root resolves")
         );
         assert!(
             !data
