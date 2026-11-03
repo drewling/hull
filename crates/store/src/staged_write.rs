@@ -4,8 +4,9 @@ use super::{
     Actor, AggregateId, CommandId, ContentHash, DomainEvent, FileWriteConflictReason,
     FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath, RunContext,
     RunId, Scope, SeatId, StagedWriteRecord, Store, StoreError, Timestamp, append_event,
-    ensure_no_project_human_control, load_run_context, parse_id, payload_hash, replay_receipt,
-    save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
+    ensure_no_project_human_control, is_queue_less_execution_task, load_run_context, parse_id,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner,
+    validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -520,7 +521,9 @@ impl Store {
             )?;
             let context: RunContext = serde_json::from_str(&context_json)?;
             let record_scope = context.scope;
-            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            if !is_queue_less_execution_task(&transaction, context.task)? {
+                validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            }
             let undo_unavailable_round_id = match undo_unavailable_tool_round {
                 Some(tool_round) => {
                     let tool_round = i64::try_from(tool_round)
@@ -765,7 +768,9 @@ impl Store {
         }
 
         let context = load_run_context(transaction, intent.run)?;
-        validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+        if !is_queue_less_execution_task(transaction, context.task)? {
+            validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+        }
 
         let stage_directory = stage_directory(root, true)?;
         let stage = stage_path(root, command_id);
