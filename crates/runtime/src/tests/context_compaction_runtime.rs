@@ -41,6 +41,7 @@ struct LargeOutputTool {
 
 struct ManualSummaryProvider {
     calls: Arc<AtomicUsize>,
+    observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
 
 impl CountingCompactionProvider {
@@ -172,15 +173,23 @@ impl Provider for ManualSummaryProvider {
 
     fn count_input_tokens(
         &self,
-        _request: ProviderRequest,
+        request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
         Box::pin(async move {
             if cancellation.is_cancelled() {
-                Err(ProviderError::Cancelled)
-            } else {
-                Ok(1)
+                return Err(ProviderError::Cancelled);
             }
+            let characters = request
+                .messages()
+                .iter()
+                .flat_map(Message::content)
+                .map(|block| match block {
+                    ContentBlock::Text { text } => text.chars().count(),
+                    _ => 32,
+                })
+                .sum::<usize>();
+            Ok(u32::try_from(characters.div_ceil(4)).unwrap_or(u32::MAX))
         })
     }
 
@@ -190,25 +199,44 @@ impl Provider for ManualSummaryProvider {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let calls = self.calls.clone();
+        let observed_requests = self.observed_requests.clone();
+        let messages = request.messages().to_vec();
+        let is_summary = messages.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+            })
+        });
         Box::pin(async move {
-            assert!(request.messages().iter().all(|message| {
-                message.content().iter().all(|block| {
-                    !matches!(block, ContentBlock::Text { text } if text.contains("Hull instruction warning:"))
-                })
-            }), "display-only instruction warnings must not enter summary input");
-            assert!(request.messages().iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent"))
-                })
-            }), "the pinned chat task input must be included in compact history");
+            if is_summary {
+                assert!(messages.iter().all(|message| {
+                    message.content().iter().all(|block| {
+                        !matches!(block, ContentBlock::Text { text } if text.contains("Hull instruction warning:"))
+                    })
+                }), "display-only instruction warnings must not enter summary input");
+                assert!(messages.iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent"))
+                    })
+                }), "the pinned chat task input must be included in compact history");
+            }
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            observed_requests.lock().unwrap().push(messages);
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta(
-                    "Retain the user's goal, key decision, and next action.".to_owned(),
-                )),
+                Ok(ProviderEvent::TextDelta(if is_summary {
+                    "Retain the user's goal, key decision, and next action.".to_owned()
+                } else {
+                    "compacted answer".to_owned()
+                })),
+                Ok(ProviderEvent::Usage(TokenUsage {
+                    input: 7,
+                    output: 3,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
+                    cache_write_details: None,
+                })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
@@ -539,10 +567,12 @@ async fn seed_interrupted_compaction_run_with_history(
 async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
     let runtime = test_runtime_with(
         root.path(),
         Arc::new(ManualSummaryProvider {
             calls: calls.clone(),
+            observed_requests: observed_requests.clone(),
         }),
     );
     let project = ProjectId::new();
@@ -650,7 +680,9 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         Message::new(
             MessageId::new(),
             Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
+            vec![ContentBlock::Text {
+                text: format!("{text} {}", "historical detail ".repeat(900)),
+            }],
         )
     })
     .collect::<Vec<_>>();
@@ -734,6 +766,24 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         1,
         "receipt replay must not summarize again"
     );
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        events.events
+            .iter()
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::UsageRecorded { ref usage, .. }
+                    if usage.run == run
+                        && usage.status == hull_core::UsageStatus::ProviderReported
+                        && usage.tokens.is_some_and(|tokens| tokens.input == 7 && tokens.output == 3)
+            ))
+            .count(),
+        1,
+        "successful manual compaction records one provider usage row, including on replay"
+    );
 
     let durable_history_after = runtime.load_transcript_history(run).await.unwrap();
     assert_eq!(
@@ -745,6 +795,8 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .await
         .unwrap();
     assert_eq!(history.len(), source_history.len() + 1);
+    assert!(receipt.covered_message_count > 0);
+    assert!(usize::try_from(receipt.covered_message_count).unwrap() < history.len());
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
@@ -772,6 +824,70 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .complete_without_generation(&runtime)
         .await
         .unwrap();
+    runtime
+        .release_owner(project, lease.fence, holder)
+        .await
+        .unwrap();
+    let request = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Continue after the saved checkpoint".into(),
+        }],
+    );
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").unwrap(),
+                ContentHash::sha256(b"instructions"),
+            ),
+            messages: vec![request],
+            effort: None,
+            max_output_tokens: Some(32),
+        })
+        .await
+        .unwrap();
+    let requests = observed_requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        2,
+        "one summary request and one next-turn request"
+    );
+    let next_request = &requests[1];
+    assert!(next_request.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
+        })
+    }));
+    for covered in &history[..usize::try_from(receipt.covered_message_count).unwrap()] {
+        assert!(
+            !next_request
+                .iter()
+                .any(|message| message.id() == covered.id()),
+            "covered transcript message must not be replayed beside its checkpoint summary"
+        );
+    }
+    for uncovered in &history[usize::try_from(receipt.covered_message_count).unwrap()..] {
+        assert!(
+            next_request
+                .iter()
+                .any(|message| message.id() == uncovered.id()),
+            "uncovered transcript tail must remain in the provider request"
+        );
+    }
+    assert!(next_request.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved checkpoint"))
+        })
+    }));
+    drop(requests);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
