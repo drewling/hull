@@ -1,9 +1,11 @@
 use crate::{
-    Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, OwnerFence, PodId,
-    ProjectId, RenamePodInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall,
-    ToolOutcome,
+    Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput,
+    OwnerFence, PodId, ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError,
+    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
-use hull_core::{ContentBlock, MissionId, Scope, SliceId};
+use hull_core::{
+    ContentBlock, Message, MessageId, MissionId, QueueItemId, Role, Scope, SliceId, TaskId, WakeId,
+};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -107,6 +109,14 @@ struct CreateSliceArguments {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateSeatArguments {
+    name: String,
+    instructions: String,
+    pod: Option<PodId>,
+}
+
 pub(super) async fn create_mission(
     runtime: &Runtime,
     project: ProjectId,
@@ -206,6 +216,143 @@ pub(super) async fn create_slice(
         Ok(_) => success(format!("Created slice {slice}.")),
         Err(error) => slice_command_failure(error),
     }
+}
+
+pub(super) async fn create_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    actor: SeatId,
+    run: RunId,
+    fence: OwnerFence,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "seat creation was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) = serde_json::from_value::<CreateSeatArguments>(call.arguments().clone())
+    else {
+        return invalid_seat_arguments();
+    };
+    if arguments.name.trim().is_empty()
+        || arguments.instructions.trim().is_empty()
+        || arguments.instructions.len() > crate::MAX_PROJECT_FILE_BYTES
+    {
+        return invalid_seat_arguments();
+    }
+
+    if let Some(pod) = arguments.pod {
+        match runtime
+            .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+            .await
+        {
+            Ok(roster)
+                if roster.project.id == project && roster.pods.iter().any(|row| row.id == pod) => {}
+            Ok(roster) if roster.project.id == project => {
+                return ToolOutcome::Error {
+                    code: "invalid_team_command".into(),
+                    message: "the requested pod was not found in this project".into(),
+                };
+            }
+            Ok(_) | Err(_) => {
+                return ToolOutcome::Error {
+                    code: "project_roster_unavailable".into(),
+                    message: "the current project roster is unavailable".into(),
+                };
+            }
+        }
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "seat creation did not start; no change was applied".into(),
+        };
+    }
+
+    let call_uuid = call.id().as_uuid();
+    let seat = SeatId::from_uuid(call_uuid);
+    let created = runtime
+        .submit_store_command(RuntimeCommand::CreateSeat {
+            command_id: CommandId::from_uuid(call_uuid),
+            project,
+            seat,
+            name: arguments.name,
+            role: "worker".into(),
+        })
+        .await;
+    if let Err(error) = created {
+        return seat_command_failure(error);
+    }
+
+    if let Some(pod) = arguments.pod {
+        let assignment = SetSeatPodInput {
+            command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-pod")),
+            project,
+            seat,
+            pod: Some(pod),
+            actor: Actor::Seat(actor),
+        };
+        if runtime
+            .set_seat_pod_for_lead(assignment, run, fence)
+            .await
+            .is_err()
+        {
+            return ToolOutcome::Unknown {
+                reason: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
+            };
+        }
+    }
+
+    let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
+    let task_command = CommandId::from_uuid(uuid::Uuid::new_v5(
+        &call_uuid,
+        b"seat-first-message-command",
+    ));
+    let obligation = QueueItemId::from_uuid(uuid::Uuid::new_v5(
+        &call_uuid,
+        b"seat-first-message-obligation",
+    ));
+    let message = Message::new(
+        MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: arguments.instructions,
+        }],
+    );
+    let scope = match Scope::new(project, None, None) {
+        Ok(scope) => scope,
+        Err(_) => return invalid_seat_arguments(),
+    };
+    let work = runtime
+        .create_project_lead_work(
+            CreateWorkInput {
+                command_id: task_command,
+                task,
+                scope,
+                title: "Initial seat instructions".into(),
+                outcome: "Understand the Lead's instructions before taking project work".into(),
+                done_condition:
+                    "Read the instructions and be ready for the next delegated assignment.".into(),
+                first_obligation: obligation,
+                owner: seat,
+                source_revision: None,
+            },
+            vec![message],
+            run,
+            fence,
+            WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
+        )
+        .await;
+    if work.is_err() {
+        return ToolOutcome::Unknown {
+            reason: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
+        };
+    }
+
+    success(format!(
+        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
+    ))
 }
 
 #[derive(Deserialize)]
@@ -535,6 +682,41 @@ fn invalid_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_team_command".into(),
         message: "pod command arguments are invalid".into(),
+    }
+}
+
+fn invalid_seat_arguments() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "invalid_seat_command".into(),
+        message:
+            "seat creation requires a nonempty name and instructions within the project file limit"
+                .into(),
+    }
+}
+
+fn seat_command_failure(error: RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(error)
+            if !matches!(
+                error,
+                crate::StoreError::Sqlite(_)
+                    | crate::StoreError::Io(_)
+                    | crate::StoreError::Serialization(_)
+                    | crate::StoreError::Poisoned
+                    | crate::StoreError::Caused { .. }
+            ) =>
+        {
+            ToolOutcome::Error {
+                code: "seat_creation_rejected".into(),
+                message:
+                    "seat creation was rejected; check the project roster and choose a new name"
+                        .into(),
+            }
+        }
+        _ => ToolOutcome::Unknown {
+            reason: "seat creation outcome is uncertain; read the project roster before retrying"
+                .into(),
+        },
     }
 }
 
