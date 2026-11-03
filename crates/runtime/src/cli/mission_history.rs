@@ -34,6 +34,8 @@ fn mission_list_from_snapshot(snapshot: ProjectMissionSnapshot) -> Value {
             json!({
                 "id": mission.id,
                 "name": mission.name,
+                "goal": mission.goal,
+                "done_condition": mission.done_condition,
                 "slices": mission.slices.into_iter().map(|slice| {
                     json!({"id": slice.id, "name": slice.name})
                 }).collect::<Vec<_>>(),
@@ -91,6 +93,8 @@ mod tests {
             .map(|index| ProjectMission {
                 id: MissionId::new(),
                 name: format!("Mission {index}"),
+                goal: None,
+                done_condition: None,
                 needs_you_count: 0,
                 slices: vec![ProjectSlice {
                     id: hull_core::SliceId::new(),
@@ -133,6 +137,8 @@ mod tests {
                 ProjectMission {
                     id: later_id,
                     name: "Inserted first".into(),
+                    goal: None,
+                    done_condition: None,
                     needs_you_count: 0,
                     slices: vec![
                         ProjectSlice {
@@ -150,6 +156,8 @@ mod tests {
                 ProjectMission {
                     id: earlier_id,
                     name: "Inserted second".into(),
+                    goal: None,
+                    done_condition: None,
                     needs_you_count: 0,
                     slices: Vec::new(),
                 },

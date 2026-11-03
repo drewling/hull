@@ -919,7 +919,9 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "minLength": 1}
+                    "name": {"type": "string", "minLength": 1},
+                    "goal": {"type": "string", "minLength": 1},
+                    "done_condition": {"type": "string", "minLength": 1}
                 },
                 "required": ["name"],
                 "additionalProperties": false
