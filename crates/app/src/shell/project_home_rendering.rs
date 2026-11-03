@@ -321,17 +321,13 @@ fn project_home_header(
                 .justify_between()
                 .gap(px(spacing::MD))
                 .child(
-                    div()
+                    page_title(project_name.to_owned())
                         .id("project-home-title")
                         .min_w_0()
                         .truncate()
                         .track_focus(project_home_title_focus)
                         .tab_stop(true)
-                        .focusable()
-                        .text_size(px(PAGE_TITLE_SIZE))
-                        .line_height(px(PAGE_TITLE_LINE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(project_name.to_owned()),
+                        .focusable(),
                 )
                 .child(
                     h_flex()

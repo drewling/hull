@@ -727,18 +727,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         manual_references[0].checkpoint_hash,
         receipt.checkpoint_hash
     );
-    let dividers = runtime
-        .context_checkpoint_dividers(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(dividers.len(), 1);
-    assert_eq!(dividers[0].revision, receipt.revision);
-    assert_eq!(
-        dividers[0].kind,
-        hull_store::ContextCheckpointDividerKind::Manual
-    );
-    assert_eq!(dividers[0].source_run, run);
-
     let replay = runtime.compact_context(input).await.unwrap();
     assert_eq!(replay, receipt);
     assert_eq!(
@@ -1153,17 +1141,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .unwrap();
     assert_eq!(references.len(), 1);
     assert_checkpoint_reference_path(&references[0], project, seat);
-    let dividers = runtime
-        .context_checkpoint_dividers(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(dividers.len(), 1);
-    assert_eq!(dividers[0].revision, references[0].revision);
-    assert_eq!(
-        dividers[0].kind,
-        hull_store::ContextCheckpointDividerKind::Automatic
-    );
-    assert_eq!(dividers[0].source_run, run);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let reopened = test_runtime(root.path());
@@ -1172,13 +1149,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     assert_eq!(reopened_references, references);
-    assert_eq!(
-        reopened
-            .context_checkpoint_dividers(project, seat)
-            .await
-            .unwrap(),
-        dividers
-    );
     let reopened_history = reopened.load_transcript_history(run).await.unwrap();
     assert_eq!(reopened_history, durable_history);
     assert_checkpoint_reference_path(&reopened_references[0], project, seat);

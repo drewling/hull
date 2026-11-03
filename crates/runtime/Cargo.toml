@@ -71,6 +71,10 @@ name = "interrupted_run_recovery"
 path = "tests/interrupted_run_recovery.rs"
 
 [[test]]
+name = "interrupted_effect_recovery"
+path = "tests/interrupted_effect_recovery.rs"
+
+[[test]]
 name = "process_tool_acceptance"
 path = "tests/process_tool_acceptance.rs"
 

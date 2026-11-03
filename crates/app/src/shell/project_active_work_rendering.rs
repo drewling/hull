@@ -5,6 +5,7 @@ use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
     spacing,
 };
+use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
@@ -24,10 +25,7 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
                 "Active work",
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Nothing active right now"),
+                empty_state_note("Nothing active right now", theme),
                 theme,
             )
             .into_any_element()
@@ -89,6 +87,7 @@ fn project_home_active_work_row(
         &item.recorded_running_seat_ids,
         &item.recorded_running_seat_ids_coverage,
     );
+    let meta = active_work_meta(&scope, &pending, &running);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
@@ -108,8 +107,8 @@ fn project_home_active_work_row(
         .when(index > 0, |row| row.border_t_1().border_color(theme.border))
         .child(
             div()
-                .mt(px(spacing::XS))
-                .size(px(spacing::SM))
+                .mt(px(spacing::XXS + spacing::XXXS))
+                .size(px(spacing::XS))
                 .rounded(px(SURFACE_RADIUS))
                 .bg(status_color),
         )
@@ -141,18 +140,14 @@ fn project_home_active_work_row(
                                 .child(status),
                         ),
                 )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(scope)
-                        .child("·")
-                        .child(pending)
-                        .child("·")
-                        .child(running),
-                )
+                .when(!meta.is_empty(), |details| {
+                    details.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(meta),
+                    )
+                })
                 .when_some(cancellation_declaration, |details, declaration| {
                     details.child(
                         div()
@@ -164,6 +159,22 @@ fn project_home_active_work_row(
                     )
                 }),
         )
+}
+
+/// Line 2 of an Active work row. Segments with nothing to say are dropped, so an unknown scope
+/// or an empty count never shows as filler text.
+fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
+    const EMPTY: [&str; 4] = [
+        "Scope unknown",
+        "Scope unavailable",
+        "No pending obligations",
+        "No recorded running seats",
+    ];
+    [scope, pending, running]
+        .into_iter()
+        .filter(|segment| !EMPTY.contains(segment))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn cancellation_declaration_label(
@@ -366,6 +377,27 @@ fn running_seats_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_work_meta_drops_segments_with_nothing_to_say() {
+        assert_eq!(
+            active_work_meta(
+                "Scope unavailable",
+                "1 pending obligation",
+                "No recorded running seats"
+            ),
+            "1 pending obligation"
+        );
+        assert_eq!(
+            active_work_meta(
+                "Scope unknown",
+                "No pending obligations",
+                "No recorded running seats"
+            ),
+            ""
+        );
+    }
+
     use crate::shell::runtime_data::ProjectRecoveryIssue;
     use hull_core::{
         Actor, AttemptId, QueueItemId, RunId, SeatId, TaskId, Timestamp, ViewAvailability,

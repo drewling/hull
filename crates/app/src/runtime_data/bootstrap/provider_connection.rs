@@ -9,7 +9,6 @@ use super::RuntimeHostData;
 
 impl RuntimeHostData {
     /// Returns metadata-backed recovery status for the shared host provider routes.
-    #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
     #[must_use]
     pub(crate) fn provider_recovery_status(&self) -> ProviderRecoveryStatus {
         let Some(data_dir) = self.project_contexts.data_dir() else {
@@ -21,10 +20,6 @@ impl RuntimeHostData {
     }
 
     /// Lists supported provider login choices from the current host route configuration.
-    #[allow(
-        dead_code,
-        reason = "Consumed by provider recovery and the Settings providers UI"
-    )]
     pub(crate) fn provider_connection_options(
         &self,
     ) -> Result<Vec<ProviderConnectionOption>, ProviderConnectionError> {
@@ -33,7 +28,6 @@ impl RuntimeHostData {
     }
 
     /// Reads one profile's local credential state without refreshing or exposing credentials.
-    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
     pub(crate) async fn observe_provider_profile_credentials(
         &self,
         option: ProviderConnectionOption,
@@ -57,7 +51,6 @@ impl RuntimeHostData {
     }
 
     /// Completes provider login while preserving in-flight Runtime operations and project state.
-    #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
     pub(crate) async fn connect_provider(
         &self,
         route_id: RouteId,
@@ -78,7 +71,6 @@ impl RuntimeHostData {
     }
 
     /// Reconnects a configured provider profile without changing route selection or defaults.
-    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
     pub(crate) async fn reconnect_provider(
         &self,
         route_id: RouteId,
@@ -99,7 +91,6 @@ impl RuntimeHostData {
     }
 
     /// Signs out only the chosen profile and leaves default route selection unchanged.
-    #[allow(dead_code, reason = "Consumed by the Settings providers UI")]
     pub(crate) async fn logout_provider(
         &self,
         route_id: RouteId,
@@ -120,7 +111,6 @@ impl RuntimeHostData {
     }
 
     /// Explicitly selects a connected provider route for future work.
-    #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
     pub(crate) async fn use_provider_route(
         &self,
         route_id: RouteId,
@@ -141,7 +131,6 @@ impl RuntimeHostData {
     }
 
     /// Retries loading route settings after a login or selection was saved but refresh failed.
-    #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
     pub(crate) async fn refresh_provider_routes(
         &self,
     ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {

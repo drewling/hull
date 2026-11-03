@@ -201,6 +201,186 @@ async fn cli_send_pins_full_input_before_route_race_and_retries_same_task_after_
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
+async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let commands = project_root.join(".agents/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(project_root.join("notes.txt"), "notes from the project").unwrap();
+    std::fs::write(
+        commands.join("say.md"),
+        "Say hello to $1 using this project note:\n@notes.txt",
+    )
+    .unwrap();
+    std::fs::write(commands.join("broken.md"), [0xff]).unwrap();
+
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(RetryRequestCaptureProvider {
+            requests: requests.clone(),
+        }),
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "slash transcript".into(),
+            root: Some(project_root),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .store_call(move |store| {
+            store.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat,
+                None,
+                0,
+                DeliveryPolicy::Automatic,
+            )
+        })
+        .await
+        .unwrap();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"scripted test route"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", route_source).unwrap()),
+        )
+        .await
+        .unwrap();
+
+    let result = crate::cli::execute(
+        &runtime,
+        project,
+        &root.path().join("artifacts"),
+        &crate::cli::CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: "/say Bob @notes.txt".into(),
+            route: None,
+            source: None,
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await
+    .unwrap();
+    let task = serde_json::from_value::<TaskId>(result["task"].clone()).unwrap();
+    let authored = runtime.task_execution_input(project, task).await.unwrap();
+    assert_eq!(authored.messages.len(), 1);
+    assert!(matches!(
+        &authored.messages[0].content()[0],
+        ContentBlock::Text { text }
+            if text.contains("<hull-command name=\"/say\" source=\"project\">")
+                && text.contains("Say hello to Bob")
+                && text.contains("notes from the project")
+    ));
+    assert!(matches!(
+        &authored.messages[0].content()[1],
+        ContentBlock::Text { text } if text == "/say Bob @notes.txt"
+    ));
+    {
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(captured[0].3.contains(&authored.messages[0]));
+    }
+
+    let malformed = crate::cli::execute(
+        &runtime,
+        project,
+        &root.path().join("artifacts"),
+        &crate::cli::CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: "/broken".into(),
+            route: None,
+            source: None,
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(malformed.to_string(), "command content could not be read");
+    assert_eq!(
+        requests.lock().unwrap().len(),
+        1,
+        "malformed command is rejected before provider dispatch"
+    );
+
+    let follow_up = crate::cli::execute(
+        &runtime,
+        project,
+        &root.path().join("artifacts"),
+        &crate::cli::CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: "Follow up".into(),
+            route: None,
+            source: None,
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(follow_up["completed"].as_bool().unwrap());
+    {
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert_eq!(
+            captured[1]
+                .3
+                .iter()
+                .filter(|message| message.id() == authored.messages[0].id())
+                .count(),
+            1,
+            "completed history merges task input and transcript by message ID"
+        );
+    }
+
+    let follow_up_task = serde_json::from_value::<TaskId>(follow_up["task"].clone()).unwrap();
+    let history = runtime.seat_transcript_runs(project, seat).await.unwrap();
+    assert_eq!(history.len(), 2);
+    let newest_run = runtime
+        .latest_run_for_task(project, follow_up_task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(history[0].run, newest_run.context.run);
+    assert_eq!(history[0].task, follow_up_task);
+    assert!(matches!(
+        history[0].user_messages.as_slice(),
+        [message] if matches!(
+            message.content().first(),
+            Some(ContentBlock::Text { text }) if text == "Follow up"
+        )
+    ));
+    assert_eq!(history[1].task, task);
+    assert_eq!(history[1].user_messages, authored.messages);
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn explicit_route_retry_preserves_authored_options_after_route_race_and_reopen() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

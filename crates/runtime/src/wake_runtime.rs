@@ -1,7 +1,7 @@
 use super::{
     AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, HostProviderRouteSettings,
-    ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, Timestamp,
-    ToolDispatchMode, WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent,
+    ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError,
+    Timestamp, ToolDispatchMode, WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent,
     WakeRetryDecision, WakeState, WakeStopReason, lifecycle, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
@@ -368,52 +368,99 @@ impl Runtime {
 
         let project = input.project;
         let task = input.wake.task;
-        let snapshot = self
+        let work_snapshot = self
             .store_call(move |store| {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
-            .await?;
-        if snapshot.task != task || snapshot.scope.project() != project {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::ExecutorUnavailable,
-            });
-        }
-        let pending_for_target: Vec<_> = snapshot
-            .obligations
-            .iter()
-            .filter(|obligation| {
-                obligation.owner == input.wake.target && obligation.state == QueueItemState::Pending
-            })
-            .collect();
-        if pending_for_target.len() != 1 {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: if pending_for_target
-                    .iter()
-                    .any(|obligation| obligation.handoff.is_some())
+            .await;
+        let (scope, pin, handoff, expected_source_queue_item, pending_predecessor, obligations) =
+            match work_snapshot {
+                Ok(snapshot) => {
+                    if snapshot.task != task || snapshot.scope.project() != project {
+                        return Ok(WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::ExecutorUnavailable,
+                        });
+                    }
+                    let pending_for_target: Vec<_> = snapshot
+                        .obligations
+                        .iter()
+                        .filter(|obligation| {
+                            obligation.owner == input.wake.target
+                                && obligation.state == QueueItemState::Pending
+                        })
+                        .collect();
+                    if pending_for_target.len() != 1 {
+                        return Ok(WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: if pending_for_target
+                                .iter()
+                                .any(|obligation| obligation.handoff.is_some())
+                            {
+                                WakeUnavailableReason::HandoffContextUnavailable
+                            } else {
+                                WakeUnavailableReason::ExecutorUnavailable
+                            },
+                        });
+                    }
+                    let Some(pending_obligation) = pending_for_target.first() else {
+                        return Ok(WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::ExecutorUnavailable,
+                        });
+                    };
+                    let Some(pin) = snapshot.execution_input else {
+                        return Ok(WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::MissingWorkInput,
+                        });
+                    };
+                    (
+                        snapshot.scope,
+                        pin,
+                        pending_obligation.handoff.clone(),
+                        Some(pending_obligation.id),
+                        pending_obligation.predecessor,
+                        snapshot.obligations,
+                    )
+                }
+                Err(RuntimeError::Store(StoreError::WorkNotFound))
+                    if input.wake.continuation_context.is_some() =>
                 {
-                    WakeUnavailableReason::HandoffContextUnavailable
-                } else {
-                    WakeUnavailableReason::ExecutorUnavailable
-                },
-            });
-        }
-        let Some(pending_obligation) = pending_for_target.first() else {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::ExecutorUnavailable,
-            });
-        };
-        let expected_source_queue_item = pending_obligation.id;
-        let handoff = pending_obligation.handoff.clone();
+                    let input_project = project;
+                    let input_task = task;
+                    let pin = match self
+                        .store_call(move |store| {
+                            store.task_execution_input_pin(input_project, input_task)
+                        })
+                        .await
+                    {
+                        Ok(Some(pin)) => pin,
+                        Ok(None)
+                        | Err(RuntimeError::Store(
+                            StoreError::TaskNotFound | StoreError::ProjectNotFound,
+                        )) => {
+                            return Ok(WakeDispatchOutcome::Unavailable {
+                                wake: wake_id,
+                                reason: WakeUnavailableReason::MissingWorkInput,
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let scope = hull_core::Scope::new(project, None, None).map_err(|source| {
+                        RuntimeError::Store(StoreError::caused(StoreError::MalformedRecord, source))
+                    })?;
+                    (scope, pin, None, None, None, Vec::new())
+                }
+                Err(error) => return Err(error),
+            };
         if let Some(handoff) = handoff.as_ref() {
             if handoff.task != task
-                || handoff.successor != pending_obligation.id
+                || expected_source_queue_item != Some(handoff.successor)
                 || handoff.to_owner != input.wake.target
                 || handoff.from_owner == handoff.to_owner
-                || pending_obligation.predecessor != Some(handoff.source)
-                || !snapshot.obligations.iter().any(|source| {
+                || pending_predecessor != Some(handoff.source)
+                || !obligations.iter().any(|source| {
                     source.id == handoff.source
                         && source.owner == handoff.from_owner
                         && source.state == QueueItemState::HandedOff
@@ -439,12 +486,6 @@ impl Runtime {
                 Err(error) => return Err(error),
             }
         }
-        let Some(pin) = snapshot.execution_input else {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::MissingWorkInput,
-            });
-        };
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = pin.artifact.clone();
         let mut messages = match self
@@ -538,7 +579,7 @@ impl Runtime {
                 RunId::new(),
                 AttemptId::new(),
                 task,
-                snapshot.scope,
+                scope,
                 input.wake.target,
                 selected_route_id,
                 selected_route.source_revision.clone(),
