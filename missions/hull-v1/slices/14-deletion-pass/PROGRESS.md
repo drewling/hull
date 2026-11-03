@@ -97,3 +97,6 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1260 trimmed unused ZIP defaults and the app objc2 pin (199 deleted, 40 added).
 
 - #1253 removed the About release check, 320 deleted and 16 added, keeping the installed-version display.
+
+- #1305 removed Shortcuts swap-on-conflict and undo (-692). #1310 replaced Loader 2 with a plain spinner and merged the truncate helpers (-416 net).
+- Shortcuts conflicts-only filter chip removed (this PR): recording already refuses a taken chord, so a conflict only comes from a hand-edited keymap file, and rows still flag it. Net -42 lines.
