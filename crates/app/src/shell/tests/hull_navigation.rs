@@ -158,7 +158,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
     window.simulate_keystrokes("enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.run_until_parked();
-    let (scope, update, import) = window.update(|window, cx| {
+    let (scope, update) = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(matches!(shell.destination, AppDestination::UserModel));
         assert!(!shell.palette.is_open());
@@ -168,14 +168,14 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
             .expect("Learned view mounted")
             .read(cx);
         let scope = view.scope_focus_handle_for_test();
-        let (update, import) = view.update_and_import_focus_handles_for_test();
+        let update = view.update_focus_handle_for_test();
         assert!(
             window
                 .focused(cx)
                 .as_ref()
                 .is_some_and(|focused| focused == &scope)
         );
-        (scope, update, import)
+        (scope, update)
     });
 
     for _ in 0..3 {
@@ -189,14 +189,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
                 .is_some_and(|focused| focused == &update)
         );
     });
-    window.simulate_keystrokes("tab");
-    window.update(|window, cx| {
-        assert!(
-            window
-                .focused(cx)
-                .as_ref()
-                .is_some_and(|focused| focused == &import)
-        );
+    window.update(|window, _| {
         assert!(
             !scope.is_focused(window),
             "Scope must not keep a stale focus ring"

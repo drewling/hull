@@ -10,7 +10,6 @@ pub(super) enum UserModelTabStop {
     Learn,
     Suggest,
     Update,
-    Import,
     Beliefs,
 }
 
@@ -133,7 +132,6 @@ pub(super) fn next_user_model_tab_stop(
         UserModelTabStop::Learn,
         UserModelTabStop::Suggest,
         UserModelTabStop::Update,
-        UserModelTabStop::Import,
         UserModelTabStop::Beliefs,
     ];
     let current_index = stops.iter().position(|stop| *stop == current)?;
