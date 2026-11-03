@@ -10,10 +10,9 @@ use hull_runtime::{
     RemoveModelSourceInput, UserModelSnapshot,
 };
 use hull_runtime::{
-    EnsureNativeSeatForStart, EvidenceEpisodePage, ImportAdoptionSelection, ImportPreview,
-    RewriteUserModelInput, RewriteUserModelOutcome, RuntimeCommand, RuntimeError,
+    EnsureNativeSeatForStart, EvidenceEpisodePage, RewriteUserModelInput, RewriteUserModelOutcome,
+    RuntimeCommand, RuntimeError,
 };
-use std::path::PathBuf;
 
 const USER_MODEL_EVIDENCE_PAGE_LIMIT: usize = 100;
 const USER_MODEL_EVIDENCE_PAGE_MAX_BYTES: usize = 256 * 1024;
@@ -36,16 +35,6 @@ pub(crate) struct UserModelCommandOutcome {
 pub(crate) struct UserModelUpdateOutcome {
     pub task: Option<TaskId>,
     pub result: Result<RewriteUserModelOutcome, String>,
-}
-
-pub(crate) struct UserModelImportRequest {
-    pub command_id: CommandId,
-    pub model: UserModelId,
-    pub scope: ModelScope,
-    pub expected_state: hull_core::ModelStateRevision,
-    pub paths: Vec<PathBuf>,
-    pub preview: ImportPreview,
-    pub selections: Vec<ImportAdoptionSelection>,
 }
 
 struct UserModelUpdateRequest {
@@ -191,55 +180,6 @@ impl RuntimeProjectData {
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
-    }
-
-    pub async fn preview_user_model_import(
-        &self,
-        paths: Vec<PathBuf>,
-    ) -> Result<ImportPreview, RuntimeError> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.preview_user_model_import(paths).await })
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
-    pub async fn adopt_user_model_import(
-        &self,
-        request: UserModelImportRequest,
-    ) -> UserModelCommandOutcome {
-        let UserModelImportRequest {
-            command_id,
-            model,
-            scope,
-            expected_state,
-            paths,
-            preview,
-            selections,
-        } = request;
-        let result = if scope_matches(&scope, self.project) {
-            let runtime = self.runtime.clone();
-            self.executor
-                .spawn(async move {
-                    runtime
-                        .adopt_user_model_import(
-                            command_id,
-                            model,
-                            scope,
-                            expected_state,
-                            paths,
-                            preview,
-                            selections,
-                        )
-                        .await
-                })
-                .await
-                .map_err(|_| RuntimeError::StoreWorkerFailed)
-                .and_then(|result| result)
-        } else {
-            Err(RuntimeError::InvalidUserModelInput)
-        };
-        UserModelCommandOutcome { result }
     }
 
     pub async fn set_user_model_controls(
