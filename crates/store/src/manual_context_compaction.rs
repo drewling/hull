@@ -496,7 +496,7 @@ use super::{
     StoreError, Timestamp, TranscriptRecord, append_event, is_queue_less_execution_task,
     next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
 };
-use hull_core::{MessageId, TaskId};
+use hull_core::{AttemptRouteSnapshot, MessageId, TaskId};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -516,6 +516,8 @@ pub struct ManualContextCheckpointSourceSnapshot {
     seat: SeatId,
     source_run: RunId,
     source_attempt: AttemptId,
+    source_attempt_owner: OwnerFence,
+    source_attempt_route: AttemptRouteSnapshot,
     transcript_records: Vec<TranscriptRecord>,
     chat_history_sources: Vec<ChatHistorySource>,
     transcript_snapshot: ContextTranscriptSnapshot,
@@ -566,6 +568,16 @@ impl ManualContextCheckpointSourceSnapshot {
     #[must_use]
     pub fn source_attempt(&self) -> AttemptId {
         self.source_attempt
+    }
+
+    #[must_use]
+    pub fn source_attempt_owner(&self) -> OwnerFence {
+        self.source_attempt_owner
+    }
+
+    #[must_use]
+    pub fn source_attempt_route(&self) -> &AttemptRouteSnapshot {
+        &self.source_attempt_route
     }
 
     #[must_use]
@@ -780,23 +792,32 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             validate_owner_and_no_active_run(&transaction, project, seat, owner, now)?;
-            let latest: Option<(String, String)> = transaction
+            let latest: Option<(String, String, i64, String)> = transaction
                 .query_row(
-                    "SELECT r.id,a.attempt_id
+                    "SELECT r.id,a.attempt_id,a.owner_generation,a.route_json
                        FROM runs r
                        JOIN attempts a ON a.run_id=r.id
                       WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.owner_seat=?2
                         AND r.state='completed' AND a.state='completed'
                       ORDER BY r.rowid DESC,a.rowid DESC LIMIT 1",
                     params![project.to_string(), seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((run_id, attempt_id)) = latest else {
+            let Some((run_id, attempt_id, owner_generation, route_json)) = latest else {
                 return Err(StoreError::RunNotFound);
             };
             let source_run = parse_id::<RunId>(&run_id)?;
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
+            let source_attempt_route: AttemptRouteSnapshot = serde_json::from_str(&route_json)?;
+            let source_attempt_owner =
+                OwnerFence {
+                    seat,
+                    generation: Generation::new(u64::try_from(owner_generation).map_err(
+                        |source| StoreError::caused(StoreError::MalformedRecord, source),
+                    )?)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                };
             let (transcript_records, transcript_snapshot) =
                 super::context_compaction::load_transcript_source(&transaction, source_run)?;
             let chat_history_sources =
@@ -816,6 +837,8 @@ impl Store {
                 seat,
                 source_run,
                 source_attempt,
+                source_attempt_owner,
+                source_attempt_route,
                 transcript_records,
                 chat_history_sources,
                 transcript_snapshot,
