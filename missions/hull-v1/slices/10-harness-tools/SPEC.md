@@ -30,5 +30,5 @@ The default base prompt includes one soft line: "Avoid irreversible harm outside
 
 ## Proof contract
 
-- [ ] A seat edits, searches, maps a directory and runs a long task through compaction and a loop-protection stop, in the real app and via `hull`, with cache hit rate visible. fmt, clippy, test green.
-- [ ] Review approved, merged to main, DECISIONS.md updated.
+- [ ] SIMPLIFY: one real long task, compaction and loop stop, cache rate shown if cheap. A seat edits, searches, maps a directory and runs a long task through compaction and a loop-protection stop, in the real app and via `hull`, with cache hit rate visible. fmt, clippy, test green.
+- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Review approved, merged to main, DECISIONS.md updated.

@@ -1,6 +1,6 @@
 # Seat view integration boundaries
 
-Job: watch a seat, take over, hand back. The approved [seat screen](../design/screens/seat-view.md) is one chat, not Transcript and Terminal tabs.
+Job: watch a seat, take over, hand back. The approved [seat screen](../design/screens/seat-view.md) is one chat with inline tool output.
 
 ## Presentation and identity
 
@@ -13,9 +13,9 @@ Job: watch a seat, take over, hand back. The approved [seat screen](../design/sc
 
 `SeatDeliveryControl`, `SeatControlAcquisition` and `ControlLease` describe different facts. Requesting takeover is not acquiring it. Only the control owner holds the lease in memory, never shell/sidebar snapshots, Debug output or persistence. Unknown or pending control does not authorize protected input.
 
-Handback and target changes close local input admission immediately. Runtime validates actual release, current control revision, owner generation and each delivery. A queued message is not a sent message. Exact replay and partial flush results must remain visible. Typing into the chat drafts a message, it is not raw PTY input or proof that takeover succeeded.
+Handback and target changes close local input admission immediately. Runtime validates actual release, current control revision, owner generation and each delivery. A queued message is not a sent message. Exact replay and partial flush results must remain visible. Typing into the chat drafts a message, it is not proof that takeover succeeded.
 
-View attachment observes existing work. It does not start a process, wake a seat, clear a hold or resurrect an old lease. Detach cancels view tasks and forgets local capability without pretending Runtime handback succeeded. The [terminal transport](terminal.md) remains a Runtime API, not a requirement for a second seat view.
+View attachment observes existing work. It does not start a process, wake a seat, clear a hold or resurrect an old lease. Detach cancels view tasks and forgets local capability without pretending Runtime handback succeeded.
 
 Seat Undo is available from the header overflow and selected-seat palette when idle. After confirmation it asks Runtime to restore the newest retained file-mutation round, leaves externally changed paths untouched and shows per-path conflicts. It never claims to undo shell side effects.
 

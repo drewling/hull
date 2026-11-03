@@ -22,6 +22,6 @@ After 03, before 04. Reuse the existing provider/model picker, Runtime, transcri
 
 ## Proof contract
 
-- [ ] During one real tiny run, the old model finishes the admitted turn; the next run uses the new selection with correct usage attribution.
-- [ ] Repeated and idle picks, unavailable routes, restart and admission races preserve an honest selection without lost work, duplicate runs or cancelled active turns.
-- [ ] Human control and harness stops remain intact. Use normal checks, review and UI evidence, with no new gate.
+- [ ] KEEP: the user-visible behavior. During one real tiny run, the old model finishes the admitted turn; the next run uses the new selection with correct usage attribution.
+- [ ] CUT: race and restart matrix, no user asks for it in alpha. Repeated and idle picks, unavailable routes, restart and admission races preserve an honest selection without lost work, duplicate runs or cancelled active turns.
+- [ ] SIMPLIFY: ordinary checks only. Human control and harness stops remain intact. Use normal checks, review and UI evidence, with no new gate.

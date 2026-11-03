@@ -14,6 +14,6 @@ Runtime-data loading keeps operational causes available for diagnostics without 
 
 The app uses core values and the Runtime facade, including for test fixtures. Store- and provider-backed operations and DTOs cross that facade, not direct Store/provider dependencies. See the [quality pass](../../missions/hull-v2/QUALITY-PASS.md) for remaining refactors.
 
-Selection, scroll, follow-latest and focus are presentation state. They never grant a control lease, wake a seat or make a restored terminal process live. Cursor gaps rebuild projections, provisional output cannot replace durable history, and unavailable artifacts remain visible rather than becoming empty success.
+Selection, scroll, follow-latest and focus are presentation state. They never grant a control lease, wake a seat or make a previously running process live. Cursor gaps rebuild projections, provisional output cannot replace durable history, and unavailable artifacts remain visible rather than becoming empty success.
 
 Start UI work from [the information architecture](../../docs/design/ia.md). Use [scripts/ui-capture](../../scripts/ui-capture) for window-only evidence. Feature acceptance belongs in its slice SPEC and PROGRESS, not this source map.
