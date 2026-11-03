@@ -8,9 +8,6 @@ use hull_core::MessageId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-mod dividers;
-pub use dividers::{ContextCheckpointDivider, ContextCheckpointDividerKind};
-
 /// Immutable metadata for a content-addressed prompt summary admitted for one seat.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextCheckpointAdmission {
@@ -878,10 +875,7 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AdmitContextCheckpointInput, ContextCheckpointDividerKind,
-        InvalidateContextCheckpointInput, Store, StoreError,
-    };
+    use super::{AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError};
     use crate::ProjectOperationPermit;
     use hull_core::{
         Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
@@ -1375,7 +1369,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_checkpoint_admission_emits_one_atomic_durable_divider() {
+    fn automatic_checkpoint_admission_emits_one_atomic_durable_event() {
         let running = running_run();
         let snapshot = running
             .store
@@ -1416,8 +1410,6 @@ mod tests {
         ));
 
         let event_cursor = event.cursor;
-        let event_occurred_at = event.occurred_at;
-
         assert!(matches!(
             admit_checkpoint(&running, input),
             Err(StoreError::RevisionConflict)
@@ -1454,46 +1446,27 @@ mod tests {
         drop(operation);
         drop(store);
         let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-        let dividers = reopened.context_checkpoint_dividers(project, seat).unwrap();
-        assert_eq!(dividers.len(), 1);
-        assert_eq!(dividers[0].project, project);
-        assert_eq!(dividers[0].seat, seat);
-        assert_eq!(dividers[0].revision, admitted.revision);
-        assert_eq!(dividers[0].checkpoint_hash, admitted.checkpoint_hash);
-        assert_eq!(dividers[0].cursor, event_cursor);
-        assert_eq!(dividers[0].occurred_at, event_occurred_at);
-        assert_eq!(dividers[0].kind, ContextCheckpointDividerKind::Automatic);
-        assert!(!dividers[0].invalidated);
-    }
-
-    #[test]
-    fn checkpoint_divider_read_is_scoped_to_the_requested_project_and_seat() {
-        let running = running_run();
-        let other_seat = SeatId::new();
-        running
-            .store
-            .create_seat(
-                CommandId::new(),
-                running.project,
-                other_seat,
-                "Other checkpoint seat",
-                "worker",
-            )
-            .unwrap();
-
         assert_eq!(
-            running
-                .store
-                .context_checkpoint_dividers(running.project, other_seat)
+            reopened
+                .context_checkpoint_admissions(project, seat)
                 .unwrap(),
-            Vec::new()
+            vec![admitted]
         );
-        assert!(matches!(
-            running
-                .store
-                .context_checkpoint_dividers(ProjectId::new(), running.seat),
-            Err(StoreError::SeatNotFound)
-        ));
+        let reopened_events = reopened
+            .events_after(project, EventCursor::ZERO, 10_000)
+            .unwrap();
+        let admitted_events = reopened_events
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.event,
+                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(admitted_events.len(), 1);
+        assert_eq!(admitted_events[0].cursor, event_cursor);
     }
 
     #[test]
@@ -1568,20 +1541,12 @@ mod tests {
                 .unwrap(),
             vec![second.clone()]
         );
-        let dividers = running
-            .store
-            .context_checkpoint_dividers(running.project, running.seat)
-            .unwrap();
-        assert_eq!(dividers.len(), 2);
-        assert!(dividers[0].invalidated);
-        assert!(!dividers[1].invalidated);
         assert!(
             !running
                 .store
                 .context_checkpoint_recovery_required(running.project, running.seat)
                 .unwrap()
         );
-        assert!(dividers[0].cursor < dividers[1].cursor);
         assert_eq!(
             running
                 .store

@@ -89,9 +89,8 @@ pub use completed_outcome_landing::{
     CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
 pub use context_compaction::{
-    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
-    ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
-    InvalidateContextCheckpointInput,
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
+    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
