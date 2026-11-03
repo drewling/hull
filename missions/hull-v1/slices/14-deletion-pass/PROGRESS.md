@@ -13,6 +13,7 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
 - Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
+- Retain `Runtime::latest_project_undo_file_count` despite no workspace callers: it reports the number of retained undo snapshots before performing an undo; `undo_latest_project_turn` reports restored paths only after performing the action, so it is not an equivalent replacement.
 
 ## Batch 1 (est. lines)
 
@@ -65,10 +66,13 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1263 completed Item 24: removed the App-only transcript Undo path and retired capture scenarios (1,489 deletions and 75 additions, 1,414 net lines removed). Runtime and Store undo remain. Kept `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, `search_result_copy_redacts_untrusted_urls_and_keeps_status_details`, `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview`, and `tool_error_copy_redacts_embedded_web_urls`. A review of the remaining transcript tests found they protect visible projection, streaming freshness, or redaction; no further safe cuts remain.
 - #1280 deleted 24 lines from `crates/store/tests/transactions.rs`, removing linked-SQLite setup assertions while retaining coordinator behavior, restart/replay, and atomicity proof.
 - #1321 removes the unused review-link URL projection from `runtime_read.rs` and 13 duplicate assertions, routing external URL, stale-link, unauthorized, and unsafe cases through `authorized_review_link_activation`. Net code reduction: 43 lines; 7 progress lines added. Formatting, strict Runtime Clippy, the focused acceptance test (1 passed), and PR CI pass.
+- #1323 removes the no-caller `fire_routine_if_due` composition wrapper (26 implementation lines). Its exhausted one-off test now exercises prepare/admit directly and confirms skipped disposition, enabled routine state, and no wake. Formatting, strict Runtime Clippy, the focused scheduler test (1 passed), and PR CI pass.
 
 - #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
 
 ## Open PRs
+
+- User-model cursor wrapper (this PR): removes `ingest_user_behavior_from_cursor`, an exact delegation to `ingest_user_behavior_from_cursor_through(..., None)`. The durable cursor acceptance test now calls the through API with no high-water bound and retains its recorded-answer, next-cursor, checkpoint-revision, and evidence assertions. Formatting, strict Runtime Clippy, and the focused acceptance test pass (1 test).
 
 - Separate Hull chat composer draft fix (this PR, core-app-split): leaves the composer editable during startup history loading, preserves and saves edits made before loading finishes, and adds one GPUI restart regression. This remains separate from the Item 12 User Model deletion. The focused regression, formatting, and strict app Clippy pass.
 

@@ -416,32 +416,6 @@ impl Runtime {
         .await
     }
 
-    /// Creates and admits one due occurrence using the normal pinned-input and wake path.
-    ///
-    /// Callers that need to retry an ambiguous result should use
-    /// [`Self::prepare_scheduled_occurrence`] and [`Self::admit_scheduled_occurrence`] to retain
-    /// the exact immutable candidate.
-    ///
-    /// # Errors
-    /// Returns an error when Runtime is shutting down, authored pins are unavailable, or Store
-    /// rejects the revision-pinned admission.
-    pub async fn fire_routine_if_due(
-        &self,
-        project: ProjectId,
-        routine: RoutineId,
-        now: Timestamp,
-    ) -> Result<Option<AdmitScheduledOccurrenceOutcome>, RuntimeError> {
-        let Some(input) = self
-            .prepare_scheduled_occurrence(project, routine, now)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.admit_scheduled_occurrence(project, input)
-            .await
-            .map(Some)
-    }
-
     /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
     ///
     /// The artifact and source revision deliberately point at the same authored bytes. This keeps
