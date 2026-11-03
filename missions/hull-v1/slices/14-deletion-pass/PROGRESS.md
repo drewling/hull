@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 6,545 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, #1237, and #1243). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, #1237, #1243, and this Area 19 PR). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -35,7 +35,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,545 deleted lines 
 
 - [ ] 17. Recently done, ui-impl-2 (1.8k)
 - [ ] 18. Schema migrations, core-impl-2 (0.9k)
-- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
 - [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
