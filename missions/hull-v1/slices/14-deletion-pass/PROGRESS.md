@@ -15,7 +15,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines 
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
-- [ ] 5. Crash-recovery coordination, core-impl (5k)
+- [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
 - [ ] 7. Routine send stages then routine editor, core-store-split then core-lint-and-panics (4.5k)
 - [ ] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4k)
