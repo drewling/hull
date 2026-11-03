@@ -13,6 +13,7 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
 - Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
+- Retain `Runtime::latest_project_undo_file_count` despite no workspace callers: it reports the number of retained undo snapshots before performing an undo; `undo_latest_project_turn` reports restored paths only after performing the action, so it is not an equivalent replacement.
 
 ## Batch 1 (est. lines)
 
@@ -68,6 +69,8 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
 
 ## Open PRs
+
+- Routine direct-fire wrapper (this PR): removes the no-caller convenience method that only composes `prepare_scheduled_occurrence` and `admit_scheduled_occurrence`. The exhausted one-off test now uses those canonical APIs and asserts the skipped occurrence, continued enabled state, and absence of a wake. Formatting, strict Runtime Clippy, and the focused scheduler test pass.
 
 - Separate Hull chat composer draft fix (this PR, core-app-split): leaves the composer editable during startup history loading, preserves and saves edits made before loading finishes, and adds one GPUI restart regression. This remains separate from the Item 12 User Model deletion. The focused regression, formatting, and strict app Clippy pass.
 
