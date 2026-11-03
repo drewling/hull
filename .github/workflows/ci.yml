@@ -1,7 +1,8 @@
 name: Rust CI
 
-# Every PR runs fmt, strict Clippy and tests on the owner's Mac runner (one job at
-# a time, warm shared target dir). Push-to-main runs are off: they duplicated the PR run.
+# Development phase: PRs get a fast fmt check only. Clippy and tests run locally
+# per the mission process, or here on demand via workflow_dispatch (full=true).
+# Push-to-main runs are off: they duplicated the PR run on a cold build.
 on:
   pull_request:
   workflow_dispatch:
@@ -26,9 +27,7 @@ jobs:
     # self-hosted runs are free. Each run uses a fresh checkout. Switch back to
     # macos-latest once billing allows. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 60
-    env:
-      CARGO_TARGET_DIR: /Users/light/.hull-ci-target
+    timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,9 +48,11 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
+        if: github.event_name == 'workflow_dispatch' && inputs.full
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run tests
+        if: github.event_name == 'workflow_dispatch' && inputs.full
         run: |
           cargo test --locked --workspace --all-targets
           cargo test --locked --workspace --doc
