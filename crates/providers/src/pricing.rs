@@ -76,6 +76,33 @@ fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
     }
 }
 
+/// Estimates the API-equivalent savings from reported cache-read tokens only.
+///
+/// Returns `None` when cache reads are unreported, the model or context price is unknown, or
+/// checked arithmetic cannot represent the result. This does not include cache-write costs.
+#[must_use]
+pub fn calculate_cache_read_savings(
+    provider: &str,
+    model: &str,
+    usage: &TokenUsage,
+) -> Option<CostAmount> {
+    let rates = model_rates(provider, model)?;
+    let cache_read = usage.cache_read?;
+    if rates
+        .max_input_tokens
+        .is_some_and(|maximum| usage.input > maximum)
+    {
+        return None;
+    }
+    let savings_rate = rates.input.checked_sub(rates.cached_input)?;
+    let total = u128::from(cache_read).checked_mul(u128::from(savings_rate))?;
+    let micros = total.checked_add(ROUNDING_HALF)?.checked_div(RATE_SCALE)?;
+    Some(CostAmount {
+        micros: u64::try_from(micros).ok()?,
+        currency: CurrencyCode::new("USD").ok()?,
+    })
+}
+
 /// Calculates an API-equivalent standard-rate estimate for a reported provider usage.
 ///
 /// Returns `None` when the model or billing bucket is unknown, the usage breakdown is
@@ -185,7 +212,7 @@ fn add_cost(total: &mut u128, tokens: u64, rate_scaled: u64) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::calculate_usage_cost;
+    use super::{calculate_cache_read_savings, calculate_usage_cost};
     use hull_core::{CacheWriteDetails, TokenUsage};
 
     fn usage(
@@ -348,6 +375,36 @@ mod tests {
                 .unwrap()
                 .micros,
             200_000
+        );
+    }
+
+    #[test]
+    fn cache_read_savings_uses_catalog_rates_and_requires_reported_reads() {
+        let anthropic = usage(1_000_000, 0, 1_000_000, 0, None);
+        let openai = usage(100_000, 0, 100_000, 0, None);
+        assert_eq!(
+            calculate_cache_read_savings("anthropic", "claude-sonnet-5-5", &anthropic)
+                .unwrap()
+                .micros,
+            1_900_000
+        );
+        assert_eq!(
+            calculate_cache_read_savings("openai", "gpt-6.1-sol", &openai)
+                .unwrap()
+                .micros,
+            190_000
+        );
+        assert!(calculate_cache_read_savings("other", "unknown", &anthropic).is_none());
+        assert!(
+            calculate_cache_read_savings(
+                "anthropic",
+                "claude-sonnet-5-5",
+                &TokenUsage {
+                    cache_read: None,
+                    ..anthropic
+                },
+            )
+            .is_none()
         );
     }
 

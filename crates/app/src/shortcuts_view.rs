@@ -11,12 +11,12 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::components::page_title;
+use crate::components::{page_title, section_heading};
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT,
-        TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme,
+        spacing,
     },
 };
 use std::{collections::HashMap, process::Command};
@@ -576,32 +576,22 @@ fn render_shortcuts_section_header(
     theme: &Theme,
     cx: &mut Context<ShortcutsView>,
 ) -> impl IntoElement {
+    let trailing =
+        show_open_file.then(|| open_keymap_file_button(cx, "open-keymap-file").into_any_element());
     div()
         .pt(px(spacing::MD))
         .border_t_1()
         .border_color(theme.border)
         .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(spacing::MD))
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .child(section_heading("Shortcuts", trailing, theme))
         .child(
             div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
-                .gap(px(spacing::XXS))
-                .child(render_settings_section_heading("Shortcuts", theme))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Select a shortcut, then press the new keys."),
-                ),
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child("Select a shortcut, then press the new keys."),
         )
-        .when(show_open_file, |header| {
-            header.child(open_keymap_file_button(cx, "open-keymap-file"))
-        })
 }
 
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
@@ -613,17 +603,6 @@ fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) ->
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
-pub(super) fn render_settings_section_heading(
-    label: &'static str,
-    theme: &Theme,
-) -> impl IntoElement {
-    div()
-        .text_size(px(TITLE_SIZE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text)
-        .child(label)
-}
-
 fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
     div()
         .w_full()
@@ -633,7 +612,7 @@ fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl 
         .flex()
         .flex_col()
         .gap(px(spacing::SM))
-        .child(render_settings_section_heading("Voice", theme))
+        .child(section_heading("Voice", None, theme))
         .child(render_voice_preference(theme, cx))
 }
 

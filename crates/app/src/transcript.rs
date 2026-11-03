@@ -1459,8 +1459,19 @@ fn render_message_content(
         .flex_col()
         .gap(px(crate::theme::spacing::SM));
     let mut code_index = 0;
+    let mut text_index = 0;
     for segment in transcript_segments(body) {
         match segment {
+            TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
+                message_content =
+                    message_content.child(div().w_full().child(crate::components::markdown_text(
+                        format!("transcript-markdown-{sequence}-{text_index}"),
+                        text,
+                        context.theme,
+                        false,
+                    )));
+                text_index += 1;
+            }
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 message_content = message_content.child(
                     div()

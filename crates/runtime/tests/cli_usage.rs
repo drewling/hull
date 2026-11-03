@@ -86,7 +86,7 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                     route: UsageRoute {
                         provider: "fixture".into(),
                         model: "fixture-model".into(),
-                        price_catalog_revision: Some("historical-catalog".into()),
+                        price_catalog_revision: (key == "a").then_some("historical-catalog".into()),
                     },
                     tokens: Some(hull_core::TokenUsage {
                         input: 10,
@@ -121,8 +121,14 @@ fn assert_usage_records(first: &Value, last: &Value) {
         serde_json::Value::Null
     );
     assert_eq!(last["page"]["records"][0]["report_key"], "b");
-    assert_eq!(last["page"]["records"][0]["tokens"]["cache_read"], 0);
-    assert_eq!(last["page"]["records"][0]["tokens"]["cache_write"], 0);
+    assert_eq!(
+        last["page"]["records"][0]["tokens"]["cache_read"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        last["page"]["records"][0]["tokens"]["cache_write"],
+        serde_json::Value::Null
+    );
     assert_eq!(last["page"]["latest_completed"]["report_key"], "b");
     assert_eq!(
         last["page"]["summary"]["tokens"]["cache_read"],
@@ -133,6 +139,14 @@ fn assert_usage_records(first: &Value, last: &Value) {
         serde_json::Value::Null
     );
     assert_eq!(last["page"]["records"][0]["cost"]["micros"], 100);
+    assert_eq!(
+        last["cache_metrics"]["estimated_savings_micros"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        last["cache_metrics"]["legacy_ambiguity"],
+        serde_json::Value::Bool(true)
+    );
     assert_eq!(last["historical_cache_field_presence"], "unknown");
     assert!(last["page"]["next_cursor"].is_null());
 }
@@ -141,19 +155,24 @@ fn assert_usage_text(text: &str, continuation: &str) {
     for expected in [
         "Older versions saved omitted cache counts as zero",
         "legacy zero values cannot be distinguished",
-        "Cost estimates treat omitted cache counters as zero",
-        "not an invoice",
+        "those reports are excluded from cache metrics",
+        "Recorded cost estimates may treat omitted cache counters as zero; cache metrics require reported counters",
+        "not invoice or subscription charges",
         "historical-catalog",
         "Recorded tokens:",
-        "Seat cache totals across recorded reports",
+        "Seat cache metrics across recorded reports",
         "Cache read: Not reported",
         "Cache write: Not reported",
+        "Cache hit rate: Not reported",
+        "Tokens saved: Not reported",
+        "Cost not shown:",
         "More records. Continue with --after",
     ] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
-    assert!(continuation.contains("Cache read: 0 tokens"));
-    assert!(continuation.contains("Cache write: 0 tokens"));
+    assert!(continuation.contains("Cache read: Not reported"));
+    assert!(continuation.contains("Cache write: Not reported"));
+    assert_eq!(text.matches("Cost not shown:").count(), 1);
 }
 
 #[tokio::test]
