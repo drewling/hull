@@ -265,49 +265,6 @@ impl Store {
     }
 }
 
-pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > super::CURRENT_SCHEMA_VERSION {
-        return Err(StoreError::MalformedRecord);
-    }
-    if version < 38 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        for (name, definition) in [
-            ("model_route_current_json", "TEXT"),
-            ("model_route_pending_json", "TEXT"),
-            (
-                "model_route_revision",
-                "INTEGER NOT NULL DEFAULT 0 CHECK(model_route_revision >= 0)",
-            ),
-            (
-                "model_route_outcome",
-                "TEXT CHECK(model_route_outcome IS NULL OR model_route_outcome IN ('applied','pending','superseded','cleared','failed'))",
-            ),
-        ] {
-            if !has_column(&transaction, "seats", name)? {
-                transaction.execute_batch(&format!(
-                    "ALTER TABLE seats ADD COLUMN {name} {definition};"
-                ))?;
-            }
-        }
-        transaction.execute_batch("PRAGMA user_version=38;")?;
-        transaction.commit()?;
-    }
-    Ok(())
-}
-
-fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn load_selection(
     connection: &Connection,
     project: ProjectId,
