@@ -435,7 +435,13 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
     assert_eq!(pending.command_id, command_id);
     assert_eq!(pending.project, project);
     assert_eq!(pending.run, run);
-    assert_eq!(pending.root_identity, root_identity);
+    let pending_root = Path::new(&pending.root_identity)
+        .canonicalize()
+        .expect("canonicalize migrated project root");
+    let expected_root = Path::new(&root_identity)
+        .canonicalize()
+        .expect("canonicalize expected project root");
+    assert_eq!(pending_root, expected_root);
     assert_eq!(pending.path.as_str(), "roles/lead.md");
     assert_eq!(pending.expected_hash.as_ref(), Some(&expected_hash));
     assert_eq!(pending.new_hash, new_hash);

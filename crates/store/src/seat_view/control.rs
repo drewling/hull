@@ -284,11 +284,34 @@ impl Store {
             })
         })
         };
-        if input.runtime_quiescent {
-            self.while_project_quiescent(input.project, transition)
-        } else {
-            self.while_project_ready_status(input.project, transition)
+        let gate = self.lock_recovery_gate()?;
+        let exists = self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [input.project.to_string()],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })?;
+        if !exists {
+            return Err(StoreError::ProjectNotFound);
         }
+        let Some(state) = gate.projects.get(&input.project) else {
+            return Err(StoreError::RecoveryRequired);
+        };
+        if state.admission != crate::recovery_gate::AdmissionState::Ready {
+            return Err(if state.recovery.is_some() {
+                StoreError::RecoveryInProgress
+            } else {
+                StoreError::RecoveryRequired
+            });
+        }
+        if state.recovery.is_some() {
+            return Err(StoreError::RecoveryInProgress);
+        }
+        if input.runtime_quiescent && !state.operations.is_empty() {
+            return Err(StoreError::RecoveryBlocked);
+        }
+        transition()
     }
 
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
@@ -314,7 +337,38 @@ impl Store {
             return Err(StoreError::InvalidOperationPermit);
         }
         let payload_hash = payload_hash("release_seat_control", &input)?;
-        self.while_exclusive_ready_operation(operation, || self.with_connection(|connection| {
+        if !std::sync::Arc::ptr_eq(&self.inner, &operation.inner) {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let mut gate = self.lock_recovery_gate()?;
+        let state = gate
+            .projects
+            .get_mut(&input.project)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        if state.admission != crate::recovery_gate::AdmissionState::Ready {
+            return Err(if state.recovery.is_some() {
+                StoreError::RecoveryInProgress
+            } else {
+                StoreError::RecoveryRequired
+            });
+        }
+        if state.operations.len() != 1 {
+            return Err(StoreError::RecoveryBlocked);
+        }
+        let current = state
+            .operations
+            .get_mut(&operation.token)
+            .filter(|current| current.owner_live)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        if current.run.is_some() || current.generation.is_some() {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        if current.in_flight != 0 {
+            return Err(StoreError::OperationNotQuiescent);
+        }
+        current.in_flight = 1;
+
+        let result = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
             if let Some(status) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -415,7 +469,16 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &status)?;
             transaction.commit()?;
             Ok(status)
-        }))
+        });
+
+        if let Some(current) = gate
+            .projects
+            .get_mut(&input.project)
+            .and_then(|state| state.operations.get_mut(&operation.token))
+        {
+            current.in_flight = current.in_flight.saturating_sub(1);
+        }
+        result
     }
 }
 

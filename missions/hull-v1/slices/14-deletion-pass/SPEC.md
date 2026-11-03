@@ -43,7 +43,40 @@ Estimates are measured size times a judgment ratio. Owners report real removed l
 | 9 | Seat state, start eligibility, `WorkStartError` (see [deletion plan](../../../../docs/design/deletion-plan.md)) | ~3.5k | 3k | core-store-split |
 | 10 | Runtime tool modules and config (`todo` 2071, `host_config` 2055, `ask_user` 1155, `web_fetch` 1587, `transcript_artifacts` 1134) | ~8k | 3k | core-impl |
 
-Batch 1 total about 59k. Batch 2 (conversation and decisions views, user model bulk, briefing, away, never-called `pub` sweep with `cargo udeps` or unused-pub grep, error taxonomies) follows in this file.
+Batch 1 total about 59k. Do production items 4, 5, 6, 7 and 9 first, because they remove the code the mirror tests (1 to 3) cover.
+
+## Ranked areas, batch 2
+
+| # | Area | Measured | Est. removed | Owner |
+|---|------|----------|--------------|-------|
+| 11 | Decisions view (`decisions` 1555, `decisions_view` 1715, `detail` 1810, `voice` 1140, `keyboard` 472, `proposal` 418, tests 2051) | ~9.2k | 3k | ui-impl-2 |
+| 12 | User model (store 990, core 381, app `user_model_view` ~5.1k incl. `recovery_focus_tests` 1435, runtime `user_model_facade` tests 2128, store `user_model` tests 1773) | ~10.5k | 4k | core-app-split |
+| 13 | Briefing, away, startup snapshot (`briefing` 1978, `startup_snapshot` 1488, `away` 600, app `shell/away` 1439, store `tests/away` 2027) | ~7.5k | 4k | core-impl-2 |
+| 14 | Project home and events (`project_home` 2315, `shell/project_events` 1836, `project_home_rendering` 1151, `widgets` 1390) | ~6.7k | 2k | ui-impl |
+| 15 | Store project and team plumbing (`project_definition` 1131, `team_composition` 1105, `seat_working_directory` 852, `project_mutation` 822) | ~3.9k | 1.5k | core-impl-3 |
+| 16 | Provider auth adapters and tests (`openai_siwc` 1073 + tests 1401, `anthropic_oauth` 817 + tests 860, `adapters/tests` 1866) | ~6k | 2k | core-impl-3 |
+
+Batches 1 and 2 total about 71k est. Findings not worth a slice line: only one `pub fn` in store and runtime is never referenced (`host_provider_route_settings`), and 49 error enums total a few hundred lines, so an unused-pub or error-taxonomy sweep yields little. The weight is tests (~123k lines), recovery and receipt machinery, and capture scaffolding. V2 skills, hooks, web search and commands (~5.3k) serve GOAL-V2 and stay, except mirror tests.
+
+## Ranked areas, batch 3 (no GOAL line)
+
+Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSession`, tens of lines), so over-generic traits are not a lever. These areas have no matching line in GOAL.md or GOAL-V2.md (grep count 0 unless noted). Each owner confirms by deleting and checking the app still builds, and keeps anything GOAL needs.
+
+| # | Area | Measured | Est. removed | Owner |
+|---|------|----------|--------------|-------|
+| 17 | Recently done (store `project_recently_done`, app `project_recently_done_*` rendering and detail) | ~2.2k | 1.8k | ui-impl-2 |
+| 18 | Schema migrations (`schema_migration` 892, `migration` 53, `work_outcome/migration` 26). Alpha, no user data to protect: keep one current schema | ~1k | 0.9k | core-impl-2 |
+| 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
+| 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
+| 21 | Proof scaffolding in production code: `web_search/acceptance.rs` 926, app `fixtures.rs` 512, acceptance branches in `project_work`, `work_validation` | ~1.6k | 1.2k | core-lint-and-panics |
+| 22 | Settings Shortcuts editor and provider profiles views (`shortcuts_view` 1361, `provider_profiles` 788). Keep `keymap.rs` | ~2.1k | 1.2k | ui-impl |
+| 23 | Workflows and terminal modules (`workflows` 593, `terminal` 1257). V2 names each once, check | ~1.9k | 1k | core-impl-3 |
+
+Batches 1 to 3 total about 82k est. The remaining 18k comes from a measured pass after batch 1 lands and real ratios are known.
+
+## Test-cut guard (items 1 to 3 and any test removal)
+
+Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
 
 ## Proof
 

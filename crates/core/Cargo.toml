@@ -8,7 +8,6 @@ autotests = false
 [dependencies]
 chrono.workspace = true
 jiff.workspace = true
-jiff-tzdb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

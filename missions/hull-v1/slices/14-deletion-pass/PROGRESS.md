@@ -1,11 +1,18 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (merged PR #1219). Record deleted lines per PR below.
+
+## Dependency audit (2026-11-03)
+
+- `cargo tree -d` on `origin/staging` reported 77 package headings across 39 crate names; 22 names have multiple distinct versions. Examples: `base64` 0.22/0.23, `bzip2` 0.4/0.6, `getrandom` 0.2/0.3/0.4, `itertools` 0.11/0.13/0.14, and `objc2` 0.5/0.6. Most are upstream-selected; no safe version unification was identified.
+- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source imports manually. Removed the unused direct `jiff-tzdb` and `sherpa-onnx-sys` entries, both still required transitively, and the duplicate provider `tokio` dev-dependency.
+- Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
+- This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
 
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- [ ] 2. Store mirror tests, core-impl-2 (9k)
+- [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl (8k)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
@@ -15,15 +22,31 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
 
-## Batch 2 (to scope)
+## Batch 2 (est. lines)
 
-- [ ] Conversation and decisions views, app
-- [ ] User model bulk and recovery-focus tests
-- [ ] Briefing, away, startup snapshot
-- [ ] Never-called `pub` items and one-impl traits, all crates
-- [ ] Error taxonomies and wrappers, all crates
+- [ ] 11. Decisions view, ui-impl-2 (3k)
+- [ ] 12. User model, core-app-split (4k)
+- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [ ] 14. Project home and events, ui-impl (2k)
+- [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
+- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+
+## Batch 3 (est. lines)
+
+- [ ] 17. Recently done, ui-impl-2 (1.8k)
+- [ ] 18. Schema migrations, core-impl-2 (0.9k)
+- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
+- [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
+- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
+
+## Merged PRs
+
+- #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
 
 ## Open PRs
 
-- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
-- Pending Store routine-send ledger deletion: 3,073 net lines removed. The Store-specific stage ledger and tables are gone; scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes the ledger tables from existing databases.
+- #1227 deletes the Store routine-send ledger, removing 3,073 net lines. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
+- #1223 removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
+- #1222 deletes 411 lines and adds 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
