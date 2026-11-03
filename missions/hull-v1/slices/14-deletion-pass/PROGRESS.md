@@ -40,7 +40,7 @@ Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
 - [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
-- [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
+- [ ] 23. Workflows, core-impl-3 (1k). Terminal is gone with the PTY removal in #1224. Runtime `workflows.rs` is live (`read_work_execution_input`, CLI retry options), so cut only `crates/store/tests/workflows.rs` (1,367 lines of mirror tests) and zero-caller code in `crates/core/src/workflows/` (`decision.rs` 768, `occurrence.rs` 746, `routine.rs` 481)
 
 ## Merged PRs
 
