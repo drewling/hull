@@ -23,11 +23,10 @@ Background decision alerts now use GPUI system notifications when a decision is 
 - Runner reference: `~/.openrig/workspace/reference/runner/crates/runner-app/src/notifications.rs` suppresses alerts for visible/active surfaces, uses stable tags and routes responses to the relevant chat/mission. GPUI sources inspected: `gpui-pre-0.3.9/src/app.rs` and `gpui-pre-macos-0.3.9/src/system_notifications.rs`.
 - Apple sources: [Asking permission to use notifications](https://developer.apple.com/documentation/usernotifications/asking-permission-to-use-notifications), [Scheduling and handling local notifications](https://developer.apple.com/documentation/usernotifications/scheduling-and-handling-local-notifications), [UNUserNotificationCenter](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter).
 
-The About window now includes a manual, report-only update check against the approved GitHub Releases configuration. Version comparison is semantic and the check does not download or install anything. The configured latest-release endpoint currently returns 404, so that outcome remains unavailable rather than up to date. A live comparison and native visual, keyboard and VoiceOver proof are still pending.
+The About window shows the installed version only. The release check was removed in #1253.
 
 ## Next and acceptance gaps
 
-- **About update check:** The approved release endpoint currently returns 404, so live current/newer-version results are unverified. Keep failures unavailable, not up to date. Native visual, keyboard and VoiceOver proof remain pending.
 - **Learned:** fix and verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
 - **Inbox:** verify Answered, empty, loading, error, narrow and larger-text states, and keyboard access to Refresh.
 - **Sidebar:** The Needs-you title-row sizing fix is in PR #1008. This successor centers compact-rail controls and moves the divider below the macOS titlebar. QA and the designer must recheck narrow states on a matching artifact; native acceptance remains open until then.
