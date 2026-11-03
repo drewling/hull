@@ -592,18 +592,11 @@ impl InboxState {
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
     /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
     pub fn finish_rejected_answer(&mut self, command: CommandId, reason: AnswerRejection) -> bool {
-        let Some(decision) = self
-            .pending_answer
-            .as_ref()
-            .filter(|input| input.answer.command == command)
-            .map(|input| input.answer.decision)
-        else {
+        let Some(decision) = self.finish_answer_attempt(command) else {
             return false;
         };
         self.pending_answer = None;
         self.pending_answer_receipt = None;
-        self.answer_in_flight = false;
-        self.answer_retry_in_flight = false;
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
         self.set_answer_status(decision, format!(
@@ -614,45 +607,33 @@ impl InboxState {
     }
 
     pub fn finish_answer(&mut self, command: CommandId, result: Result<(), String>) -> bool {
-        if !self.finish_answer_attempt(command) {
+        let Some(decision) = self.finish_answer_attempt(command) else {
             return false;
-        }
+        };
         match result {
             Ok(()) => {
-                let Some(input) = self.pending_answer.take() else {
-                    self.answer_in_flight = false;
-                    return false;
-                };
-                let id = input.answer.decision;
+                self.pending_answer = None;
                 self.selection_after_removal = self
                     .ordered_visible_ids()
                     .iter()
-                    .position(|candidate| *candidate == id);
+                    .position(|candidate| *candidate == decision);
                 let confirmation = self
                     .pending_answer_receipt
                     .take()
                     .unwrap_or_else(|| "Answer recorded".to_owned());
-                if self.selected == Some(id) {
+                if self.selected == Some(decision) {
                     self.answer_confirmation = Some(confirmation);
                 } else {
                     self.answer_confirmation = None;
                 }
-                self.drafts.remove(&id);
-                if self.selected == Some(id) {
+                self.drafts.remove(&decision);
+                if self.selected == Some(decision) {
                     self.draft.clear();
                 }
                 self.status = InboxStatus::Loading;
-                self.set_answer_status(id, "Answer recorded · not delivered yet".into());
+                self.set_answer_status(decision, "Answer recorded · not delivered yet".into());
             }
             Err(error) => {
-                let Some(decision) = self
-                    .pending_answer
-                    .as_ref()
-                    .filter(|input| input.answer.command == command)
-                    .map(|input| input.answer.decision)
-                else {
-                    return false;
-                };
                 self.set_answer_status(
                     decision,
                     format!("Couldn't save your answer: {error}. Your draft is kept."),
@@ -663,17 +644,9 @@ impl InboxState {
     }
 
     pub fn finish_answer_with_status(&mut self, command: CommandId, status: String) -> bool {
-        let Some(decision) = self
-            .pending_answer
-            .as_ref()
-            .filter(|pending| pending.answer.command == command)
-            .map(|pending| pending.answer.decision)
-        else {
+        let Some(decision) = self.finish_answer_attempt(command) else {
             return false;
         };
-        if !self.finish_answer_attempt(command) {
-            return false;
-        }
         self.set_answer_status(decision, status);
         true
     }
@@ -686,17 +659,15 @@ impl InboxState {
         }
     }
 
-    fn finish_answer_attempt(&mut self, command: CommandId) -> bool {
-        if self
+    fn finish_answer_attempt(&mut self, command: CommandId) -> Option<DecisionId> {
+        let decision = self
             .pending_answer
             .as_ref()
-            .is_none_or(|pending| pending.answer.command != command)
-        {
-            return false;
-        }
+            .filter(|pending| pending.answer.command == command)
+            .map(|pending| pending.answer.decision)?;
         self.answer_in_flight = false;
         self.answer_retry_in_flight = false;
-        true
+        Some(decision)
     }
 }
 
