@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Measured 09:25Z from `gh`: 37 merged refactor/test/perf PRs since 00:00Z on 2026-11-03, +1,618 −15,472, net −13,854. Rust lines on staging: 276,563 (`git show` sum, 09:25Z), from about 289k at start. Biggest: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged refactor/test/perf PRs since 00:00Z on 2026-11-03, +2,144 −20,583, net −18,439. Rust lines on staging: 273,023 (`git show` sum, 10:00Z), from about 289k at start. Biggest: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
