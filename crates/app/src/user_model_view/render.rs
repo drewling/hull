@@ -192,7 +192,9 @@ impl UserModelView {
                 )
             })
             .children(self.render_switches(theme, window, cx))
-            .child(self.render_update(theme, window, cx))
+            .when(self.should_render_update_row(), |this| {
+                this.child(self.render_update(theme, window, cx))
+            })
     }
 
     fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {

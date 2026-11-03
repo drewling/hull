@@ -126,14 +126,33 @@ pub(super) fn update_disabled_reason(
 pub(super) fn next_user_model_tab_stop(
     current: UserModelTabStop,
     backwards: bool,
+    update_visible: bool,
 ) -> Option<UserModelTabStop> {
-    let stops = [
+    const WITH_UPDATE: [UserModelTabStop; 5] = [
         UserModelTabStop::Scope,
         UserModelTabStop::Learn,
         UserModelTabStop::Suggest,
         UserModelTabStop::Update,
         UserModelTabStop::Beliefs,
     ];
+    const WITHOUT_UPDATE: [UserModelTabStop; 4] = [
+        UserModelTabStop::Scope,
+        UserModelTabStop::Learn,
+        UserModelTabStop::Suggest,
+        UserModelTabStop::Beliefs,
+    ];
+    if current == UserModelTabStop::Update && !update_visible {
+        return Some(if backwards {
+            UserModelTabStop::Suggest
+        } else {
+            UserModelTabStop::Beliefs
+        });
+    }
+    let stops = if update_visible {
+        &WITH_UPDATE[..]
+    } else {
+        &WITHOUT_UPDATE[..]
+    };
     let current_index = stops.iter().position(|stop| *stop == current)?;
     let next_index = if backwards {
         current_index.checked_sub(1)?

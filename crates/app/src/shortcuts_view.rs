@@ -31,7 +31,6 @@ pub(crate) struct ShortcutsView {
     _focus_out: Subscription,
     recording: Option<ActionId>,
     selected: Option<ActionId>,
-    conflicts_only: bool,
     notice: Option<(ActionId, String)>,
     provider_profiles: provider_profiles::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
@@ -67,7 +66,6 @@ impl ShortcutsView {
             _focus_out: focus_out,
             recording: None,
             selected: None,
-            conflicts_only: false,
             notice: None,
             provider_profiles: provider_profiles::ProviderProfiles::default(),
             window_handle,
@@ -317,7 +315,6 @@ impl ShortcutsView {
     fn visible_actions(&self, cx: &Context<Self>) -> Vec<ActionId> {
         let query = normalize_query(&self.filter.read(cx).value());
         let keymap = cx.try_global::<KeymapState>().cloned().unwrap_or_default();
-        let conflicts = keymap.conflicts();
         keymap::ACTION_BINDINGS
             .iter()
             .filter(|binding| {
@@ -332,11 +329,7 @@ impl ShortcutsView {
                     display.to_lowercase(),
                     raw.replace("secondary", "cmd")
                 );
-                (query.is_empty() || normalize_query(&searchable).contains(&query))
-                    && (!self.conflicts_only
-                        || conflicts
-                            .iter()
-                            .any(|(first, second)| *first == binding.id || *second == binding.id))
+                query.is_empty() || normalize_query(&searchable).contains(&query)
             })
             .map(|binding| binding.id)
             .collect()
@@ -379,7 +372,6 @@ impl Render for ShortcutsView {
         let keymap = cx.try_global::<KeymapState>().cloned().unwrap_or_default();
         let weak = cx.entity().downgrade();
         let conflicts = keymap.conflicts();
-        let conflict_count = conflicts.len();
         let groups = render_shortcut_groups(self, &keymap, &theme, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
         div()
@@ -410,12 +402,7 @@ impl Render for ShortcutsView {
                         &theme,
                         cx,
                     ))
-                    .child(render_shortcut_filter(
-                        &self.filter,
-                        conflict_count,
-                        self.conflicts_only,
-                        cx,
-                    ))
+                    .child(render_shortcut_filter(&self.filter))
                     .when_some(keymap.file_error_line, |page, line| {
                         page.child(render_keymap_file_error(line, &theme, cx))
                     })
@@ -524,9 +511,7 @@ fn render_shortcut_groups(
                 display.to_lowercase(),
                 raw.replace("secondary", "cmd")
             ));
-            if (!query.is_empty() && !search.contains(&query))
-                || (view.conflicts_only && matching_conflict.is_none())
-            {
+            if !query.is_empty() && !search.contains(&query) {
                 continue;
             }
             let separator_before = !rows.is_empty();
@@ -627,7 +612,7 @@ fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) ->
     Button::new(id)
         .label("Open keymap file")
         .small()
-        .ghost()
+        .outline()
         .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
@@ -676,35 +661,8 @@ fn render_keymap_file_error(
         .child(open_keymap_file_button(cx, "open-keymap-file-error"))
 }
 
-fn render_shortcut_filter(
-    filter: &gpui::Entity<InputState>,
-    conflict_count: usize,
-    conflicts_only: bool,
-    cx: &mut Context<ShortcutsView>,
-) -> impl IntoElement {
-    let filter = filter.clone();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(spacing::XS))
-        .child(Input::new(&filter).w_full())
-        .when(conflict_count > 0, |row| {
-            let noun = if conflict_count == 1 {
-                "conflict"
-            } else {
-                "conflicts"
-            };
-            let button = Button::new("filter-conflicts").label(format!("{conflict_count} {noun}"));
-            let button = if conflicts_only {
-                button.primary()
-            } else {
-                button.ghost()
-            };
-            row.child(button.on_click(cx.listener(|this, _, _, cx| {
-                this.conflicts_only = !this.conflicts_only;
-                cx.notify();
-            })))
-        })
+fn render_shortcut_filter(filter: &gpui::Entity<InputState>) -> impl IntoElement {
+    Input::new(filter).w_full()
 }
 
 fn render_no_shortcut_matches(

@@ -35,13 +35,11 @@ mod events;
 mod execution;
 mod generate_replay;
 mod generation_admission;
-mod handoff_context;
 mod host_conversation;
 mod human_control;
 mod lifecycle;
 mod manual_compact_caller;
 mod manual_context_compaction;
-mod migration;
 mod mission_usage;
 mod persistence;
 mod project_active_work;
@@ -57,8 +55,6 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
-mod run_attempt_pointer;
-mod run_handoff_fence;
 mod run_state;
 mod schema_migration;
 mod seat_model;
@@ -201,10 +197,10 @@ pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
 pub use user_model::{
-    AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
-    EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
-    ModelSourcePageCursor, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
-    ReplaceUserModelInput, SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
+    AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
+    EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
+    RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
+    SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
 pub use wake_commands::{WakeClaim, WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{

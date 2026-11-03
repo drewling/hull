@@ -1161,10 +1161,7 @@ fn safe_openai_event_type(value: &str) -> &'static str {
 }
 
 fn safe_api_error_code(event: &Value) -> &'static str {
-    let code = event
-        .pointer("/response/error/code")
-        .or_else(|| event.pointer("/error/code"))
-        .and_then(Value::as_str);
+    let code = api_error_code(event);
     match code {
         Some("rate_limit_exceeded") => "rate_limit_exceeded",
         Some("server_error") => "server_error",
@@ -1173,24 +1170,54 @@ fn safe_api_error_code(event: &Value) -> &'static str {
         Some("authentication_error") => "authentication_error",
         Some("context_length_exceeded") => "context_length_exceeded",
         Some("invalid_request_error") => "invalid_request_error",
-        Some(_) => "other",
-        None => "missing",
+        Some(_) => safe_api_error_type(event).unwrap_or("other"),
+        None => safe_api_error_type(event).unwrap_or("missing"),
     }
 }
 
 fn map_api_error(event: &Value) -> ProviderError {
-    let code = event
-        .pointer("/response/error/code")
-        .or_else(|| event.pointer("/error/code"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let code = api_error_code(event).unwrap_or_default();
     match code {
         "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
         "server_error" | "service_unavailable" => ProviderError::Transient,
         "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
         "context_length_exceeded" => ProviderError::ContextWindowExceeded,
         "invalid_request_error" => ProviderError::InvalidRequest,
-        _ => ProviderError::Protocol,
+        _ => match safe_api_error_type(event) {
+            Some("rate_limit_exceeded") => ProviderError::RateLimited { retry_after: None },
+            Some("server_error" | "service_unavailable") => ProviderError::Transient,
+            Some("invalid_api_key" | "authentication_error") => ProviderError::Authentication,
+            Some("invalid_request_error") => ProviderError::InvalidRequest,
+            _ => ProviderError::Protocol,
+        },
+    }
+}
+
+fn api_error_code(event: &Value) -> Option<&str> {
+    event
+        .pointer("/response/error/code")
+        .or_else(|| event.pointer("/error/code"))
+        .or_else(|| {
+            (event.get("type").and_then(Value::as_str) == Some("error"))
+                .then(|| event.get("code"))
+                .flatten()
+        })
+        .and_then(Value::as_str)
+}
+
+fn safe_api_error_type(event: &Value) -> Option<&'static str> {
+    let error_type = event
+        .pointer("/response/error/type")
+        .or_else(|| event.pointer("/error/type"))
+        .and_then(Value::as_str)?;
+    match error_type {
+        "rate_limit_exceeded" => Some("rate_limit_exceeded"),
+        "server_error" => Some("server_error"),
+        "service_unavailable" => Some("service_unavailable"),
+        "invalid_api_key" => Some("invalid_api_key"),
+        "authentication_error" => Some("authentication_error"),
+        "invalid_request_error" => Some("invalid_request_error"),
+        _ => None,
     }
 }
 
