@@ -40,7 +40,7 @@ Initial source-search items were inferred gaps, not live-validated. Confirm each
 - [ ] Retry or edit-and-resend a failed or last user message. No resend path found. ChatGPT, Claude Code.
 - [ ] Update check and version in About. About exists, no update check found. Zed, Linear.
 - [ ] Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
-- [ ] Quit with work running warns once and says what stops. Not found. Conductor, Zed.
+- [x] When quitting would interrupt an active Hull chat response, show one warning that says the response will be interrupted. Warn for explicit app Quit and a last-window close only. Auxiliary or other non-final window closes do not warn, cancellation leaves the response running, and idle quit stays direct. GPUI regressions cover non-final, last-window and idle close behavior. Native prompt acceptance remains unobserved. Conductor, Zed.
 
 ## Proposed simpler first view
 

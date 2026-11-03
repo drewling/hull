@@ -8,7 +8,7 @@ Project Home Active work now shows a current persisted cancellation declaration 
 
 The project menu offers Open in Finder for a persisted project root and disables it for legacy projects without one. Opening the correct folder, keyboard access and visual states still need a signed running-app check.
 
-The quit warning is scoped to the active Hull chat response state. It guards Cmd-Q/menu Quit and platform close requests on both the main and About windows, without claiming partial-output persistence or resumption. A two-window GPUI regression covers main and About close requests; native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
+The quit warning is scoped to the active Hull chat response state. Cmd-Q/menu Quit warns, and platform close requests warn only when closing the last app window; closing About or any other non-final window does not interrupt the response or open a prompt. The warning says quitting will interrupt the active chat response. Cancel leaves it running, and a later quit attempt may warn again. GPUI regressions cover auxiliary, last-window and idle close requests. Native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
 
 The About window now includes a manual, report-only update check against the approved GitHub Releases configuration. Version comparison is semantic and the check does not download or install anything. The configured latest-release endpoint currently returns 404, so that outcome remains unavailable rather than up to date. A live comparison and native visual, keyboard and VoiceOver proof are still pending.
 
