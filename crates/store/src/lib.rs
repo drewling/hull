@@ -197,10 +197,10 @@ pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
 pub use user_model::{
-    AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
-    EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
-    ModelSourcePageCursor, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
-    ReplaceUserModelInput, SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
+    AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
+    EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
+    RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
+    SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
 pub use wake_commands::{WakeClaim, WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{
