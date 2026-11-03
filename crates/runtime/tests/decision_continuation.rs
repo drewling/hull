@@ -337,13 +337,6 @@ async fn assert_review_url_activation(
 ) {
     assert_eq!(
         runtime
-            .authorized_review_link_url(authorized, project, decision, link)
-            .await
-            .unwrap(),
-        Some(url::Url::parse("https://example.com/issues/42").unwrap())
-    );
-    assert_eq!(
-        runtime
             .authorized_review_link_activation(authorized, project, decision, link)
             .await
             .unwrap(),
@@ -358,7 +351,7 @@ async fn assert_review_url_activation(
     };
     assert_eq!(
         runtime
-            .authorized_review_link_url(authorized, project, decision, &stale)
+            .authorized_review_link_activation(authorized, project, decision, &stale)
             .await
             .unwrap(),
         None
@@ -366,7 +359,7 @@ async fn assert_review_url_activation(
     let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert_eq!(
         runtime
-            .authorized_review_link_url(&unauthorized, project, decision, link)
+            .authorized_review_link_activation(&unauthorized, project, decision, link)
             .await
             .unwrap(),
         None
@@ -377,7 +370,7 @@ async fn assert_review_url_activation(
     };
     assert_eq!(
         runtime
-            .authorized_review_link_url(authorized, project, decision, &unsafe_url)
+            .authorized_review_link_activation(authorized, project, decision, &unsafe_url)
             .await
             .unwrap(),
         None
