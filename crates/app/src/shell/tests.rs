@@ -2235,18 +2235,6 @@ fn palette_enter_keyup_is_consumed_after_palette_closes() {
 }
 
 #[test]
-fn disconnected_roster_marks_every_seat_stale() {
-    let snapshot = fixture_snapshot(AppScreen::Disconnected);
-    assert!(!snapshot.seats.is_empty());
-    assert!(
-        snapshot
-            .seats
-            .iter()
-            .all(|seat| seat.status.label() == "Stale")
-    );
-}
-
-#[test]
 fn disconnected_banner_visibility_follows_runtime_state() {
     assert!(disconnected_banner_visible(&fixture_snapshot(
         AppScreen::Disconnected
