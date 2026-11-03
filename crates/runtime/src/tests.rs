@@ -2846,7 +2846,11 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
     let outside_file = root.path().join("outside.md");
     fs::write(&outside_file, "OUTSIDE_CONTEXT_MARKER").unwrap();
     std::os::unix::fs::symlink(&outside_file, project_root.join("external.md")).unwrap();
-    fs::write(project_root.join("large.md"), "x".repeat(64 * 1024 + 1)).unwrap();
+    fs::write(
+        project_root.join("large.md"),
+        format!("{}LARGE_CONTEXT_MARKER", "x".repeat(64 * 1024)),
+    )
+    .unwrap();
     std::os::unix::fs::symlink(&outside_file, commands_root.join("linked-command.md")).unwrap();
 
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -2942,12 +2946,16 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
         ),
         Err(CommandError::ContextFile)
     );
-    assert_eq!(
-        registry.expand(
+    let large_context = registry
+        .expand(
             &registry.parse("/large-context").unwrap().unwrap(),
-            Some(&project_root)
-        ),
-        Err(CommandError::TooLarge)
+            Some(&project_root),
+        )
+        .unwrap();
+    assert!(
+        large_context
+            .instruction_layer
+            .contains("LARGE_CONTEXT_MARKER")
     );
     assert_eq!(
         registry.expand(
