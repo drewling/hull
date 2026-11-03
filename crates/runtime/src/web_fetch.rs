@@ -1391,6 +1391,13 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(fixture_target.starts_with("http://127.0.0.1:"));
+        let expected_original = fixture["expected"]["original_url"].as_str().unwrap();
+        let expected_stopped = fixture["expected"]["stopped_url"].as_str().unwrap();
+        assert!(
+            fixture["expected"]["query_secrets_redacted"]
+                .as_bool()
+                .unwrap()
+        );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let target =
@@ -1411,29 +1418,37 @@ mod tests {
             urls: Mutex::new(Vec::new()),
         };
         let url = Url::parse(fixture["requests"][0]["url"].as_str().unwrap()).unwrap();
-        let send = move |_: &reqwest::Client,
-                         _: &Url,
-                         cancellation: &CancellationToken|
-              -> super::SendFuture {
-            let local_url = format!("http://127.0.0.1:{}/first", address.port());
-            let cancellation = cancellation.clone();
-            Box::pin(async move {
-                tokio::select! {
-                    () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
-                    response = reqwest::Client::builder()
-                        .redirect(reqwest::redirect::Policy::none())
-                        .build()
-                        .map_err(|_| FetchFailure::client_failed())?
-                        .get(local_url)
-                        .send() => response.map_err(|_| FetchFailure::request_failed()),
-                }
-            })
-        };
+        let send_count = AtomicUsize::new(0);
+        let send =
+            |_: &reqwest::Client, _: &Url, cancellation: &CancellationToken| -> super::SendFuture {
+                send_count.fetch_add(1, Ordering::Relaxed);
+                let local_url = format!("http://127.0.0.1:{}/first", address.port());
+                let cancellation = cancellation.clone();
+                Box::pin(async move {
+                    tokio::select! {
+                        () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
+                        response = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
+                            .build()
+                            .map_err(|_| FetchFailure::client_failed())?
+                            .get(local_url)
+                            .send() => response.map_err(|_| FetchFailure::request_failed()),
+                    }
+                })
+            };
         let error = super::fetch_with_sender(&url, &resolver, &CancellationToken::new(), send)
             .await
             .unwrap_err();
         server.await.unwrap();
         assert_eq!(error.code, "redirect_stopped");
+        assert!(error.message.contains(expected_original));
+        assert!(error.message.contains(expected_stopped));
+        assert!(!error.message.contains("source-secret"));
+        assert!(!error.message.contains("loopback-secret"));
+        assert_eq!(
+            send_count.load(Ordering::Relaxed),
+            fixture["expected"]["requests_made"].as_u64().unwrap() as usize
+        );
         assert_eq!(resolver.urls.lock().unwrap().len(), 2);
     }
 
