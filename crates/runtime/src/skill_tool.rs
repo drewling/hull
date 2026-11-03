@@ -1,9 +1,9 @@
-use std::future::Future;
+use std::{fmt::Write as _, future::Future};
 
 use hull_core::{ContentBlock, ToolOutcome};
 use tokio_util::sync::CancellationToken;
 
-use crate::skills::SkillRegistry;
+use crate::skills::{SkillListCursorError, SkillRegistry, SkillScope};
 
 pub(super) async fn dispatch<F>(cancellation: CancellationToken, work: F) -> ToolOutcome
 where
@@ -35,6 +35,74 @@ pub(super) fn load(
             }
         }
         Err(_) => unavailable(),
+    }
+}
+
+pub(super) fn invoke(
+    project_root: Option<&std::path::Path>,
+    user_root: Option<&std::path::Path>,
+    name: Option<&str>,
+    cursor: Option<&str>,
+) -> ToolOutcome {
+    match (name, cursor) {
+        (Some(name), None) => load(project_root, user_root, name),
+        (None, cursor) => list(project_root, user_root, cursor),
+        (Some(_), Some(_)) => ToolOutcome::Error {
+            code: "invalid_skill_request".into(),
+            message: "Use either a skill name to load or a cursor to continue listing, not both."
+                .into(),
+        },
+    }
+}
+
+pub(super) fn list(
+    project_root: Option<&std::path::Path>,
+    user_root: Option<&std::path::Path>,
+    cursor: Option<&str>,
+) -> ToolOutcome {
+    let registry = SkillRegistry::discover(project_root, user_root);
+    let page = match registry.list_page(cursor) {
+        Ok(page) => page,
+        Err(SkillListCursorError) => {
+            return ToolOutcome::Error {
+                code: "invalid_skill_cursor".into(),
+                message:
+                    "The skill listing cursor is invalid. Restart the listing without a cursor."
+                        .into(),
+            };
+        }
+    };
+
+    let mut text = String::from(
+        "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
+    );
+    if page.entries.is_empty() {
+        text.push_str("No skills found after this cursor.\n");
+    }
+    for entry in page.entries {
+        let scope = match entry.scope {
+            SkillScope::Project => "project",
+            SkillScope::User => "user",
+        };
+        let _ = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
+    }
+    if let Some(cursor) = page.next_cursor {
+        let _ = writeln!(
+            text,
+            "Continue with cursor `{cursor}` to see the next page."
+        );
+    }
+    if page.discovery_incomplete {
+        text.push_str(
+            "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
+        );
+    }
+    if user_root.is_none() {
+        text.push_str("User-level skills are unavailable because HOME is not set.\n");
+    }
+
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text { text }],
     }
 }
 
@@ -74,6 +142,85 @@ mod tests {
                 message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
             }
         );
+    }
+
+    #[test]
+    fn skill_listing_dispatch_pages_visible_precedence_and_rejects_bad_requests() {
+        let project = tempfile::tempdir().expect("temporary project root");
+        let user = tempfile::tempdir().expect("temporary user root");
+        let project = project.path();
+        let user = user.path();
+
+        assert!(
+            success_text(invoke(Some(project), Some(user), None, None))
+                .contains("No skills found after this cursor.")
+        );
+
+        for index in 0..16 {
+            write_skill(
+                project,
+                &format!("skill-{index:02}"),
+                &format!("Project skill {index}."),
+                false,
+            );
+        }
+        write_skill(project, "skill-disabled", "Disabled skill.", true);
+        write_skill(project, "skill-shadowed", "Project definition wins.", false);
+        write_skill(
+            user,
+            "skill-shadowed",
+            "User definition is shadowed.",
+            false,
+        );
+
+        let first = success_text(invoke(Some(project), Some(user), None, None));
+        assert!(first.contains("skill-00 [project]"));
+        assert!(first.contains("skill-15 [project]"));
+        assert!(!first.contains("skill-disabled"));
+        assert!(!first.contains("skill-shadowed"));
+        let cursor = first
+            .split("Continue with cursor `")
+            .nth(1)
+            .and_then(|tail| tail.split('`').next())
+            .expect("first page should provide a continuation cursor");
+        assert_eq!(cursor, "skill-15");
+
+        let second = success_text(invoke(Some(project), Some(user), None, Some(cursor)));
+        assert!(second.contains("skill-shadowed [project]: Project definition wins."));
+        assert!(!second.contains("User definition is shadowed."));
+        assert!(!second.contains("skill-disabled"));
+        assert!(!second.contains("Continue with cursor"));
+
+        assert!(matches!(
+            invoke(Some(project), Some(user), None, Some("invalid/cursor")),
+            ToolOutcome::Error { code, .. } if code == "invalid_skill_cursor"
+        ));
+        assert!(matches!(
+            invoke(Some(project), Some(user), Some("skill-00"), Some("skill-15")),
+            ToolOutcome::Error { code, .. } if code == "invalid_skill_request"
+        ));
+    }
+
+    fn success_text(outcome: ToolOutcome) -> String {
+        match outcome {
+            ToolOutcome::Success { content } => match content.as_slice() {
+                [ContentBlock::Text { text }] => text.clone(),
+                _ => panic!("skill listing should return one text block"),
+            },
+            other => panic!("expected successful skill listing, got {other:?}"),
+        }
+    }
+
+    fn write_skill(root: &std::path::Path, name: &str, description: &str, disabled: bool) {
+        let directory = root.join(".agents/skills").join(name);
+        fs::create_dir_all(&directory).expect("create skill directory");
+        fs::write(
+            directory.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: {description}\ndisable-model-invocation: {disabled}\n---\nBody for {name}."
+            ),
+        )
+        .expect("write skill definition");
     }
 
     #[tokio::test]

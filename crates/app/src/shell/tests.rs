@@ -417,6 +417,15 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
         });
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
+            shell.project_items = vec![hull_runtime::ProjectListItem {
+                id: project,
+                name: "Rootless project".to_owned(),
+                root: None,
+                created_at: None,
+                order: 0,
+                archived_at: None,
+            }];
+            shell.project_list_loading = false;
             let mut home = ProjectHomeModel::new(selection, "Rootless project");
             home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
             assert!(home.root_recovery_path.is_none());
@@ -432,6 +441,10 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
             .debug_bounds("project-root-missing-path-notice")
             .is_some(),
         "Project Home shows the missing-folder notice without a saved path"
+    );
+    assert!(
+        window.debug_bounds("project-root-sidebar-status").is_some(),
+        "the team sidebar exposes the missing project root"
     );
     assert!(
         window.debug_bounds("retry-project-root-recovery").is_none(),
@@ -1305,12 +1318,15 @@ fn assert_work_plan_native_focus_traversal(
         test_cx.run_until_parked();
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let plan_controls_ready = test_cx.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .any(|snapshot| {
-                    snapshot.label() == Some("Collapse work plan")
-                        && snapshot.role() == Some(gpui::Role::Button)
-                })
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            snapshots.iter().any(|snapshot| {
+                matches!(
+                    snapshot.label(),
+                    Some("Collapse work plan" | "Expand work plan")
+                ) && snapshot.role() == Some(gpui::Role::Button)
+            }) && snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry") && snapshot.role() == Some(gpui::Role::Button)
+            })
         });
         if plan_controls_ready {
             break;
@@ -1332,16 +1348,23 @@ fn assert_work_plan_native_focus_traversal(
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Collapse work plan");
+    let initial_toggle_label = focused_accessibility_control(test_cx)
+        .map(|(label, _)| label)
+        .expect("the work plan toggle is accessible");
+    let toggled_toggle_label = match initial_toggle_label.as_str() {
+        "Collapse work plan" => "Expand work plan",
+        "Expand work plan" => "Collapse work plan",
+        other => panic!("unexpected work plan toggle label: {other}"),
+    };
     activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Expand work plan");
+    assert_focused_control(test_cx, toggled_toggle_label);
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Expand work plan");
+    assert_focused_control(test_cx, toggled_toggle_label);
     activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Collapse work plan");
+    assert_focused_control(test_cx, &initial_toggle_label);
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");
