@@ -6,7 +6,7 @@ use hull_core::{
     ViewAvailability,
 };
 use hull_providers::ProviderEffort;
-use hull_store::CreateWorkInput;
+use hull_store::{CreateWorkInput, QueueItemState};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -84,7 +84,16 @@ pub(super) async fn work_create(
     let start_result = if let Some(route) = start_route.filter(|_| !seat_delivery_paused) {
         Some(
             Box::pin(start_created_work(
-                runtime, project, task, seat, scope, prompt, route,
+                runtime,
+                CreatedWorkContext {
+                    project,
+                    task,
+                    obligation,
+                    seat,
+                    scope,
+                },
+                prompt,
+                route,
             ))
             .await?,
         )
@@ -97,9 +106,9 @@ pub(super) async fn work_create(
         "queue_item": obligation,
         "seat": seat,
         "title": title,
-        "status": "queued",
-        "run": start_result.map(|(run, _)| run),
-        "run_status": start_result.map_or("not_started", |(_, state)| state),
+        "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
+        "run": start_result.as_ref().map(|(run, _, _)| run),
+        "run_status": start_result.as_ref().map_or("not_started", |(_, state, _)| *state),
         "start_reason": start_result.is_none().then_some(if seat_delivery_paused && route_configured {
             "seat delivery is paused; work remains queued"
         } else {
@@ -256,15 +265,27 @@ fn queue_work_owner(
         .ok_or_else(|| CliError("this project has no seat to own queued work".into()))
 }
 
-async fn start_created_work(
-    runtime: &Runtime,
+struct CreatedWorkContext {
     project: ProjectId,
     task: TaskId,
+    obligation: QueueItemId,
     seat: SeatId,
     scope: Scope,
+}
+
+async fn start_created_work(
+    runtime: &Runtime,
+    work: CreatedWorkContext,
     prompt: &str,
     route: CliWorkRoute,
-) -> Result<(RunId, &'static str), CliError> {
+) -> Result<(RunId, &'static str, &'static str), CliError> {
+    let CreatedWorkContext {
+        project,
+        task,
+        obligation,
+        seat,
+        scope,
+    } = work;
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -312,10 +333,111 @@ async fn start_created_work(
         )));
     }
     let run_record = runtime.run_record(project, run).await?;
-    let state = run_record
-        .as_ref()
-        .map_or("unknown", |record| run_state_name(record.state));
-    Ok((run, state))
+    let Some(run_record) = run_record else {
+        return Ok((run, "unknown", "queued"));
+    };
+    let state = run_state_name(run_record.state);
+    let status = if run_record.state == RunState::Completed {
+        let holder = format!("hull-cli-work-completion:{run}");
+        let expires_at = hull_core::Timestamp::from_utc(
+            hull_core::Timestamp::now().as_utc() + chrono::Duration::minutes(5),
+        );
+        let lease = match runtime
+            .acquire_owner(project, seat, holder.clone(), expires_at)
+            .await
+        {
+            Ok(lease) => lease,
+            Err(crate::RuntimeError::Store(hull_store::StoreError::StaleFence)) => {
+                return Ok((run, state, "queued"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let completion =
+            complete_created_work(runtime, project, task, obligation, seat, run, lease.fence).await;
+        let release = runtime.release_owner(project, lease.fence, holder).await;
+        match (completion, release) {
+            (Err(error), _) => return Err(error),
+            (Ok(_), Err(error)) => return Err(error.into()),
+            (Ok(status), Ok(())) => status,
+        }
+    } else {
+        "queued"
+    };
+    Ok((run, state, status))
+}
+
+async fn complete_created_work(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    obligation: QueueItemId,
+    seat: SeatId,
+    run: RunId,
+    fence: hull_core::OwnerFence,
+) -> Result<&'static str, CliError> {
+    let snapshot = runtime.work_snapshot(project, task, 500).await?;
+    if snapshot.task != task || snapshot.scope.project() != project {
+        return Err(CliError(format!(
+            "run {run} completed, but work {task} could not be verified; check `hull work status {task}`"
+        )));
+    }
+    let Some(item) = snapshot
+        .obligations
+        .iter()
+        .find(|item| item.id == obligation)
+    else {
+        return Err(CliError(format!(
+            "run {run} completed, but its work assignment was not found; check `hull work status {task}`"
+        )));
+    };
+    if item.state == QueueItemState::Completed {
+        return Ok("completed");
+    }
+    if snapshot.obligations.len() != 1
+        || item.state != QueueItemState::Pending
+        || item.owner != seat
+        || item.blocked_reason.is_some()
+        || fence.seat != seat
+    {
+        return Ok(work_obligations_status(&snapshot.obligations));
+    }
+
+    let (_, _, evidence) =
+        super::transcript::pipe_assistant_transcript(runtime, project, run).await?;
+    runtime
+        .submit(RuntimeCommand::CompleteWorkWithEvidence {
+            command_id: hull_core::CommandId::new(),
+            project,
+            task,
+            item: obligation,
+            expected_work_revision: snapshot.revision,
+            fence,
+            evidence: vec![evidence],
+        })
+        .await
+        .map_err(|error| {
+            CliError(format!(
+                "run {run} completed, but work {task} completion could not be confirmed; check `hull work status {task}`: {error}"
+            ))
+        })?;
+
+    let completed = runtime.work_snapshot(project, task, 500).await?;
+    Ok(work_obligations_status(&completed.obligations))
+}
+
+fn work_obligations_status(obligations: &[hull_store::WorkObligationRecord]) -> &'static str {
+    if obligations
+        .iter()
+        .any(|item| item.state == QueueItemState::Pending && item.blocked_reason.is_some())
+    {
+        return "blocked";
+    }
+    task_status(obligations.iter().map(|item| match item.state {
+        QueueItemState::Completed => "completed",
+        QueueItemState::Cancelled => "cancelled",
+        QueueItemState::HandedOff => "handed_off",
+        QueueItemState::Pending => "pending",
+    }))
 }
 
 struct CliWorkRoute {

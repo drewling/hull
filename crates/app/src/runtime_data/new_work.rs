@@ -156,7 +156,6 @@ pub(crate) struct NewWorkComposer {
     open: bool,
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
-    requested_seat: Option<SeatId>,
     #[cfg(target_os = "macos")]
     voice_state: voice::VoiceState,
     #[cfg(target_os = "macos")]
@@ -413,7 +412,6 @@ impl NewWorkComposer {
             open: false,
             submit_attempted: false,
             drafts: BTreeMap::new(),
-            requested_seat: None,
             #[cfg(target_os = "macos")]
             voice_state: voice::VoiceState::Idle,
             #[cfg(target_os = "macos")]
@@ -481,18 +479,6 @@ impl NewWorkComposer {
         self.editor.update(cx, |editor, cx| {
             editor.set_value(command_text, window, cx);
         });
-    }
-
-    pub(crate) fn open_for_seat(
-        &mut self,
-        project: ProjectId,
-        project_name: impl Into<String>,
-        seat: SeatId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.requested_seat = Some(seat);
-        self.open_for_project(project, project_name, window, cx);
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -796,7 +782,6 @@ mod tests {
                         fixture: Some(crate::fixtures::fixture_snapshot(
                             crate::fixtures::AppScreen::NoSeats,
                         )),
-                        provider_usage_fixture: None,
                         capture_decision: None,
                         capture_answered: false,
                     },
