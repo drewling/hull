@@ -299,6 +299,10 @@ pub enum DomainEvent {
     MissionCreated {
         mission: crate::MissionId,
         name: String,
+        #[serde(default)]
+        goal: Option<String>,
+        #[serde(default)]
+        done_condition: Option<String>,
     },
     SliceCreated {
         mission: crate::MissionId,

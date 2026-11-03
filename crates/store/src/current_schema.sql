@@ -155,6 +155,8 @@ CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     name TEXT NOT NULL,
+    goal TEXT,
+    done_condition TEXT,
     UNIQUE(project_id,id)
 );
 CREATE TABLE owner_leases(
