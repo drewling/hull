@@ -82,6 +82,8 @@ pub struct CreateMissionInput {
     pub project: ProjectId,
     pub mission: MissionId,
     pub name: String,
+    pub goal: Option<String>,
+    pub done_condition: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

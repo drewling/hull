@@ -273,7 +273,11 @@ fn tool_response(
             ),
             2 => (
                 "project.create_mission",
-                serde_json::json!({"name": "Roadmap"}),
+                serde_json::json!({
+                    "name": "Roadmap",
+                    "goal": "Ship the demo",
+                    "done_condition": "The demo runs end to end"
+                }),
             ),
             3 => {
                 let Some(mission_id) = created_mission_id(request) else {
@@ -468,8 +472,28 @@ async fn assert_project_mission_created(
     let missions = runtime.project_mission_snapshot(project).await.unwrap();
     assert_eq!(missions.missions.len(), 1);
     assert_eq!(missions.missions[0].name, "Roadmap");
+    assert_eq!(missions.missions[0].goal.as_deref(), Some("Ship the demo"));
+    assert_eq!(
+        missions.missions[0].done_condition.as_deref(),
+        Some("The demo runs end to end")
+    );
     assert_eq!(missions.missions[0].slices.len(), 1);
     assert_eq!(missions.missions[0].slices[0].name, "Planning");
+    let ToolOutcome::Success { content } =
+        crate::team_composition::list_project_missions(runtime, project, CancellationToken::new())
+            .await
+    else {
+        panic!("mission list failed")
+    };
+    let ContentBlock::Text { text } = &content[0] else {
+        panic!("missing mission list")
+    };
+    let tree: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(tree["missions"][0]["goal"], "Ship the demo");
+    assert_eq!(
+        tree["missions"][0]["done_condition"],
+        "The demo runs end to end"
+    );
     let other_missions = runtime
         .project_mission_snapshot(other_project)
         .await
@@ -518,6 +542,8 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
                 project,
                 mission,
                 name: "Mission".into(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await
@@ -783,6 +809,15 @@ async fn verify_team_composition_replay_and_reopen(
     let persisted = reopened.project_roster(project, 20).await.unwrap();
     assert_eq!(persisted.pods, roster.pods);
     assert_eq!(persisted.seats[0].pod, None);
+    let mission_snapshot = reopened.project_mission_snapshot(project).await.unwrap();
+    assert_eq!(
+        mission_snapshot.missions[0].goal.as_deref(),
+        Some("Ship the demo")
+    );
+    assert_eq!(
+        mission_snapshot.missions[0].done_condition.as_deref(),
+        Some("The demo runs end to end")
+    );
     assert_eq!(
         reopened
             .project_roster(project, 20)

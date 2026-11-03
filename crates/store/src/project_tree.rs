@@ -9,6 +9,8 @@ use std::collections::HashMap;
 pub struct ProjectMission {
     pub id: MissionId,
     pub name: String,
+    pub goal: Option<String>,
+    pub done_condition: Option<String>,
     /// Open decisions routed to the user in this mission or any of its slices.
     pub needs_you_count: u64,
     pub slices: Vec<ProjectSlice>,
@@ -97,17 +99,25 @@ fn load_missions(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
 ) -> Result<Vec<ProjectMission>, StoreError> {
-    let mut statement =
-        transaction.prepare("SELECT id,name FROM missions WHERE project_id=?1 ORDER BY rowid")?;
+    let mut statement = transaction.prepare(
+        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 ORDER BY rowid",
+    )?;
     let rows = statement.query_map([project.to_string()], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+        ))
     })?;
     let mut missions = Vec::new();
     for row in rows {
-        let (id, name) = row?;
+        let (id, name, goal, done_condition) = row?;
         missions.push(ProjectMission {
             id: crate::parse_id(&id)?,
             name,
+            goal,
+            done_condition,
             needs_you_count: 0,
             slices: Vec::new(),
         });
