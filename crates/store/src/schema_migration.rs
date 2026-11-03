@@ -1,9 +1,4 @@
-use super::{
-    CURRENT_SCHEMA_VERSION, StoreError, context_compaction, handoff_context, lifecycle,
-    manual_context_compaction, migration, project_definition, project_lead, project_mutation,
-    routine, run_attempt_pointer, run_handoff_fence, seat_model, seat_turn, team_composition, todo,
-    user_model,
-};
+use super::{CURRENT_SCHEMA_VERSION, StoreError};
 use rusqlite::{Connection, TransactionBehavior};
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
@@ -29,24 +24,6 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     transaction.execute_batch(include_str!("current_schema.sql"))?;
     transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     transaction.commit()?;
-
-    user_model::migrate(connection)?;
-    migration::migrate_project_list(connection)?;
-    migration::migrate_work_execution_inputs(connection)?;
-    routine::migrate(connection)?;
-    todo::migrate(connection)?;
-    seat_turn::migrate(connection)?;
-    project_mutation::migrate(connection)?;
-    context_compaction::migrate(connection)?;
-    team_composition::migrate(connection)?;
-    project_lead::migrate(connection)?;
-    manual_context_compaction::migrate(connection)?;
-    lifecycle::migrate(connection)?;
-    project_definition::migrate(connection)?;
-    handoff_context::migrate(connection)?;
-    run_handoff_fence::migrate(connection)?;
-    run_attempt_pointer::migrate(connection)?;
-    seat_model::migrate(connection)?;
 
     Ok(())
 }

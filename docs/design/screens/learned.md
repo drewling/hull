@@ -17,7 +17,7 @@ List rows 36 px, belief text truncating, a muted `META_SIZE` source tag (Hull in
 One control, ghost small, in the header right slot, label "Update now".
 - Ready: normal ink.
 - Running: label "Updating…", disabled with the loader, the rest of the page stays usable.
-- Disabled for a reason (learning off, no project): disabled and a visible muted line next to it says why ("Learning is off"). A disabled control always has its reason on screen or in a tooltip, never silent.
+- Hidden only when learning is off and no active revision exists. Keep the Model/Update row visible while loading or after failure, and while an active revision exists. If learning is off in those states, show the existing disabled reason.
 - Failed: muted line "The rebuild task could not finish. Check the project, then try Update now again." with the control enabled. Success: "Updated. Hull will use this from now on." that clears after the next interaction.
 
 ## Keymap link
@@ -33,7 +33,7 @@ Any link to Settings, Shortcuts reads as text with an underline on hover, `accen
 
 ## Keyboard
 
-Up and Down move the list, Enter opens, Esc goes up one breadcrumb level, Tab reaches Update now, then list, then detail actions.
+Tab follows Scope, Learn, Suggest, Update when visible, then the belief list and detail actions. When Update is hidden, Tab skips it from Suggest to the belief list. Backwards Tab follows the same route in reverse.
 
 ## Evidence
 
