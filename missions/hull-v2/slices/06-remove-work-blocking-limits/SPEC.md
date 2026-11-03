@@ -25,8 +25,8 @@ Hull is an unlimited agent harness. Remove product work ceilings, not just raise
 
 ## Proof contract
 
-- [ ] Batch 1 crosses former edit, route and fallback ceilings; long/quiet work completes or honors explicit cancellation and deadline, with honest undo availability.
-- [ ] Batch 2 finishes large scans or reports an exact resumable partial result without claiming unseen history or repeating effects.
-- [ ] Batch 3 reaches search, todo, roster and queued-work remainder without omissions/duplicates; cancellation and output gaps are visible.
-- [ ] Batch 4 keeps authored workflows, subprocess inputs, user-model context and voice usable beyond former limits with honest resource outcomes.
-- [ ] All batches retain sender identity, persistence and recovery safety. Use existing worthwhile checks and normal review, not a new test suite or gate.
+- [ ] KEEP: long work must not hit old ceilings. Batch 1 crosses former edit, route and fallback ceilings; long/quiet work completes or honors explicit cancellation and deadline, with honest undo availability.
+- [ ] SIMPLIFY: scans finish or say they stopped. Drop exact resumable partial results. Batch 2 finishes large scans or reports an exact resumable partial result without claiming unseen history or repeating effects.
+- [ ] SIMPLIFY: no omissions in search and todo. Batch 3 reaches search, todo, roster and queued-work remainder without omissions/duplicates; cancellation and output gaps are visible.
+- [ ] KEEP: authored workflows and voice stay usable. Batch 4 keeps authored workflows, subprocess inputs, user-model context and voice usable beyond former limits with honest resource outcomes.
+- [ ] SIMPLIFY: keep sender identity only. All batches retain sender identity, persistence and recovery safety. Use existing worthwhile checks and normal review, not a new test suite or gate.

@@ -158,8 +158,8 @@ pub struct ContextCheckpointReference {
     pub covered_message_count: u64,
 }
 
-/// Select a unique candidate that is not stale in either covered history or owner generation.
-/// Incomparable candidates are rejected instead of letting directory order choose a checkpoint.
+/// Reuse the current-history summary that covers the most messages.
+/// Equal-coverage distinct summaries are ambiguous, so the caller uses the transcript.
 pub(super) fn select_checkpoint_candidate(
     candidates: impl IntoIterator<Item = CheckpointCandidate>,
     history: &[Message],
@@ -174,96 +174,14 @@ pub(super) fn select_checkpoint_candidate(
                 && candidate.checkpoint.covers_prefix(history)
         })
         .collect::<Vec<_>>();
-    valid.sort_by(|left, right| {
-        left.checkpoint
-            .covered_message_count
-            .cmp(&right.checkpoint.covered_message_count)
-            .then_with(|| {
-                left.checkpoint
-                    .owner_generation
-                    .cmp(&right.checkpoint.owner_generation)
-            })
-            .then_with(|| left.content_hash.cmp(&right.content_hash))
-    });
-    valid.dedup_by(|left, right| {
-        left.checkpoint.covered_message_count == right.checkpoint.covered_message_count
-            && left.checkpoint.owner_generation == right.checkpoint.owner_generation
-            && left.content_hash == right.content_hash
-    });
-
-    if !has_complete_checkpoint_lineage(&valid) {
-        return None;
-    }
-
-    let frontier = (0..valid.len())
-        .filter(|&candidate_index| {
-            !valid.iter().enumerate().any(|(other_index, other)| {
-                other_index != candidate_index
-                    && checkpoint_dominates(other, &valid[candidate_index])
-            })
-        })
-        .collect::<Vec<_>>();
-    if frontier.len() != 1 {
-        return None;
-    }
-    Some(valid.swap_remove(frontier[0]))
-}
-
-fn has_complete_checkpoint_lineage(candidates: &[CheckpointCandidate]) -> bool {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let by_hash = candidates
+    let max_coverage = valid
         .iter()
-        .map(|candidate| (candidate.content_hash.clone(), candidate))
-        .collect::<BTreeMap<_, _>>();
-    let mut children_by_parent = BTreeMap::<Option<ContentHash>, usize>::new();
-    for candidate in candidates {
-        *children_by_parent
-            .entry(candidate.checkpoint.parent_checkpoint_hash.clone())
-            .or_default() += 1;
-    }
-    if children_by_parent.values().any(|children| *children > 1) {
-        return false;
-    }
-
-    candidates.iter().all(|candidate| {
-        let mut current = candidate;
-        let mut visited = BTreeSet::new();
-        while let Some(parent_hash) = &current.checkpoint.parent_checkpoint_hash {
-            if !visited.insert(parent_hash.clone()) {
-                return false;
-            }
-            let Some(parent) = by_hash.get(parent_hash).copied() else {
-                return false;
-            };
-            let history_progress =
-                parent.checkpoint.covered_message_count < current.checkpoint.covered_message_count;
-            let generation_progress =
-                parent.checkpoint.owner_generation < current.checkpoint.owner_generation;
-            if parent.checkpoint.project != current.checkpoint.project
-                || parent.checkpoint.seat != current.checkpoint.seat
-                || parent.checkpoint.covered_message_count
-                    > current.checkpoint.covered_message_count
-                || parent.checkpoint.owner_generation > current.checkpoint.owner_generation
-                || !(history_progress || generation_progress)
-            {
-                return false;
-            }
-            current = parent;
-        }
-        true
-    })
-}
-
-fn checkpoint_dominates(left: &CheckpointCandidate, right: &CheckpointCandidate) -> bool {
-    let covers_at_least_as_much =
-        left.checkpoint.covered_message_count >= right.checkpoint.covered_message_count;
-    let generation_is_at_least_as_new =
-        left.checkpoint.owner_generation >= right.checkpoint.owner_generation;
-    let strictly_newer_or_longer = left.checkpoint.covered_message_count
-        > right.checkpoint.covered_message_count
-        || left.checkpoint.owner_generation > right.checkpoint.owner_generation;
-    covers_at_least_as_much && generation_is_at_least_as_new && strictly_newer_or_longer
+        .map(|candidate| candidate.checkpoint.covered_message_count)
+        .max()?;
+    valid.retain(|candidate| candidate.checkpoint.covered_message_count == max_coverage);
+    valid.sort_by(|left, right| left.content_hash.cmp(&right.content_hash));
+    valid.dedup_by(|left, right| left.content_hash == right.content_hash);
+    (valid.len() == 1).then(|| valid.remove(0))
 }
 
 fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
@@ -583,14 +501,6 @@ impl Runtime {
                 ))
             })
             .await?;
-        let admitted = files
-            .iter()
-            .map(|(_, checkpoint, _)| checkpoint.clone())
-            .chain(manual_files.iter().cloned())
-            .collect::<Vec<_>>();
-        if !has_complete_checkpoint_lineage(&admitted) {
-            return Err(RuntimeError::ContextCheckpointUnavailable);
-        }
         let mut references = files
             .into_iter()
             .map(
@@ -770,9 +680,6 @@ impl Runtime {
                         .collect::<Vec<_>>();
                     self.append_manual_checkpoint_candidates(&mut candidates, manual_admissions)
                         .await?;
-                    if !has_complete_checkpoint_lineage(&candidates) {
-                        return Err(RuntimeError::ContextCheckpointRecoveryRequired);
-                    }
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
                         revision,
@@ -1593,152 +1500,41 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_selection_rejects_unrelated_roots_even_when_metrics_are_incomparable() {
+    fn checkpoint_selection_uses_current_history_not_lineage_or_generation() {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let history = vec![text_message("one"), text_message("two")];
-        let short = checkpoint_candidate(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history[..1],
-            "newer-short",
-        );
-        let long = checkpoint_candidate(project, seat, Generation::FIRST, &history, "older-long");
-
-        assert!(select_checkpoint_candidate([short, long], &history, project, seat).is_none());
-    }
-
-    #[test]
-    fn checkpoint_selection_rejects_parent_regression_in_either_metric() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
-
-        let longer_parent =
-            checkpoint_candidate(project, seat, Generation::FIRST, &history, "long-parent");
-        let shorter_child = checkpoint_candidate_with_parent(
+        let shorter = checkpoint_candidate(
             project,
             seat,
             Generation::new(2).expect("newer owner generation"),
             &history[..1],
-            "short-child",
-            Some(longer_parent.content_hash.clone()),
+            "short",
         );
-        assert!(
-            select_checkpoint_candidate([longer_parent, shorter_child], &history, project, seat)
-                .is_none()
-        );
-
-        let newer_parent = checkpoint_candidate(
-            project,
-            seat,
-            Generation::new(2).expect("newer owner generation"),
-            &history[..1],
-            "newer-parent",
-        );
-        let older_child = checkpoint_candidate_with_parent(
+        let longer = checkpoint_candidate_with_parent(
             project,
             seat,
             Generation::FIRST,
             &history,
-            "older-child",
-            Some(newer_parent.content_hash.clone()),
+            "long",
+            Some(ContentHash::sha256(b"not an admitted checkpoint")),
         );
-        assert!(
-            select_checkpoint_candidate([newer_parent, older_child], &history, project, seat)
-                .is_none()
-        );
-    }
 
-    #[test]
-    fn checkpoint_selection_prefers_newer_generation_when_prefix_matches() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
-        let older = checkpoint_candidate(project, seat, Generation::FIRST, &history, "old");
-        let newer_generation = Generation::new(2).expect("positive generation");
-        let newer = checkpoint_candidate_with_parent(
+        let selected =
+            select_checkpoint_candidate([shorter, longer.clone()], &history, project, seat)
+                .expect("longer current-history summary needs no admitted parent");
+
+        assert_eq!(selected.content_hash, longer.content_hash);
+
+        let left = checkpoint_candidate(project, seat, Generation::FIRST, &history, "left");
+        let right = checkpoint_candidate(
             project,
             seat,
-            newer_generation,
-            &history,
-            "new",
-            Some(older.content_hash.clone()),
-        );
-
-        let selected = select_checkpoint_candidate([older, newer.clone()], &history, project, seat)
-            .expect("newer checkpoint dominates");
-
-        assert_eq!(selected.content_hash, newer.content_hash);
-    }
-
-    #[test]
-    fn checkpoint_selection_rejects_a_candidate_with_a_missing_parent() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let unknown_parent = ContentHash::sha256(b"not an admitted checkpoint");
-        let orphan = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history,
-            "orphan",
-            Some(unknown_parent),
-        );
-
-        assert!(select_checkpoint_candidate([orphan], &history, project, seat).is_none());
-    }
-
-    #[test]
-    fn checkpoint_selection_rejects_divergent_admitted_children() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let root = checkpoint_candidate(project, seat, Generation::FIRST, &history, "root");
-        let left = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
-            &history,
-            "left",
-            Some(root.content_hash.clone()),
-        );
-        let right = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST.next().expect("next generation"),
+            Generation::FIRST.next().expect("newer owner generation"),
             &history,
             "right",
-            Some(root.content_hash.clone()),
         );
-
-        assert!(
-            select_checkpoint_candidate([root, left, right], &history, project, seat).is_none(),
-            "a fork must fail closed instead of choosing by hash or directory order"
-        );
-    }
-
-    #[test]
-    fn checkpoint_selection_rejects_a_divergent_summary_at_the_same_frontier() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one")];
-        let root = checkpoint_candidate(project, seat, Generation::FIRST, &history, "left");
-        let divergent = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST,
-            &history,
-            "right",
-            Some(root.content_hash.clone()),
-        );
-
-        assert!(
-            select_checkpoint_candidate([root, divergent], &history, project, seat).is_none(),
-            "same-frontier summaries cannot form a progressing admitted lineage"
-        );
+        assert!(select_checkpoint_candidate([left, right], &history, project, seat).is_none());
     }
 
     #[test]
