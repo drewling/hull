@@ -10,6 +10,8 @@ The CLI `/undo` built-in now invokes the existing project-seat retained-file und
 
 PR #1073 adds project-scoped slash suggestions to the Hull composer. With no active project, the guidance is muted and has no ineffective Retry action. Escape dismisses the panel while retaining the draft and composer focus. This is source evidence only; it does not prove keyboard invocation or running-App behavior. The loading/error footer copy and Retry focus-ring treatment remain outside this smaller PR.
 
+Running evidence (3 Nov 2026, debug build of `4a5f7982` with offscreen capture, scratch data dir seeded from this slice's fixtures; shots are not committed). Palette: searching "review" lists `/review-diff` (project command, also defined elsewhere) and `/twg-code-review` (user skill). A no-match search shows "No matches" with Clear search. A "19 definitions skipped" row shows paths. Enter on `/review-diff` opens New Work prefilled. CLI with Haiku low: `/review-diff check auth` stored the original message plus a labelled `hull-command` layer with `$ARGUMENTS` replaced and `@context.md` inlined, and the seat loaded the skill and ran a tool. Defects found: typed arguments land before the prefilled command (`check auth/review-diff`), and Enter on the skipped-definitions row opens no paths view. Not shown: app-submitted command, Retry after a load error, restart refresh.
+
 ## Open gaps
 
 - Prove skill and command invocation through the running app, including failed-load recovery, with the same project fixture used by CLI. Source and test evidence above do not satisfy this running-App proof.
