@@ -55,4 +55,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,163 deleted lines 
 
 - #1225 removes the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs` (91 deletions and 8 additions across two files). The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. Recalculate exact totals against staging after #1225 lands.
-- `crates/store/tests/user_model.rs` removes the schema 17, 37, and 42 migration-only tests, net 197 lines; schema 43 cursor-preservation coverage remains.
+- #1243 removes the schema 17, 37, and 42 migration-only tests from `crates/store/tests/user_model.rs`, net -197 lines; schema 43 cursor-preservation coverage remains.
