@@ -132,32 +132,6 @@ HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app
 
 The persisted project record has `root: None`, matching the mounted pathless recovery case. The offscreen-only environment switch disables RuntimeHost's normal current-directory fallback for this capture, so the frame renders the missing-root notice instead of the legacy-folder notice. It is honored only by an offscreen-capture build with `HULL_OFFSCREEN_SCENARIO` set. Label these frames `SIMULATED` and `offscreen`. They prove the rendered state only, not retry, project switching, keyboard focus, or an end-to-end recovery flow.
 
-For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
-
-```sh
-SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
-mkdir -p "$SCRATCH_ROOT"
-UNDO_SUCCESS=$(mktemp -d "$SCRATCH_ROOT/undo-success.XXXXXX")
-UNDO_SUCCESS_DARK=$(mktemp -d "$SCRATCH_ROOT/undo-success-dark.XXXXXX")
-UNDO_CONFLICT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict.XXXXXX")
-UNDO_CONFLICT_LIGHT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict-light.XXXXXX")
-UNDO_RUNNING=$(mktemp -d "$SCRATCH_ROOT/undo-running.XXXXXX")
-cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
-cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS_DARK"
-cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
-cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT_LIGHT"
-cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
-CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-light" light 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS"
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-dark" dark 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS_DARK"
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict-light" light 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT_LIGHT"
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-conflict-dark" dark 1280x900 scripts/ui-capture/undo-result.scn -- --data-dir "$UNDO_CONFLICT"
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-light" light 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
-HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-dark" dark 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
-```
-
-The `undo.scn` flow selects a seat, captures the available action in the seat header overflow, then invokes it from the keyboard palette and captures the confirmation. Use `undo-result.scn` with the conflict fixture for the per-path result, and `undo-running.scn` with a real active-run fixture to verify the idle-only menu action is disabled while the transcript remains read-only. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
-
 Limits:
 
 - The screen must be unlocked, because macOS does not composite window buffers while locked.

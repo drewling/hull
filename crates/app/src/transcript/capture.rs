@@ -6,7 +6,7 @@ use hull_runtime::{ToolActivityPhase, ToolActivitySnapshot};
 
 use super::{
     AttemptId, ContentBlock, Message, Role, RunId, TranscriptMessageBlock, TranscriptPageLoadState,
-    TranscriptView, UndoPhase,
+    TranscriptView,
 };
 
 #[derive(Clone, Copy)]
@@ -62,7 +62,6 @@ pub(super) fn install(view: &mut TranscriptView, cx: &mut Context<TranscriptView
     view.history_lookup_allowed = false;
     view.page_load_state = TranscriptPageLoadState::Loaded;
     view.error = None;
-    view.undo_phase = UndoPhase::Disabled;
     // This in-memory user input only gives the real inline status its normal transcript
     // context. No artifact is written and no assistant output or tool result is invented.
     view.blocks = vec![TranscriptMessageBlock {
