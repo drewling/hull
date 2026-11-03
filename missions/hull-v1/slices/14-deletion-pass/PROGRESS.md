@@ -12,8 +12,6 @@ Status: active. Target: 50k+ lines removed. Measured 14:00Z from `gh`: since 10:
 ## Runtime API audit (2026-11-03)
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
-- Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
-- Retain `Runtime::latest_project_undo_file_count` despite no workspace callers: it reports the number of retained undo snapshots before performing an undo; `undo_latest_project_turn` reports restored paths only after performing the action, so it is not an equivalent replacement.
 
 ## Batch 1 (est. lines)
 
