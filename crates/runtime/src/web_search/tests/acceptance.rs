@@ -107,6 +107,20 @@ fn response(status: u16, reason: &'static str, headers: &str, body: &str) -> Htt
     }
 }
 
+fn rate_limit_response(fixture: &Value, headers: &str) -> HttpResponse {
+    assert_eq!(fixture["reason"].as_str(), Some("Too Many Requests"));
+    response(
+        u16::try_from(fixture["status"].as_u64().unwrap()).unwrap(),
+        "Too Many Requests",
+        headers,
+        fixture["body"].as_str().unwrap(),
+    )
+}
+
+fn fixture_request_count(expected: &Value) -> usize {
+    usize::try_from(expected["requests_made"].as_u64().unwrap()).unwrap()
+}
+
 fn html_response(body: &str) -> HttpResponse {
     HttpResponse {
         status: 200,
@@ -151,20 +165,11 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
         expected["retry_after_seconds"].as_u64().unwrap()
     );
     let headers = format!("Retry-After: {retry_after}\r\n");
-    assert_eq!(
-        response_fixture["reason"].as_str(),
-        Some("Too Many Requests")
-    );
     let exa = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
     let exa_server = tokio::spawn(serve_responses(
         exa,
-        vec![response(
-            u16::try_from(response_fixture["status"].as_u64().unwrap()).unwrap(),
-            "Too Many Requests",
-            &headers,
-            response_fixture["body"].as_str().unwrap(),
-        )],
+        vec![rate_limit_response(response_fixture, &headers)],
     ));
 
     let tavily = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -201,7 +206,7 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
             None,
         )
         .await
-        .unwrap_or_else(|_| panic!("first loopback search should return a bounded result"));
+        .expect("first loopback search returns a bounded result");
     assert_eq!(first.status, "partial");
     assert_eq!(first.attempts[0].provider, "duckduckgo");
     let exa_attempt = first
@@ -223,7 +228,7 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
             None,
         )
         .await
-        .unwrap_or_else(|_| panic!("fallback loopback search should return a bounded result"));
+        .expect("fallback loopback search returns a bounded result");
     assert_eq!(second.status, "partial");
     assert_eq!(second.attempts[0].provider, "duckduckgo");
     let exa_attempt = second
@@ -240,10 +245,7 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
     assert!(!diagnostics.contains("fixture-secret"));
 
     let exa_requests = exa_server.await.unwrap();
-    assert_eq!(
-        exa_requests.len(),
-        expected["requests_made"].as_u64().unwrap() as usize
-    );
+    assert_eq!(exa_requests.len(), fixture_request_count(expected));
     assert!(exa_requests[0].starts_with("POST / HTTP/1.1"));
     assert!(
         exa_requests[0]
@@ -274,12 +276,7 @@ async fn search_429_without_retry_after_uses_default_cooldown_without_hot_retry(
     let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
     let exa_server = tokio::spawn(serve_responses(
         exa,
-        vec![response(
-            u16::try_from(response_fixture["status"].as_u64().unwrap()).unwrap(),
-            "Too Many Requests",
-            "",
-            response_fixture["body"].as_str().unwrap(),
-        )],
+        vec![rate_limit_response(response_fixture, "")],
     ));
     let tool = loopback_search_tool(vec![search_provider(
         ProviderKind::Exa,
@@ -328,7 +325,7 @@ async fn search_429_without_retry_after_uses_default_cooldown_without_hot_retry(
     let requests = exa_server.await.unwrap();
     assert_eq!(
         requests.len(),
-        expected["requests_made"].as_u64().unwrap() as usize,
+        fixture_request_count(expected),
         "the default cooldown prevents an immediate provider retry"
     );
 }

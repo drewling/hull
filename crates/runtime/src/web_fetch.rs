@@ -1334,7 +1334,7 @@ mod tests {
         let generator = &fixture["request"]["response"]["body_generator"];
         assert!(generator["estimated_tokens"].as_u64().unwrap() > 20_000);
         let repeated_text = generator["text"].as_str().unwrap();
-        assert!(!repeated_text.is_empty());
+        assert_ne!(repeated_text, "");
         let target_bytes = super::MAX_OUTPUT_BYTES + 1;
         let repeat_count = target_bytes.div_ceil(repeated_text.len());
         let body = repeated_text.repeat(repeat_count);
@@ -1412,6 +1412,7 @@ mod tests {
         assert!(fixture_target.starts_with("http://127.0.0.1:"));
         let expected_original = fixture["expected"]["original_url"].as_str().unwrap();
         let expected_stopped = fixture["expected"]["stopped_url"].as_str().unwrap();
+        let expected_reason = fixture["expected"]["reason"].as_str().unwrap();
         assert!(
             fixture["expected"]["query_secrets_redacted"]
                 .as_bool()
@@ -1464,11 +1465,12 @@ mod tests {
         assert_eq!(error.code, "redirect_stopped");
         assert!(error.message.contains(expected_original));
         assert!(error.message.contains(&expected_stopped));
+        assert!(error.message.contains(expected_reason));
         assert!(!error.message.contains("source-secret"));
         assert!(!error.message.contains("loopback-secret"));
         assert_eq!(
             send_count.load(Ordering::Relaxed),
-            fixture["expected"]["requests_made"].as_u64().unwrap() as usize
+            usize::try_from(fixture["expected"]["requests_made"].as_u64().unwrap()).unwrap()
         );
         assert_eq!(resolver.urls.lock().unwrap().len(), 2);
     }
