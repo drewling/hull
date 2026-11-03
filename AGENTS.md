@@ -99,6 +99,7 @@ Polish bar for every UI PR. Inspect screenshots critically and fix what you find
 - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable.
 - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
 - **Show the evidence.** Attach screenshots and report unshown cases honestly.
+- UI PRs show ONE full-screen after frame (no before frame) and answer in the body: what still looks rough here? Honest nothing is fine. Review each screen as a whole against the Mobbin set in `docs/design/`; build shared parts once and reuse them.
 - **Shared pieces touch many screens.** Check affected screens and report what was actually seen.
 
 ## Research before building

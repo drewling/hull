@@ -4,12 +4,13 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable, Sizable, tooltip::Tooltip};
 
 use super::ShortcutsView;
 use crate::{
+    components::section_heading,
     shell::runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
@@ -172,7 +173,7 @@ impl ProviderProfiles {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(super::render_settings_section_heading("Providers", theme))
+            .child(section_heading("Providers", None, theme))
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -515,7 +516,7 @@ fn render_profile_action(
                     "Sign in"
                 })
                 .small()
-                .primary()
+                .outline()
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.provider_profiles.start_action(
