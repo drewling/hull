@@ -244,7 +244,7 @@ fn validate_project_lead_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProjectOperationPermit, ProjectOperationRef};
+    use crate::ProjectOperationPermit;
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
         TaskId, Timestamp,
