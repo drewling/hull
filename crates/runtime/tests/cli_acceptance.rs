@@ -444,6 +444,41 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     .unwrap();
     assert_eq!(send_result["held"], false);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let work_list = parse_args(&["work".into(), "list".into(), "--json".into()]).unwrap();
+    let work_list_result = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &work_list.command,
+    )
+    .await
+    .unwrap();
+    let sent_task = send_result["task"].as_str().unwrap();
+    assert!(
+        work_list_result["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|work| work["task"] != sent_task),
+        "plain seat sends must not appear in the work list"
+    );
+    let work_status = parse_args(&[
+        "work".into(),
+        "status".into(),
+        sent_task.to_owned(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let status_error = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &work_status.command,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(status_error.contains("work was not found in this project"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
