@@ -60,5 +60,5 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines 
 
 ## Read-only store audit (2026-11-03)
 
-- No additional safe legacy-test deletion was identified. Retain schema-13 event-row and sequence conversion coverage, schema-49 work-obligation preservation, and schema-51 delivery-policy and cursor preservation. These protect persisted data and distinctions not shown to be covered by current-schema tests.
+- No additional safe legacy-test deletion was identified among the migration fixtures reviewed. Retain schema-8 run, attempt, transcript, and foreign-key continuity; schema-13 event-row and sequence conversion; schema-43 behavior-cursor preservation; schema-47 pending staged-write identity and hashes; schema-49 obligation preservation; and schema-51 delivery-policy and cursor preservation. These assert distinct persisted-state guarantees across upgrade. The `transactions.rs` “usage upgrades” match is current behavior, not schema migration coverage.
 - Next: continue with another candidate only when its migration assertions are redundant with retained current-schema protections.
