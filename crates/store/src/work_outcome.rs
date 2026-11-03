@@ -2,6 +2,7 @@ mod cancellation;
 mod migration;
 mod replay;
 pub use cancellation::WorkCancellationReplayInput;
+#[allow(unused_imports)]
 pub(super) use migration::apply as migrate_schema;
 pub use replay::WorkOutcomeReplayInput;
 
