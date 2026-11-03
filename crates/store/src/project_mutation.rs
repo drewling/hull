@@ -760,7 +760,6 @@ fn read_project_mutation_snapshots(
     Ok(snapshots)
 }
 
-
 fn checked_round(tool_round: u64) -> Result<i64, StoreError> {
     if tool_round == 0 {
         return Err(StoreError::InvalidProjectMutation);
