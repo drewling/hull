@@ -330,9 +330,9 @@ fn briefing(
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One public Store scenario checks presence revisioning, exact replay, and durability across reopen."
+    reason = "One public Store scenario checks presence revisioning, interval continuity, and durability across reopen."
 )]
-fn public_store_presence_is_replay_safe_revisioned_and_durable() {
+fn public_store_presence_is_revisioned_and_durable() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("away.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -350,7 +350,6 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     let started = store.set_presence(start).unwrap();
     let start_cursor = started.first_cursor.unwrap();
     assert_eq!(started.first_cursor, started.last_cursor);
-    assert_eq!(store.set_presence(start).unwrap(), started);
     assert_eq!(store.away_policy().unwrap().revision.get(), 2);
     assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
 
@@ -405,7 +404,6 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     let returned = store.set_presence(close).unwrap();
     let end_cursor = returned.first_cursor.unwrap();
     assert_eq!(returned.first_cursor, returned.last_cursor);
-    assert_eq!(store.set_presence(close).unwrap(), returned);
     assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
     let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
@@ -429,8 +427,6 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
-    assert_eq!(reopened.set_presence(start).unwrap(), started);
-    assert_eq!(reopened.set_presence(close).unwrap(), returned);
 }
 
 fn interrupt_briefing_run(

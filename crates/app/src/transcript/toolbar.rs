@@ -11,16 +11,16 @@ use crate::theme::{TRANSCRIPT_STATUS_ROW_HEIGHT, Theme};
 
 impl TranscriptView {
     pub(super) fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let run_waiting_with_content = self.run_waiting() && !self.blocks.is_empty();
+        let run_waiting_with_content = self.run_waiting() && !self.rows.is_empty();
         let tool_activity_with_content = self.tool_activity_active()
-            && (!self.blocks.is_empty() || !self.provisional_text.is_empty());
+            && (!self.rows.is_empty() || !self.provisional_text.is_empty());
         if self.run.is_none()
             && self.page_label().is_none()
             && !run_waiting_with_content
             && !tool_activity_with_content
-            && (self.list.is_following_tail() || self.blocks.is_empty())
-            && self.next_cursor.is_none()
-            && !self.page_load_state.is_loading()
+            && (self.list.is_following_tail() || self.rows.is_empty())
+            && self.current_cursor().is_none()
+            && !self.current_page_state().is_loading()
             && self.error.is_none()
         {
             return div();
@@ -97,7 +97,7 @@ impl TranscriptView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        if !self.list.is_following_tail() && !self.blocks.is_empty() {
+        if !self.list.is_following_tail() && !self.rows.is_empty() {
             toolbar = toolbar.child(
                 Button::new("transcript-follow-latest")
                     .label("Follow latest")
@@ -106,7 +106,7 @@ impl TranscriptView {
                     .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
             );
         }
-        if self.next_cursor.is_some() && !self.page_load_state.is_loading() {
+        if self.current_cursor().is_some() && !self.current_page_state().is_loading() {
             toolbar = toolbar.child(
                 Button::new("transcript-load-next-page")
                     .label("Load next page")
@@ -114,7 +114,7 @@ impl TranscriptView {
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
             );
-        } else if self.page_load_state == TranscriptPageLoadState::LoadingNextPage {
+        } else if self.current_page_state() == TranscriptPageLoadState::LoadingNextPage {
             toolbar = toolbar.child(
                 div()
                     .text_size(px(12.))
@@ -135,7 +135,7 @@ impl TranscriptView {
                         .label("Retry")
                         .small()
                         .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
                 );
             }
         }
