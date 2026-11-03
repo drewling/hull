@@ -1016,3 +1016,197 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
+    let directory = TempDir::new().unwrap();
+    let artifacts = directory.path().join("artifacts");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let provider_id = ProviderId::from("ask-user-queue-less-provider");
+    let route_id = RouteId::from("ask-user-queue-less-route");
+    let route = Route::new(
+        route_id.clone(),
+        provider_id.clone(),
+        "https://example.invalid",
+        "ask-user-queue-less-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    let runtime = Runtime::new(
+        store.clone(),
+        &artifacts,
+        vec![route],
+        vec![hull_runtime::ProviderRegistration {
+            id: provider_id.clone(),
+            name: "Ask User queue-less fake provider".into(),
+            adapter: Arc::new(AskUserProvider(calls.clone())),
+        }],
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Queue-less ask_user continuation".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Queue-less worker".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Ask the user before continuing.".into(),
+        }],
+    );
+    let input_bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![message.clone()],
+    })
+    .unwrap();
+    let mut input = artifact(project, "cli/queue-less-input.json", &input_bytes);
+    input.media_type = Some("application/json".into());
+    persist_artifact(&artifacts, &input, &input_bytes);
+    runtime
+        .submit(RuntimeCommand::CreateTaskWithInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Ask before continuing".into(),
+            queue_item: None,
+            owner: seat,
+            input,
+        })
+        .await
+        .unwrap();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/ask-user-queue-less.toml").unwrap(),
+        ContentHash::sha256(b"queue-less ask_user route"),
+    );
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: route_id.clone(),
+            route_source: route_source.clone(),
+            messages: vec![message],
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            8,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let decision = &inbox.decisions[0];
+    assert_eq!(decision.source_run, Some(run));
+    assert!(decision.blocker_pin.is_none());
+    let decision_id = decision.request.id;
+    let option_id = decision.request.response_options[0].id;
+    let answer = parse_args(&[
+        "inbox".into(),
+        "answer".into(),
+        decision_id.to_string(),
+        option_id.to_string(),
+        "Continue".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let answered = cli::execute(&runtime, project, &artifacts, &answer.command)
+        .await
+        .unwrap();
+    assert_eq!(answered["answered"], true);
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].task, task);
+    assert_eq!(wakes[0].target, seat);
+
+    let wake = wakes.into_iter().next().unwrap();
+    let now = Timestamp::now();
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "queue-less-ask-user-answer-proof".into(),
+            now,
+            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
+            route: Some(route_id),
+            route_source: Some(route_source),
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        WakeDispatchOutcome::Dispatched { wake: dispatched, .. } if dispatched == wake.id
+    ));
+    assert_eq!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 8)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let transcript = cli::execute(
+        &runtime,
+        project,
+        &artifacts,
+        &CliCommand::SeatTranscript {
+            seat: seat.to_string(),
+            cursor: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        serde_json::to_string(&transcript)
+            .unwrap()
+            .contains("Continued after the user answered.")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

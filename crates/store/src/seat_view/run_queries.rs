@@ -1,7 +1,8 @@
+use super::validate_project_seat;
 use crate::run_state::project_blocked_run_state;
-use crate::{RunRecord, Store, StoreError, parse_id, parse_run_state};
+use crate::{RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run_state};
 use hull_core::{ProjectId, RunId, SeatId, TaskId};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
 fn decode_run_record(
@@ -25,6 +26,55 @@ fn decode_run_record(
 }
 
 impl Store {
+    /// Returns every run for a seat with its pinned task-input artifact, oldest first.
+    ///
+    /// The run list and input references come from one SQLite snapshot. Runtime verifies and
+    /// decodes the artifact bytes outside the Store boundary.
+    ///
+    /// # Errors
+    /// Returns an error if the project/seat is absent or stored run/input data is malformed.
+    pub fn seat_transcript_run_sources(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Vec<SeatTranscriptRunSource>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            let mut statement = transaction.prepare(
+                "SELECT r.id,r.task_id,wi.artifact_json
+                   FROM runs r
+                   LEFT JOIN work_execution_inputs wi
+                     ON wi.task_id=r.task_id AND wi.project_id=r.project_id
+                  WHERE r.project_id=?1 AND r.owner_seat=?2
+                  ORDER BY r.rowid",
+            )?;
+            let rows =
+                statement.query_map(params![project.to_string(), seat.to_string()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?;
+            let mut sources = Vec::new();
+            for row in rows {
+                let (run, task, input) = row?;
+                sources.push(SeatTranscriptRunSource {
+                    run: parse_id::<RunId>(&run)?,
+                    task: parse_id::<TaskId>(&task)?,
+                    input: input
+                        .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
+                        .transpose()?,
+                });
+            }
+            drop(statement);
+            transaction.commit()?;
+            Ok(sources)
+        })
+    }
+
     /// Reads one exact run without materializing the project's run history.
     ///
     /// # Errors
