@@ -152,7 +152,7 @@ fn main() {
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |window, cx| {
-        if cx.global::<QuitWarningState>().response_active() {
+        if cx.windows().len() == 1 && cx.global::<QuitWarningState>().response_active() {
             show_quit_warning(window, cx);
             false
         } else {
@@ -235,7 +235,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
     let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Quit")];
     let response = window.prompt(
         PromptLevel::Warning,
-        "A Hull chat response is still running. Quitting may stop it before it finishes.",
+        "Quitting will interrupt the active Hull chat response.",
         None,
         &answers,
         cx,
@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn active_hull_chat_response_guards_main_and_auxiliary_window_closes(cx: &mut TestAppContext) {
+    fn active_chat_response_does_not_guard_an_auxiliary_window_close(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
@@ -295,17 +295,46 @@ mod tests {
         });
         state.set_response_active(true);
 
+        let mut about_context = VisualTestContext::from_window(about, cx);
+        assert!(about_context.simulate_close());
+        assert!(state.response_active());
+        assert!(
+            state.begin_prompt(),
+            "an auxiliary close must not reserve the app-quit prompt"
+        );
+        state.end_prompt();
+        let mut main_context = VisualTestContext::from_window(main.into(), cx);
+        assert!(main_context.simulate_close());
+    }
+
+    #[gpui::test]
+    fn active_chat_response_guards_the_last_window_close(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let state = QuitWarningState::default();
+        cx.update(|cx| cx.set_global(state.clone()));
+        let main = open_guarded_window(cx);
+        state.set_response_active(true);
+
         let mut main_context = VisualTestContext::from_window(main.into(), cx);
         assert!(!main_context.simulate_close());
-
-        // Model cancelling the first prompt, then closing the final auxiliary window.
-        state.end_prompt();
-        let mut about_context = VisualTestContext::from_window(about, cx);
-        assert!(!about_context.simulate_close());
         assert!(state.response_active());
         assert!(
             !state.begin_prompt(),
-            "the auxiliary close should open its own prompt"
+            "the last-window close should reserve the warning prompt"
         );
+        state.end_prompt();
+        assert!(state.begin_prompt(), "a later quit attempt may warn again");
+    }
+
+    #[gpui::test]
+    fn idle_last_window_close_proceeds_without_a_warning(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let state = QuitWarningState::default();
+        cx.update(|cx| cx.set_global(state.clone()));
+        let main = open_guarded_window(cx);
+
+        let mut main_context = VisualTestContext::from_window(main.into(), cx);
+        assert!(main_context.simulate_close());
+        assert!(!state.response_active());
     }
 }
