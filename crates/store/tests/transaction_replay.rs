@@ -269,7 +269,7 @@ fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
             project,
             task,
             title: "First line".into(),
-            queue_item,
+            queue_item: Some(queue_item),
             owner,
             input: input.clone(),
         })
@@ -285,7 +285,7 @@ fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
                 project,
                 task,
                 title: "First line".into(),
-                queue_item,
+                queue_item: Some(queue_item),
                 owner,
                 input: input.clone(),
             },)
@@ -302,7 +302,7 @@ fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
             project,
             task,
             title: "First line".into(),
-            queue_item,
+            queue_item: Some(queue_item),
             owner,
             input: changed_input,
         },),
@@ -355,7 +355,7 @@ fn failed_task_input_creation_leaves_no_partial_task() {
                 project,
                 task,
                 title: "Should roll back".into(),
-                queue_item: occupied_queue_item,
+                queue_item: Some(occupied_queue_item),
                 owner,
                 input,
             },)
