@@ -2,12 +2,12 @@
   "scenario": "public-to-loopback-stopped",
   "requests": [
     {
-      "url": "https://article.fixture.test/start",
+      "url": "https://article.fixture.test/start?token=source-secret",
       "resolved_addresses": ["93.184.216.34"],
       "response": {
         "status": 301,
         "headers": {
-          "location": "http://127.0.0.1:8080/admin",
+          "location": "http://127.0.0.1:8080/admin?session=loopback-secret",
           "content-type": "text/html"
         }
       }
@@ -15,7 +15,9 @@
   ],
   "expected": {
     "outcome": "redirect-stopped",
-    "stopped_url": "http://127.0.0.1:8080/admin",
+    "stopped_url": "http://127.0.0.1:8080/admin?session=REDACTED",
+    "original_url": "https://article.fixture.test/start?token=REDACTED",
+    "query_secrets_redacted": true,
     "reason": "public fetch cannot redirect to a non-global address",
     "requests_made": 1
   }
