@@ -11,15 +11,19 @@ mod tests {
     use super::same_existing_path;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
     fn temp_dir() -> PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
+        let count = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "sherpa-archive-path-{}-{nonce}",
+            "sherpa-archive-path-{}-{nonce}-{count}",
             std::process::id()
         ));
         fs::create_dir(&path).expect("create temporary test directory");
