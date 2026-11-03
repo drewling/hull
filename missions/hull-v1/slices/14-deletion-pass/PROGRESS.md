@@ -2,6 +2,13 @@
 
 Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (merged PR #1219). Record deleted lines per PR below.
 
+## Dependency audit (2026-11-03)
+
+- `cargo tree -d` on `origin/staging` reported 77 package headings across 39 crate names; 22 names have multiple distinct versions. Examples: `base64` 0.22/0.23, `bzip2` 0.4/0.6, `getrandom` 0.2/0.3/0.4, `itertools` 0.11/0.13/0.14, and `objc2` 0.5/0.6. Most are upstream-selected; no safe version unification was identified.
+- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source imports manually. Removed the unused direct `jiff-tzdb` and `sherpa-onnx-sys` entries, both still required transitively, and the duplicate provider `tokio` dev-dependency.
+- Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
+- This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
+
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
@@ -15,11 +22,19 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
 
-## Batch 2 (to scope)
+## Batch 2 (est. lines)
 
-- [ ] Conversation and decisions views, app
-- [ ] User model bulk and recovery-focus tests
-- [ ] Briefing, away, startup snapshot
+- [ ] 11. Decisions view, ui-impl-2 (3k)
+- [ ] 12. User model, core-app-split (4k)
+- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [ ] 14. Project home and events, ui-impl (2k)
+- [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
+- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+
+## Batch 3 (scope after batch 1 lands and real removal ratios are known)
+
+- [ ] Conversation view recovery and find, app
+- [ ] Remaining inline test modules not covered above
 - [ ] Never-called `pub` items and one-impl traits, all crates
 - [ ] Error taxonomies and wrappers, all crates
 
