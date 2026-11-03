@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::page_title;
+use crate::components::{page_title, section_heading};
 use hull_core::Actor;
 use hull_runtime::{ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, WorkSnapshot};
 
@@ -179,13 +179,7 @@ fn report_section(
         .border_t_1()
         .border_color(theme.border)
         .pt(px(spacing::MD))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
-                .child("Seat completion report"),
-        );
+        .child(section_heading("Seat completion report", None, theme));
     if let Some(report) = report {
         let actor = actor.unwrap_or_else(|| "the responsible seat".to_owned());
         let declared_at = declared_at.unwrap_or_default();
