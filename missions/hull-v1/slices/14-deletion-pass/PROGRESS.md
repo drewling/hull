@@ -63,12 +63,11 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
 - #1263 completed Item 24: removed the App-only transcript Undo path and retired capture scenarios (1,489 deletions and 75 additions, 1,414 net lines removed). Runtime and Store undo remain. Kept `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, `search_result_copy_redacts_untrusted_urls_and_keeps_status_details`, `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview`, and `tool_error_copy_redacts_embedded_web_urls`. A review of the remaining transcript tests found they protect visible projection, streaming freshness, or redaction; no further safe cuts remain.
 - #1280 deleted 24 lines from `crates/store/tests/transactions.rs`, removing linked-SQLite setup assertions while retaining coordinator behavior, restart/replay, and atomicity proof.
+- #1321 removes the unused review-link URL projection from `runtime_read.rs` and 13 duplicate assertions, routing external URL, stale-link, unauthorized, and unsafe cases through `authorized_review_link_activation`. Net code reduction: 43 lines; 7 progress lines added. Formatting, strict Runtime Clippy, the focused acceptance test (1 passed), and PR CI pass.
 
 - #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
 
 ## Open PRs
-
-- Runtime review-link URL projection (this PR): removes the unused URL-only projection and keeps the authorization, stale-link, and unsafe-URL cases on `authorized_review_link_activation`, the API that also handles local preview links. `cargo fmt --all -- --check`, strict Runtime Clippy, and the focused acceptance test pass (1 test).
 
 - Separate Hull chat composer draft fix (this PR, core-app-split): leaves the composer editable during startup history loading, preserves and saves edits made before loading finishes, and adds one GPUI restart regression. This remains separate from the Item 12 User Model deletion. The focused regression, formatting, and strict app Clippy pass.
 
