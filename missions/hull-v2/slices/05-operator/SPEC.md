@@ -26,8 +26,7 @@ Current bounded cut (PR #1097): startup preserves work under an unexpired persis
 
 ## Proof contract
 
-- [ ] SIMPLIFY: operator can restart the app and the CLI reconnects. Drop the shared-host readiness proof. The second headless `hull` process shares the app's SQLite Store, remains alive with its task/transcript while restarting the correct app/data directory, and confirms the new app is actually ready after graceful shutdown.
-- [ ] KEEP: operator hires a seat and delegates. In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
-- [ ] KEEP: one real repair. The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
-- [ ] CUT: fencing, duplicate-launch and uncertain-restart machinery. One host at a time is enough in alpha. Shared-host shutdown/recovery fencing, duplicate launch, cancellation and uncertain restart cannot steal work, duplicate effects or affect an unrelated process.
-- [ ] SIMPLIFY: briefing shows what changed and why. Drop the cost and undo guarantees. Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.
+- [ ] OPEN: operator can restart the app and the CLI reconnects. Drop the shared-host readiness proof. The second headless `hull` process shares the app's SQLite Store, remains alive with its task/transcript while restarting the correct app/data directory, and confirms the new app is actually ready after graceful shutdown.
+- [ ] OPEN: operator hires a seat and delegates. In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
+- [ ] OPEN: one real repair. The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
+- [ ] OPEN: briefing shows what changed and why. Drop the cost and undo guarantees. Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.
