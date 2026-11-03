@@ -1292,24 +1292,4 @@ impl AppShell {
             self.new_work_return_focus = window.focused(cx).map(|focus| focus.downgrade());
         }
     }
-
-    fn open_new_work_for_seat(
-        &mut self,
-        seat: hull_core::SeatId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember_new_work_focus(window, cx);
-        self.initialize_new_work(window, cx);
-        if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
-            let project = data.project();
-            let project_name = data.project_name().to_owned();
-            composer.update(cx, |composer, cx| {
-                composer.open_for_seat(project, project_name, seat, window, cx);
-            });
-        } else {
-            self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
-            cx.notify();
-        }
-    }
 }
