@@ -55,7 +55,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Add an Inbox title or reposition the Runtime startup error so it reads as page content. #977, design-designer, UI.
 - Add an actionable next step for users when startup Retry continues to fail. #977, design-designer, UI.
 - Clarify the custom-day frequency chip's control affordance, show multi-day custom schedules, and capture custom-to-Daily/Weekdays, conflict/error, and keyboard states. #1013 follow-up, ui-impl, UI.
-- While voice dictation is listening, the New work composer shows three adjacent controls (mic, stop square, X) that look heavy and unclear. Show one control for the current state and style it like the other composer actions. Owner voice test, 2026-11-01, design-designer, UI.
 - Verify transcript Copy/Copied in light and dark themes, VoiceOver status announcement, keyboard scrolling and focus on a long code line, and short-code resting state for the reserved status gap and viewport border. No native UI proof yet. #1138, design-researcher, UI.
 - Seat Work plan density: before delivery, capture light-mode release-app frames at 900px and 1280px for collapsed unblocked, first-load blocked expanded, failed Retry, and 15-item/300px-scroll states. Check collapsed `Blocked` visibility at META size or apply `status_waiting`. #1186, core-impl-2, UI.
 

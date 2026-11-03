@@ -452,6 +452,10 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps the full root-recovery lifecycle in one end-to-end test"
+    )]
     async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");
         let data_dir = temp.path().join("data");
@@ -537,9 +541,14 @@ mod tests {
             .project_roster(secondary_project, 1)
             .await
             .expect("the original project remains registered");
+        let recovered_root = recovered_roster
+            .project
+            .root
+            .as_deref()
+            .expect("recovered project keeps its registered root");
         assert_eq!(
-            recovered_roster.project.root,
-            Some(fs::canonicalize(&secondary_root).expect("root canonicalizes"))
+            fs::canonicalize(recovered_root).expect("recovered root resolves"),
+            fs::canonicalize(&secondary_root).expect("restored fixture root resolves")
         );
         assert!(
             !data
