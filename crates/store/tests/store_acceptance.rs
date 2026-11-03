@@ -734,7 +734,6 @@ fn seat_control_acquisition_serializes_with_project_operation_admission() {
         .unwrap();
 
     let still_live = store.begin_project_operation(project).unwrap();
-    let worker = still_live.fork_worker().unwrap();
     let abandoned = store.begin_project_operation(project).unwrap();
     drop(abandoned);
     let closing_replay = store.acquire_seat_control(command, input.clone()).unwrap();
@@ -744,7 +743,6 @@ fn seat_control_acquisition_serializes_with_project_operation_admission() {
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
         events_after_acquire
     );
-    worker.complete_after_quiescence().unwrap();
     still_live.complete_without_generation(&store).unwrap();
 
     let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {

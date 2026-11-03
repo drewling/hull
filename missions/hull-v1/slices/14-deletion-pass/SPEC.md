@@ -58,6 +58,22 @@ Batch 1 total about 59k. Do production items 4, 5, 6, 7 and 9 first, because the
 
 Batches 1 and 2 total about 71k est. Findings not worth a slice line: only one `pub fn` in store and runtime is never referenced (`host_provider_route_settings`), and 49 error enums total a few hundred lines, so an unused-pub or error-taxonomy sweep yields little. The weight is tests (~123k lines), recovery and receipt machinery, and capture scaffolding. V2 skills, hooks, web search and commands (~5.3k) serve GOAL-V2 and stay, except mirror tests.
 
+## Ranked areas, batch 3 (no GOAL line)
+
+Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSession`, tens of lines), so over-generic traits are not a lever. These areas have no matching line in GOAL.md or GOAL-V2.md (grep count 0 unless noted). Each owner confirms by deleting and checking the app still builds, and keeps anything GOAL needs.
+
+| # | Area | Measured | Est. removed | Owner |
+|---|------|----------|--------------|-------|
+| 17 | Recently done (store `project_recently_done`, app `project_recently_done_*` rendering and detail) | ~2.2k | 1.8k | ui-impl-2 |
+| 18 | Schema migrations (`schema_migration` 892, `migration` 53, `work_outcome/migration` 26). Alpha, no user data to protect: keep one current schema | ~1k | 0.9k | core-impl-2 |
+| 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
+| 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
+| 21 | Proof scaffolding in production code: `web_search/acceptance.rs` 926, app `fixtures.rs` 512, acceptance branches in `project_work`, `work_validation` | ~1.6k | 1.2k | core-lint-and-panics |
+| 22 | Settings Shortcuts editor and provider profiles views (`shortcuts_view` 1361, `provider_profiles` 788). Keep `keymap.rs` | ~2.1k | 1.2k | ui-impl |
+| 23 | Workflows and terminal modules (`workflows` 593, `terminal` 1257). V2 names each once, check | ~1.9k | 1k | core-impl-3 |
+
+Batches 1 to 3 total about 82k est. The remaining 18k comes from a measured pass after batch 1 lands and real ratios are known.
+
 ## Test-cut guard (items 1 to 3 and any test removal)
 
 Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
