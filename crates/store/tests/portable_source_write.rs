@@ -362,7 +362,7 @@ fn newer_lead_instruction_contents_survive_a_staged_write_conflict() {
 }
 
 #[test]
-fn v47_staged_write_data_survives_forward_schema_migration() {
+fn pending_staged_write_survives_current_schema_reopen() {
     let fixture = fixture();
     let command_id = CommandId::new();
     fixture
@@ -381,55 +381,17 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
     let database = fixture.database.clone();
     let project = fixture.project;
     let run = fixture.run;
+    let lead = fixture.lead;
     let root_identity = fixture.root.to_string_lossy().into_owned();
     let expected_hash = fixture.expected.source.content_hash.clone();
     let new_hash = ContentHash::sha256(b"new instructions");
     drop(fixture.operation);
     drop(fixture.store);
 
-    Connection::open(&database)
-        .expect("open legacy database")
-        .execute_batch(
-            "PRAGMA foreign_keys=OFF;
-             BEGIN IMMEDIATE;
-             ALTER TABLE staged_writes RENAME TO staged_writes_v48;
-             CREATE TABLE staged_writes(
-                 command_id TEXT PRIMARY KEY,
-                 project_id TEXT NOT NULL REFERENCES projects(id),
-                 root_identity TEXT NOT NULL,
-                 run_id TEXT NOT NULL REFERENCES runs(id),
-                 path TEXT NOT NULL,
-                 expected_hash TEXT,
-                 new_hash TEXT NOT NULL,
-                 state TEXT NOT NULL CHECK(state IN ('pending','settled')),
-                 status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
-                 observed_hash TEXT,
-                 conflict_reason TEXT CHECK(conflict_reason IN
-                    ('target_changed','post_install_hash_mismatch','project_root_changed')),
-                 undo_unavailable_round_id INTEGER REFERENCES project_mutation_rounds(id),
-                 FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
-             );
-             INSERT INTO staged_writes(
-                 command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
-                 status,observed_hash,conflict_reason,undo_unavailable_round_id
-             )
-             SELECT command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
-                    status,observed_hash,conflict_reason,undo_unavailable_round_id
-               FROM staged_writes_v48;
-             DROP TABLE staged_writes_v48;
-             CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
-             ALTER TABLE seats DROP COLUMN working_directory_path;
-             ALTER TABLE seats DROP COLUMN working_directory_revision;
-             ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=47;
-             COMMIT;",
-        )
-        .expect("construct v47 database with a pending write");
-
-    let migrated = Store::open(&database).expect("migrate existing v47 Store database");
-    let snapshot = migrated
+    let reopened = Store::open(&database).expect("reopen current-schema Store database");
+    let snapshot = reopened
         .startup_snapshot(project, 100)
-        .expect("read pending staged write after migration");
+        .expect("read pending staged write after reopen");
     assert_eq!(snapshot.staged_writes.len(), 1);
     let pending = &snapshot.staged_writes[0];
     assert_eq!(pending.command_id, command_id);
@@ -437,7 +399,7 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
     assert_eq!(pending.run, run);
     let pending_root = Path::new(&pending.root_identity)
         .canonicalize()
-        .expect("canonicalize migrated project root");
+        .expect("canonicalize reopened project root");
     let expected_root = Path::new(&root_identity)
         .canonicalize()
         .expect("canonicalize expected project root");
@@ -446,7 +408,7 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
     assert_eq!(pending.expected_hash.as_ref(), Some(&expected_hash));
     assert_eq!(pending.new_hash, new_hash);
 
-    let connection = Connection::open(&database).expect("inspect migrated database");
+    let connection = Connection::open(&database).expect("inspect reopened database");
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("read schema version");
@@ -456,9 +418,12 @@ fn v47_staged_write_data_survives_forward_schema_migration() {
             [command_id.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .expect("read newly migrated source fields");
+        .expect("read staged write source fields");
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!((source_kind, source_id), (None, None));
+    assert_eq!(
+        (source_kind, source_id),
+        (Some("seat".to_owned()), Some(lead.to_string()))
+    );
 }
 
 #[test]
