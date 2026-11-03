@@ -966,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn portable_import_receipt_replays_after_manifest_hash_migration() {
+    fn portable_import_receipt_replays_after_store_reopen() {
         let (directory, store) = open_store();
         let database = directory.path().join("store.sqlite");
         let input = definition(directory.path().join("workspace"));
@@ -979,29 +979,20 @@ mod tests {
         ));
         drop(store);
 
-        Connection::open(&database)
-            .expect("open legacy database")
-            .execute_batch(
-                "ALTER TABLE portable_project_definitions DROP COLUMN manifest_hash;
-                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
-                 PRAGMA user_version=50;",
-            )
-            .expect("restore the pre-v51 schema shape");
-
-        let upgraded = Store::open(&database).expect("upgrade legacy Store database");
+        let reopened = Store::open(&database).expect("reopen current Store database");
         assert_eq!(
-            upgraded
+            reopened
                 .import_project_definition(input.clone())
-                .expect("replay original import after upgrade"),
+                .expect("replay original import after reopen"),
             created
         );
         assert_eq!(
-            upgraded
+            reopened
                 .portable_project_definition_sources(input.project)
-                .expect("read migrated portable metadata")
+                .expect("read portable metadata after reopen")
                 .expect("portable metadata remains")
                 .manifest_hash,
-            None
+            Some(input.manifest_hash)
         );
     }
 

@@ -29,7 +29,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 - [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
 - [ ] 14. Project home and events, ui-impl (2k)
 - [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
-- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+- [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1268; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
 
 ## Batch 3 (est. lines)
 
