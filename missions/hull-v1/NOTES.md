@@ -16,7 +16,8 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 ## Open nits
 
-- Prompt context (`a1ad853c`, core-app-split, UI): reduce empty error-panel space without position jumps; improve Copy alignment/code weight, scroll-edge clipping and middle-truncated path tooltips. Designer approved corrected scrolling/error hierarchy in scoped native frames. Native slash typing, Copy/Retry activation and small-window proof remain open.
+- Repeated Hook diagnostic System rows remain a design follow-up. Current designer review, 2026-11-03, ui-impl-2, UI.
+- Tool rows expose raw `decision_id` JSON; retain as a separate design follow-up. Current designer review, 2026-11-03, ui-impl-2, UI.
 
 - Portable import notice (#838): designer accepted the native import outcome on October 29. On the next notice-component touch, align its edges with the content column or use a flush banner; make Dismiss a compact right-aligned ghost button with hover/focus styling rather than a separate loose text row. Light-mode observation only, not a dark verdict.
 

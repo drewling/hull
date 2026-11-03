@@ -16,8 +16,6 @@ mod portable_project;
 mod project_contexts;
 #[path = "project_home.rs"]
 mod project_home;
-#[path = "prompt_context.rs"]
-mod prompt_context;
 #[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
 #[path = "routines.rs"]

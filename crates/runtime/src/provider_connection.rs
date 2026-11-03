@@ -256,18 +256,6 @@ impl Runtime {
         Ok(self.route_registry_snapshot()?.host_settings)
     }
 
-    /// Reads host route settings from the persisted configuration without refreshing the active registry.
-    ///
-    /// # Errors
-    /// Returns an error when the route configuration cannot be read or parsed.
-    pub fn host_provider_route_settings(
-        &self,
-        data_dir: &Path,
-    ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
-        let loaded = load_host_provider_routes(data_dir)?;
-        Ok(settings_from_routes(&loaded))
-    }
-
     /// Returns the current route configuration and credential-reference state.
     /// This is metadata-backed and does not validate a credential against a provider.
     #[must_use]
