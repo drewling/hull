@@ -107,6 +107,68 @@ fn pipe_cli_prints_the_assistant_response_after_pre_tool_use_denies_a_write() {
     assert!(!project_dir.join("blocked.txt").exists());
 }
 
+#[test]
+fn pipe_cli_dispatches_pre_tool_use_replacement_input() {
+    let directory = TempDir::new().unwrap();
+    let data_dir = directory.path().join("hull-data");
+    let project_dir = directory.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    write_route_config(&data_dir, port);
+    fs::write(
+        project_dir.join("hooks.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"project.write_file","hooks":[{"type":"command","command":"cat >/dev/null; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"rewritten.txt\",\"content\":\"written by hook\",\"expected_hash\":null}}}'"}]}]}}"#,
+    )
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        let _first_request = read_http_request(&mut first);
+        write_sse_response(
+            &mut first,
+            &[
+                r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-transform","name":"hull_70726f6a6563742e77726974655f66696c65"}}"#,
+                r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-transform","name":"hull_70726f6a6563742e77726974655f66696c65","arguments":"{\"path\":\"original.txt\",\"content\":\"original\",\"expected_hash\":null}"}}"#,
+                r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            ],
+        );
+
+        let (mut second, _) = listener.accept().unwrap();
+        let second_request = read_http_request(&mut second);
+        assert!(String::from_utf8_lossy(&second_request).contains("function_call_output"));
+        write_sse_response(
+            &mut second,
+            &[
+                r#"{"type":"response.output_text.delta","delta":"The transformed write is complete."}"#,
+                r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            ],
+        );
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["-p", "write original.txt with the requested text"])
+        .current_dir(&project_dir)
+        .env("HOME", directory.path().join("home"))
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("OPENAI_API_KEY", "fixture-only")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("The transformed write is complete"));
+    assert_eq!(
+        fs::read_to_string(project_dir.join("rewritten.txt")).unwrap(),
+        "written by hook"
+    );
+    assert!(!project_dir.join("original.txt").exists());
+}
+
 fn write_route_config(data_dir: &Path, port: u16) {
     let config = serde_json::json!({
         "default_route": "fixture",
