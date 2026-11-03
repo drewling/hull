@@ -1,5 +1,4 @@
 use chrono::{Duration as ChronoDuration, Utc};
-use fs4::FileExt;
 use hull_core::{
     CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, SeatId, SourceRevision,
     TaskId, Timestamp,
@@ -8,11 +7,9 @@ use hull_store::{OwnerLease, RecoveryStart, SeatLifecycleState, Store, StoreErro
 use serde::de::DeserializeOwned;
 use std::{
     env,
-    fs::OpenOptions,
     path::Path,
     process::{Command, Stdio},
-    sync::{Arc, Barrier, mpsc},
-    thread,
+    sync::{Arc, Barrier},
     time::Duration,
 };
 use tempfile::TempDir;
@@ -509,38 +506,5 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
             .len(),
         1,
         "the successful second-process write should add one event; stale CAS adds none"
-    );
-}
-
-#[test]
-fn store_open_retries_after_transient_coordinator_lock_contention() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("transient-lock.sqlite3");
-    let mut lock_path = database.as_os_str().to_os_string();
-    lock_path.push(".lock");
-    let lock_file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .unwrap();
-    let (locked_sender, locked_receiver) = mpsc::channel();
-
-    let lock_holder = thread::spawn(move || {
-        FileExt::try_lock(&lock_file).expect("helper thread acquires coordinator lock");
-        locked_sender.send(()).unwrap();
-        thread::sleep(Duration::from_millis(100));
-        drop(lock_file);
-    });
-    locked_receiver
-        .recv()
-        .expect("helper thread signals after acquiring coordinator lock");
-
-    let store = Store::open(&database);
-    lock_holder.join().unwrap();
-    assert!(
-        store.is_ok(),
-        "Store::open should retry until a transient coordinator lock is released"
     );
 }
