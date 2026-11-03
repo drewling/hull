@@ -8,7 +8,7 @@ mod presentation;
 mod provider_recovery;
 mod voice;
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
@@ -128,6 +128,8 @@ pub(crate) struct SeatView {
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     editor: Entity<TextareaState>,
+    draft_preferences_path: PathBuf,
+    restoring_draft: Option<String>,
     _editor_subscription: Subscription,
     schedule_focus: FocusHandle,
     composer_focus_handles: ComposerPillFocusHandles,
@@ -249,7 +251,6 @@ impl SeatView {
         (self.target, self.control, self.control_error.clone())
     }
 
-    #[allow(clippy::too_many_lines)] // Keeps the view's initial entity and focus wiring in one setup path.
     pub(crate) fn new(
         data: RuntimeProjectData,
         refresh_project_home: Option<Listener>,
@@ -259,6 +260,39 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_with_draft_preferences_path(
+            data,
+            refresh_project_home,
+            target,
+            seat,
+            theme,
+            crate::voice_preferences::preferences_path(),
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keeps view setup in one path and permits isolated preference-path tests.
+    fn new_with_draft_preferences_path(
+        data: RuntimeProjectData,
+        refresh_project_home: Option<Listener>,
+        target: SeatViewTarget,
+        seat: RuntimeSeatView,
+        theme: &Theme,
+        draft_preferences_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let initial_draft = crate::voice_preferences::load_seat_composer_draft(
+            &draft_preferences_path,
+            target.project,
+            target.seat,
+        )
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
+            None
+        })
+        .unwrap_or_default();
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         let overflow_focus = cx.focus_handle().tab_stop(true);
@@ -274,20 +308,38 @@ impl SeatView {
         let todo_view =
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
         let editor = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(format!("Message {}…", seat.display_name))
+            let mut editor = TextareaState::new(window, cx)
+                .placeholder(format!("Message {}…", seat.display_name));
+            if !initial_draft.is_empty() {
+                editor.set_value(initial_draft, window, cx);
+            }
+            editor
         });
         let window_handle = window.window_handle();
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
+                let raw_text = editor_for_events.read(cx).value().clone();
+                let restoring_draft = view.restoring_draft.take();
+                if restoring_draft.as_deref() == Some(raw_text.as_str()) {
+                    cx.notify();
+                    return;
+                }
                 view.composer_error = None;
                 view.composer_notice = None;
                 view.voice_revision = view.voice_revision.wrapping_add(1);
                 if view.voice_state.is_active() {
                     view.cancel_voice_capture(cx);
                 }
-                let text = editor_for_events.read(cx).value();
-                let text = text.trim();
+                if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
+                    &view.draft_preferences_path,
+                    view.target.project,
+                    view.target.seat,
+                    &raw_text,
+                ) {
+                    tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
+                }
+                let text = raw_text.trim();
                 // A local read-only command must not take control while it is typed.
                 let starts_local_preview =
                     "/context".starts_with(text) || compact_recovery::is_recovery_input(text);
@@ -332,6 +384,8 @@ impl SeatView {
             transcript,
             todo_view,
             editor,
+            draft_preferences_path,
+            restoring_draft: None,
             _editor_subscription: editor_subscription,
             schedule_focus: composer_focus,
             composer_focus_handles: ComposerPillFocusHandles {
@@ -412,13 +466,24 @@ impl SeatView {
             self.message_task = None;
             self.stop_requested_for = None;
             self.stop_error = None;
-            self.editor.update(cx, |editor, editor_cx| {
-                editor.set_value(String::new(), window, editor_cx);
-            });
-            self.composer_error = None;
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
+            let draft = crate::voice_preferences::load_seat_composer_draft(
+                &self.draft_preferences_path,
+                target.project,
+                target.seat,
+            )
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
+                None
+            })
+            .unwrap_or_default();
+            self.restoring_draft = Some(draft.clone());
+            self.editor.update(cx, |editor, editor_cx| {
+                editor.set_value(draft, window, editor_cx);
+            });
+            self.composer_error = None;
         }
         self.data = data;
         if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
@@ -1821,6 +1886,137 @@ mod tests {
         drop(view);
         drop(runtime);
         drop(store);
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // Covers typing, seat isolation, relaunch, and the failed history path together.
+    async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let directory = TempDir::new().unwrap();
+        let runtime = Runtime::new(
+            Store::open(directory.path().join("seat-draft.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Draft proof",
+        );
+        let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+        seat.project = project;
+        seat.seat = seat_id;
+        // Enable the latest-run history lookup for the seat.
+        seat.current_run = ViewAvailability::Available(None);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let preferences_path = directory.path().join("preferences.json");
+        assert!(!preferences_path.exists());
+        // This local preview prefix persists through real typing without requesting seat control.
+        let draft_text = "/context";
+
+        let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                data.clone(),
+                None,
+                target,
+                seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        first_window.update(|window, cx| {
+            first_view
+                .read(cx)
+                .editor
+                .focus_handle(cx)
+                .focus(window, cx);
+        });
+        first_window.simulate_input(draft_text);
+        assert!(
+            preferences_path.exists(),
+            "typing the first draft creates preferences.json"
+        );
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                project,
+                seat_id,
+            )
+            .unwrap()
+            .as_deref(),
+            Some(draft_text),
+            "typing in the seat composer writes the existing preferences file"
+        );
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                project,
+                hull_core::SeatId::new(),
+            )
+            .unwrap(),
+            None,
+            "drafts are isolated by seat"
+        );
+
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                hull_core::ProjectId::new(),
+                seat_id,
+            )
+            .unwrap(),
+            None,
+            "drafts are isolated by project"
+        );
+        drop(first_view);
+        tokio_runtime
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(tokio_runtime);
+        // Dropping the test executor makes the reopened transcript page read fail predictably.
+        let mut reopened_seat = seat.clone();
+        reopened_seat.current_run = ViewAvailability::Available(Some(RunId::new()));
+        let (reopened_view, reopened_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                data.clone(),
+                None,
+                target,
+                reopened_seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        reopened_window
+            .condition(&reopened_view, |view, cx| {
+                crate::transcript::tests::has_load_error(&view.transcript.read(cx))
+            })
+            .await;
+        reopened_window.update(|_, cx| {
+            let view = reopened_view.read(cx);
+            assert_eq!(view.editor.read(cx).value(), draft_text);
+            assert_eq!(view.control, ControlPresentation::Observing);
+        });
     }
 
     #[test]
