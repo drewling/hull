@@ -2897,8 +2897,13 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
     assert_eq!(review.kind, CommandKind::Custom);
     assert_eq!(review.scope, Some(CommandScope::Project));
     assert_eq!(
-        review.source.as_deref(),
-        Some(commands_root.join("review-diff.md").as_path())
+        review
+            .source
+            .as_deref()
+            .map(std::fs::canonicalize)
+            .transpose()
+            .unwrap(),
+        Some(std::fs::canonicalize(commands_root.join("review-diff.md")).unwrap())
     );
     assert!(
         review
