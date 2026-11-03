@@ -279,8 +279,7 @@ mod tests {
             )
             .unwrap();
 
-        let (run, fence, operation, operation_ref) =
-            start_lead_run(&store, project, lead, lead_task);
+        let (run, fence, operation) = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -358,12 +357,7 @@ mod tests {
         project: ProjectId,
         lead: SeatId,
         task: TaskId,
-    ) -> (
-        RunId,
-        OwnerFence,
-        ProjectOperationPermit,
-        ProjectOperationRef,
-    ) {
+    ) -> (RunId, OwnerFence, ProjectOperationPermit) {
         let operation = store.begin_project_operation(project).unwrap();
         let operation_ref = operation.as_ref();
         let fence = store
@@ -393,6 +387,6 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
-        (run, fence, operation, operation_ref)
+        (run, fence, operation)
     }
 }
