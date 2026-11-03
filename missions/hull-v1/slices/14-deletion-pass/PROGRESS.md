@@ -13,7 +13,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
-- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
+- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
