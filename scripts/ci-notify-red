@@ -1,0 +1,33 @@
+#!/bin/sh
+# Red staging run: file one rig queue item per author seat of the PRs merged
+# since main. The seat is the head-branch prefix when it names a seat; the rest
+# go to main-lead. Usage: ci-notify-red <sha> <run-url>
+set -u
+sha=$1
+url=$2
+export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
+
+seats=$(rig ps --nodes --json 2>/dev/null | grep -o '"[a-z0-9-]*@hull"' | tr -d '"' | sort -u | awk '{print length, $0}' | sort -rn | cut -d' ' -f2)
+prs=$(git log --merges --format=%s "origin/main..$sha" | sed -n 's/^Merge pull request #\([0-9]*\) .*/\1/p')
+[ -n "$prs" ] || prs=none
+
+targets=
+for pr in $prs; do
+    seat=main-lead@hull
+    if [ "$pr" != none ]; then
+        branch=$(gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null || true)
+        for s in $seats; do
+            name=${s%@hull}
+            case "$branch" in "$name"-*|*/"$name"-*) seat=$s; break ;; esac
+        done
+    fi
+    targets="$targets $seat:$pr"
+done
+
+for seat in $(printf '%s\n' $targets | cut -d: -f1 | sort -u); do
+    mine=$(printf '%s\n' $targets | grep "^$seat:" | cut -d: -f2 | sed 's/^/#/' | tr '\n' ' ')
+    rig queue create --source review-reviewer@hull --destination "$seat" \
+        --summary "Staging is red after your merge" \
+        --body "Staging run on ${sha} failed: ${url}. PRs merged since main that may be yours: ${mine}. Fix with a normal PR to staging. Main stays at its last green commit until a run passes." \
+        || echo "could not queue for $seat"
+done
