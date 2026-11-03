@@ -1481,7 +1481,7 @@ fn inbox_focus_targets_the_first_visible_needs_you_row() {
 }
 
 #[test]
-fn only_block_resolution_creates_a_continuation_wake() {
+fn continuation_wakes_cover_block_and_source_run_answers() {
     for payload in [
         DecisionResponsePayload::Choose {
             value: DecisionValue::Count(1),
@@ -1492,6 +1492,15 @@ fn only_block_resolution_creates_a_continuation_wake() {
     ] {
         assert!(continuation_wake(&payload, false).is_none());
     }
+    assert!(
+        continuation_wake(
+            &DecisionResponsePayload::Choose {
+                value: DecisionValue::Count(1),
+            },
+            true,
+        )
+        .is_some()
+    );
     assert!(
         continuation_wake(
             &DecisionResponsePayload::ResolveBlock {
