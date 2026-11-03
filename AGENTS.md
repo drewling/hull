@@ -6,6 +6,7 @@
 - Preserve `GOAL.md` and `GOAL-V2.md` goals. V2 includes reusable skills and commands, lifecycle hooks, sourced web research, agent-run teams, and one same-store operator.
 - Hull is alpha. Build the simplest thing that works, with ordinary error handling. No recovery journals, leases, inventories, fences, or coordinators unless something real has broken.
 - Prefer existing seams; add no machinery without a concrete need.
+- Before opening a PR, delete what you added that the feature works without: extra states, journals, coordinators, wrappers, and tests that only assert internal structure. If a simple version works, ship it.
 - Work in minutes, not hours; keep independent work moving.
 - Keep docs to 5 to 10 percent of the work and write only what changes what someone builds next.
 
