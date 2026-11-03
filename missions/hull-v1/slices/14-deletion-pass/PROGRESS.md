@@ -9,7 +9,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,901 deleted lines 
 - This follow-through removes the app's unused direct `objc2` pin. `objc2-app-kit` still enables `objc2/std`, and the resolved `objc2 v0.6.5` remains in `Cargo.lock`; only the direct manifest edge is removed.
 - Sherpa's vendored `zip` build dependency now disables defaults and enables only `deflate-flate2-zlib-rs`. The pinned iOS archive uses Stored or Deflate entries, so extraction and iOS support remain. The resolved graph drops 17 package versions previously pulled by ZIP defaults, including `zstd`, `zopfli`, `deflate64`, and alternate crypto versions.
 - After PR #1224 removed Runtime's `terminal.rs` and `portable_pty`, `cargo tree -d --workspace` reports 115 duplicate package/version headings across 54 crate names on the host; `--target all` reports 225 headings across 101 names. Most duplicates remain upstream- or target-selected.
-- On pre-#1243 head `a384da10f`, `cargo fmt --all --check`, `cargo metadata --locked`, `cargo check --workspace --all-targets --locked`, strict Clippy, and `cargo test --workspace --locked` passed. Staging then advanced with PR #1243, so validation must be rerun on the reconciled final head.
+- On reconciled code head `b99978ca3` (staging `e3e1ffacb`), `cargo fmt --all --check`, `cargo metadata --locked --format-version 1`, `cargo check --workspace --all-targets --locked`, strict Clippy, and `cargo test --workspace --locked` passed on 2026-11-03.
 
 ## Batch 1 (est. lines)
 
