@@ -24,3 +24,6 @@ The CLI `seat send` regression now records that an admitted custom command's lab
 - Complete remaining built-in operation dispatch and cross-surface parsing/argument proof. `/undo` now dispatches to the existing CLI seat operation; `/clear` and `/model` remain unavailable here, `/init` is preview-only, and this increment does not prove app dispatch or full operation support.
 
 - All SPEC proof boxes remain open. Existing model evidence is CLI-only and does not establish app submission routing.
+
+CLI real-model run (3 Nov 2026, staging `b59108dd0`, Haiku low, scratch store, no owner data): `.agents/skills/greet` loaded on demand through the `skill` tool and the reply began with the skill's word. `/say Bob @notes.txt` expanded `$1` and the checked `@notes.txt` reference and answered from the file. A second project saw neither (`command is not available`, `skill is unavailable or cannot be loaded`). Gaps: the CLI transcript has no user-role row, so the original message and labelled expansion are not visible there (routed to core-runtime-split), the malformed `broken.md` showed no error on send, and the app transcript was not run. Boxes stay open.
+
