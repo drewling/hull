@@ -61,8 +61,8 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- Keep each PR to one behavior change and aim for about 300 changed lines.  Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. A PR merges when fmt, strict Clippy, and its tests pass on its own head. Reviewers block only for a failing check or a leaked secret. Crash, race, and data-loss worries are notes or unchecked SPEC boxes, not blockers.
-- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. Get one reviewer OK. For UI changes, attach screenshots from the shared `dev` build, not a per-PR app build.
+- Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.  Build the simplest thing that fully solves the problem. Reviewers push back on complexity without a clear reason. A PR merges when fmt, strict Clippy, and its tests pass on its own head. Reviewers block only for a failing check or a leaked secret. Crash, race, and data-loss worries are notes or unchecked SPEC boxes, not blockers.
+- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For UI changes, attach screenshots from the shared `dev` build, not a per-PR app build.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
 - Record findings outside the current PR scope as unchecked items in the relevant SPEC instead of expanding the PR.
