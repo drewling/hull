@@ -1780,7 +1780,6 @@ mod tests {
             newer_snapshot,
             Ok(vec![ProjectHomeTodo {
                 seat,
-                seat_name: "Builder".into(),
                 plan: Ok(plan),
             }]),
         );
