@@ -138,6 +138,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.destination == AppDestination::Settings
+            && event.keystroke.modifiers.platform
+            && event.keystroke.key.eq_ignore_ascii_case("f")
+            && let Some(shortcuts) = &self.shortcuts_view
+        {
+            shortcuts.update(cx, |view, cx| view.focus_filter(window, cx));
+            window.prevent_default();
+            return true;
+        }
+
         if cx
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenCommandPalette, state))

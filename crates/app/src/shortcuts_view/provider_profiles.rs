@@ -30,7 +30,7 @@ pub(super) struct ProviderProfiles {
 
 struct ProviderProfileRow {
     option: ProviderConnectionOption,
-    label: String,
+    label: Option<String>,
     status: ProfileStatus,
     action_focus: FocusHandle,
     busy: bool,
@@ -101,22 +101,18 @@ impl ProviderProfiles {
             let count = seen.entry(option.provider_name).or_default();
             *count += 1;
             let ordinal = *count;
-            let label = if totals
+            let multiple = totals
                 .get(option.provider_name)
                 .copied()
                 .unwrap_or_default()
-                > 1
-            {
+                > 1;
+            let label = multiple.then(|| {
                 if option.selected {
                     "Default route".to_owned()
                 } else {
                     format!("Route {ordinal}")
                 }
-            } else if option.selected {
-                "Default route".to_owned()
-            } else {
-                "Route 1".to_owned()
-            };
+            });
             let previous = previous_rows
                 .iter()
                 .find(|row| row.option.route_id == option.route_id);
@@ -176,12 +172,7 @@ impl ProviderProfiles {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(
-                div()
-                    .text_size(px(LABEL_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Providers"),
-            )
+            .child(super::render_settings_section_heading("Providers", theme))
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -422,10 +413,7 @@ fn render_profile_row(
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
-    let is_saved = matches!(
-        row.status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
-    );
+    let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(&row_id, row, is_saved, theme);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
 
@@ -444,14 +432,14 @@ fn render_profile_row(
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XXXS))
-                .child(
+                .children(row.label.clone().map(|label| {
                     div()
                         .min_w_0()
                         .truncate()
                         .text_size(px(BODY_SIZE))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(row.label.clone()),
-                )
+                        .child(label)
+                }))
                 .child(status_line)
                 .children(row.feedback.map(|feedback| {
                     div()
@@ -477,10 +465,7 @@ fn render_profile_action(
     cx: &mut Context<ShortcutsView>,
 ) -> Button {
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
-    let is_saved = matches!(
-        row.status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
-    );
+    let is_saved = has_saved_session(row.status);
     match action_kind {
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
             .label(if row.busy {
@@ -548,6 +533,13 @@ fn render_profile_action(
             .disabled(true)
             .track_focus(action_focus),
     }
+}
+
+fn has_saved_session(status: ProfileStatus) -> bool {
+    matches!(
+        status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
+    )
 }
 
 fn render_profile_status_line(

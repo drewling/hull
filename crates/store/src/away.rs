@@ -3,6 +3,7 @@ use hull_core::{
     DomainEvent, EventCursor, EventEnvelope, JournalScope, PresenceMode, SetPresenceInput,
 };
 use rusqlite::{Transaction, TransactionBehavior};
+use std::collections::HashSet;
 
 use crate::{
     CommitReceipt, Store, StoreError, append_event_with_scope, payload_hash, replay_receipt,
@@ -180,14 +181,6 @@ fn replay_presence(
 ) -> Result<(AwayPolicy, Option<AwayInterval>, Option<AwayInterval>), StoreError> {
     let max_event_bytes = i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let duplicate_interval: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id IS NULL AND CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN json_extract(payload,'$.aggregate.kind')='away_policy' AND json_extract(payload,'$.event.kind')='away_policy_changed' AND json_extract(payload,'$.event.data.change.kind')='away_started' ELSE 0 END GROUP BY CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN json_extract(payload,'$.event.data.change.interval') END HAVING COUNT(*)>1)",
-        [max_event_bytes],
-        |row| row.get(0),
-    )?;
-    if duplicate_interval {
-        return Err(StoreError::MalformedRecord);
-    }
     let mut statement = transaction.prepare(
         "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id IS NULL ORDER BY cursor ASC",
     )?;
@@ -201,6 +194,7 @@ fn replay_presence(
     let mut requested: Option<AwayInterval> = None;
     let mut active: Option<AwayInterval> = None;
     let mut latest_returned = None;
+    let mut seen_intervals = HashSet::new();
     let mut policy = AwayPolicy::default();
     for row in rows {
         let (stored_cursor, payload, payload_bytes) = row?;
@@ -236,6 +230,9 @@ fn replay_presence(
                 interval,
                 policy_revision,
             } => {
+                if !seen_intervals.insert(interval) {
+                    return Err(StoreError::MalformedRecord);
+                }
                 if policy.mode != PresenceMode::Present
                     || policy_revision
                         != policy.revision.next().ok_or(StoreError::MalformedRecord)?

@@ -24,5 +24,4 @@ Phase 6: Voice from GOAL.md, working end to end and verified before the next pha
 
 ## Proof contract
 
-- [ ] SIMPLIFY: a recorded dictation demo only. The fixed-corpus benchmark was deleted in #1226. Measured latency and accuracy on a fixed test set, recorded demo, screenshots reviewed. CI green.
-- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Independent review approved, PRs merged to main, DECISIONS.md updated.
+- [ ] OPEN: a recorded dictation demo only. The fixed-corpus benchmark was deleted in #1226. Measured latency and accuracy on a fixed test set, recorded demo, screenshots reviewed. CI green.

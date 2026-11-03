@@ -42,7 +42,6 @@ tracing-subscriber.workspace = true
 offscreen-capture = ["gpui/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 
 [lints]

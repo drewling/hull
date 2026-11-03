@@ -25,9 +25,7 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 
 ## Proof contract
 
-- [ ] KEEP: one pass on the final build. Screenshots of every screen and state reviewed against references, issues fixed.
+- [ ] OPEN: one pass on the final build. Screenshots of every screen and state reviewed against references, issues fixed.
 - [x] Deterministic seat takeover and handback proven: a request during an active run settles after the run drains, explicit confirmation acquires control, handback succeeds, and held delivery replays once.
-- [ ] SIMPLIFY: one release-app check that typing takes control. Production composer typing guard proven in a release-app flow.
+- [ ] OPEN: one release-app check that typing takes control. Production composer typing guard proven in a release-app flow.
 - [x] KEEP (performance is GOAL 13, first-class): `crates/runtime/examples/footprint.rs` runs five samples each for the release `hull-app` with 1 and 10 durable SQLite seats. It reports launchd-submit-to-database-open startup, ten-second idle RSS, median/range, and per-added-seat RSS delta; raw observations go to the Jcode scratch directory and the method stays in `docs/qa/footprint-baseline.md`. The 2026-11-03 release measurements and raw artifact are recorded there. The Slice 13 1/5/20 evidence remains historical. The old split-path matrices, desktop script and feature-gated proof socket were removed after recording the real desktop-host measurements. No thresholds or sign-offs.
-- [ ] CUT: duplicate of the PR check rule. CI green for the acceptance changes.
-- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Independent review approved, PRs merged to main, DECISIONS.md updated.
