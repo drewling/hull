@@ -125,6 +125,60 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[test]
+fn unknown_response_code_uses_only_an_allowlisted_nested_error_type() {
+    let event = json!({
+        "type": "response.failed",
+        "response": { "error": {
+            "code": "secret-shaped-unrecognized-code",
+            "type": "invalid_request_error",
+            "message": "private provider body text"
+        }}
+    });
+
+    let error = super::map_api_error(&event);
+
+    assert_eq!(error, ProviderError::InvalidRequest);
+    assert!(
+        !error
+            .to_string()
+            .contains("secret-shaped-unrecognized-code")
+    );
+    assert!(!error.to_string().contains("private provider body text"));
+}
+
+#[tokio::test]
+async fn flat_response_error_event_preserves_safe_rate_limit_reason() {
+    let body = sse(&json!({
+        "type": "error",
+        "code": "rate_limit_exceeded",
+        "message": "private provider body text"
+    }));
+    let (endpoint, _received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+
+    let error = events
+        .iter()
+        .find_map(|event| event.as_ref().err())
+        .expect("flat API error event must fail the stream");
+    assert_eq!(error, &ProviderError::RateLimited { retry_after: None });
+    assert!(!error.to_string().contains("private provider body text"));
+}
+
+#[test]
 fn openai_response_integer_overflow_retains_source_without_changing_safe_diagnostic() {
     assert_eq!(
         super::parse_input_token_count(&json!({"input_tokens": 17})),
