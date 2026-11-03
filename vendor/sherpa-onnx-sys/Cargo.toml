@@ -73,3 +73,5 @@ features = ["proxy-from-env"]
 
 [build-dependencies.zip]
 version = "9"
+default-features = false
+features = ["deflate-flate2-zlib-rs"]
