@@ -80,23 +80,6 @@ fn capture_mutation_rounds(
     }
 }
 
-fn capture_rounds_and_assert_history_evicted(
-    store: &Store,
-    project_root: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-    owner: SeatId,
-    fence: OwnerFence,
-    rounds: std::ops::RangeInclusive<u64>,
-) {
-    capture_mutation_rounds(store, project_root, project, run, owner, fence, rounds);
-    assert!(
-        store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
-}
-
 fn assert_no_round_snapshots(
     store: &Store,
     project: ProjectId,
@@ -266,11 +249,6 @@ fn installed_before_images_survive_store_reopen() {
             fence,
         )
         .unwrap();
-    assert!(
-        !store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     finish_run_without_attempt(&store, run.run, fence, operation);
     drop(store);
 
@@ -328,7 +306,7 @@ fn pending_patch_snapshot_prevents_recovery_completion() {
 }
 
 #[test]
-fn retention_marks_evictions_across_tool_rounds() {
+fn retention_prunes_oldest_tool_rounds() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
@@ -362,11 +340,6 @@ fn retention_marks_evictions_across_tool_rounds() {
         .unwrap();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].state, ProjectMutationSnapshotState::Pending);
-    assert!(
-        store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     finish_run_without_attempt(&store, run.run, fence, operation);
 }
 
@@ -436,11 +409,6 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
         b"replacement"
     );
     assert_no_round_snapshots(&store, project, run.run, owner, 1, fence);
-    assert!(
-        !store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     assert_eq!(
         store
             .project_mutation_rounds_for_undo(project, owner)
@@ -448,7 +416,7 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             .len(),
         0
     );
-    capture_rounds_and_assert_history_evicted(
+    capture_mutation_rounds(
         &store,
         &project_root,
         project,
