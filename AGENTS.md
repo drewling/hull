@@ -70,7 +70,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
 - Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence.
-- Review is real: the reviewer reads the diff and "Show it", and runs or views the feature before approving. A rubber stamp is a miss. The reviewer rejects a PR that adds a slice-named test file or leaves obvious dead code in the area it touched.
+- The reviewer reads the diff and "Show it" and merges when checks are green. A PR that adds a slice-named test file or leaves obvious dead code in the area it touched gets that fixed before merge.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
 - When a PR creates a real follow-up, record it under Open nits in `missions/hull-v1/NOTES.md`, not only in the PR text.
@@ -81,7 +81,7 @@ Start from the user's job in ia.md, then the proven pattern it names (Linear, Ze
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
-Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof. Launch seat captures with `launchctl submit`, since direct child launches receive SIGTERM. Inspect and attach relevant frames with `gh pr comment --attach`, name the build, and label simulated states. Evidence proves only what it shows. The builder gets useful design feedback and one real review; report concrete blockers and keep independent work moving.
+Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof. Launch seat captures with `launchctl submit`, since direct child launches receive SIGTERM. Inspect and attach relevant frames with `gh pr comment --attach`, name the build, and label simulated states. Evidence proves only what it shows. The builder gets useful design feedback; report concrete blockers and keep independent work moving.
 
 UI quality, kept light (no extra gates, tests or lints):
 

@@ -19,6 +19,7 @@ serde_json.workspace = true
 serde.workspace = true
 semver.workspace = true
 tracing.workspace = true
+url.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 tokio.workspace = true
@@ -34,7 +35,6 @@ gpui-component = { version = "=0.8.0", default-features = false, features = ["te
 tempfile.workspace = true
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
-url.workspace = true
 
 [features]
 # Plays a capture scenario in-process against a hidden window and writes PNGs read back from

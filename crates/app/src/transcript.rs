@@ -1173,11 +1173,19 @@ fn research_result_from_json(text: &str) -> Option<ResearchTranscript> {
     let object = value.as_object()?;
     let status = object.get("status").and_then(serde_json::Value::as_str);
 
-    let is_search_result = status.is_some()
-        && object
-            .get("query")
-            .and_then(serde_json::Value::as_str)
-            .is_some()
+    research_search_result_from_object(object, status)
+        .or_else(|| research_fetch_result_from_object(object, status))
+}
+
+fn research_search_result_from_object(
+    object: &serde_json::Map<String, serde_json::Value>,
+    status: Option<&str>,
+) -> Option<ResearchTranscript> {
+    let status = status?;
+    let is_search_result = object
+        .get("query")
+        .and_then(serde_json::Value::as_str)
+        .is_some()
         && object
             .get("content_notice")
             .and_then(serde_json::Value::as_str)
@@ -1190,175 +1198,190 @@ fn research_result_from_json(text: &str) -> Option<ResearchTranscript> {
             .get("results")
             .and_then(serde_json::Value::as_array)
             .is_some();
-    if is_search_result {
-        let results = object
-            .get("results")
-            .and_then(serde_json::Value::as_array)?;
-        let status = status.unwrap_or("unavailable");
-        let mut details = Vec::new();
-        let mut result_count = 0;
-        for result in results.iter().take(MAX_RESEARCH_RESULTS) {
-            let Some(result) = result.as_object() else {
-                continue;
-            };
-            let title = result
-                .get("title")
-                .and_then(serde_json::Value::as_str)
-                .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
-                .unwrap_or_default();
-            let provider = result
-                .get("provider")
-                .and_then(serde_json::Value::as_str)
-                .map(|value| bounded_text(&redact_embedded_urls(value), 40))
-                .unwrap_or_default();
-            let snippet = result
-                .get("snippet")
-                .and_then(serde_json::Value::as_str)
-                .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
-                .unwrap_or_default();
-            let url = result
-                .get("url")
-                .and_then(serde_json::Value::as_str)
-                .and_then(safe_result_origin);
-            if title.is_empty() && provider.is_empty() && snippet.is_empty() && url.is_none() {
-                continue;
-            }
-            result_count += 1;
-            if !title.is_empty() {
-                details.push(title);
-            }
-            if !provider.is_empty() {
-                details.push(format!("Source: {provider}"));
-            }
-            if !snippet.is_empty() {
-                details.push(snippet);
-            }
-            if let Some(url) = url {
-                details.push(url);
-            }
-        }
-        let summary = match status {
-            "success" | "partial" if result_count > 0 => {
-                let partial = if status == "partial" {
-                    " · partial"
-                } else {
-                    ""
-                };
-                format!(
-                    "Web search · {result_count} result{}{}",
-                    if result_count == 1 { "" } else { "s" },
-                    partial
-                )
-            }
-            "empty" => "Web search · no results".to_owned(),
-            "success" | "partial" => "Web search · no results".to_owned(),
-            _ => "Web search unavailable".to_owned(),
-        };
-        if details.is_empty() {
-            details.push(match status {
-                "unavailable" => "Search is unavailable. No results are available.".to_owned(),
-                "partial" => {
-                    "Some sources were unavailable, and no results were returned.".to_owned()
-                }
-                status if status != "empty" && status != "success" => {
-                    "The saved search status is unavailable.".to_owned()
-                }
-                _ => "No results were found.".to_owned(),
-            });
-        } else if status == "partial" {
-            details.insert(
-                0,
-                "Partial results. Some sources were unavailable.".to_owned(),
-            );
-        } else if !matches!(status, "empty" | "success" | "unavailable") {
-            details.insert(
-                0,
-                "Search status is unavailable. Saved results follow.".to_owned(),
-            );
-        }
-        return Some(ResearchTranscript { summary, details });
+    if !is_search_result {
+        return None;
     }
 
-    let is_fetch_result = status.is_some()
-        && [
-            "original_url",
-            "final_url",
-            "retrieved_at",
-            "content_type",
-            "markdown",
-        ]
-        .into_iter()
-        .all(|field| {
-            object
-                .get(field)
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-        })
-        && object
-            .get("truncated")
-            .and_then(serde_json::Value::as_bool)
+    let results = object
+        .get("results")
+        .and_then(serde_json::Value::as_array)?;
+    let (mut details, result_count) = research_search_result_details(results);
+    let summary = research_search_result_summary(status, result_count, &mut details);
+    Some(ResearchTranscript { summary, details })
+}
+
+fn research_search_result_details(results: &[serde_json::Value]) -> (Vec<String>, usize) {
+    let mut details = Vec::new();
+    let mut result_count = 0;
+    for result in results.iter().take(MAX_RESEARCH_RESULTS) {
+        let Some(result) = result.as_object() else {
+            continue;
+        };
+        let title = result
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
+            .unwrap_or_default();
+        let provider = result
+            .get("provider")
+            .and_then(serde_json::Value::as_str)
+            .map(|value| bounded_text(&redact_embedded_urls(value), 40))
+            .unwrap_or_default();
+        let snippet = result
+            .get("snippet")
+            .and_then(serde_json::Value::as_str)
+            .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
+            .unwrap_or_default();
+        let url = result
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .and_then(safe_result_origin);
+        if title.is_empty() && provider.is_empty() && snippet.is_empty() && url.is_none() {
+            continue;
+        }
+        result_count += 1;
+        if !title.is_empty() {
+            details.push(title);
+        }
+        if !provider.is_empty() {
+            details.push(format!("Source: {provider}"));
+        }
+        if !snippet.is_empty() {
+            details.push(snippet);
+        }
+        if let Some(url) = url {
+            details.push(url);
+        }
+    }
+
+    (details, result_count)
+}
+
+fn research_search_result_summary(
+    status: &str,
+    result_count: usize,
+    details: &mut Vec<String>,
+) -> String {
+    let summary = match status {
+        "success" | "partial" if result_count > 0 => {
+            let partial = if status == "partial" {
+                " · partial"
+            } else {
+                ""
+            };
+            format!(
+                "Web search · {result_count} result{}{}",
+                if result_count == 1 { "" } else { "s" },
+                partial
+            )
+        }
+        "empty" | "success" | "partial" => "Web search · no results".to_owned(),
+        _ => "Web search unavailable".to_owned(),
+    };
+    if details.is_empty() {
+        details.push(match status {
+            "unavailable" => "Search is unavailable. No results are available.".to_owned(),
+            "partial" => "Some sources were unavailable, and no results were returned.".to_owned(),
+            status if status != "empty" && status != "success" => {
+                "The saved search status is unavailable.".to_owned()
+            }
+            _ => "No results were found.".to_owned(),
+        });
+    } else if status == "partial" {
+        details.insert(
+            0,
+            "Partial results. Some sources were unavailable.".to_owned(),
+        );
+    } else if !matches!(status, "empty" | "success" | "unavailable") {
+        details.insert(
+            0,
+            "Search status is unavailable. Saved results follow.".to_owned(),
+        );
+    }
+    summary
+}
+
+fn research_fetch_result_from_object(
+    object: &serde_json::Map<String, serde_json::Value>,
+    status: Option<&str>,
+) -> Option<ResearchTranscript> {
+    let status = status?;
+    let is_fetch_result = [
+        "original_url",
+        "final_url",
+        "retrieved_at",
+        "content_type",
+        "markdown",
+    ]
+    .into_iter()
+    .all(|field| {
+        object
+            .get(field)
+            .and_then(serde_json::Value::as_str)
             .is_some()
+    }) && object
+        .get("truncated")
+        .and_then(serde_json::Value::as_bool)
+        .is_some()
         && object
             .get("redirects")
             .and_then(serde_json::Value::as_array)
             .is_some();
-    if is_fetch_result {
-        let status = status.unwrap_or("unavailable");
-        let final_url = object
-            .get("final_url")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_default();
-        let content_type = object
-            .get("content_type")
-            .and_then(serde_json::Value::as_str)
-            .map(|value| bounded_text(&redact_embedded_urls(value), 80))
-            .unwrap_or_default();
-        let markdown = object
-            .get("markdown")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        if status != "ok" {
-            return Some(ResearchTranscript {
-                summary: "Web fetch unavailable".to_owned(),
-                details: vec!["The fetched page result is unavailable.".to_owned()],
-            });
-        }
-        let preview = bounded_text(&redact_embedded_urls(markdown), MAX_FETCH_PREVIEW_CHARS);
-        let safe_final_url = safe_result_origin(&final_url);
-        let host = safe_final_url
-            .as_deref()
-            .and_then(|origin| url::Url::parse(origin).ok())
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .map(|host| bounded_text(&host, 48))
-            .unwrap_or_else(|| "page".to_owned());
-        let mut details = Vec::new();
-        if let Some(final_url) = safe_final_url {
-            // Show only the validated origin, never a path that may contain sensitive data.
-            details.push(final_url);
-        }
-        if !content_type.is_empty() {
-            details.push(format!("Content type: {content_type}"));
-        }
-        details.push(if preview.is_empty() {
-            "The fetched page had no readable text.".to_owned()
-        } else {
-            preview
-        });
-        if object
-            .get("truncated")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-        {
-            details.push("The fetched page content was truncated.".to_owned());
-        }
-        return Some(ResearchTranscript {
-            summary: format!("Web fetch · {host}"),
-            details,
-        });
+    if !is_fetch_result {
+        return None;
     }
 
-    None
+    let final_url = object
+        .get("final_url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let content_type = object
+        .get("content_type")
+        .and_then(serde_json::Value::as_str)
+        .map(|value| bounded_text(&redact_embedded_urls(value), 80))
+        .unwrap_or_default();
+    let markdown = object
+        .get("markdown")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if status != "ok" {
+        return Some(ResearchTranscript {
+            summary: "Web fetch unavailable".to_owned(),
+            details: vec!["The fetched page result is unavailable.".to_owned()],
+        });
+    }
+    let preview = bounded_text(&redact_embedded_urls(markdown), MAX_FETCH_PREVIEW_CHARS);
+    let safe_final_url = safe_result_origin(&final_url);
+    let host = safe_final_url
+        .as_deref()
+        .and_then(|origin| url::Url::parse(origin).ok())
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .map_or_else(|| "page".to_owned(), |host| bounded_text(&host, 48));
+    let mut details = Vec::new();
+    if let Some(final_url) = safe_final_url {
+        // Show only the validated origin, never a path that may contain sensitive data.
+        details.push(final_url);
+    }
+    if !content_type.is_empty() {
+        details.push(format!("Content type: {content_type}"));
+    }
+    details.push(if preview.is_empty() {
+        "The fetched page had no readable text.".to_owned()
+    } else {
+        preview
+    });
+    if object
+        .get("truncated")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        details.push("The fetched page content was truncated.".to_owned());
+    }
+    Some(ResearchTranscript {
+        summary: format!("Web fetch · {host}"),
+        details,
+    })
 }
 
 fn safe_result_origin(raw: &str) -> Option<String> {

@@ -1,6 +1,13 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Record lines removed per PR below.
+
+## Dependency audit (2026-11-03)
+
+- `cargo tree -d` on `origin/staging` reported 77 package headings across 39 crate names; 22 names have multiple distinct versions. Examples: `base64` 0.22/0.23, `bzip2` 0.4/0.6, `getrandom` 0.2/0.3/0.4, `itertools` 0.11/0.13/0.14, and `objc2` 0.5/0.6. Most are upstream-selected; no safe version unification was identified.
+- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source imports manually. Removed the unused direct `jiff-tzdb` and `sherpa-onnx-sys` entries, both still required transitively, and the duplicate provider `tokio` dev-dependency.
+- Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
+- This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
 
 ## Batch 1 (est. lines)
 
@@ -33,3 +40,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
 - [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
 - [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
+
+## Open PRs
+
+- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
