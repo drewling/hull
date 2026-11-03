@@ -1,6 +1,8 @@
 mod about;
 mod assets;
 mod away_footer;
+#[cfg(any(test, feature = "offscreen-capture"))]
+pub(crate) mod capture_fixtures;
 mod components;
 mod composer_pill;
 mod decisions;
@@ -77,7 +79,10 @@ fn main() {
     hull_runtime::diagnostics::init();
     // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
     // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
+    #[cfg(any(test, feature = "offscreen-capture"))]
     let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
+    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    let capture_run = launch.data_dir.is_some();
     theme::set_capture_mode(capture_run);
     #[cfg(feature = "offscreen-capture")]
     let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
