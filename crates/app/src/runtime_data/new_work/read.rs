@@ -1,7 +1,7 @@
 use gpui::{Context, Window};
 use hull_core::{CommandId, ProjectId, ViewAvailability};
 
-use super::{NewWorkComposer, RosterAuthority, WorkDraft, available_seat_ids};
+use super::{NewWorkComposer, RosterAuthority, WorkDraft};
 
 impl NewWorkComposer {
     pub(super) fn select_project(
@@ -86,8 +86,7 @@ impl NewWorkComposer {
                     this.status.seats = snapshot.seats;
                     if this.status.roster_authority == RosterAuthority::Authoritative
                         && let Some(requested) = this.requested_seat.take()
-                        && available_seat_ids(selection.project(), &this.status.seats)
-                            .contains(&requested)
+                        && this.status.seats.iter().any(|seat| seat.seat == requested)
                     {
                         let draft =
                             this.drafts
@@ -129,7 +128,7 @@ impl NewWorkComposer {
         let Some(project) = self.status.selected_project else {
             return;
         };
-        let choices = available_seat_ids(project, &self.status.seats);
+        let choices: Vec<_> = self.status.seats.iter().map(|seat| seat.seat).collect();
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
             project: Some(project),
             ..WorkDraft::default()
