@@ -837,7 +837,7 @@ impl ProjectOperationPermit {
     }
 
     /// Creates a separately counted child for dependent work that must outlive this operation's
-    /// current stack, such as a Runtime-owned process or terminal session.
+    /// current stack, such as a Runtime-owned task or process.
     ///
     /// # Errors
     ///

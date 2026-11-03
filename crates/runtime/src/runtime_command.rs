@@ -1,8 +1,7 @@
 use crate::{
     Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, AttemptId,
     CancelDecisionInput, CommandId, CreateDecisionInput, CreateMissionInput, CreatePodInput,
-    CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RunId, SetSeatPodInput,
-    StartTerminalInput, StopTerminalInput, TaskId,
+    CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RunId, SetSeatPodInput, TaskId,
 };
 use hull_core::{
     Message, OwnerFence, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext,
@@ -12,8 +11,6 @@ use std::path::PathBuf;
 
 /// Commands implemented by the Runtime facade.
 pub enum RuntimeCommand {
-    StartTerminal(StartTerminalInput),
-    StopTerminal(StopTerminalInput),
     CreateProject {
         command_id: CommandId,
         project: ProjectId,
