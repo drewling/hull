@@ -313,39 +313,6 @@ impl KeymapState {
         })
     }
 
-    pub(crate) fn swap(
-        &mut self,
-        id: ActionId,
-        chord: String,
-        expected_conflict: ActionId,
-    ) -> Result<(), String> {
-        let parsed_chord = Keystroke::parse(&chord)
-            .map_err(|_| "That key combination cannot be used".to_owned())?;
-        if inbox_local_key_conflict(id, &parsed_chord) {
-            return Err("Inbox choice and navigation keys are reserved".to_owned());
-        }
-        if self.conflicting_action(id, &parsed_chord) != Some(expected_conflict) {
-            return Err("The shortcut conflict changed. Record the shortcut again.".to_owned());
-        }
-
-        let previous = self.overrides.clone();
-        let previous_chord = self.chord(id).map(str::to_owned);
-        if previous_chord
-            .as_deref()
-            .and_then(|chord| Keystroke::parse(chord).ok())
-            .is_some_and(|chord| inbox_local_key_conflict(expected_conflict, &chord))
-        {
-            return Err("Inbox choice and navigation keys are reserved".to_owned());
-        }
-        self.set_override(id, Some(chord));
-        self.set_override(expected_conflict, previous_chord);
-        if let Err(error) = self.persist() {
-            self.overrides = previous;
-            return Err(error);
-        }
-        Ok(())
-    }
-
     fn set_override(&mut self, id: ActionId, chord: Option<String>) {
         if chord.as_deref() == binding(id).map(|item| item.chord) {
             self.overrides.remove(id.key());
@@ -368,16 +335,6 @@ impl KeymapState {
         let previous = std::mem::take(&mut self.overrides);
         if let Err(error) = self.persist() {
             self.overrides = previous;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn restore_from(&mut self, previous: &Self) -> Result<(), String> {
-        let current = self.overrides.clone();
-        self.overrides = previous.overrides.clone();
-        if let Err(error) = self.persist() {
-            self.overrides = current;
             return Err(error);
         }
         Ok(())
@@ -538,10 +495,6 @@ pub(crate) fn format_chord(chord: &str) -> Option<String> {
         .map(|stroke| Kbd::format(&stroke))
 }
 
-pub(crate) fn format_keystroke(stroke: &Keystroke) -> String {
-    Kbd::format(stroke)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,21 +624,6 @@ mod tests {
         }
 
         let up = Keystroke::parse("up").expect("Up parses");
-        assert_eq!(
-            state.swap(
-                ActionId::RejectInbox,
-                "up".to_owned(),
-                ActionId::AcceptInbox
-            ),
-            Err("Inbox choice and navigation keys are reserved".to_owned())
-        );
-        state
-            .set(ActionId::AcceptInbox, Some("1".to_owned()))
-            .expect("a non-destructive action can use a choice digit");
-        assert_eq!(
-            state.swap(ActionId::AcceptInbox, "x".to_owned(), ActionId::RejectInbox),
-            Err("Inbox choice and navigation keys are reserved".to_owned())
-        );
         assert!(inbox_local_key_conflict(ActionId::RetryInbox, &up));
         assert!(!inbox_local_key_conflict(ActionId::AcceptInbox, &up));
     }
@@ -738,14 +676,6 @@ mod tests {
             state.conflicting_action(ActionId::AnswerInbox, &cmd_enter),
             None
         );
-        assert!(
-            state
-                .swap(ActionId::AnswerInbox, "j".to_owned(), ActionId::NextInbox)
-                .is_ok()
-        );
-        assert_eq!(state.chord(ActionId::AnswerInbox), Some("j"));
-        assert_eq!(state.chord(ActionId::NextInbox), Some("secondary-enter"));
-        assert_eq!(state.conflicts(), Vec::new());
 
         state.restore_defaults().expect("restore keymap defaults");
         state
@@ -804,37 +734,6 @@ mod tests {
         assert_eq!(state.chord(ActionId::ToggleSidebar), None);
         let loaded = KeymapState::load_from_path(path);
         assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
-    }
-
-    #[test]
-    fn swapping_a_conflict_moves_the_previous_chord_and_persists_both() {
-        let directory = tempfile::tempdir().expect("temporary keymap directory");
-        let path = directory.path().join("keymap.json");
-        let mut state = KeymapState::with_path(path.clone());
-        state
-            .set(ActionId::OpenSettings, Some("secondary-p".to_owned()))
-            .expect("customize the target shortcut");
-
-        state
-            .swap(
-                ActionId::OpenSettings,
-                "secondary-k".to_owned(),
-                ActionId::OpenCommandPalette,
-            )
-            .expect("swap with the command palette shortcut");
-
-        assert_eq!(state.chord(ActionId::OpenSettings), Some("secondary-k"));
-        assert_eq!(
-            state.chord(ActionId::OpenCommandPalette),
-            Some("secondary-p")
-        );
-        assert_eq!(state.conflicts(), Vec::new());
-        let reloaded = KeymapState::load_from_path(path);
-        assert_eq!(reloaded.chord(ActionId::OpenSettings), Some("secondary-k"));
-        assert_eq!(
-            reloaded.chord(ActionId::OpenCommandPalette),
-            Some("secondary-p")
-        );
     }
 
     #[test]
