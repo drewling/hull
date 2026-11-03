@@ -1305,6 +1305,38 @@ impl Runtime {
                 );
                 let mut todo_nudge = None;
                 let mut compaction_applied = false;
+                let initial_checkpoint = self
+                    .load_summary_candidate_for_generation(
+                        context_compaction::LoadSummaryCandidateRequest {
+                            project,
+                            seat: owner,
+                            authority_run: run,
+                            authority_attempt: attempt,
+                            fence: lease.fence,
+                            history: compaction_history.clone(),
+                            finalization: finalization.clone(),
+                            cancellation: cancellation.clone(),
+                            operation: operation_ref.clone(),
+                        },
+                    )
+                    .await?;
+                let mut checkpoint_repaired_pending = initial_checkpoint.repaired;
+                if let Some(candidate) = &initial_checkpoint.candidate
+                    && let Some(projected) = context_compaction::checkpoint_projection(
+                        &protected_context,
+                        &candidate.checkpoint,
+                        &compaction_history,
+                        todo_nudge.as_ref(),
+                    )
+                {
+                    self.validate_owner(
+                        lease.fence,
+                        Timestamp::from_utc(chrono::Utc::now()),
+                    )
+                    .await?;
+                    conversation = projected;
+                    compaction_applied = true;
+                }
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
@@ -1361,7 +1393,8 @@ impl Runtime {
                         max_output_tokens
                     };
                     let mut compaction_required_this_turn = false;
-                    let mut checkpoint_repaired_this_turn = false;
+                    let mut checkpoint_repaired_this_turn =
+                        std::mem::take(&mut checkpoint_repaired_pending);
                     'prepare_compaction: {
                     if completed_work_landing_turn {
                         break 'prepare_compaction;
@@ -1435,7 +1468,7 @@ impl Runtime {
                                 },
                             )
                             .await?;
-                        checkpoint_repaired_this_turn = checkpoint_state.repaired;
+                        checkpoint_repaired_this_turn |= checkpoint_state.repaired;
                         if let Some(candidate) = &checkpoint_state.candidate
                             && let Some(projected) = context_compaction::checkpoint_projection(
                                 &protected_context,
@@ -2204,6 +2237,7 @@ impl Runtime {
                 && !cancellation_committed
                 && !effect_uncertain
                 && !committed_turn
+                && !generation_activity_started
                 && provider_error.as_ref().is_some_and(|error| {
                     matches!(
                         error,
