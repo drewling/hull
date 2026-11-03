@@ -57,6 +57,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,545 deleted lines 
 ## Open PRs
 
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
+- #1259 removes 116 net lines from `crates/runtime/tests/work_routing_acceptance.rs`: the duplicate mission/slice create-generate-evidence segment is covered by `work_routing.rs`, which also retains handoff, ownership, reopen, and user-acceptance checks. Two parser-only assertions remain covered by dedicated parser tests. The CLI send, separate-process work create/list/status, and Ask User generation-replay/continuation paths remain. No draft-save or secret-redaction test was present in the changed file.
 
 ## Read-only store audit (2026-11-03)
 
