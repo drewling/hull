@@ -1419,6 +1419,8 @@ mod tests {
         );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let expected_stopped =
+            expected_stopped.replace("127.0.0.1:8080", &format!("127.0.0.1:{}", address.port()));
         let target =
             fixture_target.replace("127.0.0.1:8080", &format!("127.0.0.1:{}", address.port()));
         let server = tokio::spawn(async move {
@@ -1461,7 +1463,7 @@ mod tests {
         server.await.unwrap();
         assert_eq!(error.code, "redirect_stopped");
         assert!(error.message.contains(expected_original));
-        assert!(error.message.contains(expected_stopped));
+        assert!(error.message.contains(&expected_stopped));
         assert!(!error.message.contains("source-secret"));
         assert!(!error.message.contains("loopback-secret"));
         assert_eq!(
