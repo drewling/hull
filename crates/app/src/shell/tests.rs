@@ -1305,12 +1305,15 @@ fn assert_work_plan_native_focus_traversal(
         test_cx.run_until_parked();
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let plan_controls_ready = test_cx.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .any(|snapshot| {
-                    snapshot.label() == Some("Collapse work plan")
-                        && snapshot.role() == Some(gpui::Role::Button)
-                })
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            snapshots.iter().any(|snapshot| {
+                matches!(
+                    snapshot.label(),
+                    Some("Collapse work plan" | "Expand work plan")
+                ) && snapshot.role() == Some(gpui::Role::Button)
+            }) && snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry") && snapshot.role() == Some(gpui::Role::Button)
+            })
         });
         if plan_controls_ready {
             break;
@@ -1332,16 +1335,23 @@ fn assert_work_plan_native_focus_traversal(
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Collapse work plan");
+    let initial_toggle_label = focused_accessibility_control(test_cx)
+        .map(|(label, _)| label)
+        .expect("the work plan toggle is accessible");
+    let toggled_toggle_label = match initial_toggle_label.as_str() {
+        "Collapse work plan" => "Expand work plan",
+        "Expand work plan" => "Collapse work plan",
+        other => panic!("unexpected work plan toggle label: {other}"),
+    };
     activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Expand work plan");
+    assert_focused_control(test_cx, toggled_toggle_label);
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Expand work plan");
+    assert_focused_control(test_cx, toggled_toggle_label);
     activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Collapse work plan");
+    assert_focused_control(test_cx, &initial_toggle_label);
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");

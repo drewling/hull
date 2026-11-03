@@ -97,8 +97,8 @@ fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
             ("local", "Lists saved IDs locally; nothing is executed")
         }
         (CommandKind::BuiltIn, "undo") => (
-            "unavailable",
-            "Slash dispatch is not implemented; use hull seat SEAT_ID undo",
+            "operation",
+            "Restores the latest retained project-file changes for the selected seat; conflicts are left untouched and shell effects are not undoable",
         ),
         (CommandKind::BuiltIn, _) => (
             "unavailable",

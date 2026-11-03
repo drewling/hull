@@ -127,6 +127,8 @@ struct TodoPlanPage {
     offset: usize,
     items: Vec<TodoItem>,
     next_cursor: Option<TodoReadCursor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -285,6 +287,7 @@ async fn execute_todo_action(
     let seat = context.run.owner.seat;
     let actor = Actor::Seat(seat);
     let is_page_read = arguments.action == "read_page";
+    let is_replace = arguments.action == "replace";
     let page_cursor = arguments.cursor;
     let result = match arguments.action.as_str() {
         "read" | "read_page" => {
@@ -367,12 +370,13 @@ async fn execute_todo_action(
         TodoStoreCall::Cancelled => return Ok(ToolOutcome::Cancelled),
         TodoStoreCall::Completed(result) => result,
     };
-    todo_store_call_outcome(result, is_page_read, project, seat, page_cursor)
+    todo_store_call_outcome(result, is_page_read, is_replace, project, seat, page_cursor)
 }
 
 fn todo_store_call_outcome(
     result: Result<TodoPlan, RuntimeError>,
     is_page_read: bool,
+    is_replace: bool,
     project: ProjectId,
     seat: SeatId,
     page_cursor: Option<TodoReadCursor>,
@@ -402,12 +406,44 @@ fn todo_store_call_outcome(
                 "The todo plan changed. Restart the paged read from its first page.",
             )),
         },
-        Ok(plan) => match serde_json::to_string(&plan) {
-            Ok(text) => Ok(ToolOutcome::Success {
-                content: vec![ContentBlock::Text { text }],
-            }),
-            Err(_) => Err(ToolFailure),
-        },
+        Ok(plan) => {
+            let mut page = match todo_plan_page(&plan, project, seat, None) {
+                Ok(page) => page,
+                Err(_) if is_replace => {
+                    return Ok(ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: "Todo plan saved successfully. Use todo read_page with a null cursor to inspect it.".to_owned(),
+                        }],
+                    });
+                }
+                Err(TodoReadPageError::CursorScope | TodoReadPageError::InvalidOffset) => {
+                    return Ok(tool_error(
+                        "invalid_cursor",
+                        "The todo page cursor does not match this seat or page range.",
+                    ));
+                }
+                Err(TodoReadPageError::StaleCursor) => {
+                    return Ok(tool_error(
+                        "revision_conflict",
+                        "The todo plan changed. Restart the paged read from its first page.",
+                    ));
+                }
+            };
+            if is_replace {
+                page.saved = Some(true);
+            }
+            match serde_json::to_string(&page) {
+                Ok(text) => Ok(ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text }],
+                }),
+                Err(_) if is_replace => Ok(ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "Todo plan saved successfully. Use todo read_page with a null cursor to inspect it.".to_owned(),
+                    }],
+                }),
+                Err(_) => Err(ToolFailure),
+            }
+        }
     }
 }
 
@@ -447,6 +483,7 @@ fn todo_plan_page(
         offset,
         items: plan.items[offset..end].to_vec(),
         next_cursor,
+        saved: None,
     })
 }
 
@@ -1083,6 +1120,9 @@ mod tests {
                 Box::pin(async move { Ok(todo_replace_response("todo-finish-call", 1, &items)) })
             } else if self.follow_read_pages {
                 if let Some(page) = latest_todo_page(&request) {
+                    if call_number == 1 {
+                        assert_eq!(page.get("saved"), Some(&Value::Bool(true)));
+                    }
                     if let Some(items) = page.get("items").and_then(Value::as_array) {
                         self.observed_page_ids.lock().unwrap().extend(
                             items
@@ -1623,8 +1663,8 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(provider.calls.load(Ordering::SeqCst), 5);
-        assert_eq!(provider.read_page_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+        assert_eq!(provider.read_page_calls.load(Ordering::SeqCst), 2);
         assert_eq!(*provider.observed_page_ids.lock().unwrap(), expected_ids);
         let plan = runtime
             .seat_todo_plan_for_user(
