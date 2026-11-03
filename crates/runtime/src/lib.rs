@@ -165,12 +165,9 @@ pub use tool_activity::{
 };
 pub use user_model::{
     AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
-    GenerateDecisionProposalInput, IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection,
-    ImportCandidate, ImportCandidateState, ImportParseError, ImportPreview, ImportSourcePreview,
-    ManualAnswerLearningRegistration, ManualAnswerLearningStatus, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, TransitionDecisionProposalInput,
-    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
-    read_selected_file,
+    GenerateDecisionProposalInput, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
+    MessageRole, RewriteUserModelInput, RewriteUserModelOutcome, TransitionDecisionProposalInput,
+    extract_behavior_pairs, is_decision_proposal,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -184,28 +181,28 @@ mod wake_runtime;
 pub const MAX_VOICE_RECORDING_DURATION: std::time::Duration = std::time::Duration::from_secs(60);
 pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
-    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
-    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreatePodInput,
-    CreateProjectLeadWorkInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
+    AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
+    CreateDecisionInput, CreateMissionInput, CreatePodInput, CreateProjectLeadWorkInput,
+    CreateRoutineInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
+    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
+    DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
-    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
-    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
-    ProjectOperationRef, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
-    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
-    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
+    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
+    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord,
+    ProjectRoster, ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput,
+    RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
+    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
