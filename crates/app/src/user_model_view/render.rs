@@ -137,7 +137,7 @@ impl UserModelView {
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("How you decide, from decisions you import and corrections you make."),
+                    .child("How you decide, from past decisions and corrections."),
             )
     }
 
@@ -193,9 +193,6 @@ impl UserModelView {
             })
             .children(self.render_switches(theme, window, cx))
             .child(self.render_update(theme, window, cx))
-            .when(self.shows_import_panel(), |this| {
-                this.child(self.render_import_panel(theme, window, cx))
-            })
     }
 
     fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -604,17 +601,8 @@ impl UserModelView {
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child("Import past decisions to give Hull something to learn from."),
+                            .child("Beliefs appear here as Hull learns how you decide."),
                     )
-                    .when(self.shows_empty_import_action(), |this| {
-                        this.child(self.render_import_action(
-                            "user-model-empty-import",
-                            "Import decisions…".to_owned(),
-                            theme,
-                            window,
-                            cx,
-                        ))
-                    })
                     .into_any_element(),
             );
             return body;

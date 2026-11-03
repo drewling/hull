@@ -4,7 +4,10 @@ use hull_core::{
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::{EffectRecord, EffectState, StoreError, parse_id, validate_fence};
+use super::{
+    EffectRecord, EffectState, StoreError, parse_id, validate_fence,
+    validate_unblocked_pending_obligation,
+};
 
 type RunTerminalRow = (
     String,
@@ -89,14 +92,14 @@ pub(super) fn validate_run_owner(
     project: ProjectId,
     fence: OwnerFence,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,state,task_id FROM runs WHERE id=?1",
+            "SELECT project_id,state,task_id,source_queue_item_id FROM runs WHERE id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((project_text, state, task_text)) = row else {
+    let Some((project_text, state, task_text, source_item)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if parse_id::<ProjectId>(&project_text)? != project {
@@ -105,14 +108,19 @@ pub(super) fn validate_run_owner(
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
+    let task_id = parse_id(&task_text)?;
     let current_owner: Option<String> = transaction
         .query_row(
             "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task_text],
+            [task_text.as_str()],
             |row| row.get(0),
         )
         .optional()?;
-    if current_owner.as_deref() != Some(&fence.seat.to_string()) {
+    if current_owner.as_deref() != Some(&fence.seat.to_string())
+        && !(source_item.is_none()
+            && current_owner.is_none()
+            && is_queue_less_execution_task(transaction, task_id)?)
+    {
         return Err(StoreError::WrongOwner);
     }
     Ok(())
@@ -145,16 +153,49 @@ pub(super) fn validate_run_owner_fence(
         )
         .optional()?;
     let current_item = current_item.filter(|(_, owner)| owner == &fence.seat.to_string());
-    let current_item_matches = match source_item {
-        Some(source_item) => current_item
+    let current_item_matches = if let Some(source_item) = source_item {
+        current_item
             .as_ref()
-            .is_some_and(|(id, _)| id == &source_item),
-        None => !task_has_handoff(transaction, parse_id(&task)?)? && current_item.is_some(),
+            .is_some_and(|(id, _)| id == &source_item)
+    } else {
+        let task_id = parse_id(&task)?;
+        (!task_has_handoff(transaction, task_id)? && current_item.is_some())
+            || (current_item.is_none() && is_queue_less_execution_task(transaction, task_id)?)
     };
     if !current_item_matches {
         return Err(StoreError::WrongOwner);
     }
     parse_id(&project)
+}
+
+pub(super) fn is_queue_less_execution_task(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM work_execution_inputs AS inputs
+                WHERE inputs.task_id=?1
+                  AND NOT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1)
+                  AND NOT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)
+            )",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+pub(super) fn execution_source_queue_item_id(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<Option<QueueItemId>, StoreError> {
+    if is_queue_less_execution_task(transaction, task)? {
+        return Ok(None);
+    }
+    validate_unblocked_pending_obligation(transaction, task, owner)?;
+    pending_queue_item_id(transaction, task, owner).map(Some)
 }
 
 pub(super) fn pending_queue_item_id(
@@ -494,10 +535,11 @@ fn validate_source_lineage(
             id == source_item && current_owner == &owner.to_string()
         }),
         None => {
-            !task_has_handoff(transaction, task)?
-                && current_item
-                    .as_ref()
-                    .is_some_and(|(_, current_owner)| current_owner == &owner.to_string())
+            (current_item.is_none() && is_queue_less_execution_task(transaction, task)?)
+                || (!task_has_handoff(transaction, task)?
+                    && current_item
+                        .as_ref()
+                        .is_some_and(|(_, current_owner)| current_owner == &owner.to_string()))
         }
     };
     if matches_source {
@@ -615,11 +657,14 @@ pub(super) fn validate_run_owner_fence_for_attempt_start(
         )
         .optional()?;
     let current_item = current_item.filter(|(_, owner)| owner == &fence.seat.to_string());
-    let current_item_matches = match source_item.as_deref() {
-        Some(source_item) => current_item
+    let current_item_matches = if let Some(source_item) = source_item.as_deref() {
+        current_item
             .as_ref()
-            .is_some_and(|(id, _)| id == source_item),
-        None => !task_has_handoff(transaction, parse_id(&task)?)? && current_item.is_some(),
+            .is_some_and(|(id, _)| id == source_item)
+    } else {
+        let task_id = parse_id(&task)?;
+        (!task_has_handoff(transaction, task_id)? && current_item.is_some())
+            || (current_item.is_none() && is_queue_less_execution_task(transaction, task_id)?)
     };
     if !current_item_matches {
         return Err(StoreError::WrongOwner);

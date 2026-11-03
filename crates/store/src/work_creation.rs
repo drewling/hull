@@ -6,15 +6,36 @@ use super::{
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-/// Input for atomically creating a task, its first obligation, and its pinned user message.
+/// Input for atomically creating a task, an optional first obligation, and its pinned user message.
 pub struct CreateTaskWithInput {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
-    pub queue_item: QueueItemId,
+    pub queue_item: Option<QueueItemId>,
     pub owner: SeatId,
     pub input: ArtifactRef,
+}
+
+fn create_task_with_input_payload_hash(
+    project: ProjectId,
+    task: TaskId,
+    title: &str,
+    queue_item: Option<QueueItemId>,
+    owner: SeatId,
+    input: &ArtifactRef,
+) -> Result<hull_core::ContentHash, StoreError> {
+    if let Some(queue_item) = queue_item {
+        payload_hash(
+            "create_task_with_input_v1",
+            &(project, task, title, queue_item, owner, input),
+        )
+    } else {
+        payload_hash(
+            "create_execution_task_with_input_v1",
+            &(project, task, title, owner, input),
+        )
+    }
 }
 
 fn persist_create_work(
@@ -417,10 +438,8 @@ impl Store {
             owner,
             input,
         } = input;
-        let payload_hash = payload_hash(
-            "create_task_with_input_v1",
-            &(project, task, &title, queue_item, owner, &input),
-        )?;
+        let payload_hash =
+            create_task_with_input_payload_hash(project, task, &title, queue_item, owner, &input)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -437,10 +456,12 @@ impl Store {
                 "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
                 params![task.to_string(), project.to_string(), title],
             )?;
-            transaction.execute(
-                "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
-                params![queue_item.to_string(), task.to_string(), owner.to_string()],
-            )?;
+            if let Some(queue_item) = queue_item {
+                transaction.execute(
+                    "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
+                    params![queue_item.to_string(), task.to_string(), owner.to_string()],
+                )?;
+            }
             transaction.execute(
                 "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
                  VALUES(?1,?2,1,?3)",
@@ -462,20 +483,22 @@ impl Store {
                     title: title.clone(),
                 },
             )?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::QueueItem(queue_item),
-                1,
-                command_id,
-                Actor::User,
-                DomainEvent::QueueItemCreated {
-                    task,
-                    item: queue_item,
-                    owner,
-                    predecessor: None,
-                },
-            )?;
+            if let Some(queue_item) = queue_item {
+                append_event(
+                    &transaction,
+                    &scope,
+                    AggregateId::QueueItem(queue_item),
+                    1,
+                    command_id,
+                    Actor::User,
+                    DomainEvent::QueueItemCreated {
+                        task,
+                        item: queue_item,
+                        owner,
+                        predecessor: None,
+                    },
+                )?;
+            }
             let pinned = append_event(
                 &transaction,
                 &scope,
@@ -494,7 +517,7 @@ impl Store {
                 first_cursor: Some(created),
                 last_cursor: Some(pinned),
                 task: Some(task),
-                queue_item: Some(queue_item),
+                queue_item,
             };
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
