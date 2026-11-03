@@ -19,8 +19,11 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 /// `OpenAI` Responses API adapter using HTTP and server-sent events.
+///
+/// HTTP client initialization failures are returned as transient provider errors when an
+/// operation is attempted, rather than panicking during adapter construction.
 pub struct OpenAiAdapter {
-    client: Client,
+    client: Result<Client, ProviderError>,
     provider_id: ProviderId,
     base_url: String,
     credentials: OpenAiCredentials,
@@ -40,8 +43,7 @@ const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
     ///
-    /// # Panics
-    /// Panics only if static HTTP client configuration cannot be initialized.
+    /// If the HTTP client cannot be initialized, provider operations return a transient error.
     #[must_use]
     pub fn new(
         provider_id: ProviderId,
@@ -174,11 +176,11 @@ impl OpenAiAdapter {
             builder = builder.read_timeout(idle_timeout);
         }
         Self {
-            // Client construction can fail while initializing the TLS backend. Its policy and
-            // timeouts are fixed here, so this is not request- or project-data dependent.
+            // Client construction can fail while initializing the TLS backend. Keep adapter
+            // creation infallible, then report the redacted failure from provider operations.
             client: builder
                 .build()
-                .expect("static reqwest client configuration is valid"),
+                .map_err(|error| ProviderError::with_source(ProviderErrorClass::Transient, error)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -267,6 +269,7 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::UnsupportedCapability);
             }
+            let client = client?;
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -385,6 +388,7 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::UnsupportedCapability);
             }
+            let client = client?;
             let credential_ref = request
                 .route()
                 .credential
@@ -461,6 +465,7 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
+            let client = client?;
             let tool_names = wire_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
