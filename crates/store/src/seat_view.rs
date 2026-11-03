@@ -22,6 +22,17 @@ mod queries;
 mod run_queries;
 mod start;
 
+/// Run and optional pinned task-input artifact for one seat-history entry.
+///
+/// Store returns these in durable run insertion order, oldest first, so Runtime can attach a
+/// task's original prompt to its earliest run before presenting the list newest first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatTranscriptRunSource {
+    pub run: RunId,
+    pub task: TaskId,
+    pub input: Option<ArtifactRef>,
+}
+
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
