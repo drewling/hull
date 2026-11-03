@@ -5,9 +5,11 @@ use super::{
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
+    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
+    AnthropicToolUseStartDiagnostic, Capability, CapabilityAvailability, Provider, ProviderError,
+    ProviderErrorClass, ProviderEvent, ProviderFuture, ProviderId, ProviderProtocolDiagnostic,
+    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
+    RateLimitWindowKind, Route,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
@@ -841,6 +843,7 @@ struct AnthropicStreamState {
     error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
+    anthropic_tool_use_start: Option<AnthropicToolUseStartDiagnostic>,
 }
 
 impl AnthropicStreamState {
@@ -869,6 +872,7 @@ impl AnthropicStreamState {
             error_type: None,
             usage: TokenUsage::default(),
             done: false,
+            anthropic_tool_use_start: None,
         }
     }
 
@@ -911,6 +915,7 @@ impl AnthropicStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
+        self.anthropic_tool_use_start = None;
         let event: Value = if let Ok(event) = serde_json::from_str(data) {
             event
         } else {
@@ -933,6 +938,37 @@ impl AnthropicStreamState {
             && let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
         {
             self.stop_reason = Some(safe_stop_reason(stop_reason));
+        }
+        if event_type == "content_block_start"
+            && event.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use")
+        {
+            let id = event.pointer("/content_block/id");
+            let name = event.pointer("/content_block/name");
+            self.anthropic_tool_use_start = Some(AnthropicToolUseStartDiagnostic {
+                index: if event_index(&event).is_ok() {
+                    AnthropicToolIndexShape::Valid
+                } else {
+                    AnthropicToolIndexShape::Invalid
+                },
+                id: match id {
+                    None => AnthropicToolIdShape::Missing,
+                    Some(value) => match value.as_str() {
+                        None => AnthropicToolIdShape::NotString,
+                        Some("") => AnthropicToolIdShape::Empty,
+                        Some(_) => AnthropicToolIdShape::NonEmpty,
+                    },
+                },
+                name: match name {
+                    None => AnthropicToolNameMatch::Missing,
+                    Some(value) => match value.as_str() {
+                        None => AnthropicToolNameMatch::NotString,
+                        Some(name) if self.tool_names.contains_key(name) => {
+                            AnthropicToolNameMatch::Requested
+                        }
+                        Some(_) => AnthropicToolNameMatch::NotRequested,
+                    },
+                },
+            });
         }
         let result = self.consume_typed_event(event_type, &event);
         result.map_err(|error| match error {
@@ -991,6 +1027,7 @@ impl AnthropicStreamState {
                 open_tool_blocks: self.tools.len(),
                 stop_reason: self.stop_reason,
                 stop_seen: self.stop_seen,
+                anthropic_tool_use_start: self.anthropic_tool_use_start,
             }),
             source: None,
         }
