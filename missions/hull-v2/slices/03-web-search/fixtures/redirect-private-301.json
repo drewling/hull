@@ -18,7 +18,7 @@
     "stopped_url": "http://127.0.0.1:8080/admin?session=REDACTED",
     "original_url": "https://article.fixture.test/start?token=REDACTED",
     "query_secrets_redacted": true,
-    "reason": "public fetch cannot redirect to a non-global address",
+    "reason": "The target changed its allowed network scope.",
     "requests_made": 1
   }
 }
