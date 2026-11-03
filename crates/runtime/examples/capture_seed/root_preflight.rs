@@ -1,12 +1,6 @@
 use std::{fs, path::Path};
 
-pub(super) fn validate(root: &Path, require_nonexistent: bool) -> Result<(), String> {
-    if require_nonexistent && root.exists() {
-        return Err(format!(
-            "capture_seed: {} must not already exist for --loop-stop-retry-fixture",
-            root.display()
-        ));
-    }
+pub(super) fn validate(root: &Path) -> Result<(), String> {
     if fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_some()) {
         return Err(format!("capture_seed: {} is not empty", root.display()));
     }
@@ -18,7 +12,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_seed_requires_a_nonexistent_root_without_changing_other_fixtures() {
+    fn seed_accepts_empty_roots_and_rejects_nonempty_roots_without_changing_them() {
         let scratch = tempfile::tempdir().expect("scratch directory is available");
         let existing_empty = scratch.path().join("existing-empty");
         fs::create_dir(&existing_empty).expect("empty root is created");
@@ -27,10 +21,12 @@ mod tests {
         fs::write(existing_nonempty.join("preserve-me"), b"existing data")
             .expect("fixture data is written");
 
-        assert!(validate(&existing_empty, true).is_err());
-        assert!(validate(&existing_empty, false).is_ok());
-        assert!(validate(&scratch.path().join("new-root"), true).is_ok());
-        assert!(validate(&existing_nonempty, true).is_err());
-        assert!(validate(&existing_nonempty, false).is_err());
+        assert!(validate(&existing_empty).is_ok());
+        assert!(validate(&scratch.path().join("new-root")).is_ok());
+        assert!(validate(&existing_nonempty).is_err());
+        assert_eq!(
+            fs::read(existing_nonempty.join("preserve-me")).expect("existing fixture stays intact"),
+            b"existing data"
+        );
     }
 }
