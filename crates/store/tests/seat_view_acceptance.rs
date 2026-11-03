@@ -398,10 +398,9 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
 #[test]
 fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let store = Store::open(&database).unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     create_roster(&store, project, &[seat]);
     let lease = super::test_acquire_owner(
         &store,
@@ -478,25 +477,18 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         .complete_without_generation(&store)
         .expect("held message operation completes without a run");
 
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    let runs: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM runs WHERE project_id=?1",
-            [project.to_string()],
-            |row| row.get(0),
-        )
+    let active = store.recovery_snapshot(project).unwrap();
+    assert_eq!(
+        active.runs.len(),
+        1,
+        "only the already-running run should exist"
+    );
+    let proposed = store
+        .generation_retry_snapshot(project, proposed_run, proposed_attempt)
         .unwrap();
-    let proposed_run_exists: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
-            [proposed_run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(runs, 1, "only the already-running run should exist");
     assert!(
-        !proposed_run_exists,
-        "held admission must not create its run row"
+        proposed.run.is_none(),
+        "held admission must not create its proposed run"
     );
 }
 
