@@ -6,9 +6,9 @@ use hull_core::{
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
     MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp,
-    ViewAvailability, WakeId,
+    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
+    RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability,
+    WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -150,12 +150,6 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
-    PresenceSet {
-        mode: PresenceMode,
-    },
-    Briefing {
-        cursor: Option<String>,
-    },
     VoiceInstall,
 }
 
@@ -179,7 +173,6 @@ mod pipe;
 #[cfg(test)]
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
-mod presence;
 mod seat_send;
 mod seat_usage;
 pub use headless_keychain::{
@@ -454,9 +447,6 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutinePause { .. }
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
-        command @ (CliCommand::PresenceSet { .. } | CliCommand::Briefing { .. }) => {
-            execute_presence(runtime, project, command).await
-        }
         command @ CliCommand::InboxAnswer { .. } => {
             execute_inbox_answer(runtime, project, command).await
         }
@@ -484,20 +474,6 @@ async fn execute_inbox_answer(
             .await
         }
         _ => Err(CliError("unsupported inbox answer command dispatch".into())),
-    }
-}
-
-async fn execute_presence(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
-        CliCommand::Briefing { cursor } => {
-            presence::briefing(runtime, project, cursor.as_deref()).await
-        }
-        _ => Err(CliError("unsupported presence command dispatch".into())),
     }
 }
 
@@ -916,7 +892,7 @@ fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimeCommand, ShutdownMode};
+    use crate::{CompactContextInput, RuntimeCommand, ShutdownMode};
     use hull_core::{DomainEvent, EventCursor};
 
     #[tokio::test]
@@ -951,6 +927,71 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
         );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_compact_releases_its_acquired_owner_for_the_next_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = crate::tests::test_runtime(directory.path());
+        let project = ProjectId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "failed-compact-owner-release".into(),
+                root: Some(directory.path().to_path_buf()),
+            })
+            .await
+            .unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+
+        let command = CommandId::new();
+        let (owner, holder) =
+            seat_send::acquire_compact_owner(&runtime, project, seat, command, Timestamp::now())
+                .await
+                .unwrap();
+        let _error = compact::start(
+            &runtime,
+            CompactContextInput {
+                command_id: command,
+                project,
+                seat,
+                owner,
+                route: hull_providers::RouteId::from("scripted-route"),
+                what_to_keep: None,
+                effort: None,
+                max_output_tokens: None,
+                cancellation: CancellationToken::new(),
+            },
+            Some(holder),
+        )
+        .await
+        .expect_err("an empty completed history should fail compact without provider dispatch");
+
+        let (next_owner, next_holder) = seat_send::acquire_compact_owner(
+            &runtime,
+            project,
+            seat,
+            CommandId::new(),
+            Timestamp::now(),
+        )
+        .await
+        .expect("a failed compact must not block the seat's next send");
+        runtime
+            .release_owner(project, next_owner, next_holder)
+            .await
+            .unwrap();
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 

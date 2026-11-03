@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::page_title;
+use crate::components::{empty_state_note, page_title};
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -279,16 +279,12 @@ impl RoutinesView {
                             result.into_any_element()
                         }
                     }
-                    DeclaredResultValue::NoDeclaration => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No declared result for this run.")
-                        .into_any_element(),
+                    DeclaredResultValue::NoDeclaration => {
+                        empty_state_note("No declared result for this run.", theme)
+                            .into_any_element()
+                    }
                     DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("No result is linked to this run.")
+                        empty_state_note("No result is linked to this run.", theme)
                             .into_any_element()
                     }
                 }
@@ -420,28 +416,6 @@ impl RoutinesView {
             );
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
-            if self.state.error {
-                content = content.child(error_state(
-                    "routines-retry-page",
-                    "Couldn't load more routines.",
-                    self.state.loading,
-                    cx.listener(|this, _, _, cx| this.load_more(cx)),
-                    theme,
-                ));
-            }
-            if self.state.next_offset.is_some() && !self.state.error {
-                content = content.child(
-                    Button::new("routines-load-more")
-                        .label(if self.state.loading {
-                            "Loading…"
-                        } else {
-                            "Load more routines"
-                        })
-                        .small()
-                        .disabled(self.state.loading)
-                        .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
-                );
-            }
         }
         if let Some(notice) = self.revision_conflict {
             content = content.child(Self::render_revision_conflict_notice(notice, theme, cx));

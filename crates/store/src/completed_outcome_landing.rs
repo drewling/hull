@@ -541,35 +541,26 @@ mod tests {
     fn landing_admission_rejects_stale_revision_and_wrong_attempt_fence() {
         let fixture = completed_fixture();
         let operation = fixture.operation.as_ref();
-        let mut stale = input(&fixture, CommandId::new());
-        stale.outcome_revision -= 1;
-        assert!(
+        let rejects = |input: &CompletedOutcomeLandingInput| {
             fixture
                 .store
-                .admit_completed_outcome_landing(&stale, &operation)
+                .admit_completed_outcome_landing(input, &operation)
                 .is_err()
-        );
+        };
+        let mut stale = input(&fixture, CommandId::new());
+        stale.outcome_revision -= 1;
+        assert!(rejects(&stale));
 
         let mut wrong_fence = input(&fixture, CommandId::new());
         wrong_fence.fence = OwnerFence::new(
             fixture.seat,
             Generation::new(fixture.fence.generation.get() + 1).unwrap(),
         );
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&wrong_fence, &operation)
-                .is_err()
-        );
+        assert!(rejects(&wrong_fence));
 
         let mut wrong_completion = input(&fixture, CommandId::new());
         wrong_completion.completion_command_id = CommandId::new();
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&wrong_completion, &operation)
-                .is_err()
-        );
+        assert!(rejects(&wrong_completion));
 
         fixture
             .store
@@ -581,12 +572,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&input(&fixture, CommandId::new()), &operation)
-                .is_err()
-        );
+        assert!(rejects(&input(&fixture, CommandId::new())));
     }
 
     #[test]

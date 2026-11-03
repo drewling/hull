@@ -3,7 +3,7 @@ use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
     ContentHash, EffectId, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
-    QueueItemCloseReason, QuiescenceState, Role, ToolCallId, ToolResult, ToolSchema,
+    QueueItemCloseReason, QuiescenceState, Role, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
@@ -1152,7 +1152,7 @@ impl Provider for GatedProvider {
     }
 }
 
-fn test_runtime(root: &Path) -> Runtime {
+pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(root, Arc::new(ScriptedProvider { calls: None }))
 }
 
@@ -1865,9 +1865,9 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
+    reason = "This lifecycle test covers the bounded failure, staged-write replay, default-limit retry, and no-redispatch behavior together."
 )]
-async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_dispatch() {
+async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_default_limit() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -1878,12 +1878,9 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
     let effect_count = 101;
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(calls.clone()),
-        }),
+        Arc::new(ScriptedProvider { calls: None }),
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
@@ -2009,35 +2006,59 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
         Err(RuntimeError::StartupReconciliationRequired)
     ));
 
-    let result = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "must not dispatch over unresolved startup state",
-            Some(32),
-        ))
-        .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::StartupReconciliationRequired)
-    ));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let recovery = runtime
+    // The explicit 17-record recovery attempt is rejected without settling a partial effect set,
+    // but it still finishes the staged file reconciliation before reporting the bound.
+    assert_eq!(
+        fs::read(project_root.join("recovered.txt")).unwrap(),
+        b"recovered durable write"
+    );
+    let before_retry = runtime
         .store_call(move |store| store.recovery_snapshot(project))
         .await
         .unwrap();
-    assert_eq!(recovery.effects.len(), effect_count);
+    assert_eq!(before_retry.effects.len(), effect_count);
     assert!(
-        recovery
+        before_retry
             .effects
             .iter()
             .all(|effect| effect.state == hull_store::EffectState::Unknown)
     );
+    assert_eq!(
+        before_retry
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap()
+            .state,
+        RunState::Running
+    );
+
+    runtime
+        .reconcile_startup(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+        .await
+        .unwrap();
+    let recovery = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    let database = Connection::open(root.path().join("store.sqlite")).unwrap();
+    let settled_effects = {
+        let mut statement = database
+            .prepare("SELECT state,outcome_json FROM effects WHERE run_id=?1 ORDER BY rowid")
+            .unwrap();
+        let rows = statement
+            .query_map([run.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    assert_eq!(settled_effects.len(), effect_count);
+    for (state, outcome_json) in settled_effects {
+        assert_eq!(state, "settled");
+        let outcome: ToolOutcome = serde_json::from_str(outcome_json.as_deref().unwrap()).unwrap();
+        assert!(matches!(outcome, ToolOutcome::Unknown { .. }));
+    }
     assert_eq!(
         recovery
             .runs
@@ -2045,7 +2066,7 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
             .find(|record| record.context.run == run)
             .unwrap()
             .state,
-        RunState::Running
+        RunState::Interrupted
     );
     assert_eq!(
         recovery
@@ -2054,7 +2075,23 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
             .find(|record| record.run == run && record.attempt == attempt)
             .unwrap()
             .state,
-        AttemptState::Running
+        AttemptState::Interrupted
+    );
+    let events = runtime
+        .events_after(project, hull_core::EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::EffectDispatchAdmitted { .. }
+            ))
+            .count(),
+        effect_count,
+        "recovery does not redispatch any abandoned effect"
     );
     assert_eq!(
         fs::read(project_root.join("recovered.txt")).unwrap(),
