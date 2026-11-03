@@ -227,15 +227,19 @@ impl Runtime {
                     call.arguments(),
                 ))
         {
-            self.record_tool_call_not_dispatched(
-                context,
-                attempt,
-                &call,
-                ToolCallNoDispatchOutcome::Error,
-                operation,
-            )
-            .await?;
-            return Err(RuntimeError::InvalidToolArguments);
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Error,
+                    ToolOutcome::Error {
+                        code: "invalid_tool_arguments".into(),
+                        message: "tool arguments are invalid; correct them and try again".into(),
+                    },
+                    operation,
+                )
+                .await;
         }
         if let Some(paths) = self.hook_paths_for_project(context.scope.project()) {
             let hook_result = self
@@ -263,16 +267,21 @@ impl Runtime {
                     .await?;
                     return Err(error);
                 }
-                Err(error @ RuntimeError::InvalidToolArguments) => {
-                    self.record_tool_call_not_dispatched(
-                        context,
-                        attempt,
-                        &call,
-                        ToolCallNoDispatchOutcome::Error,
-                        operation,
-                    )
-                    .await?;
-                    return Err(error);
+                Err(RuntimeError::InvalidToolArguments) => {
+                    return self
+                        .not_dispatched_result(
+                            context,
+                            attempt,
+                            &call,
+                            ToolCallNoDispatchOutcome::Error,
+                            ToolOutcome::Error {
+                                code: "invalid_tool_arguments".into(),
+                                message: "tool arguments are invalid; correct them and try again"
+                                    .into(),
+                            },
+                            operation,
+                        )
+                        .await;
                 }
                 Err(error) => return Err(error),
             };
@@ -313,14 +322,20 @@ impl Runtime {
         }
         if let Err(error) = validate_tool_backend(&registration.backend, context, &call) {
             if matches!(error, RuntimeError::InvalidToolArguments) {
-                self.record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    &call,
-                    ToolCallNoDispatchOutcome::Error,
-                    operation,
-                )
-                .await?;
+                return self
+                    .not_dispatched_result(
+                        context,
+                        attempt,
+                        &call,
+                        ToolCallNoDispatchOutcome::Error,
+                        ToolOutcome::Error {
+                            code: "invalid_tool_arguments".into(),
+                            message: "tool arguments are invalid; correct them and try again"
+                                .into(),
+                        },
+                        operation,
+                    )
+                    .await;
             }
             return Err(error);
         }
@@ -1137,8 +1152,9 @@ fn validate_tool_backend(
     if let Some(project) = scan_project {
         let arguments = call.arguments();
         let path_is_valid = arguments.get("path").is_none_or(|path| {
-            path.as_str()
-                .is_some_and(|path| ProjectRelativePath::new(path.to_owned()).is_ok())
+            path.as_str().is_some_and(|path| {
+                path.is_empty() || path == "." || ProjectRelativePath::new(path.to_owned()).is_ok()
+            })
         });
         let safe_pattern = |field: &str| {
             arguments
