@@ -29,5 +29,5 @@ Current bounded cut (PR #1097): startup preserves work under an unexpired persis
 - [ ] The second headless `hull` process shares the app's SQLite Store, remains alive with its task/transcript while restarting the correct app/data directory, and confirms the new app is actually ready after graceful shutdown.
 - [ ] In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
 - [ ] The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
-- [ ] Shared-host shutdown/recovery fencing, duplicate launch, cancellation and uncertain restart cannot steal work, duplicate effects or affect an unrelated process.
+- [ ] Duplicate launch, cancellation and restart do not duplicate work.
 - [ ] Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.

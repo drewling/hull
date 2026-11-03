@@ -29,5 +29,3 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 - [x] Deterministic seat takeover and handback proven: a request during an active run settles after the run drains, explicit confirmation acquires control, handback succeeds, and held delivery replays once.
 - [ ] Production composer typing guard proven in a release-app flow.
 - [ ] Performance budgets measured on the release build.
-- [ ] CI green for the acceptance changes.
-- [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.

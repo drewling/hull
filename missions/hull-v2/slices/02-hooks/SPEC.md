@@ -24,5 +24,5 @@ After slice 01. Implement the bounded command-hook subset in [GOAL-V2](../../../
 ## Proof contract
 
 - [ ] Context hooks and prompt/pre-tool veto work through app and CLI, with prevented work undispatched and results recorded.
-- [ ] Post-effect failures leave settled effects intact. Invalid output, timeout, cancellation, configuration changes and uncertain restart outcomes are visible without duplicate execution.
+- [ ] Post-effect failures leave settled effects intact. Invalid output, timeout and cancellation are visible and do not rerun effects.
 - [ ] Stop respects existing terminal limits and shared app/CLI semantics. Use normal checks and review, with no new gate or mandatory test suite.

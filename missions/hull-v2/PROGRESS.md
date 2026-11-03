@@ -30,10 +30,6 @@ The single checklist carried forward from V1 #486. This PR only specifies the pa
 
 - [ ] `GOAL-V2.md`: reconcile skills, commands, hooks, web research and any approved harness extensions with what shipped.
 - [ ] `PRODUCT.md`: explain the actual team workflow and the V1/V2 boundary.
-- [ ] `docs/design/ia.md`: document the shipped command discovery, oversight and any approved composer modes, with current reference patterns.
-- [ ] `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: describe durable harness state and extension seams that actually exist.
-- [ ] `docs/architecture/autonomy.md`: apply the one-switch contract to new tools without restoring removed gates.
-- [ ] `docs/qa/test-plan.md`: map real-app and CLI evidence for the finished harness and V2 flows, reusing worthwhile existing checks.
 - [ ] `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.
 
 ## Acceptance gaps
