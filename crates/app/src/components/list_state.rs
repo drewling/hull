@@ -19,6 +19,15 @@ pub(crate) fn loading_state(label: &'static str, theme: &Theme) -> impl IntoElem
         .child(label)
 }
 
+/// A muted, single-line empty state inside an existing list or section.
+pub(crate) fn empty_state_note(label: &'static str, theme: &Theme) -> gpui::Div {
+    div()
+        .py(px(spacing::SM))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(label)
+}
+
 /// An icon, a short title and one sentence on what to do next.
 pub(crate) fn empty_state(
     icon: IconName,
