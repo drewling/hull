@@ -1,6 +1,6 @@
 use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::page_title;
+use crate::components::{page_title, section_heading};
 use gpui_component::FocusableExt;
 
 pub(super) fn project_home_view(
@@ -653,20 +653,8 @@ pub(super) fn project_home_section(
         .flex_col()
         .w_full()
         .gap(px(spacing::XS))
-        .child(project_home_section_heading(title, theme))
+        .child(section_heading(title.into(), None, theme))
         .child(content)
-}
-
-fn project_home_section_heading(
-    title: impl Into<gpui::SharedString> + 'static,
-    theme: &Theme,
-) -> impl IntoElement {
-    h_flex()
-        .gap(px(spacing::XS))
-        .text_size(px(META_SIZE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_muted)
-        .child(title.into())
 }
 
 pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
