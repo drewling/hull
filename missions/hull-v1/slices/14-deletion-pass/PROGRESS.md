@@ -118,3 +118,5 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - Shortcuts conflicts-only filter chip removed (this PR): recording already refuses a taken chord, so a conflict only comes from a hand-edited keymap file, and rows still flag it. Net -42 lines.
 
 - #1320 removed the Shortcuts conflicts-only filter chip (-42 code). #1315 ticked the Providers frames in Slice 11.
+- #1333 fit the Hull chat composer to the chat column. #1345 fixed the seat message box clipping its third line (+8 px height).
+- Project home no longer renders the Seat plans section (ia.md Project home item 4), net -191. The seat view's own plan strip and its loader stay.
