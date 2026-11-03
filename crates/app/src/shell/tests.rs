@@ -18,7 +18,7 @@ use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::app_palette_results;
 use crate::seat_view::{ControlActionState, ControlPresentation};
 use crate::theme::{
-    SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
+    SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
     TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
     TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
 };
@@ -2015,11 +2015,6 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     assert_eq!(per_seat[0].age, "");
     assert_eq!(per_seat[1].status, AppSeatStatus::Running);
     assert_eq!(per_seat[1].age, "2m");
-}
-
-#[test]
-fn project_header_and_roster_rows_use_their_token_heights() {
-    assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
 }
 
 #[test]

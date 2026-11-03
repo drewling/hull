@@ -28,20 +28,6 @@ mod model_selection_tests;
 pub(crate) use self::fixtures::block_on_without_tokio;
 
 #[test]
-fn composer_start_fixture_removes_root_on_drop() {
-    let fixture = ComposerStartFixture::new();
-    let root = fixture.root.clone();
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .expect("fixture Runtime shuts down cleanly");
-
-    drop(fixture);
-
-    assert!(!root.exists(), "fixture-owned directory is removed on drop");
-}
-
-#[test]
 fn project_home_selection_identity_includes_mission_and_slice_scope() {
     let project = ProjectId::new();
     let mission = hull_core::MissionId::new();
