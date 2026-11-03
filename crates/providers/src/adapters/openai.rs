@@ -980,6 +980,7 @@ impl OpenAiStreamState {
                 open_tool_blocks: self.tools.len(),
                 stop_reason: None,
                 stop_seen: self.completed,
+                anthropic_tool_use_start: None,
             }),
             source: None,
         }
@@ -1137,6 +1138,7 @@ fn http_protocol_diagnostic(status: u16) -> ProviderError {
             open_tool_blocks: 0,
             stop_reason: None,
             stop_seen: false,
+            anthropic_tool_use_start: None,
         }),
         source: None,
     }
