@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 8,946 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, #1243, and #1249. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 9,082 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, #1243, #1249, #1254, and #1258. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -17,7 +17,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,946 deleted lines 
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
-- [ ] 5. Crash-recovery coordination, core-impl (5k)
+- [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
 - [ ] 7. Routine send stages then routine editor, core-store-split then core-lint-and-panics (4.5k)
 - [ ] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4k)
@@ -37,7 +37,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,946 deleted lines 
 
 - [ ] 17. Recently done, ui-impl-2 (1.8k)
 - [ ] 18. Schema migrations, core-impl-2 (0.9k)
-- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
 - [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
@@ -62,6 +62,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,946 deleted lines 
 - #1229 deleted 94 lines and added 21 in Area 21 by removing unused capture-sizing and proof-fixture scaffolding; the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were retained because they back persisted `AcceptWork` state. Merged into `staging` at 2026-11-03 06:52 UTC; GitHub records no independent review.
 - #1243 deleted 200 lines and added 9 by removing migration-only tests for schemas 17, 37, and 42 from `crates/store/tests/user_model.rs`; schema 43 cursor-preservation coverage remains. Merged into `staging` at 2026-11-03 07:09 UTC.
 - #1249 deleted 45 lines and added 1 from `crates/providers/src/adapters/openai_tests.rs`, removing duplicate OpenAI tool-name coverage while retaining the round-trip test that checks response mapping from `hull_612e62` to `a.b`. Merged into `staging` at 2026-11-03 07:33 UTC.
+- #1258 deleted 39 lines and added 13 while consolidating interrupted retry dispatch. Merged into `staging` at 2026-11-03 07:43 UTC.
+- #1254 deleted 97 lines and added 84 while removing stale identity checks from recovery gates. Merged into `staging` at 2026-11-03 07:45 UTC.
 
 ## Open PRs
 
