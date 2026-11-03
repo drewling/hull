@@ -134,6 +134,7 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     let root = tempfile::tempdir().unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let tool_calls = Arc::new(AtomicUsize::new(0));
+    let saw_tool_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
         "type": "object",
@@ -145,7 +146,7 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
         root.path(),
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
-            saw_tool_result: Arc::new(AtomicBool::new(false)),
+            saw_tool_result: saw_tool_result.clone(),
             tool_name: "echo",
             arguments: serde_json::json!({"text": ""}),
             fragment: r#"{"text":""}"#.into(),
@@ -178,8 +179,9 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
             Some(32),
         ))
         .await;
-    assert!(matches!(result, Err(RuntimeError::InvalidToolArguments)));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert!(result.is_ok());
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_tool_result.load(Ordering::SeqCst));
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
     let events = runtime
         .events_after(project, EventCursor::ZERO)
