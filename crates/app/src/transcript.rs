@@ -15,10 +15,12 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
-    ViewAvailability,
+    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId,
+    TranscriptCursor, ViewAvailability,
 };
-use hull_runtime::{CommandReceipt, RuntimeError, TranscriptContentPage, TranscriptMessageBlock};
+use hull_runtime::{
+    CommandReceipt, RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -45,18 +47,22 @@ pub(crate) struct TranscriptView {
     theme: Theme,
     run: Option<RunId>,
     history_lookup_allowed: bool,
-    blocks: Vec<TranscriptMessageBlock>,
-    next_cursor: Option<TranscriptCursor>,
+    run_descriptors: Vec<SeatTranscriptRun>,
+    loaded_runs: Vec<LoadedTranscriptRun>,
+    rows: Vec<TranscriptRow>,
+    next_older_run_index: usize,
+    history_load_state: TranscriptHistoryLoadState,
+    older_run_load_state: OlderRunLoadState,
+    pending_run_refresh: Option<RunId>,
     list: ListState,
     load_task: Option<Task<()>>,
     request_generation: u64,
-    page_load_state: TranscriptPageLoadState,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_research_results: HashSet<u64>,
+    expanded_research_results: HashSet<TranscriptMessageKey>,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -76,10 +82,90 @@ enum TranscriptPageLoadState {
     LoadingNextPage,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TranscriptHistoryLoadState {
+    #[default]
+    NotLoaded,
+    Loading,
+    Loaded,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum OlderRunLoadState {
+    #[default]
+    Idle,
+    Loading(RunId),
+    Pending,
+    Retry,
+}
+
+#[derive(Clone)]
+struct LoadedTranscriptRun {
+    metadata: SeatTranscriptRun,
+    descriptor_index: usize,
+    next_cursor: Option<TranscriptCursor>,
+    page_load_state: TranscriptPageLoadState,
+}
+
+#[derive(Clone)]
+struct TranscriptRow {
+    run: RunId,
+    kind: TranscriptRowKind,
+}
+
+#[derive(Clone)]
+enum TranscriptRowKind {
+    Prompt {
+        task: TaskId,
+        index: usize,
+        message: Message,
+    },
+    Block(TranscriptMessageBlock),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum TranscriptMessageKey {
+    Prompt {
+        run: RunId,
+        task: TaskId,
+        index: usize,
+    },
+    Block {
+        run: RunId,
+        sequence: u64,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum TranscriptCopyTarget {
-    Message(u64),
-    Code { sequence: u64, index: usize },
+    Message(TranscriptMessageKey),
+    Code {
+        message: TranscriptMessageKey,
+        index: usize,
+    },
+}
+
+impl TranscriptMessageKey {
+    fn run(self) -> RunId {
+        match self {
+            Self::Prompt { run, .. } | Self::Block { run, .. } => run,
+        }
+    }
+
+    fn suffix(self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+impl TranscriptCopyTarget {
+    fn run(self) -> RunId {
+        match self {
+            Self::Message(message) | Self::Code { message, .. } => message.run(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -117,7 +203,7 @@ impl TranscriptView {
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
-        let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
+        let history_lookup_allowed = selection_matches;
         let mut view = Self {
             data,
             target,
@@ -128,12 +214,16 @@ impl TranscriptView {
             ),
             run,
             history_lookup_allowed,
-            blocks: Vec::new(),
-            next_cursor: None,
+            run_descriptors: Vec::new(),
+            loaded_runs: Vec::new(),
+            rows: Vec::new(),
+            next_older_run_index: 0,
+            history_load_state: TranscriptHistoryLoadState::NotLoaded,
+            older_run_load_state: OlderRunLoadState::Idle,
+            pending_run_refresh: None,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
             request_generation: 0,
-            page_load_state: TranscriptPageLoadState::NotLoaded,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             copied_target: None,
@@ -151,11 +241,18 @@ impl TranscriptView {
             tool_activity_generation: 0,
         };
         view.list.set_follow_mode(FollowMode::Tail);
+        let weak = cx.entity().downgrade();
+        view.list.set_scroll_handler(move |event, _, cx| {
+            // Runs are newest first, so older runs come after the visible history.
+            if event.visible_range.end >= event.count {
+                let _ = weak.update(cx, TranscriptView::request_older_run);
+            }
+        });
         #[cfg(feature = "offscreen-capture")]
         if capture::install(&mut view, cx) {
             return view;
         }
-        view.load_next_page(cx);
+        view.load_history(cx);
         view
     }
 
@@ -170,7 +267,7 @@ impl TranscriptView {
     ) {
         let selection_matches = selection_matches(data.project(), target, &seat);
         let run = selection_matches.then(|| current_run(&seat)).flatten();
-        let history_lookup_allowed = selection_matches && known_no_current_run(&seat);
+        let history_lookup_allowed = selection_matches;
         if selection_matches
             && self.target == target
             && self.run == run
@@ -193,11 +290,15 @@ impl TranscriptView {
         self.seat_name = seat.display_name;
         self.run = run;
         self.history_lookup_allowed = history_lookup_allowed;
-        self.blocks.clear();
-        self.next_cursor = None;
+        self.run_descriptors.clear();
+        self.loaded_runs.clear();
+        self.rows.clear();
+        self.next_older_run_index = 0;
+        self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+        self.older_run_load_state = OlderRunLoadState::Idle;
+        self.pending_run_refresh = None;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
-        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         self.provisional_text.clear();
@@ -209,7 +310,7 @@ impl TranscriptView {
         self.tool_activity = None;
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
-        self.load_next_page(cx);
+        self.load_history(cx);
         cx.notify();
     }
 
@@ -263,13 +364,39 @@ impl TranscriptView {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
-        self.history_lookup_allowed = false;
-        self.blocks.clear();
-        self.code_scroll_controls.clear();
-        self.expanded_research_results.clear();
-        self.next_cursor = None;
-        self.list.reset(0);
-        self.page_load_state = TranscriptPageLoadState::NotLoaded;
+        self.history_lookup_allowed = true;
+        self.older_run_load_state = OlderRunLoadState::Idle;
+        self.pending_run_refresh = None;
+        self.remove_run(started.run);
+        let metadata = SeatTranscriptRun {
+            run: started.run,
+            task: started.task,
+            user_messages: Vec::new(),
+        };
+        let mut descriptors = Vec::with_capacity(self.run_descriptors.len() + 1);
+        descriptors.push(metadata.clone());
+        descriptors.extend(
+            self.run_descriptors
+                .iter()
+                .filter(|descriptor| descriptor.run != started.run)
+                .cloned(),
+        );
+        self.run_descriptors = descriptors;
+        self.loaded_runs.push(LoadedTranscriptRun {
+            metadata,
+            descriptor_index: 0,
+            next_cursor: None,
+            page_load_state: TranscriptPageLoadState::NotLoaded,
+        });
+        for loaded in &mut self.loaded_runs {
+            if loaded.metadata.run != started.run {
+                loaded.descriptor_index = loaded.descriptor_index.saturating_add(1);
+            }
+        }
+        self.loaded_runs
+            .sort_by_key(|loaded| loaded.descriptor_index);
+        self.reorder_run_rows();
+        self.recalculate_loaded_run_count();
         self.error = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -284,7 +411,8 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .is_some_and(|activity| activity.phase != hull_runtime::ToolActivityPhase::Finished);
-        self.load_next_page(cx);
+        self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+        self.load_history(cx);
     }
 
     fn watch_run_stream(
@@ -392,13 +520,7 @@ impl TranscriptView {
         self.tool_activity = None;
         self.tool_activity_task = None;
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
-        self.blocks.clear();
-        self.code_scroll_controls.clear();
-        self.expanded_research_results.clear();
-        self.next_cursor = None;
-        self.page_load_state = TranscriptPageLoadState::NotLoaded;
-        self.list.reset(0);
-        self.load_next_page(cx);
+        self.refresh_run_content(run, cx);
     }
 
     fn close_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
@@ -422,87 +544,70 @@ impl TranscriptView {
         self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.provisional_text.clear();
         self.provisional_attempt = None;
-        self.blocks.clear();
-        self.code_scroll_controls.clear();
-        self.expanded_research_results.clear();
-        self.next_cursor = None;
-        self.page_load_state = TranscriptPageLoadState::NotLoaded;
-        self.list.reset(0);
-        self.load_next_page(cx);
+        self.refresh_run_content(run, cx);
     }
 
-    fn load_next_page(&mut self, cx: &mut Context<Self>) {
-        if self.page_load_state.is_loading() {
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        if !self.history_lookup_allowed
+            || self.history_load_state == TranscriptHistoryLoadState::Loading
+        {
             return;
         }
-        let Some(run) = self.run else {
-            if !self.history_lookup_allowed {
-                self.page_load_state = TranscriptPageLoadState::NotLoaded;
-                return;
-            }
-            let target = self.target;
-            let request_generation = self.request_generation;
-            let seat = target.seat;
-            let data = self.data.clone();
-            self.page_load_state = self.page_load_state.begin_loading();
-            self.error = None;
-            self.load_task = Some(cx.spawn(async move |this, cx| {
-                let result = match data.load_latest_run_for_seat(seat).await {
-                    Ok(Some(run)) => data
-                        .load_transcript_content_page(run, None)
-                        .await
-                        .map(|page| Some((run, page))),
-                    Ok(None) => Ok(None),
-                    Err(error) => Err(error),
-                };
-                let _ = this.update(cx, |this, cx| {
-                    if this.target != target || this.request_generation != request_generation {
-                        return;
-                    }
-                    this.page_load_state = TranscriptPageLoadState::NotLoaded;
-                    match result {
-                        Ok(Some((run, page))) => {
-                            this.run = Some(run);
-                            this.accept_page(page, cx);
-                        }
-                        Ok(None) => this.page_load_state = TranscriptPageLoadState::Loaded,
-                        Err(error) => this.error = Some(transcript_error_copy(&error)),
-                    }
-                    cx.notify();
-                });
-            }));
-            cx.notify();
-            return;
-        };
-        if self.page_load_state.first_page_loaded() && self.next_cursor.is_none() {
-            return;
-        }
-
-        let cursor = self.next_cursor;
         let target = self.target;
         let request_generation = self.request_generation;
         let data = self.data.clone();
-        let loading_next_page = self.page_load_state.first_page_loaded();
-        self.page_load_state = self.page_load_state.begin_loading();
+        self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_content_page(run, cursor).await;
+            let result = data.load_seat_transcript_runs(target.seat).await;
             let _ = this.update(cx, |this, cx| {
-                if this.target != target
-                    || this.run != Some(run)
-                    || this.request_generation != request_generation
-                {
+                if this.target != target || this.request_generation != request_generation {
                     return;
                 }
+                this.load_task = None;
                 match result {
-                    Ok(page) => this.accept_page(page, cx),
+                    Ok(descriptors) => {
+                        this.apply_run_descriptors(descriptors, cx);
+                        let selected = this
+                            .run
+                            .filter(|run| {
+                                this.loaded_runs
+                                    .iter()
+                                    .any(|loaded| loaded.metadata.run == *run)
+                            })
+                            .or_else(|| this.run_descriptors.first().map(|item| item.run));
+                        if let Some(run) = selected {
+                            this.run = Some(run);
+                            if !this
+                                .loaded_runs
+                                .iter()
+                                .any(|loaded| loaded.metadata.run == run)
+                                && let Some(metadata) = this
+                                    .run_descriptors
+                                    .iter()
+                                    .find(|item| item.run == run)
+                                    .cloned()
+                            {
+                                let index = this.loaded_runs.len();
+                                this.insert_loaded_run(metadata, index, cx);
+                            }
+                            this.load_run_page(run, None, cx);
+                        }
+                        this.history_load_state = TranscriptHistoryLoadState::Loaded;
+                        if let Some(run) = this.pending_run_refresh.take() {
+                            let page_is_loading = this
+                                .loaded_runs
+                                .iter()
+                                .find(|loaded| loaded.metadata.run == run)
+                                .is_some_and(|loaded| loaded.page_load_state.is_loading());
+                            if !page_is_loading {
+                                this.refresh_run_content(run, cx);
+                            }
+                        }
+                    }
                     Err(error) => {
-                        this.page_load_state = if loading_next_page {
-                            TranscriptPageLoadState::Loaded
-                        } else {
-                            TranscriptPageLoadState::NotLoaded
-                        };
                         this.error = Some(transcript_error_copy(&error));
+                        this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
                 }
                 cx.notify();
@@ -511,34 +616,543 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(crate) fn refresh_from_durable_event(&mut self, cx: &mut Context<Self>) {
-        self.request_generation = self.request_generation.wrapping_add(1);
-        self.load_task = None;
-        self.blocks.clear();
-        self.code_scroll_controls.clear();
-        self.expanded_research_results.clear();
-        self.next_cursor = None;
-        self.list.reset(0);
-        self.page_load_state = TranscriptPageLoadState::NotLoaded;
-        self.error = None;
-        self.load_next_page(cx);
+    fn apply_run_descriptors(
+        &mut self,
+        mut descriptors: Vec<SeatTranscriptRun>,
+        cx: &mut Context<Self>,
+    ) {
+        let old_order = self.row_run_order();
+        if let Some(run) = self.run
+            && !descriptors.iter().any(|descriptor| descriptor.run == run)
+            && let Some(active) = self
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == run)
+        {
+            let mut current_first = Vec::with_capacity(descriptors.len() + 1);
+            current_first.push(active.metadata.clone());
+            current_first.extend(descriptors);
+            descriptors = current_first;
+        }
+        self.run_descriptors = descriptors;
+        let updates: Vec<_> = self
+            .loaded_runs
+            .iter()
+            .filter_map(|loaded| {
+                self.run_descriptors
+                    .iter()
+                    .find(|descriptor| descriptor.run == loaded.metadata.run)
+                    .filter(|descriptor| **descriptor != loaded.metadata)
+                    .cloned()
+            })
+            .collect();
+        for metadata in updates {
+            if let Some(loaded) = self
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == metadata.run)
+            {
+                loaded.metadata = metadata.clone();
+            }
+            self.replace_run_prompt_rows(metadata.run, cx);
+        }
+        for loaded in &mut self.loaded_runs {
+            loaded.descriptor_index = self
+                .run_descriptors
+                .iter()
+                .position(|descriptor| descriptor.run == loaded.metadata.run)
+                .unwrap_or(usize::MAX);
+        }
+        self.loaded_runs
+            .sort_by_key(|loaded| loaded.descriptor_index);
+        if old_order != self.loaded_run_order() {
+            self.reorder_run_rows();
+        }
+        if self.run.is_none() {
+            self.run = self
+                .run_descriptors
+                .first()
+                .map(|descriptor| descriptor.run);
+        }
+        self.recalculate_loaded_run_count();
+    }
+
+    fn recalculate_loaded_run_count(&mut self) {
+        self.next_older_run_index = self
+            .run_descriptors
+            .iter()
+            .take_while(|descriptor| {
+                self.loaded_runs
+                    .iter()
+                    .any(|loaded| loaded.metadata.run == descriptor.run)
+            })
+            .count();
+    }
+
+    fn insert_loaded_run(
+        &mut self,
+        metadata: SeatTranscriptRun,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let run = metadata.run;
+        if self
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.metadata.run == run)
+        {
+            return;
+        }
+        let descriptor_index = self
+            .run_descriptors
+            .iter()
+            .position(|descriptor| descriptor.run == run)
+            .unwrap_or(index);
+        let index = self
+            .loaded_runs
+            .iter()
+            .position(|loaded| loaded.descriptor_index > descriptor_index)
+            .unwrap_or(self.loaded_runs.len());
+        self.loaded_runs.insert(
+            index,
+            LoadedTranscriptRun {
+                metadata,
+                descriptor_index,
+                next_cursor: None,
+                page_load_state: TranscriptPageLoadState::NotLoaded,
+            },
+        );
+        self.prepare_prompt_code_controls(run, cx);
+        let insertion = self.row_insertion_for_run_index(index);
+        let prompts = self.prompt_rows(run);
+        let count = prompts.len();
+        self.rows.splice(insertion..insertion, prompts);
+        if count > 0 {
+            self.list.splice(insertion..insertion, count);
+        }
+        self.recalculate_loaded_run_count();
         cx.notify();
     }
 
-    fn accept_page(&mut self, page: TranscriptContentPage, cx: &mut Context<Self>) {
-        if page.project != self.target.project || Some(page.run) != self.run {
-            self.error = Some("This transcript page no longer matches the selected seat.");
+    fn reorder_run_rows(&mut self) {
+        let mut rows = Vec::with_capacity(self.rows.len());
+        for loaded in &self.loaded_runs {
+            rows.extend(
+                self.rows
+                    .iter()
+                    .filter(|row| row.run == loaded.metadata.run)
+                    .cloned(),
+            );
+        }
+        let old_count = self.rows.len();
+        let new_count = rows.len();
+        self.rows = rows;
+        self.list.splice(0..old_count, new_count);
+    }
+
+    fn row_run_order(&self) -> Vec<RunId> {
+        let mut order = Vec::new();
+        for row in &self.rows {
+            if order.last() != Some(&row.run) {
+                order.push(row.run);
+            }
+        }
+        order
+    }
+
+    fn loaded_run_order(&self) -> Vec<RunId> {
+        self.loaded_runs
+            .iter()
+            .filter(|loaded| self.rows.iter().any(|row| row.run == loaded.metadata.run))
+            .map(|loaded| loaded.metadata.run)
+            .collect()
+    }
+
+    fn row_insertion_for_run_index(&self, index: usize) -> usize {
+        self.loaded_runs
+            .iter()
+            .skip(index + 1)
+            .find_map(|loaded| {
+                self.rows
+                    .iter()
+                    .position(|row| row.run == loaded.metadata.run)
+            })
+            .unwrap_or(self.rows.len())
+    }
+
+    fn prompt_rows(&self, run: RunId) -> Vec<TranscriptRow> {
+        let Some(loaded) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+        else {
+            return Vec::new();
+        };
+        loaded
+            .metadata
+            .user_messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Prompt {
+                    task: loaded.metadata.task,
+                    index,
+                    message: message.clone(),
+                },
+            })
+            .collect()
+    }
+
+    fn replace_run_prompt_rows(&mut self, run: RunId, cx: &mut Context<Self>) {
+        self.prepare_prompt_code_controls(run, cx);
+        let start = self
+            .rows
+            .iter()
+            .position(|row| row.run == run)
+            .unwrap_or_else(|| {
+                self.loaded_runs
+                    .iter()
+                    .position(|loaded| loaded.metadata.run == run)
+                    .map_or(self.rows.len(), |index| {
+                        self.row_insertion_for_run_index(index)
+                    })
+            });
+        let old_count = self.rows.iter().filter(|row| row.run == run).count();
+        let old_blocks = self
+            .rows
+            .iter()
+            .filter(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut replacement = self.prompt_rows(run);
+        replacement.extend(old_blocks);
+        let new_count = replacement.len();
+        self.rows.retain(|row| row.run != run);
+        self.rows.splice(start..start, replacement);
+        self.list.splice(start..start + old_count, new_count);
+        cx.notify();
+    }
+
+    fn prepare_prompt_code_controls(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let Some(loaded) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+        else {
+            return;
+        };
+        let task = loaded.metadata.task;
+        let messages = loaded.metadata.user_messages.clone();
+        for (index, message) in messages.iter().enumerate() {
+            self.prepare_message_code_controls(
+                TranscriptMessageKey::Prompt { run, task, index },
+                message,
+                cx,
+            );
+        }
+    }
+
+    fn remove_run(&mut self, run: RunId) {
+        let start = self.rows.iter().position(|row| row.run == run);
+        let old_count = self.rows.iter().filter(|row| row.run == run).count();
+        if let Some(start) = start {
+            self.rows.retain(|row| row.run != run);
+            self.list.splice(start..start + old_count, 0);
+        }
+        self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
+        self.code_scroll_controls
+            .retain(|target, _| target.run() != run);
+        self.expanded_research_results
+            .retain(|key| key.run() != run);
+        self.recalculate_loaded_run_count();
+    }
+
+    fn request_older_run(&mut self, cx: &mut Context<Self>) {
+        if !self.history_lookup_allowed
+            || self.history_load_state != TranscriptHistoryLoadState::Loaded
+            || matches!(self.older_run_load_state, OlderRunLoadState::Loading(_))
+            || self.next_older_run_index >= self.run_descriptors.len()
+        {
             return;
         }
-        let start = self.blocks.len();
+        if self
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            self.older_run_load_state = OlderRunLoadState::Pending;
+            return;
+        }
+        let metadata = self.run_descriptors[self.next_older_run_index].clone();
+        let run = metadata.run;
+        self.insert_loaded_run(metadata, 0, cx);
+        self.older_run_load_state = OlderRunLoadState::Loading(run);
+        self.load_run_page(run, None, cx);
+    }
+
+    fn is_loading_older_run(&self, run: RunId) -> bool {
+        self.older_run_load_state == OlderRunLoadState::Loading(run)
+    }
+
+    fn load_run_page(
+        &mut self,
+        run: RunId,
+        cursor: Option<TranscriptCursor>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == run)
+        else {
+            return;
+        };
+        if loaded.page_load_state.is_loading()
+            || (loaded.page_load_state.first_page_loaded() && cursor.is_none())
+        {
+            return;
+        }
+        let loading_next_page = cursor.is_some();
+        loaded.page_load_state = loaded.page_load_state.begin_loading();
+        let target = self.target;
+        let request_generation = self.request_generation;
+        let data = self.data.clone();
+        self.error = None;
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.load_transcript_content_page(run, cursor).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target || this.request_generation != request_generation {
+                    return;
+                }
+                this.load_task = None;
+                match result {
+                    Ok(page) => {
+                        if !this.accept_page(run, page, cx) {
+                            this.error =
+                                Some("This transcript page no longer matches the selected seat.");
+                            if this.is_loading_older_run(run) {
+                                this.remove_run(run);
+                                this.older_run_load_state = OlderRunLoadState::Retry;
+                            } else if let Some(loaded) = this
+                                .loaded_runs
+                                .iter_mut()
+                                .find(|loaded| loaded.metadata.run == run)
+                            {
+                                loaded.page_load_state = if loading_next_page {
+                                    TranscriptPageLoadState::Loaded
+                                } else {
+                                    TranscriptPageLoadState::NotLoaded
+                                };
+                            }
+                        }
+                        if this.is_loading_older_run(run) {
+                            this.older_run_load_state = OlderRunLoadState::Idle;
+                            this.recalculate_loaded_run_count();
+                        }
+                    }
+                    Err(error) => {
+                        if this.is_loading_older_run(run) {
+                            this.remove_run(run);
+                            this.older_run_load_state = OlderRunLoadState::Retry;
+                        } else if let Some(loaded) = this
+                            .loaded_runs
+                            .iter_mut()
+                            .find(|loaded| loaded.metadata.run == run)
+                        {
+                            loaded.page_load_state = if loading_next_page {
+                                TranscriptPageLoadState::Loaded
+                            } else {
+                                TranscriptPageLoadState::NotLoaded
+                            };
+                        }
+                        this.error = Some(transcript_error_copy(&error));
+                    }
+                }
+                if this.older_run_load_state == OlderRunLoadState::Pending {
+                    this.older_run_load_state = OlderRunLoadState::Idle;
+                    this.request_older_run(cx);
+                }
+                if this.pending_run_refresh.is_some()
+                    && !this
+                        .loaded_runs
+                        .iter()
+                        .any(|loaded| loaded.page_load_state.is_loading())
+                {
+                    this.load_history(cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_from_durable_event(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = self.run {
+            self.pending_run_refresh = Some(run);
+        }
+        if !self
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            self.load_history(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_run_content(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if self
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            self.pending_run_refresh = Some(run);
+            return;
+        }
+        let mut start = None;
+        let mut end = None;
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)) {
+                start.get_or_insert(index);
+                end = Some(index + 1);
+            }
+        }
+        if let (Some(start), Some(end)) = (start, end) {
+            self.rows.drain(start..end);
+            self.list.splice(start..end, 0);
+        }
+        self.code_scroll_controls
+            .retain(|target, _| target.run() != run);
+        self.expanded_research_results
+            .retain(|key| key.run() != run);
+        if let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == run)
+        {
+            loaded.next_cursor = None;
+            loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
+        } else if let Some(metadata) = self
+            .run_descriptors
+            .iter()
+            .find(|item| item.run == run)
+            .cloned()
+        {
+            self.insert_loaded_run(metadata, self.loaded_runs.len(), cx);
+        }
+        self.error = None;
+        self.load_run_page(run, None, cx);
+    }
+
+    fn load_next_page(&mut self, cx: &mut Context<Self>) {
+        let Some(loaded) = self.pageable_run() else {
+            self.load_history(cx);
+            return;
+        };
+        let run = loaded.metadata.run;
+        let cursor = loaded.next_cursor;
+        if cursor.is_some() {
+            self.load_run_page(run, cursor, cx);
+        }
+    }
+
+    fn retry_load(&mut self, cx: &mut Context<Self>) {
+        if self.older_run_load_state == OlderRunLoadState::Retry {
+            self.older_run_load_state = OlderRunLoadState::Idle;
+            self.request_older_run(cx);
+        } else if self.history_load_state != TranscriptHistoryLoadState::Loaded {
+            self.load_history(cx);
+        } else {
+            self.load_next_page(cx);
+        }
+    }
+
+    fn accept_page(
+        &mut self,
+        requested_run: RunId,
+        page: TranscriptContentPage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if page.project != self.target.project
+            || page.run != requested_run
+            || !self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.metadata.run == page.run)
+        {
+            return false;
+        }
         let count = page.blocks.len();
-        self.prepare_code_scroll_controls(&page.blocks, cx);
-        self.blocks.extend(page.blocks);
+        self.prepare_code_scroll_controls(page.run, &page.blocks, cx);
+        let rows = page
+            .blocks
+            .into_iter()
+            .map(|block| TranscriptRow {
+                run: page.run,
+                kind: TranscriptRowKind::Block(block),
+            })
+            .collect::<Vec<_>>();
+        let start = self.row_end_for_run(page.run);
+        self.rows.splice(start..start, rows);
         if count > 0 {
             self.list.splice(start..start, count);
         }
-        self.next_cursor = page.next_cursor;
-        self.page_load_state = TranscriptPageLoadState::Loaded;
+        if let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == page.run)
+        {
+            loaded.next_cursor = page.next_cursor;
+            loaded.page_load_state = TranscriptPageLoadState::Loaded;
+        }
+        true
+    }
+
+    fn row_end_for_run(&self, run: RunId) -> usize {
+        self.rows
+            .iter()
+            .rposition(|row| row.run == run)
+            .map_or_else(
+                || {
+                    self.loaded_runs
+                        .iter()
+                        .position(|loaded| loaded.metadata.run == run)
+                        .map_or(self.rows.len(), |index| {
+                            self.row_insertion_for_run_index(index)
+                        })
+                },
+                |index| index + 1,
+            )
+    }
+
+    fn pageable_run(&self) -> Option<&LoadedTranscriptRun> {
+        self.loaded_runs
+            .iter()
+            .find(|loaded| loaded.page_load_state.is_loading())
+            .or_else(|| {
+                self.run.and_then(|run| {
+                    self.loaded_runs
+                        .iter()
+                        .find(|loaded| loaded.metadata.run == run && loaded.next_cursor.is_some())
+                })
+            })
+            .or_else(|| {
+                self.loaded_runs
+                    .iter()
+                    .find(|loaded| loaded.next_cursor.is_some())
+            })
+    }
+
+    fn current_page_state(&self) -> TranscriptPageLoadState {
+        self.pageable_run()
+            .map_or(TranscriptPageLoadState::NotLoaded, |loaded| {
+                loaded.page_load_state
+            })
+    }
+
+    fn current_cursor(&self) -> Option<TranscriptCursor> {
+        self.pageable_run().and_then(|loaded| loaded.next_cursor)
     }
 
     fn follow_latest(&mut self, cx: &mut Context<Self>) {
@@ -551,20 +1165,19 @@ impl TranscriptView {
         if self.run_waiting() || self.tool_activity_active() {
             return None;
         }
-        if !self.page_load_state.first_page_loaded() {
-            if self.run.is_none() && !self.page_load_state.is_loading() {
-                return None;
-            }
-            return Some(match (self.run.is_some(), self.history_lookup_allowed) {
-                (true, _) => "Loading transcript".to_owned(),
-                (false, true) => "Loading latest transcript".to_owned(),
-                (false, false) => "No current run".to_owned(),
-            });
+        if self.history_load_state == TranscriptHistoryLoadState::Loading && self.rows.is_empty() {
+            return Some("Loading transcript history".to_owned());
         }
-        if self.blocks.is_empty() {
+        if matches!(self.older_run_load_state, OlderRunLoadState::Loading(_)) {
+            return Some("Loading older transcript".to_owned());
+        }
+        if self.current_page_state().is_loading() && self.rows.is_empty() {
+            return Some("Loading transcript".to_owned());
+        }
+        if self.rows.is_empty() {
             return None;
         }
-        transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
+        transcript_truncation_notice(self.current_cursor().is_some()).map(str::to_owned)
     }
 
     fn run_waiting(&self) -> bool {
@@ -615,17 +1228,17 @@ impl TranscriptView {
         cx: &mut Context<Self>,
         weak: &gpui::WeakEntity<Self>,
     ) -> gpui::Div {
-        if self.run.is_none() {
+        if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(theme);
         }
-        if self.blocks.is_empty() {
+        if self.rows.is_empty() {
             if self.run_waiting() {
                 return Self::render_run_waiting(theme);
             }
             if self.tool_activity_active() {
                 return Self::render_tool_waiting(theme);
             }
-            if self.page_load_state.is_loading() && self.provisional_text.is_empty() {
+            if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
                 return div()
                     .flex_1()
                     .p_4()
@@ -640,12 +1253,12 @@ impl TranscriptView {
     }
 
     fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
-        if self.run.is_none() && self.page_load_state.is_loading() {
+        if self.history_load_state == TranscriptHistoryLoadState::Loading {
             return div()
                 .flex_1()
                 .p_4()
                 .text_color(theme.text_muted)
-                .child("Loading latest transcript…");
+                .child("Loading transcript history…");
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -742,14 +1355,14 @@ impl TranscriptView {
                     .label("Retry")
                     .small()
                     .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
             );
         }
         empty
     }
 
     fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
-        let blocks = self.blocks.clone();
+        let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
         let weak = weak.clone();
@@ -765,19 +1378,42 @@ impl TranscriptView {
             .child(
                 chat_column().child(
                     list(self.list.clone(), move |index, window, _| {
-                        blocks.get(index).map_or_else(
+                        let render_context = TranscriptRenderContext {
+                            theme: &row_theme,
+                            weak: &weak,
+                            copied_target,
+                            code_scroll_controls: &code_scroll_controls,
+                            expanded_research_results: &expanded_research_results,
+                            window,
+                        };
+                        rows.get(index).map_or_else(
                             || div().into_any(),
-                            |block| {
-                                render_block(
-                                    block,
-                                    &row_theme,
-                                    &weak,
-                                    copied_target,
-                                    &code_scroll_controls,
-                                    &expanded_research_results,
-                                    window,
+                            |row| match &row.kind {
+                                TranscriptRowKind::Prompt {
+                                    task,
+                                    index,
+                                    message,
+                                } => render_message_row(
+                                    message,
+                                    TranscriptMessageKey::Prompt {
+                                        run: row.run,
+                                        task: *task,
+                                        index: *index,
+                                    },
+                                    (*index + 1) as u64,
+                                    &render_context,
                                 )
-                                .into_any()
+                                .into_any(),
+                                TranscriptRowKind::Block(block) => render_message_row(
+                                    &block.message,
+                                    TranscriptMessageKey::Block {
+                                        run: row.run,
+                                        sequence: block.sequence,
+                                    },
+                                    block.sequence,
+                                    &render_context,
+                                )
+                                .into_any(),
                             },
                         )
                     })
@@ -799,26 +1435,42 @@ impl TranscriptView {
 
     fn prepare_code_scroll_controls(
         &mut self,
+        run: RunId,
         blocks: &[TranscriptMessageBlock],
         cx: &mut Context<Self>,
     ) {
         for block in blocks {
-            let body = message_text(&block.message);
-            let mut code_index = 0;
-            for segment in transcript_segments(&body) {
-                if matches!(segment, TranscriptSegment::Code(_)) {
-                    let target = TranscriptCopyTarget::Code {
-                        sequence: block.sequence,
-                        index: code_index,
-                    };
-                    self.code_scroll_controls.entry(target).or_insert_with(|| {
-                        TranscriptCodeScrollControl {
-                            scroll: ScrollHandle::new(),
-                            focus: cx.focus_handle().tab_stop(true),
-                        }
-                    });
-                    code_index += 1;
-                }
+            self.prepare_message_code_controls(
+                TranscriptMessageKey::Block {
+                    run,
+                    sequence: block.sequence,
+                },
+                &block.message,
+                cx,
+            );
+        }
+    }
+
+    fn prepare_message_code_controls(
+        &mut self,
+        message: TranscriptMessageKey,
+        body: &Message,
+        cx: &mut Context<Self>,
+    ) {
+        let mut code_index = 0;
+        for segment in transcript_segments(&message_text(body)) {
+            if matches!(segment, TranscriptSegment::Code(_)) {
+                let target = TranscriptCopyTarget::Code {
+                    message,
+                    index: code_index,
+                };
+                self.code_scroll_controls.entry(target).or_insert_with(|| {
+                    TranscriptCodeScrollControl {
+                        scroll: ScrollHandle::new(),
+                        focus: cx.focus_handle().tab_stop(true),
+                    }
+                });
+                code_index += 1;
             }
         }
     }
@@ -849,10 +1501,6 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
         | ViewAvailability::Unsupported
         | ViewAvailability::Unknown => None,
     }
-}
-
-fn known_no_current_run(seat: &RuntimeSeatView) -> bool {
-    matches!(seat.current_run, ViewAvailability::Available(None))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -971,37 +1619,31 @@ fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
     }
 }
 
-fn render_block(
-    block: &TranscriptMessageBlock,
-    theme: &Theme,
-    weak: &gpui::WeakEntity<TranscriptView>,
-    copied_target: Option<TranscriptCopyTarget>,
-    code_scroll_controls: &HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_research_results: &HashSet<u64>,
-    window: &Window,
+fn render_message_row(
+    message: &Message,
+    key: TranscriptMessageKey,
+    display_sequence: u64,
+    render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let role = role_label(block.message.role());
-    let research_result = research_result_for_message(&block.message);
-    let body = research_result.as_ref().map_or_else(
-        || message_text(&block.message),
-        ResearchTranscript::copy_text,
-    );
-    let render_context = TranscriptRenderContext {
-        theme,
-        weak,
-        copied_target,
-        code_scroll_controls,
-        window,
-    };
-    let expanded = expanded_research_results.contains(&block.sequence);
+    let theme = render_context.theme;
+    let weak = render_context.weak;
+    let copied_target = render_context.copied_target;
+    let expanded_research_results = render_context.expanded_research_results;
+    let role = role_label(message.role());
+    let research_result = research_result_for_message(message);
+    let body = research_result
+        .as_ref()
+        .map_or_else(|| message_text(message), ResearchTranscript::copy_text);
+    let expanded = expanded_research_results.contains(&key);
     let rendered_message = research_result.as_ref().map_or_else(
-        || render_message_content(block.sequence, &body, role, &render_context),
+        || render_message_content(key, &body, role, render_context),
         |result| render_research_result_details(result, expanded, theme),
     );
-    let message_target = TranscriptCopyTarget::Message(block.sequence);
+    let message_target = TranscriptCopyTarget::Message(key);
+    let suffix = key.suffix();
     let message_copy = crate::components::copy_button(
-        format!("transcript-message-copy-{}", block.sequence),
-        message_copy_accessibility_label(role, block.sequence),
+        format!("transcript-message-copy-{suffix}"),
+        message_copy_accessibility_label(role, display_sequence),
         body,
         copied_target == Some(message_target),
         theme,
@@ -1038,7 +1680,7 @@ fn render_block(
                                 .child(role),
                         )
                         .children(research_result.as_ref().map(|result| {
-                            research_summary_button(block.sequence, result, expanded, theme, weak)
+                            research_summary_button(key, result, expanded, theme, weak)
                         })),
                 )
                 .child(message_copy),
@@ -1051,6 +1693,7 @@ struct TranscriptRenderContext<'a> {
     weak: &'a gpui::WeakEntity<TranscriptView>,
     copied_target: Option<TranscriptCopyTarget>,
     code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    expanded_research_results: &'a HashSet<TranscriptMessageKey>,
     window: &'a Window,
 }
 
@@ -1374,13 +2017,13 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
 }
 
 fn research_summary_button(
-    sequence: u64,
+    key: TranscriptMessageKey,
     result: &ResearchTranscript,
     expanded: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<TranscriptView>,
 ) -> Button {
-    let id = format!("transcript-research-toggle-{sequence}");
+    let id = format!("transcript-research-toggle-{}", key.suffix());
     Button::new(id.clone())
         .debug_selector(move || id.clone())
         .label(result.summary.clone())
@@ -1402,11 +2045,11 @@ fn research_summary_button(
                     if event.click_count() == 0 {
                         return;
                     }
-                    let was_expanded = this.expanded_research_results.contains(&sequence);
+                    let was_expanded = this.expanded_research_results.contains(&key);
                     if was_expanded {
-                        this.expanded_research_results.remove(&sequence);
+                        this.expanded_research_results.remove(&key);
                     } else {
-                        this.expanded_research_results.insert(sequence);
+                        this.expanded_research_results.insert(key);
                     }
                     cx.notify();
                 });
@@ -1448,7 +2091,7 @@ fn render_research_result_details(
 }
 
 fn render_message_content(
-    sequence: u64,
+    key: TranscriptMessageKey,
     body: &str,
     role: &str,
     context: &TranscriptRenderContext<'_>,
@@ -1460,12 +2103,13 @@ fn render_message_content(
         .gap(px(crate::theme::spacing::SM));
     let mut code_index = 0;
     let mut text_index = 0;
+    let key_suffix = key.suffix();
     for segment in transcript_segments(body) {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
                 message_content =
                     message_content.child(div().w_full().child(crate::components::markdown_text(
-                        format!("transcript-markdown-{sequence}-{text_index}"),
+                        format!("transcript-markdown-{key_suffix}-{text_index}"),
                         text,
                         context.theme,
                         false,
@@ -1483,8 +2127,8 @@ fn render_message_content(
             }
             TranscriptSegment::Text(_) => {}
             TranscriptSegment::Code(code) => {
-                message_content = message_content
-                    .child(render_code_block(sequence, code_index, code, role, context));
+                message_content =
+                    message_content.child(render_code_block(key, code_index, code, role, context));
                 code_index += 1;
             }
         }
@@ -1493,18 +2137,19 @@ fn render_message_content(
 }
 
 fn render_code_block(
-    sequence: u64,
+    key: TranscriptMessageKey,
     code_index: usize,
     code: String,
     role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    let suffix = key.suffix();
     let target = TranscriptCopyTarget::Code {
-        sequence,
+        message: key,
         index: code_index,
     };
     let copied = context.copied_target == Some(target);
-    let id = format!("transcript-code-copy-{sequence}-{code_index}");
+    let id = format!("transcript-code-copy-{suffix}-{code_index}");
     let copy_action = crate::components::copy_button(
         id,
         code_copy_accessibility_label(role, code_index),
@@ -1519,7 +2164,7 @@ fn render_code_block(
         },
     );
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(sequence, code_index, role, code, scroll, context);
+    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
         .w_full()
@@ -1553,15 +2198,16 @@ fn code_region_accessibility_label(role: &str, code_index: usize) -> String {
 }
 
 fn render_code_viewport(
-    sequence: u64,
+    key: TranscriptMessageKey,
     code_index: usize,
     role: &str,
     code: String,
     control: Option<&TranscriptCodeScrollControl>,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    let suffix = key.suffix();
     let viewport = div()
-        .id(format!("transcript-code-scroll-{sequence}-{code_index}"))
+        .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .w_full()
         .overflow_x_scroll()
         .restrict_scroll_to_axis()

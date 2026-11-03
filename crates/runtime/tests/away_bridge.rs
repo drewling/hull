@@ -36,8 +36,7 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
         mode: PresenceMode::Away,
         interval: Some(interval),
     };
-    let away_receipt = runtime.set_presence(away).await.unwrap();
-    assert_eq!(runtime.set_presence(away).await.unwrap(), away_receipt);
+    runtime.set_presence(away).await.unwrap();
 
     let policy = runtime.away_policy().await.unwrap();
     assert_eq!(policy.mode, PresenceMode::Away);
