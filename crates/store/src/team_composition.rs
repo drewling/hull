@@ -430,6 +430,24 @@ mod tests {
         pod
     }
 
+    fn create_test_mission(
+        store: &Store,
+        project: ProjectId,
+        mission: hull_core::MissionId,
+        name: &str,
+    ) {
+        store
+            .create_mission(CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission,
+                name: name.to_owned(),
+                goal: None,
+                done_condition: None,
+            })
+            .unwrap();
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -892,6 +910,8 @@ mod tests {
             project,
             mission: hull_core::MissionId::new(),
             name: "Lead mission".to_owned(),
+            goal: None,
+            done_condition: None,
         };
         let mission_receipt = store
             .create_mission_for_lead(mission_input.clone(), authority.run, authority.fence)
@@ -937,6 +957,8 @@ mod tests {
                     project,
                     mission: hull_core::MissionId::new(),
                     name: "Late mission".to_owned(),
+                    goal: None,
+                    done_condition: None,
                 },
                 run,
                 fence,
@@ -967,22 +989,8 @@ mod tests {
             .unwrap();
         let mission = hull_core::MissionId::new();
         let other_mission = hull_core::MissionId::new();
-        store
-            .create_mission(crate::CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission,
-                name: "Lead mission".to_owned(),
-            })
-            .unwrap();
-        store
-            .create_mission(crate::CreateMissionInput {
-                command_id: CommandId::new(),
-                project: other_project,
-                mission: other_mission,
-                name: "Other mission".to_owned(),
-            })
-            .unwrap();
+        create_test_mission(&store, project, mission, "Lead mission");
+        create_test_mission(&store, other_project, other_mission, "Other mission");
         let authority = lead_run_authority(&store, project, lead);
         assert!(
             store
@@ -1073,6 +1081,8 @@ mod tests {
                 project: other_project,
                 mission: other_mission,
                 name: "Other mission".to_owned(),
+                goal: None,
+                done_condition: None,
             })
             .unwrap();
         let authority = lead_run_authority(&store, project, lead);

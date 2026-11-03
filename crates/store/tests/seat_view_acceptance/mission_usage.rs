@@ -162,6 +162,8 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
                 project,
                 mission: id,
                 name: "Mission".into(),
+                goal: None,
+                done_condition: None,
             })
             .unwrap();
     }
@@ -260,6 +262,8 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
                 project,
                 mission: id,
                 name: "Token totals".into(),
+                goal: None,
+                done_condition: None,
             })
             .unwrap();
     }
