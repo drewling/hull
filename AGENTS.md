@@ -25,7 +25,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge each PR independently; do not batch merges.
-5. Before merging each PR, integrate the current `staging` head into its branch and run `cargo fmt --check`, strict workspace Clippy (`-D warnings`), and existing tests on that integrated tree. Advance `main` only by fast-forwarding the matching verified green `staging` commit. If merging changes the tested tree, validate the actual staging tree before promotion. Staging PRs use merge commits or rebase, never squash.
+5. A PR merges into `staging` when its automatic CI run (fmt, strict Clippy, tests) is green on its own head. Do not dispatch extra runs, which cancel the automatic one, and do not re-test integrated trees. If the merge reports a conflict, the owner merges `staging` in and pushes. Fast-forward `main` from `staging` whenever staging's latest run is green. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check queue ownership and pickup when it matters to the work.
