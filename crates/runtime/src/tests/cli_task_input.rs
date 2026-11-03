@@ -355,6 +355,7 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
             "completed history merges task input and transcript by message ID"
         );
     }
+
     let follow_up_task = serde_json::from_value::<TaskId>(follow_up["task"].clone()).unwrap();
     let history = runtime.seat_transcript_runs(project, seat).await.unwrap();
     assert_eq!(history.len(), 2);
