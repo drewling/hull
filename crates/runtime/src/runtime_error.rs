@@ -143,8 +143,6 @@ pub enum RuntimeError {
     InvalidProjectCommand,
     #[error("project file undo failed: {0}")]
     ProjectUndoFailed(String),
-    #[error("terminal operation was rejected")]
-    TerminalRejected,
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
     #[error("task execution input predates retry-option pinning and cannot be retried safely")]
