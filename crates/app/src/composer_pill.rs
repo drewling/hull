@@ -1017,7 +1017,7 @@ impl RenderOnce for ComposerPill {
         );
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
-            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 4.0);
+            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let schedule_shortcut = cx
             .try_global::<KeymapState>()
