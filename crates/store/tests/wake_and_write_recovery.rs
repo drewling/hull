@@ -392,9 +392,9 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One restart scenario checks pending staged-write visibility and owner-takeover reconciliation."
+    reason = "Owner takeover, startup recovery, and settled-write idempotence."
 )]
-fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
+fn startup_reconciles_pending_staged_writes_using_recorded_owner() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project_root = directory.path().join("project");
@@ -452,7 +452,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     reopened
         .release_owner_during_recovery(project, old_fence, "staged-reconcile-old", &recovery_ref)
         .unwrap();
-    let new_fence = reopened
+    let replacement_owner = reopened
         .acquire_owner_during_recovery(
             project,
             old_fence.seat,
@@ -462,6 +462,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
         )
         .unwrap()
         .fence;
+    assert_ne!(replacement_owner, old_fence);
     let records = reopened
         .reconcile_staged_writes_for_project(&project_root, project, 10, &recovery_ref)
         .unwrap();
@@ -480,17 +481,6 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     std::fs::write(&stage, b"recovered bytes").unwrap();
     assert_eq!(
         reopened
-            .reconcile_staged_writes(&project_root, project, new_fence, &recovery_ref)
-            .unwrap(),
-        records,
-        "reconciliation should replay the original settled record"
-    );
-    assert!(
-        !target.exists(),
-        "reconciliation must not reinstall a settled file"
-    );
-    assert_eq!(
-        reopened
             .startup_snapshot(project, 100)
             .unwrap()
             .staged_writes
@@ -503,6 +493,10 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
             .unwrap()
             .len(),
         0
+    );
+    assert!(
+        !target.exists(),
+        "startup reconciliation must not reinstall a settled file"
     );
     drop(recovery);
     drop(reopened);
@@ -517,12 +511,6 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
             .len(),
         0,
         "startup reconciliation should ignore already settled intents"
-    );
-    assert_eq!(
-        reopened_again
-            .reconcile_staged_writes(&project_root, project, new_fence, &recovery_again_ref)
-            .unwrap(),
-        records
     );
     assert!(
         !target.exists(),

@@ -92,12 +92,21 @@ async fn exhausted_one_off(runtime: &Runtime) {
         })
         .await
         .unwrap();
-    assert!(
-        runtime
-            .fire_routine_if_due(project, routine, now)
-            .await
-            .unwrap()
-            .is_some()
+    let candidate = runtime
+        .prepare_scheduled_occurrence(project, routine, now)
+        .await
+        .unwrap()
+        .expect("the old one-off produces a skipped admission");
+    let admitted = runtime
+        .admit_scheduled_occurrence(project, candidate)
+        .await
+        .unwrap();
+    assert!(admitted.newly_created);
+    assert_eq!(
+        admitted.occurrence.disposition,
+        hull_core::OccurrenceDisposition::Skipped {
+            reason: hull_core::SkipReason::SupersededByCatchUp,
+        }
     );
     let stored = runtime.routine(project, routine).await.unwrap().unwrap();
     assert!(stored.definition.enabled);
