@@ -196,8 +196,7 @@ impl OffscreenCapture {
 }
 
 /// Stands in for the platform frame loop, which never runs for a hidden window: first the
-/// `on_next_frame` callbacks (views move focus there, for example onto an Undo confirm, so
-/// skipping them sends later keys to the wrong element), then a draw.
+/// `on_next_frame` callbacks, then a draw.
 fn next_frame(window: &mut Window, cx: &mut App) {
     window.simulate_next_frame(cx);
     window.draw(cx).clear(cx);
