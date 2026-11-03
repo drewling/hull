@@ -12,7 +12,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- [ ] 2. Store mirror tests, core-impl-2 (9k)
+- [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl (8k)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
@@ -47,4 +47,5 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 
 ## Open PRs
 
+- #1223 removes 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests are trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1222 deletes 411 lines and adds 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
