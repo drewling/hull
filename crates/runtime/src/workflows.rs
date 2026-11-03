@@ -309,27 +309,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads the pinned user input only when the task has exactly one eligible pending owner and
-    /// no admitted run, then verifies the artifact before the caller retries that same task.
-    ///
-    /// # Errors
-    /// Returns a Store error if the task is not safely retryable, or an artifact error if the
-    /// durable input is unavailable or fails integrity validation.
-    pub async fn retryable_task_execution_input(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        owner: hull_core::SeatId,
-    ) -> Result<WorkExecutionInputV1, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let artifact = self
-            .store_call(move |store| store.task_execution_input_for_retry(project, task, owner))
-            .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
-            .await
-    }
-
     pub(crate) async fn retryable_cli_task_execution_input(
         &self,
         project: ProjectId,

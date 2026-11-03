@@ -266,6 +266,9 @@ pub(crate) enum ToolBackend {
     ProjectCreatePod {
         project: ProjectId,
     },
+    ProjectCreateSeat {
+        project: ProjectId,
+    },
     ProjectRenamePod {
         project: ProjectId,
     },
@@ -340,6 +343,7 @@ impl ToolBackend {
     pub(crate) fn requires_project_lead(&self) -> Option<ProjectId> {
         match self {
             Self::ProjectCreatePod { project }
+            | Self::ProjectCreateSeat { project }
             | Self::ProjectRenamePod { project }
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
@@ -384,6 +388,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectListDir { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreatePod { project }
+            | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
@@ -639,6 +644,28 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectCreatePod { project },
+            schema,
+        }
+    }
+
+    /// Registers the project lead's command for creating a seat and sending its first instructions.
+    #[must_use]
+    pub fn project_create_seat(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_seat",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt."},
+                    "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
+                },
+                "required": ["name", "instructions"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateSeat { project },
             schema,
         }
     }
