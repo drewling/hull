@@ -9,6 +9,11 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
 - This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
 
+## Runtime API audit (2026-11-03)
+
+- `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
+- Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
+
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
@@ -58,6 +63,7 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 - #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
 - #1263 completed Item 24: removed the App-only transcript Undo path and retired capture scenarios (1,489 deletions and 75 additions, 1,414 net lines removed). Runtime and Store undo remain. Kept `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, `search_result_copy_redacts_untrusted_urls_and_keeps_status_details`, `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview`, and `tool_error_copy_redacts_embedded_web_urls`. A review of the remaining transcript tests found they protect visible projection, streaming freshness, or redaction; no further safe cuts remain.
 - #1280 deleted 24 lines from `crates/store/tests/transactions.rs`, removing linked-SQLite setup assertions while retaining coordinator behavior, restart/replay, and atomicity proof.
+- #1321 removes the unused review-link URL projection from `runtime_read.rs` and 13 duplicate assertions, routing external URL, stale-link, unauthorized, and unsafe cases through `authorized_review_link_activation`. Net code reduction: 43 lines; 7 progress lines added. Formatting, strict Runtime Clippy, the focused acceptance test (1 passed), and PR CI pass.
 
 - #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
 
