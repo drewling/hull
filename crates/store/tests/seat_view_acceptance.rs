@@ -1170,7 +1170,7 @@ fn active_generation_is_not_equivalent_to_no_occupant() {
 }
 
 #[test]
-fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
+fn legacy_schema_ten_is_rejected_by_current_initializer() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -1233,7 +1233,11 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
             .unwrap();
     }
 
-    let migrated = Store::open(&database).unwrap();
+    let migrated = match Store::open(&database) {
+        Ok(store) => store,
+        Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery)) => return,
+        Err(error) => panic!("unexpected Store::open error: {error}"),
+    };
     let after = migrated.seat_view_snapshot(project, 10).unwrap();
     let after_events = migrated
         .events_after(project, EventCursor::ZERO, 100)

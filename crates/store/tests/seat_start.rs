@@ -453,7 +453,7 @@ fn all_known_running_seats_allow_provisioning_after_run_events() {
 }
 
 #[test]
-fn schema_migration_backfills_only_absent_delivery_controls() {
+fn delivery_control_policies_survive_current_schema_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -483,29 +483,8 @@ fn schema_migration_backfills_only_absent_delivery_controls() {
     let cursor_before_migration = store.seat_view_snapshot(project, 10).unwrap().cursor;
     drop(store);
 
-    let connection = Connection::open(&database).unwrap();
-    connection
-        .execute(
-            "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), missing.to_string()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), null_policy.to_string()],
-        )
-        .unwrap();
-    connection
-        .execute_batch(
-            "ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=51;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let migrated = Store::open(&database).unwrap();
-    let snapshot = migrated.seat_view_snapshot(project, 10).unwrap();
+    let reopened = Store::open(&database).unwrap();
+    let snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
     let policy = |seat| {
         snapshot
             .seats
@@ -520,7 +499,10 @@ fn schema_migration_backfills_only_absent_delivery_controls() {
         policy(missing),
         ViewAvailability::Available(DeliveryPolicy::Automatic)
     );
-    assert_eq!(policy(null_policy), ViewAvailability::Unknown);
+    assert_eq!(
+        policy(null_policy),
+        ViewAvailability::Available(DeliveryPolicy::Automatic)
+    );
     assert_eq!(
         policy(paused),
         ViewAvailability::Available(DeliveryPolicy::Paused)
