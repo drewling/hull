@@ -1,6 +1,6 @@
 # GOAL 13 footprint evidence
 
-**Status: no accepted GOAL 13 baseline or absolute memory budget.** Current evidence comprises two distinct scoped split-path matrices, not acceptance. See [Slice 13 progress](../../missions/hull-v1/slices/13-emergency-stabilise/PROGRESS.md) and the [Slice 04 native workload](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md).
+**Status: an alpha footprint baseline is accepted from the 15-sample 1/5/20 production desktop-host matrix recorded in [Slice 13 progress](../../missions/hull-v1/slices/13-emergency-stabilise/PROGRESS.md). No absolute memory budget is set. Same-host cross-project isolation remains unproven, so full GOAL 13 acceptance remains open.** The split-path matrices below are historical and separate from the accepted baseline. See also the [Slice 04 native workload](../../missions/hull-v1/slices/04-ui-and-seat-view/PROGRESS.md).
 
 ## Required acceptance
 
@@ -27,7 +27,7 @@ Raw artifacts: `~/.jcode/scratch/hull-footprint-3dfaca48c506-20261031T031122Z/`.
 
 Process count stayed at two. Six RSS drops were retained, not filtered, in the CSV: one 1-seat idle, two 5-seat active, one 20-seat idle and two 20-seat active observations. Within-path end-RSS medians rose 48 KiB (0.085%) from 1 to 20 idle CLI seats and 816 KiB (1.424%) from 1 to 20 active Runtime seats. FD totals stayed 115 idle and 117 active. These are measurements, not budget passes. The 20% figure is only a provisional review trigger.
 
-Remaining gaps: one host path for idle and active, desktop/app measurements, per-key MCP session counts, root/auth isolation, and a same-run growth/shrink/cleanup cycle. The 0-seat Runtime active reference is not an idle CLI control. Next useful step is a one-seat desktop-host smoke covering idle and active states plus MCP pooling-key counts, then expand on that same path. Do not combine this run with earlier matrices.
+This split-path run has no unified desktop-host curve, per-key MCP counts, or root/auth isolation. The 0-seat Runtime-active row is not an idle control. Current evidence and remaining gaps are summarized in Slice 13 progress; do not combine this dataset with later matrices.
 
 ## Distinct 43cb split-path run, 2026-10-31
 
