@@ -8,7 +8,7 @@ use hull_core::{
     ModelSource, ModelSourceId, ModelStateRevision, OwnerFence, ProjectId, SourceStatus,
     UserModelChange, UserModelEvent, UserModelId, UserModelProposal, UserModelRevision,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -21,78 +21,6 @@ const MAX_PAGE_LIMIT: usize = 100;
 const MIN_EVIDENCE_PAGE_BYTES: usize = 1;
 const MAX_EVIDENCE_PAGE_BYTES: usize = 1024 * 1024;
 const IMPORTED_DECISION_PARSER_VERSION: &str = "decision-jsonl-v1";
-
-const USER_MODEL_SCHEMA_VERSION: i64 = 18;
-
-/// Adds the owner/project-scoped user-model persistence tables after the A1 journal migration.
-///
-/// # Errors
-/// Returns an error if the database is older than the global-journal schema or migration fails.
-pub(super) fn migrate(connection: &mut Connection) -> Result<(), super::StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= USER_MODEL_SCHEMA_VERSION {
-        return Ok(());
-    }
-    if version != USER_MODEL_SCHEMA_VERSION - 1 {
-        return Err(super::StoreError::MalformedRecord);
-    }
-
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        r#"CREATE TABLE user_model_aggregates(
-               model_id TEXT PRIMARY KEY,
-               scope_json TEXT NOT NULL,
-               project_id TEXT REFERENCES projects(id),
-               state_revision INTEGER NOT NULL CHECK(state_revision>=0),
-               evidence_cursor INTEGER NOT NULL CHECK(evidence_cursor>=0),
-               source_set_revision INTEGER NOT NULL CHECK(source_set_revision>=0),
-               controls_json TEXT NOT NULL,
-               active_revision_id TEXT,
-               last_actor_json TEXT,
-               CHECK(
-                   (project_id IS NULL AND json(scope_json)='"OwnerGlobal"')
-                   OR
-                   (project_id IS NOT NULL
-                       AND json_type(scope_json,'$.Project')='text'
-                       AND json_extract(scope_json,'$.Project')=project_id)
-               )
-           );
-           CREATE TABLE user_model_sources(
-               model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-               source_id TEXT NOT NULL,
-               registered_revision INTEGER NOT NULL CHECK(registered_revision>0),
-               source_json TEXT NOT NULL,
-               PRIMARY KEY(model_id,source_id)
-           );
-           CREATE INDEX user_model_sources_by_registration
-               ON user_model_sources(model_id,registered_revision,source_id);
-           CREATE TABLE user_model_episodes(
-               model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-               evidence_cursor INTEGER NOT NULL CHECK(evidence_cursor>0),
-               episode_id TEXT NOT NULL,
-               source_id TEXT NOT NULL,
-               dedup_key TEXT NOT NULL,
-               episode_json TEXT NOT NULL,
-               PRIMARY KEY(model_id,evidence_cursor),
-               UNIQUE(model_id,episode_id),
-               UNIQUE(model_id,source_id,dedup_key),
-               FOREIGN KEY(model_id,source_id)
-                   REFERENCES user_model_sources(model_id,source_id)
-           );
-           CREATE TABLE user_model_revisions(
-               model_id TEXT NOT NULL REFERENCES user_model_aggregates(model_id),
-               revision_id TEXT NOT NULL UNIQUE,
-               revision_number INTEGER NOT NULL CHECK(revision_number>0),
-               previous_revision_id TEXT,
-               revision_json TEXT NOT NULL,
-               PRIMARY KEY(model_id,revision_id),
-               UNIQUE(model_id,revision_number)
-           );"#,
-    )?;
-    transaction.pragma_update(None, "user_version", USER_MODEL_SCHEMA_VERSION)?;
-    transaction.commit()?;
-    Ok(())
-}
 
 /// Coherent current metadata and the active model revision for one owner/model scope.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

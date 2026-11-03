@@ -9,27 +9,6 @@ pub enum SeatTurnLimit {
     Unlimited,
 }
 
-pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 24 {
-        return Ok(());
-    }
-    if version != 23 {
-        return Err(StoreError::MalformedRecord);
-    }
-
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE seat_turn_limits(
-             seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
-             max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds > 0)
-         );
-         PRAGMA user_version=24;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
 impl Store {
     /// Persists an unattended tool-round limit for a seat.
     ///
