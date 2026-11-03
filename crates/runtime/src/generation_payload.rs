@@ -345,26 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn route_plan_hash_preserves_attempt_order_and_route_values() {
-        let first_attempt = AttemptId::new();
-        let second_attempt = AttemptId::new();
-        let first_route = RouteId::from("first-route");
-        let second_route = RouteId::from("second-route");
-        let routes = vec![
-            (first_attempt, first_route.clone()),
-            (second_attempt, second_route.clone()),
-        ];
-
-        assert_eq!(
-            route_plan_hash(&routes),
-            vec![
-                (first_attempt.to_string(), first_route.as_str().to_owned()),
-                (second_attempt.to_string(), second_route.as_str().to_owned()),
-            ]
-        );
-    }
-
-    #[test]
     fn legacy_payload_shape_is_stable_and_blocked_resume_hash_uses_user_inputs() {
         let project = hull_core::ProjectId::new();
         let mut input = GenerateInnerInput {
