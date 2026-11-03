@@ -1,4 +1,15 @@
 use super::*;
+use crate::is_route_fallback_error;
+
+#[test]
+fn max_tokens_failure_is_eligible_for_effect_free_route_fallback() {
+    assert!(is_route_fallback_error(&RuntimeError::Provider(
+        ProviderError::MaxTokens
+    )));
+    assert!(!is_route_fallback_error(&RuntimeError::Provider(
+        ProviderError::ContextWindowExceeded
+    )));
+}
 
 struct PartialToolThenTransientProvider {
     calls: Arc<AtomicUsize>,
