@@ -776,7 +776,7 @@ impl Store {
             // complete_without_generation cannot release this operation as a held-message path.
             // If the owner was abandoned while the synchronous Store call was in flight, binding
             // fails and the abandoned permit keeps the project closed for recovery.
-            operation.bind_generation(run, attempt)?;
+            operation.bind_generation(self, run, attempt)?;
         }
         Ok(admission)
     }
