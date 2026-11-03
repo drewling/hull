@@ -196,6 +196,11 @@ impl Provider for ManualSummaryProvider {
                     !matches!(block, ContentBlock::Text { text } if text.contains("Hull instruction warning:"))
                 })
             }), "display-only instruction warnings must not enter summary input");
+            assert!(request.messages().iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent"))
+                })
+            }), "the pinned chat task input must be included in compact history");
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
@@ -562,14 +567,29 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         })
         .await
         .unwrap();
+    let authored_input = runtime
+        .write_task_execution_input_artifact(
+            project,
+            task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Authored compact intent".into(),
+                }],
+            )],
+        )
+        .await
+        .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateTask {
+        .submit(RuntimeCommand::CreateTaskWithInput {
             command_id: CommandId::new(),
             project,
             task,
             title: "finish the migration plan".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: None,
             owner: seat,
+            input: authored_input,
         })
         .await
         .unwrap();
@@ -727,13 +747,19 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         "receipt replay must not summarize again"
     );
 
-    let history = runtime.load_transcript_history(run).await.unwrap();
+    let durable_history_after = runtime.load_transcript_history(run).await.unwrap();
     assert_eq!(
-        history, durable_history,
+        durable_history_after, durable_history,
         "compaction preserves the durable warning"
     );
-    let history = generation_activation::transcript_without_builtin_prompt(&history);
-    assert_eq!(history, source_history);
+    let history = runtime
+        .load_completed_chat_history(project, seat, task)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), source_history.len() + 1);
+    assert!(history[0].content().iter().any(|block| {
+        matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
+    }));
     let operation = runtime.begin_project_operation(project).await.unwrap();
     let state = runtime
         .load_summary_candidate_for_generation(context_compaction::LoadSummaryCandidateRequest {
@@ -742,7 +768,7 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
             authority_run: run,
             authority_attempt: attempt,
             fence: lease.fence,
-            history,
+            history: history.clone(),
             finalization: Arc::new(tokio::sync::Mutex::new(())),
             cancellation: CancellationToken::new(),
             operation: operation.reference(),
@@ -753,7 +779,7 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .candidate
         .expect("manual summary is available to later generation");
     assert_eq!(candidate.content_hash, receipt.checkpoint_hash);
-    assert!(candidate.checkpoint.covers_prefix(&source_history));
+    assert!(candidate.checkpoint.covers_prefix(&history));
     operation
         .complete_without_generation(&runtime)
         .await

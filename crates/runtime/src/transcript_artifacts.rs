@@ -13,6 +13,45 @@ use std::{
 };
 
 impl Runtime {
+    pub(super) async fn load_completed_chat_history(
+        &self,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+        current_task: hull_core::TaskId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let sources = self
+            .store_call(move |store| {
+                store.completed_chat_history_sources(project, seat, current_task)
+            })
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            let mut history = Vec::new();
+            for source in sources {
+                let input = crate::workflows::read_work_execution_input(
+                    &artifact_root,
+                    project,
+                    source.input(),
+                )?;
+                history.extend(input.messages);
+                for transcript in source.transcripts() {
+                    history.push(read_transcript(
+                        &artifact_root.join(transcript.artifact.path.as_str()),
+                        &transcript.artifact.content_hash,
+                    )?);
+                }
+            }
+            let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
+            Ok(history
+                .into_iter()
+                .filter(|message| !matches!(message.role(), hull_core::Role::System))
+                .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+                .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
+                .collect())
+        })
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_transcript(
         &self,
