@@ -20,6 +20,8 @@ pub(crate) struct SeatTodoView {
     target: SeatViewTarget,
     state: TodoPlanLoadState,
     expanded: bool,
+    has_completed_initial_load: bool,
+    initial_expansion_override: Option<bool>,
     plan_scroll: ScrollHandle,
     theme: Theme,
     load_task: Option<Task<()>>,
@@ -39,6 +41,8 @@ impl SeatTodoView {
             target,
             state: TodoPlanLoadState::Loading,
             expanded: false,
+            has_completed_initial_load: false,
+            initial_expansion_override: None,
             plan_scroll: ScrollHandle::new(),
             theme: *theme,
             load_task: None,
@@ -62,6 +66,8 @@ impl SeatTodoView {
         self.target = target;
         self.state = TodoPlanLoadState::Loading;
         self.expanded = false;
+        self.has_completed_initial_load = false;
+        self.initial_expansion_override = None;
         self.plan_scroll = ScrollHandle::new();
         self.cue_measure_scheduled = false;
         self.load(cx);
@@ -116,11 +122,19 @@ impl SeatTodoView {
     fn apply_result(&mut self, result: Result<TodoPlan, ProjectLoadError>) {
         self.state = match result {
             Ok(plan) => {
-                self.expanded = !plan.items.is_empty();
+                if !self.has_completed_initial_load {
+                    self.expanded = self
+                        .initial_expansion_override
+                        .take()
+                        .unwrap_or_else(|| plan_has_blocked_step(&plan));
+                    self.has_completed_initial_load = true;
+                }
                 TodoPlanLoadState::Ready(plan)
             }
             Err(error) => {
                 self.expanded = true;
+                self.has_completed_initial_load = true;
+                self.initial_expansion_override = None;
                 TodoPlanLoadState::Failed(error)
             }
         };
@@ -167,6 +181,9 @@ impl SeatTodoView {
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.expanded = !this.expanded;
+                if !this.has_completed_initial_load {
+                    this.initial_expansion_override = Some(this.expanded);
+                }
                 cx.notify();
             }))
             .child(
@@ -359,12 +376,15 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         .iter()
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
-    let blocked = plan.items.iter().any(|item| item.blocked_reason.is_some());
     let mut summary = format!("{completed} of {} done", plan.items.len());
-    if blocked {
+    if plan_has_blocked_step(plan) {
         summary.push_str(" · Blocked");
     }
     summary
+}
+
+fn plan_has_blocked_step(plan: &TodoPlan) -> bool {
+    plan.items.iter().any(|item| item.blocked_reason.is_some())
 }
 
 fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
@@ -553,13 +573,8 @@ mod tests {
                         blocked_reason: None,
                     }],
                 };
-                view.state = TodoPlanLoadState::Ready(plan.clone());
-                view.expanded = false;
                 view.apply_projection(current_target, Ok(plan.clone()), cx);
-                assert!(
-                    !view.expanded,
-                    "an unrelated event keeps the plan collapsed"
-                );
+                assert!(!view.expanded, "the first unblocked plan stays collapsed");
 
                 plan.revision += 1;
                 plan.items[0].title = "Updated step".into();
@@ -567,6 +582,29 @@ mod tests {
                 assert!(
                     !view.expanded,
                     "a changed plan keeps the user's expansion state"
+                );
+
+                let blocked_target = SeatViewTarget {
+                    project,
+                    seat: hull_core::SeatId::new(),
+                    epoch: 3,
+                };
+                view.set_target(data.clone(), blocked_target, cx);
+                let blocked_plan = TodoPlan {
+                    project,
+                    seat: blocked_target.seat,
+                    revision: 1,
+                    items: vec![TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Blocked step".into(),
+                        status: TodoStatus::InProgress,
+                        blocked_reason: Some("Needs input".into()),
+                    }],
+                };
+                view.apply_projection(blocked_target, Ok(blocked_plan.clone()), cx);
+                assert!(
+                    view.expanded,
+                    "a blocked plan auto-expands on its seat's first load"
                 );
             });
         });
@@ -622,13 +660,13 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.load_task.take();
                 view.load_generation = view.load_generation.wrapping_add(1);
-                view.state = TodoPlanLoadState::Ready(TodoPlan {
+                view.apply_result(Ok(TodoPlan {
                     project,
                     seat: target.seat,
                     revision: 1,
                     items: Vec::new(),
-                });
-                view.expanded = false;
+                }));
+                assert!(!view.expanded, "an empty plan stays collapsed");
                 cx.notify();
             });
         });
@@ -660,6 +698,13 @@ mod tests {
         });
         assert_focused_button(window, "Expand work plan");
 
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert_refresh_preserves_collapse(view, project, target.seat);
+                cx.notify();
+            });
+        });
+
         window.simulate_keystrokes("tab");
         assert_focused_button(window, "Refresh");
         let generation_before_refresh = window.update(|_, cx| view.read(cx).load_generation);
@@ -674,6 +719,29 @@ mod tests {
         drop(view);
         drop(runtime);
         drop(executor);
+    }
+
+    fn assert_refresh_preserves_collapse(
+        view: &mut SeatTodoView,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+    ) {
+        view.state = TodoPlanLoadState::Loading;
+        view.apply_result(Ok(TodoPlan {
+            project,
+            seat,
+            revision: 2,
+            items: vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "New blocked step".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: Some("Needs input".into()),
+            }],
+        }));
+        assert!(
+            !view.expanded,
+            "a refresh that adds a blocked step preserves the user's collapse"
+        );
     }
 
     #[test]
@@ -699,6 +767,10 @@ mod tests {
         };
 
         assert_eq!(plan_summary(&plan), "1 of 2 done");
+
+        let mut blocked_plan = plan;
+        blocked_plan.items[1].blocked_reason = Some("Needs input".into());
+        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Blocked");
     }
 
     #[test]
