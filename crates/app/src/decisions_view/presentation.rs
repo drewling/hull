@@ -85,7 +85,8 @@ impl DecisionsView {
 
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
-            .h(px(LIST_ROW_HEIGHT))
+            .h(px(LIST_ROW_HEIGHT + spacing::XS))
+            .pt(px(spacing::XS))
             .flex()
             .items_center()
             .gap_1()

@@ -1184,12 +1184,12 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         outcome,
         WakeDispatchOutcome::Dispatched { wake: dispatched, .. } if dispatched == wake.id
     ));
-    assert!(
+    assert_eq!(
         runtime
             .pending_wakes_due(project, Timestamp::now(), 8)
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let transcript = cli::execute(
