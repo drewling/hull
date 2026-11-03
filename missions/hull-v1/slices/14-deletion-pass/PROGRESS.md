@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Measured 14:00Z from `gh`: since 10:00Z another 28 merged refactor/test/perf PRs, +484 −7,801, net −7,317, on top of −18,439 by 10:00Z (41 PRs). Total about −25.7k net. Rust lines on staging: 263,923 (`git ls-files 'crates/*.rs' | xargs cat | wc -l`, 14:00Z), from about 289k at start. Queued and unmerged: recovery gate (Area 5 B, about −2.4k), item 20 (−2.5k), CLI cuts (−1.9k), dead-fn sweep (−0.9k), capture_seed fixtures (−0.7k), Learned, routine editor, host_config tests. Biggest so far: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Measured 22:30Z from `gh`: refactor/test/perf PRs merged 2026-11-03 total about −29.8k net (−18,439 by 10:00Z, −7,317 10:00Z to 14:00Z, then 31 PRs, +774 −4,856, net −4,082 to 22:30Z). Rust lines on staging: 266,578 (`git ls-files 'crates/*.rs' | xargs cat | wc -l`), from about 289k at start. It is up 2.7k since 14:00Z (263,923) because feature and fix PRs landed alongside. Deletion pace slowed after 14:00Z. Still queued: recovery gate (Area 5 B), item 20, CLI command cuts, Chat Find, routine editor 7b, Recently done detail simplify. Biggest so far: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
