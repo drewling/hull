@@ -4,7 +4,7 @@ State: in progress.
 
 ## Built
 
-- Runtime prompt composition and `hull seat ID context` expose ordered instruction layers, source diagnostics and truncation. App Context preview is read-only and preserves the draft.
+- Runtime prompt composition and `hull seat ID context` expose ordered instruction layers, source diagnostics and truncation. The App-only Context Inspector and its read-capacity adapter were removed. The Context Ring remains spec-only and was not implemented.
 - Runtime hosts `project.edit`, `project.apply_patch`, `project.grep`, `project.glob` and `project.list_dir`. Edits require an exact read receipt; patches validate and stage all changes before writing. Project-root, symlink and output limits apply.
 - Anthropic Messages requests opt into default ephemeral prompt caching. A local request-body test checks the cache control while preserving system and user content. The one-hour idle TTL and OpenAI cache-key/retention behaviors are not included in this change.
 - Runtime/CLI Undo restores only unchanged Runtime-managed project files from retained before-images; conflicting paths remain untouched. Shell side effects are not undoable.
@@ -23,12 +23,12 @@ State: in progress.
 - Prove manual compaction and admitted checkpoint discovery/resume through App and CLI after restart. Crash-before-admission, cancellation/finalization races, non-Unix artifact privacy and cross-Runtime recovery remain open.
 - Prove the native App truncation warning and real-model flow. Source bounds and warning persistence do not prove recovery of an already admitted run.
 - Prove native Retry interaction and real-provider continuation for a loop-interrupted run. Inbox acknowledgement alone does not resume work; the explicit Retry action must preserve the answer draft and exact command binding.
-- Complete prompt preview acceptance for slash typing, Copy/Retry, small windows and light/dark states. Exact local per-layer token counts and separate tool/MCP schema counts are unavailable; overrides currently affect preview, not generation.
+- App prompt Inspector acceptance is out of scope after its removal. Exact local per-layer token counts and separate tool/MCP schema counts remain unavailable; overrides currently affect context output, not generation.
 - Saved-CWD dispatch and invalid-path focused tests pass on the separate dev target; the broader Runtime projection, root-containment, and generation/preview parity suite remains pending serialized QA.
 - Complete system-prompt/context and prompt-cache requirements. Anthropic default ephemeral caching is wired, but the one-hour idle TTL, OpenAI cache key/retention, and complete app/CLI acceptance remain open. Cache visibility must reflect reported per-turn/per-seat reads and writes only; absent provider or legacy values are not zero.
 
 ## Next
 
 1. Complete the real-cheap-model App/CLI harness journey, including restart and checkpoint recovery.
-2. Close native Retry, truncation-warning and prompt-preview interaction proof.
+2. Close native Retry and truncation-warning proof; App prompt Inspector interaction proof is removed with the Inspector.
 3. Finish truthful cache visibility and remaining prompt/context requirements, then complete slice review.
