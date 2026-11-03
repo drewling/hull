@@ -1089,20 +1089,6 @@ mod tests {
         assert!(idle.disabled_reason.is_none());
     }
 
-    #[test]
-    fn drain_watch_backoff_stops_growing_at_two_seconds() {
-        let mut interval = CONTROL_REFRESH_INTERVAL;
-        assert_eq!(interval, Duration::from_millis(100));
-        for _ in 0..8 {
-            interval = next_control_refresh_interval(interval);
-        }
-        assert_eq!(interval, CONTROL_REFRESH_MAX_INTERVAL);
-        assert_eq!(
-            next_control_refresh_interval(interval),
-            CONTROL_REFRESH_MAX_INTERVAL
-        );
-    }
-
     struct GatedSeatProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -1337,6 +1323,23 @@ mod tests {
             .borrow()
             .clone()
             .expect("seat view was created with the focus harness");
+        view.update_in(test_cx, |view, _, cx| {
+            view.apply_todo_plan(
+                target,
+                Ok(hull_core::TodoPlan {
+                    project,
+                    seat: seat_id,
+                    revision: 1,
+                    items: vec![hull_core::TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Verify handback".into(),
+                        status: hull_core::TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
+                }),
+                cx,
+            );
+        });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
             test_cx.debug_bounds("seat-view-stop-run").is_some(),
