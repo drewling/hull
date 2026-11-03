@@ -197,16 +197,12 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
             tavily_endpoint,
         ),
     ]);
+    let cancellation = CancellationToken::new();
 
     let first = tool
-        .search(
-            "bounded test query".to_owned(),
-            4,
-            &CancellationToken::new(),
-            None,
-        )
+        .search("bounded test query".to_owned(), 4, &cancellation, None)
         .await
-        .expect("first loopback search returns a bounded result");
+        .unwrap_or_else(|_| panic!("first loopback search returns a bounded result"));
     assert_eq!(first.status, "partial");
     assert_eq!(first.attempts[0].provider, "duckduckgo");
     let exa_attempt = first
@@ -221,14 +217,9 @@ async fn search_429_cools_one_route_before_fallback_and_skips_its_next_attempt()
     assert_eq!(first.results[0].provider, "tavily");
 
     let second = tool
-        .search(
-            "repeat query".to_owned(),
-            4,
-            &CancellationToken::new(),
-            None,
-        )
+        .search("repeat query".to_owned(), 4, &cancellation, None)
         .await
-        .expect("fallback loopback search returns a bounded result");
+        .unwrap_or_else(|_| panic!("fallback loopback search returns a bounded result"));
     assert_eq!(second.status, "partial");
     assert_eq!(second.attempts[0].provider, "duckduckgo");
     let exa_attempt = second
