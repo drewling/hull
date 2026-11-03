@@ -1,5 +1,5 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
-use crate::{Runtime, RuntimeCommand, eligible_seat_ids};
+use crate::{Runtime, RuntimeCommand};
 use hull_core::{
     Actor, AttemptId, ContentBlock, DeliveryPolicy, Message, MessageId, ProjectId, QueueItemId,
     Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
@@ -23,15 +23,6 @@ pub(super) async fn work_create(
     artifact_root: &Path,
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
-    let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let mut seat = select_work_seat(&roster, seat)?;
-    let seat_delivery_paused = roster.seats.iter().any(|candidate| {
-        candidate.seat == seat
-            && matches!(
-                &candidate.delivery.desired_policy,
-                ViewAvailability::Available(DeliveryPolicy::Paused)
-            )
-    });
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let prompt = prompt.trim();
     if prompt.is_empty() {
@@ -41,17 +32,36 @@ pub(super) async fn work_create(
         .parent()
         .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
     let start_route = configured_work_route(runtime, data_dir).await?;
-    if start_route.is_some() {
-        seat = runtime
+    let requested_seat = seat
+        .map(|seat| parse_id::<SeatId>(seat, "seat"))
+        .transpose()?;
+    let (seat, seat_delivery_paused) = if start_route.is_some() {
+        let seat = runtime
             .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
                 request_id: hull_core::CommandId::new(),
                 project,
-                candidate_seat: seat,
-                explicitly_selected_seat: Some(seat),
+                candidate_seat: requested_seat.unwrap_or_else(SeatId::new),
+                explicitly_selected_seat: requested_seat,
             })
             .await?
             .seat;
-    }
+        let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+        let seat_delivery_paused = !matches!(roster.availability, ViewAvailability::Available(()))
+            || roster
+                .seats
+                .iter()
+                .find(|candidate| candidate.seat == seat)
+                .is_some_and(|candidate| {
+                    !matches!(
+                        &candidate.delivery.desired_policy,
+                        ViewAvailability::Available(DeliveryPolicy::Automatic)
+                    )
+                });
+        (seat, seat_delivery_paused)
+    } else {
+        let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+        (queue_work_owner(&roster, requested_seat)?, false)
+    };
     let title = task_title(prompt);
     let route_configured = start_route.is_some();
     let task = TaskId::new();
@@ -222,29 +232,28 @@ async fn selected_project(
     Ok(project)
 }
 
-fn select_work_seat(
+fn queue_work_owner(
     snapshot: &SeatViewSnapshot,
-    requested: Option<&str>,
+    requested: Option<SeatId>,
 ) -> Result<SeatId, CliError> {
     if !matches!(snapshot.availability, ViewAvailability::Available(())) {
         return Err(CliError(
             "seat availability is unknown; try again later".into(),
         ));
     }
-    let eligible = eligible_seat_ids(snapshot);
     if let Some(requested) = requested {
-        let requested = parse_id::<SeatId>(requested, "seat")?;
-        return eligible
-            .into_iter()
-            .find(|seat| *seat == requested)
-            .ok_or_else(|| {
-                CliError("that seat is unavailable; choose another seat or Auto".into())
-            });
+        return snapshot
+            .seats
+            .iter()
+            .any(|seat| seat.seat == requested)
+            .then_some(requested)
+            .ok_or_else(|| CliError("that seat is not in this project".into()));
     }
-    eligible
+    snapshot
+        .seats
         .first()
-        .copied()
-        .ok_or_else(|| CliError("no available seat; choose a seat or try again later".into()))
+        .map(|seat| seat.seat)
+        .ok_or_else(|| CliError("this project has no seat to own queued work".into()))
 }
 
 async fn start_created_work(

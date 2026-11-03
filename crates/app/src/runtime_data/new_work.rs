@@ -14,11 +14,10 @@ mod read;
 mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
-pub(crate) use command::available_seat_ids;
 #[cfg(test)]
 use command::work_input;
 #[cfg(test)]
-use command::{start_owner, work_start_plan};
+use command::work_start_plan;
 use input::matches_start_work_press_enter;
 
 use std::collections::BTreeMap;
@@ -181,37 +180,14 @@ pub(crate) struct NewWorkComposer {
 }
 
 impl NewWorkComposer {
-    fn error_message(
-        &self,
-        draft: &WorkDraft,
-        visible_validation: Option<&str>,
-        available_seats: &[SeatId],
-        selected_owner: Option<SeatId>,
-    ) -> Option<String> {
-        self.submit_attempted
-            .then(|| {
-                self.status
-                    .error
-                    .clone()
-                    .or_else(|| visible_validation.map(str::to_owned))
-                    .or_else(|| {
-                        (!draft.routine_intent
-                            && self.status.roster_authority == RosterAuthority::Authoritative
-                            && available_seats.is_empty()
-                            && !self.status.seats.is_empty())
-                    .then(|| {
-                        "No idle seat is available for this project. Try again when a seat is free."
-                            .to_owned()
-                    })
-                    })
-                    .or_else(|| {
-                        (!draft.routine_intent && draft.seat.is_some() && selected_owner.is_none())
-                            .then(|| {
-                                "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                            })
-                    })
-            })
-            .flatten()
+    fn error_message(&self, visible_validation: Option<&str>) -> Option<String> {
+        if !self.submit_attempted {
+            return None;
+        }
+        self.status
+            .error
+            .clone()
+            .or_else(|| visible_validation.map(str::to_owned))
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -256,7 +232,7 @@ impl NewWorkComposer {
             return Some(reason);
         }
         (!draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading)
-            .then_some("Loading available seats")
+            .then_some("Loading project seats")
             .or_else(|| {
                 (!draft.routine_intent
                     && self.status.roster_authority != RosterAuthority::Authoritative)
@@ -267,18 +243,6 @@ impl NewWorkComposer {
                     .then(|| self.data.default_route_presentation().disabled_reason)
                     .flatten()
                     .map(|_| "Check provider sign-in and route settings")
-            })
-            .or_else(|| {
-                let available = available_seat_ids(project, &self.status.seats);
-                (!draft.routine_intent && draft.seat.is_some_and(|seat| !available.contains(&seat)))
-                    .then_some("Choose Auto or an available seat")
-            })
-            .or_else(|| {
-                (!draft.routine_intent
-                    && self.status.roster_authority == RosterAuthority::Authoritative
-                    && !self.status.seats.is_empty()
-                    && available_seat_ids(project, &self.status.seats).is_empty())
-                .then_some("No idle seat is available for this project")
             })
     }
 
@@ -314,15 +278,6 @@ impl NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
-        let available_seats = self
-            .status
-            .selected_project
-            .map_or_else(Vec::new, |project| {
-                available_seat_ids(project, &self.status.seats)
-            });
-        let selected_owner = draft
-            .seat
-            .filter(|selected| available_seats.contains(selected));
         let default_route = self.data.default_route_presentation();
         let seat_label = draft
             .seat
@@ -342,26 +297,14 @@ impl NewWorkComposer {
             } else {
                 None
             };
-        let send_disabled_reason = send_disabled_reason
-            .or_else(|| {
-                (!draft.routine_intent && draft.seat.is_some() && selected_owner.is_none())
-                    .then(|| "That seat is unavailable. Choose Auto or another seat.".to_owned())
-            })
-            .or_else(|| {
-                (!draft.routine_intent
-                    && available_seats.is_empty()
-                    && !self.status.seats.is_empty())
-                .then(|| "No idle seat is available for this project.".to_owned())
-            })
-            .or_else(|| {
-                draft
-                    .ask
-                    .trim()
-                    .is_empty()
-                    .then(|| "Write a task to start.".to_owned())
-            });
-        let error =
-            self.error_message(&draft, visible_validation, &available_seats, selected_owner);
+        let send_disabled_reason = send_disabled_reason.or_else(|| {
+            draft
+                .ask
+                .trim()
+                .is_empty()
+                .then(|| "Write a task to start.".to_owned())
+        });
+        let error = self.error_message(visible_validation);
 
         ComposerPresentation {
             project_name,
@@ -586,11 +529,12 @@ impl NewWorkComposer {
 
     fn model_picker_seat(&self) -> Option<SeatId> {
         let project = self.status.selected_project?;
-        let available = available_seat_ids(project, &self.status.seats);
-        match self.drafts.get(&project).and_then(|draft| draft.seat) {
-            Some(seat) => available.contains(&seat).then_some(seat),
-            None => available.first().copied(),
-        }
+        let selected = self.drafts.get(&project).and_then(|draft| draft.seat);
+        selected
+            .filter(|seat| self.status.seats.iter().any(|item| item.seat == *seat))
+            // Auto's final owner is chosen by Store at admission. This first roster seat is only
+            // the model picker's display context, never a work-start eligibility decision.
+            .or_else(|| self.status.seats.first().map(|seat| seat.seat))
     }
 
     fn set_model_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -1400,19 +1344,6 @@ mod tests {
             &content[1],
             ContentBlock::Text { text } if text == "/review src/main.rs"
         ));
-    }
-
-    #[test]
-    fn auto_start_uses_candidate_only_for_authoritative_empty_roster() {
-        let candidate = SeatId::new();
-        let existing = SeatId::new();
-        assert_eq!(start_owner(None, &[], true, candidate), Some(candidate));
-        assert_eq!(start_owner(None, &[], false, candidate), None);
-        assert_eq!(
-            start_owner(None, &[existing], false, candidate),
-            Some(existing)
-        );
-        assert_eq!(start_owner(Some(existing), &[], true, candidate), None);
     }
 
     #[gpui::test]
