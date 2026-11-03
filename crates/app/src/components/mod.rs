@@ -1,8 +1,12 @@
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 
+mod copy_button;
 mod list_state;
+mod markdown;
 mod status_chip;
 
+pub(crate) use copy_button::copy_button;
+pub(crate) use markdown::markdown_text;
 pub(crate) use list_state::{
     empty_state, error_state, error_state_with_debug_selector, loading_state,
 };
