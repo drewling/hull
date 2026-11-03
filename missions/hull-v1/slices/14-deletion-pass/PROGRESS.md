@@ -121,3 +121,4 @@ Status: active. Target: 50k+ lines removed. Measured 14:00Z from `gh`: since 10:
 - Project home no longer renders the Seat plans section (ia.md Project home item 4), net -191. The seat view's own plan strip and its loader stay.
 - Item 14 (Project home), part 2: removed the Seats list from Project home (ia.md item 4) with its dead helpers, the seat preselect path in New work and its test, net -260. The header still shows working/idle counts. Remaining item 14: legacy rootless fallback is core-app-split's.
 - Sidebar footer provider usage chip removed (#1351, net -523): not in ia.md, sidebar.md, GOAL or GOAL-V2. Cost stays on Project home and the seat view; the context ring is separate. Runtime provider_usage_snapshot and the CLI pipe stay.
+- Sidebar provider usage chip restored (percent used, 5-hour and weekly windows in its menu), without the capture fixture flag. Do not cut it again.

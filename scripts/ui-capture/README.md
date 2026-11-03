@@ -45,8 +45,6 @@ scripts/ui-capture/capture.sh target/shots/usage-95 dark 1280x800 scripts/ui-cap
 
 Use `--capture-fixture` only for an intentional visual fixture. The data directory is required, must already exist, and must be scratch space outside `~/Library/Application Support/Hull`. Fixture mode starts no Runtime and writes nothing. For real Runtime capture against scratch storage, omit `--capture-fixture` and pass `--data-dir "$CAPTURE_DATA"` after `--`.
 
-`--capture-usage-fixture 80|95` is capture-only and requires `--capture-fixture`. It renders a clearly named `Fixture` provider at the warning or error threshold to verify the ring treatment. These illustrative values are not Runtime data, are never enabled in ordinary launches, and are not stored in the app's data directory.
-
 For a real Runtime proposal-review capture, seed an isolated scratch database with the labelled deterministic fake provider, then launch the app against that directory. The proposal rows are real Store-admitted decisions, not UI mocks. `--single-option-proposal-fixture` makes the long rollout question contain one choice for narrow-layout proof:
 
 ```sh
