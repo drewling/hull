@@ -39,7 +39,7 @@
 <text x="1076" y="555" class="body ink">Use distinct, labeled actions.</text>
 <text x="1076" y="581" class="small muted">Stop closes the mic and starts transcription.</text>
 <text x="1076" y="605" class="small muted">Cancel immediately ends capture and discards audio.</text>
-<text x="1076" y="629" class="small muted">No submit, send, or PTY dispatch from either action.</text>
+<text x="1076" y="629" class="small muted">Neither action submits or executes work.</text>
 
 <!-- Transcribing and review -->
 <text x="56" y="718" class="h ink">03 · Transcribing → reviewable draft</text>

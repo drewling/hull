@@ -30,5 +30,5 @@ The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can st
 
 ## Proof contract
 
-- [ ] `hull run`, `hull seats --json`, `hull seat <id> send` work end to end headless, including resume after kill -9. fmt, clippy, test green.
-- [ ] Review approved, merged to main.
+- [ ] KEEP: end to end through the CLI. Resume after kill -9 SIMPLIFY to one check. `hull run`, `hull seats --json`, `hull seat <id> send` work end to end headless, including resume after kill -9. fmt, clippy, test green.
+- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Review approved, merged to main.

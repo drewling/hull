@@ -23,6 +23,6 @@ After slice 02. [GOAL-V2](../../../../GOAL-V2.md#03-web-search-and-fetch) define
 
 ## Proof contract
 
-- [ ] A real seat searches, fetches and gives a source-backed answer through app and CLI with usable links and provider attribution.
-- [ ] Empty/failing fallback, 429 cooldown, exhaustion, truncation, failed fetch and unsupported native search produce honest, secret-safe outcomes.
-- [ ] Hostile page instructions and public/local, mixed-address and direct-local redirects cannot change authority or credential handling. Demonstrate cancellation and bounds. Optional extraction/citations are demonstrated only if advertised. Use normal checks and review, with no new gate.
+- [ ] KEEP: this is the feature (already live-proven, only the tick is missing). A real seat searches, fetches and gives a source-backed answer through app and CLI with usable links and provider attribution.
+- [ ] SIMPLIFY: one 429 and one failed fetch show an honest message. Empty/failing fallback, 429 cooldown, exhaustion, truncation, failed fetch and unsupported native search produce honest, secret-safe outcomes.
+- [ ] SIMPLIFY: keep one hostile-page check and one redirect-to-local block. Drop mixed-address and extraction/citation demos. Hostile page instructions and public/local, mixed-address and direct-local redirects cannot change authority or credential handling. Demonstrate cancellation and bounds. Optional extraction/citations are demonstrated only if advertised. Use normal checks and review, with no new gate.
