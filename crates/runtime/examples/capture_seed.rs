@@ -788,6 +788,8 @@ async fn seed_sidebar_fixture(
                 project,
                 mission,
                 name: "Hull v1 sidebar".into(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await?;
@@ -811,6 +813,8 @@ async fn seed_sidebar_fixture(
                 project,
                 mission: second_mission,
                 name: "User model".into(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await?;

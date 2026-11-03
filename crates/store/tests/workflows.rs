@@ -67,6 +67,8 @@ fn create_mission_and_slice(store: &Store, project: ProjectId) -> (MissionId, Sl
             project,
             mission,
             name: "Mission".to_owned(),
+            goal: None,
+            done_condition: None,
         })
         .unwrap();
     let slice = SliceId::new();
@@ -178,6 +180,8 @@ fn project_mission_slice_work_and_snapshot_replay_after_reopen() {
             project,
             mission,
             name: "Mission".to_owned(),
+            goal: None,
+            done_condition: None,
         })
         .unwrap();
     store
@@ -414,6 +418,8 @@ fn mission_slice_parentage_is_enforced_and_creation_replays() {
         project,
         mission,
         name: "Mission".to_owned(),
+        goal: None,
+        done_condition: None,
     };
     let mission_receipt = store.create_mission(create_mission.clone()).unwrap();
     assert_eq!(
@@ -438,6 +444,8 @@ fn mission_slice_parentage_is_enforced_and_creation_replays() {
             project,
             mission: other_mission,
             name: "Other mission".to_owned(),
+            goal: None,
+            done_condition: None,
         })
         .unwrap();
     let before = store.events_after(project, EventCursor::ZERO, 50).unwrap();

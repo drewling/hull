@@ -193,7 +193,6 @@ fn mount_runtime_startup_harness(
                     provider_usage_fixture: None,
                     capture_decision: None,
                     capture_answered: false,
-                    capture_retry_proposal: false,
                 },
             )
         });
@@ -238,7 +237,6 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
                     provider_usage_fixture: None,
                     capture_decision: None,
                     capture_answered: false,
-                    capture_retry_proposal: false,
                 },
             )
         });

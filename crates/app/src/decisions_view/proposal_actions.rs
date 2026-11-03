@@ -122,19 +122,6 @@ impl DecisionsView {
             let result = data.transition_model_proposal(input).await;
             let _ = this.update(cx, |this, cx| {
                 this.proposal_transition_in_flight = false;
-                // Capture-only fault injection: the store commits once, then the UI sees an
-                // unknown result so the existing Retry path can be captured. Retrying reuses
-                // the same command ID and therefore resolves the committed transition safely.
-                let result = if this.capture_retry_injection == CaptureRetryInjection::Armed
-                    && result.is_ok()
-                {
-                    this.capture_retry_injection = CaptureRetryInjection::Injected;
-                    Err(ProposalTransitionError::Retry(ProjectLoadError::from(
-                        hull_runtime::RuntimeError::ShuttingDown,
-                    )))
-                } else {
-                    result
-                };
                 match result {
                     Ok(_) => {
                         this.proposal_transition = None;

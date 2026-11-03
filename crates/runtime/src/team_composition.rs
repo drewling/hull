@@ -96,6 +96,8 @@ pub(super) async fn list_project_missions(
 #[serde(deny_unknown_fields)]
 struct CreateMissionArguments {
     name: String,
+    goal: Option<String>,
+    done_condition: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +133,20 @@ pub(super) async fn create_mission(
             message: "mission creation requires a nonempty name".into(),
         };
     }
+    if arguments
+        .goal
+        .as_ref()
+        .is_some_and(|value| value.trim().is_empty())
+        || arguments
+            .done_condition
+            .as_ref()
+            .is_some_and(|value| value.trim().is_empty())
+    {
+        return ToolOutcome::Error {
+            code: "invalid_mission_command".into(),
+            message: "mission goal and done condition must be nonempty when provided".into(),
+        };
+    }
     if cancellation.is_cancelled() {
         return ToolOutcome::Unknown {
             reason: "mission creation did not start; no change was applied".into(),
@@ -142,6 +158,8 @@ pub(super) async fn create_mission(
         project,
         mission,
         name: arguments.name,
+        goal: arguments.goal,
+        done_condition: arguments.done_condition,
     };
     match runtime.create_mission_for_lead(input, run, fence).await {
         Ok(_) => success(format!("Created mission {mission}.")),
