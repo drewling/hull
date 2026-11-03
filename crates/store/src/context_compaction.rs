@@ -1409,9 +1409,7 @@ mod tests {
                 &source_operation_ref,
             )
             .unwrap();
-        source_operation
-            .bind_generation(&running.store, run, attempt)
-            .unwrap();
+        source_operation.bind_generation(run, attempt).unwrap();
         running
             .store
             .transition_attempt(

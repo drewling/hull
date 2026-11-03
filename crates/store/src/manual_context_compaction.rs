@@ -120,7 +120,7 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
-        operation.bind_generation(&store, run, attempt).unwrap();
+        operation.bind_generation(run, attempt).unwrap();
         operation.complete_generation(&store).unwrap();
         CompletedSource {
             _directory: directory,
@@ -314,7 +314,7 @@ mod tests {
             )
             .unwrap();
         transcript_operation
-            .bind_generation(&source.store, source.run, source.attempt)
+            .bind_generation(source.run, source.attempt)
             .unwrap();
         transcript_operation
             .complete_generation(&source.store)
@@ -418,9 +418,7 @@ mod tests {
                 &intervening.as_ref(),
             )
             .unwrap();
-        intervening
-            .bind_generation(&source.store, run, attempt)
-            .unwrap();
+        intervening.bind_generation(run, attempt).unwrap();
         intervening.complete_generation(&source.store).unwrap();
 
         assert!(matches!(
