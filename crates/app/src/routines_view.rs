@@ -25,10 +25,6 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
-#[cfg(debug_assertions)]
-use hull_core::{
-    ArtifactRef, ContentHash, IANA_TZDATA_REVISION, NextDue, ProjectRelativePath, SourceRevision,
-};
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, QueueItemId,
@@ -39,14 +35,10 @@ use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
-#[cfg(debug_assertions)]
-use hull_runtime::{RoutineListItem, RoutineListPage};
 use hull_runtime::{RoutineNextRunPreview, WorkSnapshot};
 
 use crate::components::{empty_state, error_state, loading_state};
 use crate::shell::runtime_data::ProjectLoadError;
-#[cfg(debug_assertions)]
-use crate::shell::runtime_data::routines::RoutinePageLoadOutcome;
 use crate::shell::runtime_data::routines::RoutinesViewState;
 use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
@@ -69,69 +61,6 @@ pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
         gpui::KeyBinding::new("tab", gpui::NoAction, Some("RoutineEditor > Input")),
         gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("RoutineEditor > Input")),
     ]
-}
-
-// Debug-only fixtures for deterministic Routines review captures.
-#[cfg(debug_assertions)]
-fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
-    match std::env::var("HULL_ROUTINES_CAPTURE").as_deref() {
-        Ok("error") => Some(RoutinesCaptureFixture::LoadError),
-        Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
-        Ok("later-page-failure") => Some(RoutinesCaptureFixture::LaterPageFailure),
-        Ok("preview-error") => Some(RoutinesCaptureFixture::PreviewError),
-        Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
-        Ok("custom-weekly-editor") => Some(RoutinesCaptureFixture::CustomWeeklyEditor),
-        Ok("refreshed-conflict") => Some(RoutinesCaptureFixture::RefreshedConflict),
-        _ => None,
-    }
-}
-
-#[cfg(debug_assertions)]
-#[derive(Clone, Copy)]
-enum RoutinesCaptureFixture {
-    LoadError,
-    LastRuns,
-    LaterPageFailure,
-    PreviewError,
-    PrefilledEditor,
-    CustomWeeklyEditor,
-    RefreshedConflict,
-}
-
-#[cfg(debug_assertions)]
-fn last_runs_capture_next_due(routine: RoutineId) -> Option<NextDue> {
-    let resolved_at = chrono::DateTime::parse_from_rfc3339("2026-10-26T16:00:00Z")
-        .ok()
-        .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))?;
-    Some(NextDue {
-        nominal: NominalScheduledOccurrenceKey::Recurring {
-            routine,
-            revision: RoutineRevision::FIRST,
-            local: jiff::civil::date(2026, 10, 26).at(9, 0, 0, 0),
-            zone_name: "America/Los_Angeles".to_owned(),
-            tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
-        },
-        resolved_at: Some(resolved_at),
-    })
-}
-
-#[cfg(debug_assertions)]
-fn captured_last_run(
-    project: ProjectId,
-    routine: RoutineId,
-    state: hull_runtime::RoutineLastRunState,
-    at: Timestamp,
-) -> hull_runtime::RoutineLastRun {
-    hull_runtime::RoutineLastRun {
-        project,
-        routine,
-        occurrence: OccurrenceId::new(),
-        task: TaskId::new(),
-        obligation: QueueItemId::new(),
-        run: RunId::new(),
-        state,
-        at,
-    }
 }
 
 pub(crate) struct RoutinesView {
@@ -167,8 +96,6 @@ pub(crate) struct RoutinesView {
     selected_target: Option<SeatId>,
     weekly: Option<bool>,
     frequency_change: FrequencyChange,
-    #[cfg(debug_assertions)]
-    capture_fixture: Option<RoutinesCaptureFixture>,
     #[cfg(test)]
     page_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
 }
@@ -349,8 +276,6 @@ impl RoutinesView {
             }
         });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
-        #[cfg(debug_assertions)]
-        let capture_fixture = routines_capture_fixture();
         let view = Self {
             data,
             selection,
@@ -384,339 +309,12 @@ impl RoutinesView {
             selected_target: None,
             weekly: None,
             frequency_change: FrequencyChange::Unchanged,
-            #[cfg(debug_assertions)]
-            capture_fixture,
             #[cfg(test)]
             page_load_gate: None,
         };
-        #[cfg(debug_assertions)]
-        let view = Self::apply_capture_fixture(view, capture_fixture, window, cx);
-        #[cfg(not(debug_assertions))]
-        let view = {
-            let mut view = view;
-            view.reload(cx);
-            view
-        };
+        let mut view = view;
+        view.reload(cx);
         view
-    }
-
-    #[cfg(debug_assertions)]
-    fn apply_capture_fixture(
-        mut view: Self,
-        fixture: Option<RoutinesCaptureFixture>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        match fixture {
-            Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
-            Some(RoutinesCaptureFixture::LastRuns) => {
-                if !view.load_last_runs_capture() {
-                    view.state.error = true;
-                }
-            }
-            Some(RoutinesCaptureFixture::LaterPageFailure) => {
-                if !view.load_later_page_failure_capture() {
-                    view.state.error = true;
-                }
-            }
-            Some(RoutinesCaptureFixture::PreviewError) => {
-                if !view.load_preview_error_capture() {
-                    view.state.error = true;
-                }
-            }
-            Some(RoutinesCaptureFixture::PrefilledEditor) => {
-                let target = view
-                    .seat_names
-                    .keys()
-                    .copied()
-                    .min()
-                    .unwrap_or_else(SeatId::new);
-                view.seat_names
-                    .entry(target)
-                    .or_insert_with(|| "Builder".to_owned());
-                view.open_new_routine(
-                    target,
-                    "Review the latest customer feedback".to_owned(),
-                    window,
-                    cx,
-                );
-            }
-            Some(RoutinesCaptureFixture::CustomWeeklyEditor) => {
-                if !view.load_custom_weekly_editor_capture(window, cx) {
-                    view.state.error = true;
-                }
-            }
-            Some(RoutinesCaptureFixture::RefreshedConflict) => {
-                view.load_refreshed_conflict_capture();
-            }
-            None => view.reload(cx),
-        }
-        view
-    }
-
-    #[cfg(debug_assertions)]
-    fn load_later_page_failure_capture(&mut self) -> bool {
-        if !self.load_last_runs_capture() {
-            return false;
-        }
-        let previews = std::mem::take(&mut self.state.previews);
-        let rows = std::mem::take(&mut self.state.rows);
-        let last_runs = std::mem::take(&mut self.state.last_runs);
-        let selection = self.selection;
-        let first_request = CommandId::new();
-        self.state.begin(selection, first_request);
-        let first_page = RoutinePageLoadOutcome {
-            selection,
-            request: first_request,
-            offset: 0,
-            result: Ok(RoutineListPage {
-                routines: rows
-                    .iter()
-                    .cloned()
-                    .map(|definition| RoutineListItem {
-                        last_run: last_runs.get(&definition.id).copied().flatten(),
-                        definition,
-                        deleted_at: None,
-                    })
-                    .collect(),
-                next_offset: Some(rows.len()),
-            }),
-        };
-        if !self.state.apply(first_page) {
-            return false;
-        }
-        self.state.previews = previews;
-        let offset = self.state.next_offset.unwrap_or_default();
-        let failed_request = CommandId::new();
-        self.state.begin_page(selection, failed_request, offset);
-        let failure = RoutinePageLoadOutcome {
-            selection,
-            request: failed_request,
-            offset,
-            result: Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            )),
-        };
-        self.state.apply(failure)
-    }
-
-    #[cfg(debug_assertions)]
-    fn load_preview_error_capture(&mut self) -> bool {
-        if !self.load_last_runs_capture() {
-            return false;
-        }
-        let Some(routine) = self.state.rows.get(1) else {
-            return false;
-        };
-        self.state
-            .previews
-            .insert(routine.id, Err(ProjectLoadError::Busy));
-        true
-    }
-
-    #[cfg(debug_assertions)]
-    fn retry_later_page_capture(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if !self.state.error || self.state.next_offset != Some(offset) {
-            return;
-        }
-        let Some(first) = self.state.rows.first().cloned() else {
-            return;
-        };
-        let mut second = first.clone();
-        second.id = RoutineId::new();
-        "Confirm the follow-up review".clone_into(&mut second.work.outcome);
-        let second_id = second.id;
-        let selection = self.selection;
-        let request = CommandId::new();
-        self.state.begin_page(selection, request, offset);
-        let outcome = RoutinePageLoadOutcome {
-            selection,
-            request,
-            offset,
-            result: Ok(RoutineListPage {
-                routines: vec![
-                    RoutineListItem {
-                        definition: first,
-                        deleted_at: None,
-                        last_run: None,
-                    },
-                    RoutineListItem {
-                        definition: second,
-                        deleted_at: None,
-                        last_run: None,
-                    },
-                ],
-                next_offset: None,
-            }),
-        };
-        if self.state.apply(outcome) {
-            self.state
-                .previews
-                .insert(second_id, Ok(RoutineNextRunPreview::Unavailable));
-            cx.notify();
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    fn load_refreshed_conflict_capture(&mut self) {
-        if !self.load_last_runs_capture() {
-            self.state.error = true;
-        }
-        let draft = self.state.rows.first().cloned();
-        if let Some(routine) = draft.as_ref() {
-            self.editing = Some(routine.clone());
-            self.selected_target = Some(routine.target);
-            self.weekly = match &routine.recurrence {
-                Recurrence::Daily { .. } => Some(false),
-                Recurrence::Weekly { .. } => Some(true),
-                Recurrence::OneOff { .. } => None,
-            };
-            self.frequency_change = FrequencyChange::Unchanged;
-            self.conflict_draft = Some(ConflictDraft {
-                editing: routine.clone(),
-                selected_target: Some(routine.target),
-                weekly: self.weekly,
-                frequency_change: self.frequency_change,
-                title: format!("{} (draft)", routine.work.outcome),
-                time: recurrence_time(&routine.recurrence),
-            });
-        }
-        self.revision_conflict = Some(RevisionConflictNotice {
-            stage: RevisionConflictStage::Refreshed,
-            edited_routine: draft.map(|routine| routine.id),
-            edit_rebased: true,
-        });
-    }
-
-    #[cfg(debug_assertions)]
-    fn load_last_runs_capture(&mut self) -> bool {
-        let Some(zone) = ValidatedZone::parse("America/Los_Angeles").ok() else {
-            return false;
-        };
-        let project = self.data.project();
-        let mut rows = Vec::new();
-        let now = Timestamp::now();
-        for (index, (name, seat_name, last_run)) in [
-            (
-                "Review overnight support tickets",
-                "Builder",
-                Some(hull_runtime::RoutineLastRunState::Ok),
-            ),
-            (
-                "Summarize customer feedback",
-                "Reviewer",
-                Some(hull_runtime::RoutineLastRunState::Failed),
-            ),
-            (
-                "Check new product signals",
-                "Research and competitive customer signals",
-                None,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let seat = self
-                .seat_names
-                .iter()
-                .find_map(|(id, existing_name)| (existing_name == seat_name).then_some(*id))
-                .unwrap_or_else(SeatId::new);
-            self.seat_names
-                .entry(seat)
-                .or_insert_with(|| seat_name.to_owned());
-            let id = RoutineId::new();
-            let next_due = if index == 0 {
-                last_runs_capture_next_due(id)
-            } else {
-                None
-            };
-            let Some(scope) = Scope::new(project, None, None).ok() else {
-                return false;
-            };
-            let Some(payload_path) =
-                ProjectRelativePath::new(".hull/work-inputs/capture.json").ok()
-            else {
-                return false;
-            };
-            let Some(source_path) = ProjectRelativePath::new("plans/capture.md").ok() else {
-                return false;
-            };
-            rows.push(RoutineDefinition {
-                id,
-                revision: RoutineRevision::FIRST,
-                scope,
-                target: seat,
-                work: PinnedRoutineWork {
-                    outcome: name.to_owned(),
-                    done_condition: "The review is recorded".to_owned(),
-                    payload: ArtifactRef {
-                        path: payload_path,
-                        content_hash: ContentHash::sha256(b"capture work input"),
-                        media_type: Some("application/json".to_owned()),
-                    },
-                    source_revision: SourceRevision::new(
-                        source_path,
-                        ContentHash::sha256(b"capture source"),
-                    ),
-                },
-                recurrence: Recurrence::Daily {
-                    at_local: jiff::civil::time(9, 0, 0, 0),
-                    zone: zone.clone(),
-                },
-                enabled: true,
-                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                paused_ranges: Vec::new(),
-                next_due: next_due.clone(),
-            });
-            self.state.last_runs.insert(
-                id,
-                last_run.map(|state| captured_last_run(project, id, state, now)),
-            );
-            let preview = next_due.map_or(RoutineNextRunPreview::Unavailable, |due| {
-                RoutineNextRunPreview::Stored {
-                    routine: id,
-                    revision: RoutineRevision::FIRST,
-                    due,
-                }
-            });
-            self.state.previews.insert(id, Ok(preview));
-        }
-        self.state.rows = rows;
-        self.state.loading = false;
-        self.state.error = false;
-        true
-    }
-
-    #[cfg(debug_assertions)]
-    fn load_custom_weekly_editor_capture(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.load_last_runs_capture() {
-            return false;
-        }
-        let Some(mut routine) = self.state.rows.first().cloned() else {
-            return false;
-        };
-        let Recurrence::Daily { at_local, zone } = &routine.recurrence else {
-            return false;
-        };
-        routine.recurrence = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Tuesday],
-            at_local: *at_local,
-            zone: zone.clone(),
-        };
-        routine.next_due = None;
-        let Some(row) = self.state.rows.first_mut() else {
-            return false;
-        };
-        *row = routine.clone();
-        self.state
-            .previews
-            .insert(routine.id, Ok(RoutineNextRunPreview::Unavailable));
-        self.open_editor(Some(&routine), window, cx);
-        true
     }
 
     pub(crate) fn set_target(
@@ -739,34 +337,6 @@ impl RoutinesView {
             self.revision_conflict = None;
             self.conflict_draft = None;
             self.edit_base_state = EditBaseState::Current;
-            #[cfg(debug_assertions)]
-            match self.capture_fixture {
-                Some(RoutinesCaptureFixture::LoadError) => self.state.error = true,
-                Some(RoutinesCaptureFixture::LastRuns) => {
-                    if !self.load_last_runs_capture() {
-                        self.state.error = true;
-                    }
-                }
-                Some(RoutinesCaptureFixture::LaterPageFailure) => {
-                    if !self.load_later_page_failure_capture() {
-                        self.state.error = true;
-                    }
-                }
-                Some(RoutinesCaptureFixture::PreviewError) => {
-                    if !self.load_preview_error_capture() {
-                        self.state.error = true;
-                    }
-                }
-                Some(
-                    RoutinesCaptureFixture::PrefilledEditor
-                    | RoutinesCaptureFixture::CustomWeeklyEditor,
-                ) => {}
-                Some(RoutinesCaptureFixture::RefreshedConflict) => {
-                    self.load_refreshed_conflict_capture();
-                }
-                None => self.reload(cx),
-            }
-            #[cfg(not(debug_assertions))]
             self.reload(cx);
         } else {
             cx.notify();
@@ -776,10 +346,6 @@ impl RoutinesView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.declared_result = None;
         self.declared_result_task = None;
-        #[cfg(debug_assertions)]
-        if self.capture_fixture.take().is_some() {
-            self.state = RoutinesViewState::default();
-        }
         self.load_page(0, cx);
     }
 
@@ -880,18 +446,6 @@ impl RoutinesView {
     }
 
     fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        #[cfg(debug_assertions)]
-        if matches!(
-            self.capture_fixture,
-            Some(RoutinesCaptureFixture::LaterPageFailure)
-        ) {
-            self.retry_later_page_capture(offset, cx);
-            return;
-        }
-        #[cfg(debug_assertions)]
-        if self.capture_fixture.is_some() {
-            return;
-        }
         let selection = self.selection;
         let request = CommandId::new();
         #[cfg(test)]
@@ -1197,23 +751,6 @@ impl RoutinesView {
         } else {
             None
         };
-        cx.notify();
-    }
-
-    #[cfg(debug_assertions)]
-    fn open_new_routine(
-        &mut self,
-        target: SeatId,
-        instruction: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_editor(None, window, cx);
-        self.selected_target = Some(target);
-        self.weekly = None;
-        self.instruction_input
-            .update(cx, |input, cx| input.set_value(instruction, window, cx));
-        self.editor_error = None;
         cx.notify();
     }
 

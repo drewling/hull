@@ -1256,6 +1256,73 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
     });
 }
 
+fn seat_detail_focus_fixture() -> (
+    tempfile::TempDir,
+    tokio::runtime::Runtime,
+    crate::shell::runtime_data::RuntimeProjectData,
+    hull_core::SeatView,
+    crate::fixtures::AppSnapshot,
+) {
+    let root = tempfile::tempdir().expect("test data directory");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime executor");
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let runtime = hull_runtime::Runtime::new(
+        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    executor
+        .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateProject {
+            command_id: hull_core::CommandId::new(),
+            project,
+            name: "Focus test".to_owned(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("create test project");
+    executor
+        .block_on(runtime.submit(hull_runtime::RuntimeCommand::CreateSeat {
+            command_id: hull_core::CommandId::new(),
+            project,
+            seat: seat_id,
+            name: "Builder".to_owned(),
+            role: "implementer".to_owned(),
+        }))
+        .expect("create test seat");
+    let runtime_seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .expect("load test seat")
+        .seats
+        .into_iter()
+        .next()
+        .expect("test seat exists");
+    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Focus test",
+    );
+    let mut fixture = fixture_snapshot(AppScreen::NoSeats);
+    fixture.screen = AppScreen::Populated;
+    fixture.project_name = Some("Focus test".to_owned());
+    fixture.seats.push(AppSeat {
+        id: seat_id.to_string(),
+        name: "Builder".to_owned(),
+        current_task: None,
+        pod: None,
+        status: AppSeatStatus::Idle,
+        age: String::new(),
+        activity_detail: String::new(),
+        held: None,
+    });
+    (root, executor, data, runtime_seat, fixture)
+}
+
 #[gpui::test]
 fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
