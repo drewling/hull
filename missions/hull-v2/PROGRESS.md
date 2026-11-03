@@ -8,7 +8,7 @@ Through main `565e932f`, a trusted project lead can create missions with a trans
 
 The 2026-10-26 15:43 authorization superseded the blanket feature pause: assigned nonoverlapping work may proceed before B11 and the final documentation sweep. Main-lead coordinates build owners and overlapping files. This authorization does not prove limits removed or activate every queued feature. The [quality-pass plan](QUALITY-PASS.md) retains unfinished quality work and the final code-aligned docs sweep last.
 
-Build specifications were reconciled on 2026-10-25. V2 implementation has since begun: the slice progress files distinguish shipped increments and scoped evidence from the remaining acceptance gaps. All slice proof boxes remain unchecked. The preserved slice10-contract branch was merged as input.
+Build specifications were reconciled on 2026-10-25. V2 implementation has since begun: the slice progress files distinguish shipped increments and scoped evidence from the remaining acceptance gaps. All slice proof boxes remain unchecked. Slice 04's first-cut lead-instruction conflict case now has a focused Store regression: newer authored bytes written after staging survive installation as a `TargetChanged` conflict, while the portable source revision remains unchanged. See [Slice 04 progress](slices/04-agent-run-team/PROGRESS.md); broader workspace and restart proof remains open. The preserved slice10-contract branch was merged as input.
 
 ## Ordered next steps
 
