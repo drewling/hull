@@ -1493,6 +1493,7 @@ impl RuntimeProjectData {
         let tool_activity = runtime.prepare_tool_activity(run, attempt).ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
+        let project_contexts = self.project_contexts.clone();
         let generate = RuntimeCommand::Generate {
             command_id: plan.generate_command,
             run,
@@ -1509,6 +1510,8 @@ impl RuntimeProjectData {
         self.executor.spawn(async move {
             let _guard = guard;
             let result = runtime.submit(generate).await;
+            // The run may have created due seat work. Recheck it before the polling interval ends.
+            project_contexts.changed().notify_one();
             let _ = completion_tx.send(result);
         });
         loop {

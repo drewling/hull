@@ -361,12 +361,22 @@ pub(super) fn checkpoint_projection(
     history: &[Message],
     todo_nudge: Option<&Message>,
 ) -> Option<Vec<Message>> {
-    let mut messages = protected_context.to_vec();
+    let mut messages = protected_context
+        .iter()
+        .filter(|message| message.role() == Role::System)
+        .cloned()
+        .collect::<Vec<_>>();
     messages.push(checkpoint.summary.clone());
     messages.extend(
         history
             .get(checkpoint.covered_message_count..)?
             .iter()
+            .cloned(),
+    );
+    messages.extend(
+        protected_context
+            .iter()
+            .filter(|message| message.role() != Role::System)
             .cloned(),
     );
     if let Some(nudge) = todo_nudge {
