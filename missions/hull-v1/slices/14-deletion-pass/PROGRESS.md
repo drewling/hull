@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 5,066 deleted lines across merged PRs #1219, #1222, #1223, #1230, #1227, #1231, and #1232. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,651 deleted lines across merged PRs #1219, #1222, #1223, #1230, #1227, #1231, #1232, #1224, and #1237. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -8,8 +8,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 5,066 deleted lines 
 - `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source use manually. PR #1221 removed direct `jiff-tzdb` and `sherpa-onnx-sys` declarations, the duplicate provider `tokio` dev-dependency, and Hull's direct `tokio-util` codec feature request. Those changes alone did not remove resolved packages or features.
 - This follow-through removes the app's unused direct `objc2` pin. `objc2-app-kit` still enables `objc2/std`, and the resolved `objc2 v0.6.5` remains in `Cargo.lock`; only the direct manifest edge is removed.
 - Sherpa's vendored `zip` build dependency now disables defaults and enables only `deflate-flate2-zlib-rs`. The pinned iOS archive uses Stored or Deflate entries, so extraction and iOS support remain. The resolved graph drops 17 package versions previously pulled by ZIP defaults, including `zstd`, `zopfli`, `deflate64`, and alternate crypto versions.
-- After these changes, `cargo tree -d --workspace` reports 118 duplicate package/version headings across 55 crate names on the host; `--target all` reports 230 headings across 103 names. `portable_pty` stays until core-impl-3's planned `terminal.rs` deletion.
-- Validation on this branch after integrating `origin/staging` at merge commit `b16ff828` passed: `cargo fmt --all -- --check`, `cargo check --locked --workspace --all-targets`, strict `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `RUST_TEST_THREADS=1 cargo test --locked --workspace`.
+- Before the later PTY deletion, `cargo tree -d --workspace` reported 118 duplicate package/version headings across 55 crate names on the host; `--target all` reported 230 headings across 103 names. Core-impl-3 PR #1224 has now deleted Runtime's `terminal.rs` subsystem and its `portable_pty` dependency. Duplicate counts will be refreshed on the reconciled head.
+- On the earlier head `7e5532cd`, formatting, locked workspace all-target check, and strict Clippy passed. Its full test run was stopped when staging advanced; final-head validation is being rerun after reconciliation.
 
 ## Batch 1 (est. lines)
 
@@ -53,3 +53,9 @@ Status: active. Target: 50k+ lines removed. Removed so far: 5,066 deleted lines 
 - #1227 removed 3,073 net lines by deleting the Store routine-send ledger. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases. Merged into `staging` at 2026-11-03 05:58 UTC; GitHub records no independent review.
 - #1231 removed 258 lines by deleting Store compaction lineage enforcement. Merged into `staging` at 2026-11-03 06:07 UTC; GitHub records no independent review.
 - #1232 removed 23 net code lines by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain. Merged into `staging` at 2026-11-03 06:14 UTC; GitHub records no independent review.
+- #1224 deleted 1,482 lines and added 63 while removing Runtime's unused PTY/session subsystem, public facade, input gate, dependency, and architecture contract. Run terminal-state settlement and shell-task behavior remain. Merged into `staging` at 2026-11-03 06:27 UTC; GitHub records no independent review.
+- #1237 deleted 103 lines and added 4 by removing obsolete pending-wake and human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`; current-schema replay and transaction behavior tests remain. Merged into `staging` at 2026-11-03 06:34 UTC; GitHub records no independent review.
+
+## Open PRs
+
+- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
