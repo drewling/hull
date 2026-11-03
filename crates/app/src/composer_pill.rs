@@ -142,8 +142,8 @@ pub(crate) struct ComposerPillProps {
     pub show_schedule: bool,
     pub show_routine: bool,
     pub routine_selected: bool,
-    pub project: String,
-    pub seat: String,
+    pub project: Option<String>,
+    pub seat: Option<String>,
     pub model: String,
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
@@ -517,24 +517,28 @@ impl ComposerPill {
             .gap(px(spacing::ICON_GAP))
             .flex_1()
             .min_w(px(0.0))
-            .child(Self::chip(
-                id("project"),
-                self.props.project.clone(),
-                IconName::Folder,
-                project_handler,
-                project_focus,
-                window,
-                theme,
-            ))
-            .child(Self::chip(
-                id("seat"),
-                self.props.seat.clone(),
-                IconName::User,
-                seat_handler,
-                seat_focus,
-                window,
-                theme,
-            ))
+            .when_some(self.props.project.clone(), |this, project| {
+                this.child(Self::chip(
+                    id("project"),
+                    project,
+                    IconName::Folder,
+                    project_handler,
+                    project_focus,
+                    window,
+                    theme,
+                ))
+            })
+            .when_some(self.props.seat.clone(), |this, seat| {
+                this.child(Self::chip(
+                    id("seat"),
+                    seat,
+                    IconName::User,
+                    seat_handler,
+                    seat_focus,
+                    window,
+                    theme,
+                ))
+            })
             .child(if self.props.model_picker_enabled {
                 self.model_chip(window, theme)
             } else {

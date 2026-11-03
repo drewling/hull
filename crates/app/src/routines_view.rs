@@ -96,7 +96,7 @@ pub(crate) struct RoutinesView {
     weekly: Option<bool>,
     frequency_change: FrequencyChange,
     #[cfg(test)]
-    page_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
+    routine_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
 }
 
 enum EditorReturnTarget {
@@ -309,7 +309,7 @@ impl RoutinesView {
             weekly: None,
             frequency_change: FrequencyChange::Unchanged,
             #[cfg(test)]
-            page_load_gate: None,
+            routine_load_gate: None,
         };
         let mut view = view;
         view.reload(cx);
@@ -345,7 +345,7 @@ impl RoutinesView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.declared_result = None;
         self.declared_result_task = None;
-        self.load_page(0, cx);
+        self.load_routines(cx);
     }
 
     fn retry_conflict_refresh(&mut self, cx: &mut Context<Self>) {
@@ -437,28 +437,17 @@ impl RoutinesView {
         self.reload(cx);
     }
 
-    fn load_more(&mut self, cx: &mut Context<Self>) {
-        let Some(offset) = self.state.next_offset else {
-            return;
-        };
-        self.load_page(offset, cx);
-    }
-
-    fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+    fn load_routines(&mut self, cx: &mut Context<Self>) {
         let selection = self.selection;
         let request = CommandId::new();
         #[cfg(test)]
-        let page_load_gate = self.page_load_gate.take();
-        if offset == 0 {
-            self.state.begin(selection, request);
-        } else {
-            self.state.begin_page(selection, request, offset);
-        }
+        let routine_load_gate = self.routine_load_gate.take();
+        self.state.begin(selection, request);
         let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data.load_routines(selection, request, offset).await;
+            let outcome = data.load_routines(selection, request).await;
             #[cfg(test)]
-            if let Some(gate) = page_load_gate {
+            if let Some(gate) = routine_load_gate {
                 gate.0.store(true, std::sync::atomic::Ordering::Release);
                 gate.1.notified().await;
             }
@@ -1318,13 +1307,13 @@ mod tests {
         let mut draft_definition = definition.clone();
         draft_definition.revision = RoutineRevision::FIRST.next().expect("next revision");
         draft_definition.work.outcome = "My unsaved draft".to_owned();
-        let page_load_gate = std::sync::Arc::new((
+        let routine_load_gate = std::sync::Arc::new((
             std::sync::atomic::AtomicBool::new(false),
             tokio::sync::Notify::new(),
         ));
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.page_load_gate = Some(page_load_gate.clone());
+                view.routine_load_gate = Some(routine_load_gate.clone());
                 view.editing = Some(definition);
                 view.selected_target = Some(seat);
                 view.weekly = Some(false);
@@ -1346,7 +1335,10 @@ mod tests {
             });
         });
         let gate_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !page_load_gate.0.load(std::sync::atomic::Ordering::Acquire) {
+        while !routine_load_gate
+            .0
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             executor.block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             });
@@ -1359,7 +1351,7 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| view.open_editor(None, window, cx));
         });
-        page_load_gate.1.notify_one();
+        routine_load_gate.1.notify_one();
         wait_for_routine_view_idle(&executor, window, &view);
         window.update(|window, cx| window.draw(cx).clear(cx));
 

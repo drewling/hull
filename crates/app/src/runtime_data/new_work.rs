@@ -647,7 +647,7 @@ impl Render for NewWorkComposer {
             input_label: "Describe the work".to_owned(),
             send_label: "Send work".to_owned(),
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
-            project: presentation.project_name,
+            project: Some(presentation.project_name),
             max_width: COMPOSER_MAX_WIDTH,
             show_schedule: false,
             show_routine: true,
@@ -656,7 +656,7 @@ impl Render for NewWorkComposer {
                 .selected_project
                 .and_then(|project| self.drafts.get(&project))
                 .is_some_and(|draft| draft.routine_intent),
-            seat: presentation.seat_label,
+            seat: Some(presentation.seat_label),
             model: model_picker.label(),
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
