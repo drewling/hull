@@ -11,11 +11,12 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+use crate::components::page_title;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, PAGE_TITLE_LINE,
-        PAGE_TITLE_SIZE, SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT,
+        TITLE_SIZE, Theme, spacing,
     },
 };
 use std::{collections::HashMap, process::Command};
@@ -567,12 +568,7 @@ fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>
 /// `show_open_file` is false while the keymap file is malformed, because the
 /// error banner below already offers the same action next to the problem.
 fn render_settings_title(theme: &Theme) -> impl IntoElement {
-    div()
-        .text_size(px(PAGE_TITLE_SIZE))
-        .line_height(px(PAGE_TITLE_LINE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text)
-        .child("Settings")
+    page_title("Settings").text_color(theme.text)
 }
 
 fn render_shortcuts_section_header(

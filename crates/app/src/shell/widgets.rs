@@ -1,6 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
-use crate::components::empty_state_note;
+use crate::components::{empty_state_note, page_title};
 use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -1014,13 +1014,9 @@ fn loading_main(
                                     .justify_between()
                                     .gap(px(spacing::MD))
                                     .child(
-                                        div()
+                                        page_title(project_name.to_owned())
                                             .min_w_0()
-                                            .truncate()
-                                            .text_size(px(PAGE_TITLE_SIZE))
-                                            .line_height(px(PAGE_TITLE_LINE))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(project_name.to_owned()),
+                                            .truncate(),
                                     )
                                     .child(
                                         h_flex()
