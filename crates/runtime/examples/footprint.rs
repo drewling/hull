@@ -27,27 +27,24 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let app = option(&args, "--app-bin")?.canonicalize()?;
-    let output = if args.iter().any(|arg| arg == "--output-dir") {
-        option(&args, "--output-dir")?
-    } else {
-        default_output_dir()?
-    };
-    if output.exists() {
-        return Err(format!("output directory already exists: {}", output.display()).into());
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--app-bin") {
+        return Err("usage: footprint --app-bin <release-hull-app>".into());
     }
-    fs::create_dir_all(&output)?;
+    let app = PathBuf::from(args.next().ok_or("--app-bin needs a path")?).canonicalize()?;
+    let output = default_output_dir()?;
+    fs::create_dir(&output)?;
     let output = output.canonicalize()?;
     let mut raw = File::create(output.join("observations.csv"))?;
     writeln!(
         raw,
         "seats,sample,startup_to_sqlite_open_ms,idle_seconds,idle_rss_kib"
     )?;
-    let mut results = Vec::new();
+    let mut medians = [(0, 0.0, 0); 2];
 
-    for seats in [1, 10] {
-        let mut group = Vec::new();
+    for (cohort, seats) in [1, 10].into_iter().enumerate() {
+        let mut startup = Vec::with_capacity(SAMPLES);
+        let mut rss = Vec::with_capacity(SAMPLES);
         for sample in 1..=SAMPLES {
             let data = output.join(format!("seats-{seats}-sample-{sample}"));
             seed(&data, seats).await?;
@@ -57,39 +54,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 "{seats},{sample},{startup_ms:.3},{IDLE_SECONDS},{rss_kib}"
             )?;
             raw.flush()?;
-            println!(
-                "sample seats={seats} n={sample}: startup_to_sqlite_open_ms={startup_ms:.3} idle_rss_kib={rss_kib}"
-            );
-            group.push((startup_ms, rss_kib));
+            startup.push(startup_ms);
+            rss.push(rss_kib);
         }
-        results.push((seats, group));
+        medians[cohort] = (seats, median_f64(startup), median_u64(rss));
     }
 
-    for (seats, samples) in &results {
-        let startup = samples.iter().map(|sample| sample.0).collect::<Vec<_>>();
-        let rss = samples.iter().map(|sample| sample.1).collect::<Vec<_>>();
-        println!(
-            "seats={seats} startup_to_sqlite_open_median_ms={:.3} startup_range_ms={:.3}..{:.3} idle_rss_median_kib={} idle_rss_range_kib={}..{}",
-            median_f64(startup.clone()),
-            min_f64(&startup),
-            max_f64(&startup),
-            median_u64(rss.clone()),
-            min_u64(&rss),
-            max_u64(&rss)
-        );
+    println!("seats | samples | startup median ms | idle RSS median KiB");
+    for (seats, startup, rss) in medians {
+        println!("{seats:>5} | {SAMPLES:>7} | {startup:>17.3} | {rss:>20}");
     }
-    let baseline_rss = i128::from(median_u64(
-        results[0].1.iter().map(|sample| sample.1).collect(),
-    ));
-    let expanded_rss = i128::from(median_u64(
-        results[1].1.iter().map(|sample| sample.1).collect(),
-    ));
-    let delta = expanded_rss - baseline_rss;
+    let delta = i128::from(medians[1].2) - i128::from(medians[0].2);
     let per_seat_tenths = (delta * 10 + delta.signum() * 4) / 9;
     let sign = if per_seat_tenths < 0 { "-" } else { "" };
     let magnitude = per_seat_tenths.unsigned_abs();
     println!(
-        "idle_rss_delta_per_added_seat_kib={sign}{}.{}",
+        "idle RSS delta per added seat: {sign}{}.{:01} KiB",
         magnitude / 10,
         magnitude % 10
     );
@@ -271,24 +251,13 @@ fn process_exists(pid: i32) -> bool {
         .is_ok_and(|output| !output.stdout.is_empty())
 }
 
-fn option(args: &[String], name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let index = args
-        .iter()
-        .position(|arg| arg == name)
-        .ok_or_else(|| format!("missing {name}"))?;
-    args.get(index + 1)
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("{name} needs a path").into())
-}
-
 fn default_output_dir() -> Result<PathBuf, Box<dyn Error>> {
     let root = std::env::var_os("JCODE_SCRATCH_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".jcode/scratch")))
         .ok_or("set JCODE_SCRATCH_DIR or HOME for the footprint output")?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_secs());
+    fs::create_dir_all(&root)?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     Ok(root.join(format!("hull-footprint-{stamp}")))
 }
 
@@ -299,16 +268,4 @@ fn median_f64(mut values: Vec<f64>) -> f64 {
 fn median_u64(mut values: Vec<u64>) -> u64 {
     values.sort_unstable();
     values[values.len() / 2]
-}
-fn min_f64(values: &[f64]) -> f64 {
-    values.iter().copied().fold(f64::INFINITY, f64::min)
-}
-fn max_f64(values: &[f64]) -> f64 {
-    values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-}
-fn min_u64(values: &[u64]) -> u64 {
-    values.iter().copied().min().unwrap_or_default()
-}
-fn max_u64(values: &[u64]) -> u64 {
-    values.iter().copied().max().unwrap_or_default()
 }
