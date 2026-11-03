@@ -46,7 +46,6 @@ Status: active. Target: 50k+ lines removed. Removed so far: 5,066 deleted lines 
 ## Merged PRs
 
 - #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
-<<<<<<< HEAD
 - #1222 deleted 413 lines and added 141 while removing worker-permit plumbing and inlining four single-caller gate checks. Merged into `staging` at 2026-11-03 05:25 UTC; GitHub records no independent review.
 - #1223 removed 812 lines from `crates/store/tests/away.rs`. It trimmed presence, briefing-facts, and declared-outcome tests while retaining Slice 06-protected briefing cursor/page and send/replay protections. Merged into `staging` at 2026-11-03 05:38 UTC; GitHub records no independent review.
 - #1221 removed redundant manifest declarations and a direct feature request. Merged into `staging` at 2026-11-03 04:45 UTC; GitHub records no independent review.
