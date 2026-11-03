@@ -84,19 +84,6 @@ impl NewWorkComposer {
                             RosterAuthority::Unknown
                         };
                     this.status.seats = snapshot.seats;
-                    if this.status.roster_authority == RosterAuthority::Authoritative
-                        && let Some(requested) = this.requested_seat.take()
-                        && this.status.seats.iter().any(|seat| seat.seat == requested)
-                    {
-                        let draft =
-                            this.drafts
-                                .entry(selection.project())
-                                .or_insert_with(|| WorkDraft {
-                                    project: Some(selection.project()),
-                                    ..WorkDraft::default()
-                                });
-                        draft.seat = Some(requested);
-                    }
                 } else {
                     this.status.roster_authority = RosterAuthority::Unknown;
                     this.status.error = Some(
