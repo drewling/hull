@@ -112,7 +112,7 @@ pub(super) fn project_actions_menu(
                     .and_then(|item| item.root.clone())
             });
             if let Ok(Some(root)) = root {
-                cx.open_with_system(&root);
+                cx.reveal_path(&root);
             }
         });
     let weak = weak_menu_action.clone();
