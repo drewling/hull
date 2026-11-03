@@ -1,4 +1,4 @@
-use crate::fixtures::{AppScreen, AppSnapshot, fixture_snapshot_with_seat_count};
+use crate::fixtures::{AppScreen, AppSnapshot, fixture_snapshot};
 use crate::provider_usage::{ProviderUsage, UsageWindow};
 use std::{
     env,
@@ -6,9 +6,6 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
-
-const DEFAULT_SEAT_COUNT: usize = 12;
-const MAX_FIXTURE_SEATS: usize = 1_000;
 
 #[derive(Clone)]
 pub struct AppLaunch {
@@ -55,7 +52,6 @@ impl AppLaunch {
         let mut capture_decision = None;
         let mut capture_answered = false;
         let mut capture_retry_proposal = false;
-        let mut seat_count = None;
         let mut data_dir = None;
 
         while let Some(argument) = args.next() {
@@ -79,15 +75,6 @@ impl AppLaunch {
                 }
                 "--capture-answered" => capture_answered = true,
                 "--capture-retry-proposal" => capture_retry_proposal = true,
-                "--seat-count" => {
-                    let count = next_value(&mut args, "--seat-count")?
-                        .parse::<usize>()
-                        .map_err(|_| "--seat-count must be an integer from 1 to 1000".to_owned())?;
-                    if !(1..=MAX_FIXTURE_SEATS).contains(&count) {
-                        return Err("--seat-count must be from 1 to 1000".to_owned());
-                    }
-                    seat_count = Some(count);
-                }
                 "--data-dir" => {
                     if data_dir.is_some() {
                         return Err("--data-dir may be specified only once".to_owned());
@@ -104,9 +91,6 @@ impl AppLaunch {
             }
         }
 
-        if fixture.is_none() && seat_count.is_some() {
-            return Err("--seat-count requires --capture-fixture".to_owned());
-        }
         if fixture.is_none() && provider_usage_fixture.is_some() {
             return Err("--capture-usage-fixture requires --capture-fixture".to_owned());
         }
@@ -135,9 +119,7 @@ impl AppLaunch {
                 .ok_or_else(|| "footprint proof requires --data-dir".to_owned())?;
             validate_footprint_proof_paths(&socket, data_dir)?;
         }
-        let fixture = fixture.map(|screen| {
-            fixture_snapshot_with_seat_count(screen, seat_count.unwrap_or(DEFAULT_SEAT_COUNT))
-        });
+        let fixture = fixture.map(fixture_snapshot);
         Ok(Self {
             data_dir,
             fixture,
@@ -239,7 +221,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
+    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
 }
 
 #[cfg(feature = "footprint-proof")]
@@ -296,21 +278,9 @@ mod tests {
     }
 
     #[test]
-    fn fixture_options_validate_state_count_and_data_dir() {
+    fn fixture_options_validate_state_and_data_dir() {
         assert!(parse(&["--capture-fixture", "loading"]).is_err());
-        assert!(parse(&["--seat-count", "12"]).is_err());
         assert!(parse(&["--capture-fixture", "missing", "--data-dir", "."]).is_err());
-        assert!(
-            parse(&[
-                "--capture-fixture",
-                "populated",
-                "--seat-count",
-                "1001",
-                "--data-dir",
-                ".",
-            ])
-            .is_err()
-        );
     }
 
     #[test]
