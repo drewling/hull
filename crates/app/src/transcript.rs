@@ -2103,12 +2103,13 @@ fn render_message_content(
         .gap(px(crate::theme::spacing::SM));
     let mut code_index = 0;
     let mut text_index = 0;
+    let key_suffix = key.suffix();
     for segment in transcript_segments(body) {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
                 message_content =
                     message_content.child(div().w_full().child(crate::components::markdown_text(
-                        format!("transcript-markdown-{sequence}-{text_index}"),
+                        format!("transcript-markdown-{key_suffix}-{text_index}"),
                         text,
                         context.theme,
                         false,
