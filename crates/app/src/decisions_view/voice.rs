@@ -260,8 +260,10 @@ impl DecisionsView {
             render_voice_controls(&crate::voice_controls::VoiceControlProps {
                 id_prefix: "inbox",
                 state,
-                simulated_preview: false,
-                simulated_status_external: false,
+                preview: crate::voice_controls::VoiceControlPreview::Live,
+                status_source: crate::voice_controls::VoiceStatusSource::Fixture,
+                recording_cancel_visibility:
+                    crate::voice_controls::RecordingCancelVisibility::Visible,
                 status,
                 disabled_reason: (!can_record)
                     .then(|| "Voice input is unavailable for this question".to_owned()),
