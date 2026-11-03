@@ -333,10 +333,17 @@ impl AppShell {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load());
         }
+        #[cfg(any(test, feature = "offscreen-capture"))]
         let snapshot = launch
             .fixture
             .clone()
             .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let snapshot = AppSnapshot::loading("Hull".to_owned());
+        #[cfg(any(test, feature = "offscreen-capture"))]
+        let capture_mode = launch.fixture.is_some();
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let capture_mode = false;
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
@@ -375,10 +382,13 @@ impl AppShell {
             None,
             Some("Open New work first"),
         ));
+        #[cfg(any(test, feature = "offscreen-capture"))]
         let provider_usage = launch
             .provider_usage_fixture
             .map(crate::launch::ProviderUsageFixture::providers)
             .unwrap_or_default();
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let provider_usage = Vec::new();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -405,7 +415,7 @@ impl AppShell {
             destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
-            capture_mode: launch.fixture.is_some(),
+            capture_mode,
             away: away::AwayUiState::default(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
@@ -435,7 +445,7 @@ impl AppShell {
             rename_input,
             _rename_subscription: rename_subscription,
             project_notice: None,
-            portable_import_notice: portable_import_capture_notice(launch.fixture.is_some()),
+            portable_import_notice: portable_import_capture_notice(capture_mode),
             runtime_seats: Vec::new(),
             pending_run_stream: None,
             started_seat_to_select: None,

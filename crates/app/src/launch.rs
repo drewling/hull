@@ -1,5 +1,10 @@
-use crate::fixtures::{AppScreen, AppSnapshot, fixture_snapshot};
-use crate::provider_usage::{ProviderUsage, UsageWindow};
+#[cfg(any(test, feature = "offscreen-capture"))]
+use crate::fixtures::AppSnapshot;
+#[cfg(any(test, feature = "offscreen-capture"))]
+use crate::{
+    fixtures::{AppScreen, fixture_snapshot},
+    provider_usage::{ProviderUsage, UsageWindow},
+};
 use std::{
     env,
     ffi::OsString,
@@ -10,19 +15,23 @@ use std::{
 #[derive(Clone)]
 pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
+    #[cfg(any(test, feature = "offscreen-capture"))]
     pub fixture: Option<AppSnapshot>,
+    #[cfg(any(test, feature = "offscreen-capture"))]
     pub provider_usage_fixture: Option<ProviderUsageFixture>,
     pub capture_decision: Option<hull_core::DecisionId>,
     pub capture_answered: bool,
     pub capture_retry_proposal: bool,
 }
 
+#[cfg(any(test, feature = "offscreen-capture"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderUsageFixture {
     Warning80,
     Error95,
 }
 
+#[cfg(any(test, feature = "offscreen-capture"))]
 impl ProviderUsageFixture {
     #[must_use]
     pub fn providers(self) -> Vec<ProviderUsage> {
@@ -47,7 +56,9 @@ impl ProviderUsageFixture {
 impl AppLaunch {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut args = args.into_iter();
+        #[cfg(any(test, feature = "offscreen-capture"))]
         let mut fixture = None;
+        #[cfg(any(test, feature = "offscreen-capture"))]
         let mut provider_usage_fixture = None;
         let mut capture_decision = None;
         let mut capture_answered = false;
@@ -59,10 +70,12 @@ impl AppLaunch {
                 .into_string()
                 .map_err(|_| "Command-line options must be valid UTF-8".to_owned())?;
             match argument.as_str() {
+                #[cfg(any(test, feature = "offscreen-capture"))]
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
                 }
+                #[cfg(any(test, feature = "offscreen-capture"))]
                 "--capture-usage-fixture" => {
                     let state = next_value(&mut args, "--capture-usage-fixture")?;
                     provider_usage_fixture = Some(parse_provider_usage_fixture(&state)?);
@@ -91,6 +104,7 @@ impl AppLaunch {
             }
         }
 
+        #[cfg(any(test, feature = "offscreen-capture"))]
         if fixture.is_none() && provider_usage_fixture.is_some() {
             return Err("--capture-usage-fixture requires --capture-fixture".to_owned());
         }
@@ -103,15 +117,19 @@ impl AppLaunch {
         if capture_retry_proposal && capture_decision.is_none() {
             return Err("--capture-retry-proposal requires --capture-decision".to_owned());
         }
+        #[cfg(any(test, feature = "offscreen-capture"))]
+        let fixture_mode = fixture.is_some();
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let fixture_mode = false;
         if let Some(data_dir) = &data_dir {
-            validate_scratch_dir(data_dir, fixture.is_some())?;
+            validate_scratch_dir(data_dir, fixture_mode)?;
         }
-        if fixture.is_some() && data_dir.is_none() {
+        if fixture_mode && data_dir.is_none() {
             return Err("--capture-fixture requires --data-dir".to_owned());
         }
         #[cfg(feature = "footprint-proof")]
         if let Some(socket) = footprint_proof_socket_from_environment() {
-            if fixture.is_some() {
+            if fixture_mode {
                 return Err("footprint proof cannot be combined with --capture-fixture".to_owned());
             }
             let data_dir = data_dir
@@ -119,10 +137,13 @@ impl AppLaunch {
                 .ok_or_else(|| "footprint proof requires --data-dir".to_owned())?;
             validate_footprint_proof_paths(&socket, data_dir)?;
         }
+        #[cfg(any(test, feature = "offscreen-capture"))]
         let fixture = fixture.map(fixture_snapshot);
         Ok(Self {
             data_dir,
+            #[cfg(any(test, feature = "offscreen-capture"))]
             fixture,
+            #[cfg(any(test, feature = "offscreen-capture"))]
             provider_usage_fixture,
             capture_decision,
             capture_answered,
@@ -138,6 +159,7 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
         .map_err(|_| format!("{option} value must be valid UTF-8"))
 }
 
+#[cfg(any(test, feature = "offscreen-capture"))]
 fn parse_screen(value: &str) -> Result<AppScreen, String> {
     match value {
         "populated" => Ok(AppScreen::Populated),
@@ -150,6 +172,7 @@ fn parse_screen(value: &str) -> Result<AppScreen, String> {
     }
 }
 
+#[cfg(any(test, feature = "offscreen-capture"))]
 fn parse_provider_usage_fixture(value: &str) -> Result<ProviderUsageFixture, String> {
     match value {
         "80" => Ok(ProviderUsageFixture::Warning80),
@@ -221,7 +244,14 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
+    #[cfg(any(test, feature = "offscreen-capture"))]
+    {
+        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
+    }
+    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    {
+        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal]"
+    }
 }
 
 #[cfg(feature = "footprint-proof")]
