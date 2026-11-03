@@ -223,36 +223,6 @@ impl crate::Runtime {
         })
     }
 
-    /// Ingests one bounded page from a registered source's durable project-journal cursor.
-    ///
-    /// Evidence is committed before the cursor checkpoint. If checkpointing fails, replay is
-    /// deduplicated by the originating event identity. A stale control revision prevents a worker
-    /// from advancing after learning eligibility changes.
-    ///
-    /// # Errors
-    /// Returns a missing-registration, stale-state, Store, evidence, or Runtime shutdown error.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn ingest_user_behavior_from_cursor(
-        &self,
-        command_id: hull_core::CommandId,
-        model: UserModelId,
-        scope: ModelScope,
-        source: ModelSource,
-        expected_state: ModelStateRevision,
-        limit: usize,
-    ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
-        self.ingest_user_behavior_from_cursor_through(
-            command_id,
-            model,
-            scope,
-            source,
-            expected_state,
-            limit,
-            None,
-        )
-        .await
-    }
-
     /// Ingests one cursor-backed journal page no later than a fixed event high-water.
     ///
     /// # Errors
