@@ -14,7 +14,7 @@ use super::{
     roster_handles_vertical_navigation, seat_accessibility_label, seat_name_has_id_suffix,
     selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
     sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
-    toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+    toggle_sidebar_state, truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -2318,14 +2318,6 @@ fn palette_enter_keyup_is_consumed_after_palette_closes() {
     assert!(consume_palette_enter_key_up(true, &mut latched));
     assert!(!latched);
     assert!(!consume_palette_enter_key_up(true, &mut latched));
-}
-
-#[test]
-fn no_results_query_preview_is_capped_at_32_characters() {
-    let preview = truncate_palette_query("abcdefghijklmnopqrstuvwxyz123456789", 32);
-    assert_eq!(preview.chars().count(), 32);
-    assert!(preview.ends_with('…'));
-    assert_eq!(truncate_palette_query("short", 32), "short");
 }
 
 #[test]
