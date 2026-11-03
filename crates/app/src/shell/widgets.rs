@@ -1013,11 +1013,7 @@ fn loading_main(
                                     .items_center()
                                     .justify_between()
                                     .gap(px(spacing::MD))
-                                    .child(
-                                        page_title(project_name.to_owned())
-                                            .min_w_0()
-                                            .truncate(),
-                                    )
+                                    .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
                                         h_flex()
                                             .items_center()
