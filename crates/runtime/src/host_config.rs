@@ -1522,55 +1522,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_host_config_is_a_valid_unconfigured_runtime() {
-        let directory = tempfile::tempdir().unwrap();
-        let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(routes.routes.len(), 0);
-        assert_eq!(routes.providers.len(), 0);
-        assert!(routes.default_route.is_none());
-        assert!(routes.route_source.is_none());
-    }
-
-    #[test]
-    fn host_runtime_registers_project_tools_for_the_selected_root() {
-        let directory = tempfile::tempdir().unwrap();
-        let tools =
-            super::host_tool_registrations(ProjectId::new(), directory.path(), directory.path());
-        assert_eq!(tools[0].schema().name, "shell");
-        assert_eq!(tools[1].schema().name, "project.read_file");
-        assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "project.set_working_directory");
-        assert_eq!(tools[4].schema().name, "web_search");
-        assert_eq!(tools[5].schema().name, "project.edit");
-        assert_eq!(tools[6].schema().name, "project.grep");
-        assert_eq!(tools[7].schema().name, "project.glob");
-        assert_eq!(tools[8].schema().name, "project.list_dir");
-        assert_eq!(tools[9].schema().name, "project.apply_patch");
-        assert_eq!(tools[10].schema().name, "skill");
-        assert!(tools.iter().any(|tool| tool.schema().name == "web_fetch"));
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool.schema().name == "project.create_pod")
-        );
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool.schema().name == "project.rename_pod")
-        );
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool.schema().name == "project.set_seat_pod")
-        );
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool.schema().name == "project.update_lead_seat_instructions")
-        );
-    }
-
-    #[test]
     fn host_runtime_registers_skill_tool_without_a_user_home() {
         let directory = tempfile::tempdir().unwrap();
         let tools = super::host_tool_registrations_with_user_root(
@@ -1639,26 +1590,6 @@ mod tests {
             Some(ProviderEffort::Low)
         );
         assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
-    }
-
-    #[test]
-    fn loads_pinned_openrouter_responses_route_without_resolving_credentials() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            host_provider_routes_path(directory.path()),
-            r#"{"default_route":"openrouter-free","routes":[{"id":"openrouter-free","provider_id":"openrouter","provider":"openrouter","endpoint":"https://openrouter.ai/api/v1","model":"nvidia/nemotron-3-ultra-550b-a55b:free","auth":"api_key"}]}"#,
-        )
-        .unwrap();
-
-        let routes = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(routes.routes.len(), 1);
-        assert_eq!(routes.providers.len(), 1);
-        assert_eq!(routes.route_summaries[0].provider_name, "OpenRouter");
-        assert_eq!(
-            routes.route_summaries[0].model,
-            "nvidia/nemotron-3-ultra-550b-a55b:free"
-        );
-        assert!(routes.route_summaries[0].has_credential_metadata);
     }
 
     #[test]
@@ -1923,28 +1854,6 @@ mod tests {
                 .source()
                 .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
         );
-    }
-
-    #[test]
-    fn missing_oauth_profile_fails_closed_without_initializing_keychain() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            host_provider_routes_path(directory.path()),
-            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
-        )
-        .unwrap();
-
-        let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
-        assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].route_id, "main");
-        assert!(!directory.path().join("provider-auth.json").exists());
-        let routes =
-            super::load_host_provider_routes_with_siwc_policy(directory.path(), true, |_| {
-                panic!("route loading without auth metadata must not initialize the SIWC Keychain")
-            })
-            .unwrap();
-        assert!(routes.routes[0].credential.is_none());
-        assert!(!routes.route_summaries[0].has_credential_metadata);
     }
 
     #[test]

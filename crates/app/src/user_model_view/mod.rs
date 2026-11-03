@@ -205,17 +205,22 @@ impl UserModelView {
         self.scope_focus.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn update_focus_handle_for_test(&self) -> FocusHandle {
-        self.update_focus.clone()
-    }
-
     /// Whether `render_body` draws the belief list, the only body tab stop
     /// this view routes to itself.
     fn shows_belief_list(&self) -> bool {
         self.bundle
             .as_ref()
             .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
+    }
+
+    fn should_render_update_row(&self) -> bool {
+        let Some(bundle) = self.bundle.as_ref() else {
+            return true;
+        };
+        self.loading
+            || self.failed
+            || bundle.snapshot.controls.learn_enabled()
+            || bundle.snapshot.active_revision.is_some()
     }
 
     pub(crate) fn focus_tab_stop(
@@ -243,8 +248,9 @@ impl UserModelView {
         let Some(current) = current else {
             return false;
         };
+        let update_visible = self.should_render_update_row();
         let entering_show_all = (!backwards && current == UserModelTabStop::Beliefs)
-            || (backwards && current == UserModelTabStop::Update);
+            || (backwards && update_visible && current == UserModelTabStop::Update);
         if entering_show_all && self.shows_belief_list() {
             let focus = self
                 .show_all_focus
@@ -259,7 +265,7 @@ impl UserModelView {
                 return true;
             }
         }
-        let Some(next) = next_user_model_tab_stop(current, backwards) else {
+        let Some(next) = next_user_model_tab_stop(current, backwards, update_visible) else {
             return false;
         };
         if self.failed && current == UserModelTabStop::Update && !backwards {
