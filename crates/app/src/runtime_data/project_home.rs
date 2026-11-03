@@ -37,7 +37,6 @@ pub(crate) struct ProjectHomeLoadOutcome {
 #[derive(Clone)]
 pub(crate) struct ProjectHomeTodo {
     pub seat: hull_core::SeatId,
-    pub seat_name: String,
     pub plan: Result<TodoPlan, ProjectLoadError>,
 }
 
@@ -362,7 +361,6 @@ async fn load_todo_plans(
         .zip(plans)
         .map(|(seat, plan)| ProjectHomeTodo {
             seat: seat.seat,
-            seat_name: seat.display_name.clone(),
             plan: plan.map_err(ProjectLoadError::from),
         })
         .collect())
