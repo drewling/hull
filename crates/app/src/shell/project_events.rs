@@ -581,12 +581,10 @@ impl AppShell {
                 view.update(cx, |view, cx| {
                     view.set_target(data, target, seat.clone(), window, cx);
                     if projection_is_current
-                        && let Some(plan) = projection
-                            .home
-                            .todo_plans
-                            .as_ref()
-                            .ok()
-                            .and_then(|plans| plans.iter().find(|plan| plan.seat == target.seat))
+                        && let Some(plan) =
+                            projection.home.todo_plans.as_ref().ok().and_then(|plans| {
+                                plans.iter().find(|plan| plan.seat == target.seat)
+                            })
                     {
                         view.apply_todo_plan(target, plan.plan.clone(), cx);
                     }
