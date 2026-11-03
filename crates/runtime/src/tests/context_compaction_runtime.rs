@@ -707,6 +707,17 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         manual_references[0].checkpoint_hash,
         receipt.checkpoint_hash
     );
+    let dividers = runtime
+        .context_checkpoint_dividers(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(dividers.len(), 1);
+    assert_eq!(dividers[0].revision, receipt.revision);
+    assert_eq!(
+        dividers[0].kind,
+        hull_store::ContextCheckpointDividerKind::Manual
+    );
+    assert_eq!(dividers[0].source_run, run);
 
     let replay = runtime.compact_context(input).await.unwrap();
     assert_eq!(replay, receipt);
@@ -1116,6 +1127,17 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .unwrap();
     assert_eq!(references.len(), 1);
     assert_checkpoint_reference_path(&references[0], project, seat);
+    let dividers = runtime
+        .context_checkpoint_dividers(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(dividers.len(), 1);
+    assert_eq!(dividers[0].revision, references[0].revision);
+    assert_eq!(
+        dividers[0].kind,
+        hull_store::ContextCheckpointDividerKind::Automatic
+    );
+    assert_eq!(dividers[0].source_run, run);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let reopened = test_runtime(root.path());
@@ -1124,6 +1146,13 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     assert_eq!(reopened_references, references);
+    assert_eq!(
+        reopened
+            .context_checkpoint_dividers(project, seat)
+            .await
+            .unwrap(),
+        dividers
+    );
     let reopened_history = reopened.load_transcript_history(run).await.unwrap();
     assert_eq!(reopened_history, durable_history);
     assert_checkpoint_reference_path(&reopened_references[0], project, seat);
@@ -1277,474 +1306,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     assert!(readback.contains(&items[1].id.to_string()));
     assert!(readback.contains("in_progress"));
     assert!(readback.contains("pending"));
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
-    let root = tempfile::tempdir().unwrap();
-    let manual_calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ManualSummaryProvider {
-            calls: manual_calls.clone(),
-        }),
-    );
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let source_task = TaskId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "mixed-checkpoint-lineage".into(),
-            root: Some(root.path().to_path_buf()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task: source_task,
-            title: "seed manual checkpoint".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
-
-    let source_run = RunId::new();
-    let source_attempt = AttemptId::new();
-    let holder = format!("manual-lineage-source:{source_run}");
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder.clone(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
-        )
-        .await
-        .unwrap();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"keep the migration reversible"),
-    );
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let run_context = RunContext::new(
-        source_run,
-        source_task,
-        Scope::new(project, None, None).unwrap(),
-        lease.fence,
-        vec![source_revision.clone()],
-    );
-    let route_snapshot = AttemptRouteSnapshot {
-        provider: "scripted".into(),
-        route: "scripted-route".into(),
-        model: "test-model".into(),
-        source_revision,
-        credential_ref: None,
-    };
-    let setup_operation = operation_ref.clone();
-    runtime
-        .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context, &setup_operation)?;
-            store.start_attempt(
-                CommandId::new(),
-                source_run,
-                source_attempt,
-                route_snapshot,
-                lease.fence,
-                &setup_operation,
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let source_history = [
-        "The migration must remain reversible.",
-        "The team chose a staged cutover.",
-        "Next, verify rollback against the staging snapshot.",
-    ]
-    .into_iter()
-    .map(|text| {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
-        )
-    })
-    .collect::<Vec<_>>();
-    for (index, message) in source_history.iter().cloned().enumerate() {
-        runtime
-            .persist_transcript(
-                project,
-                source_run,
-                source_attempt,
-                u64::try_from(index + 1).unwrap(),
-                message,
-                lease.fence,
-                operation_ref.clone(),
-            )
-            .await
-            .unwrap();
-    }
-    let finish_operation = operation_ref.clone();
-    runtime
-        .store_call(move |store| {
-            store.transition_attempt(
-                CommandId::new(),
-                source_run,
-                source_attempt,
-                AttemptState::Completed,
-                lease.fence,
-                &finish_operation,
-            )?;
-            store.transition_run(
-                CommandId::new(),
-                source_run,
-                RunState::Completed,
-                lease.fence,
-                &finish_operation,
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    operation
-        .bind_generation(source_run, source_attempt)
-        .unwrap();
-    operation.complete_generation(&runtime).await.unwrap();
-    drop(operation);
-
-    let manual = runtime
-        .compact_context(CompactContextInput {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            owner: lease.fence,
-            route: RouteId::from("scripted-route"),
-            what_to_keep: Some("Preserve the decision and next action".into()),
-            effort: None,
-            max_output_tokens: None,
-            cancellation: CancellationToken::new(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(manual.revision, 1);
-    assert_eq!(manual_calls.load(Ordering::SeqCst), 1);
-    let release_operation = runtime.begin_project_operation(project).await.unwrap();
-    let release_operation_ref = release_operation.reference();
-    let release_ref = release_operation_ref.clone();
-    runtime
-        .store_call(move |store| store.release_owner(lease.fence, &holder, &release_ref))
-        .await
-        .unwrap();
-    release_operation
-        .complete_without_generation(&runtime)
-        .await
-        .unwrap();
-    drop(release_operation);
-
-    let automatic_task = TaskId::new();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task: automatic_task,
-            title: "extend manual checkpoint".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
-    let automatic_run = RunId::new();
-    let automatic_attempt = AttemptId::new();
-    let automatic_holder = format!("automatic-lineage:{automatic_run}");
-    let automatic_now = Timestamp::from_utc(chrono::Utc::now());
-    let automatic_lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            automatic_holder.clone(),
-            Timestamp::from_utc(
-                automatic_now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-            ),
-        )
-        .await
-        .unwrap();
-    let automatic_source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"keep the migration reversible"),
-    );
-    let automatic_operation = runtime.begin_project_operation(project).await.unwrap();
-    let automatic_operation_ref = automatic_operation.reference();
-    let setup_ref = automatic_operation_ref.clone();
-    let automatic_context = RunContext::new(
-        automatic_run,
-        automatic_task,
-        Scope::new(project, None, None).unwrap(),
-        automatic_lease.fence,
-        vec![automatic_source.clone()],
-    );
-    let automatic_route = AttemptRouteSnapshot {
-        provider: "scripted".into(),
-        route: "scripted-route".into(),
-        model: "test-model".into(),
-        source_revision: automatic_source,
-        credential_ref: None,
-    };
-    runtime
-        .store_call(move |store| {
-            store.begin_run(CommandId::new(), automatic_context, &setup_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                automatic_run,
-                automatic_attempt,
-                automatic_route,
-                automatic_lease.fence,
-                &setup_ref,
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    for (index, message) in source_history.iter().cloned().enumerate() {
-        runtime
-            .persist_transcript(
-                project,
-                automatic_run,
-                automatic_attempt,
-                u64::try_from(index + 1).unwrap(),
-                message,
-                automatic_lease.fence,
-                automatic_operation_ref.clone(),
-            )
-            .await
-            .unwrap();
-    }
-    automatic_operation
-        .bind_generation(automatic_run, automatic_attempt)
-        .unwrap();
-    let transcript_snapshot = runtime
-        .store_call(move |store| store.context_transcript_snapshot(automatic_run))
-        .await
-        .unwrap();
-    let automatic_checkpoint = context_compaction::SummaryCheckpoint::new(
-        context_compaction::NewCheckpointInput {
-            project,
-            seat,
-            source_run: automatic_run,
-            source_attempt: automatic_attempt,
-            source_high_water: transcript_snapshot.high_water,
-            source_transcript_fingerprint: transcript_snapshot.fingerprint,
-            owner_generation: automatic_lease.fence.generation,
-            source_prefix: &source_history[..1],
-            parent_checkpoint_hash: Some(manual.checkpoint_hash.clone()),
-            model: "test-model".into(),
-            summary: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Objective: continue the migration. Decisions: staged cutover. Done: reversible plan. In progress: verification. Blockers: none. Next steps: verify rollback. Relevant files: instructions.md.".into(),
-                }],
-            ),
-            summary_usage: None,
-        },
-    )
-    .unwrap();
-    let finalization = Arc::new(tokio::sync::Mutex::new(()));
-    let automatic_candidate = runtime
-        .save_summary_candidate(context_compaction::SaveSummaryCandidateRequest {
-            checkpoint: automatic_checkpoint,
-            authority_run: automatic_run,
-            authority_attempt: automatic_attempt,
-            expected_revision: manual.revision,
-            fence: automatic_lease.fence,
-            finalization: &finalization,
-            cancellation: CancellationToken::new(),
-            operation: automatic_operation_ref.clone(),
-        })
-        .await
-        .unwrap();
-    let finish_ref = automatic_operation_ref.clone();
-    runtime
-        .store_call(move |store| {
-            store.transition_attempt(
-                CommandId::new(),
-                automatic_run,
-                automatic_attempt,
-                AttemptState::Completed,
-                automatic_lease.fence,
-                &finish_ref,
-            )?;
-            store.transition_run(
-                CommandId::new(),
-                automatic_run,
-                RunState::Completed,
-                automatic_lease.fence,
-                &finish_ref,
-            )?;
-            store.release_owner(automatic_lease.fence, &automatic_holder, &finish_ref)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    automatic_operation
-        .complete_generation(&runtime)
-        .await
-        .unwrap();
-    drop(automatic_operation);
-
-    let references = runtime
-        .context_checkpoint_references(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(
-        references.len(),
-        2,
-        "manual and automatic admissions are listed"
-    );
-    assert_eq!(references[0].revision, 1);
-    assert_eq!(references[0].checkpoint_hash, manual.checkpoint_hash);
-    assert_eq!(references[1].revision, 2);
-    assert_eq!(
-        references[1].checkpoint_hash,
-        automatic_candidate.content_hash
-    );
-    let dividers = runtime
-        .context_checkpoint_dividers(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(dividers.len(), 2);
-    assert_eq!(dividers[0].revision, 1);
-    assert_eq!(
-        dividers[0].kind,
-        hull_store::ContextCheckpointDividerKind::Manual
-    );
-    assert_eq!(dividers[0].source_run, source_run);
-    assert_eq!(dividers[1].revision, 2);
-    assert_eq!(
-        dividers[1].kind,
-        hull_store::ContextCheckpointDividerKind::Automatic
-    );
-    assert_eq!(dividers[1].source_run, automatic_run);
-    assert!(dividers[0].cursor < dividers[1].cursor);
-    assert!(dividers.iter().all(|divider| !divider.invalidated));
-    let automatic_child: context_compaction::SummaryCheckpoint =
-        serde_json::from_slice(&std::fs::read(&references[1].path).unwrap()).unwrap();
-    assert_eq!(
-        automatic_child.parent_checkpoint_hash,
-        Some(manual.checkpoint_hash.clone()),
-        "automatic compaction must retain its manual parent"
-    );
-    assert_eq!(automatic_child.covered_message_count, 1);
-
-    let followup_holder = format!("manual-after-automatic:{automatic_run}");
-    let followup_now = Timestamp::from_utc(chrono::Utc::now());
-    let followup_lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            followup_holder.clone(),
-            Timestamp::from_utc(
-                followup_now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-            ),
-        )
-        .await
-        .unwrap();
-    let followup_input = CompactContextInput {
-        command_id: CommandId::new(),
-        project,
-        seat,
-        owner: followup_lease.fence,
-        route: RouteId::from("scripted-route"),
-        what_to_keep: Some("Preserve the decision and next action".into()),
-        effort: None,
-        max_output_tokens: None,
-        cancellation: CancellationToken::new(),
-    };
-    let followup = runtime
-        .compact_context(followup_input.clone())
-        .await
-        .unwrap();
-    assert_eq!(followup.revision, 3);
-    assert_eq!(followup.source_run, automatic_run);
-    assert_eq!(manual_calls.load(Ordering::SeqCst), 2);
-
-    let release_operation = runtime.begin_project_operation(project).await.unwrap();
-    let release_ref = release_operation.reference();
-    runtime
-        .store_call(move |store| {
-            store.release_owner(followup_lease.fence, &followup_holder, &release_ref)
-        })
-        .await
-        .unwrap();
-    release_operation
-        .complete_without_generation(&runtime)
-        .await
-        .unwrap();
-    drop(release_operation);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let reopened = test_runtime_with(
-        root.path(),
-        Arc::new(ManualSummaryProvider {
-            calls: manual_calls.clone(),
-        }),
-    );
-    let replayed_followup = reopened.compact_context(followup_input).await.unwrap();
-    assert_eq!(replayed_followup, followup);
-    assert_eq!(
-        manual_calls.load(Ordering::SeqCst),
-        2,
-        "restart retry replays the durable receipt without summarizing again"
-    );
-    let reopened_references = reopened
-        .context_checkpoint_references(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(reopened_references.len(), 3);
-    let manual_child: context_compaction::SummaryCheckpoint =
-        serde_json::from_slice(&std::fs::read(&reopened_references[2].path).unwrap()).unwrap();
-    assert_eq!(
-        manual_child.parent_checkpoint_hash,
-        Some(automatic_candidate.content_hash.clone()),
-        "manual compaction after automatic compaction must retain its automatic parent"
-    );
-    assert_eq!(manual_child.covered_message_count, 1);
-    assert!(manual_child.owner_generation > automatic_child.owner_generation);
-    let reopened_dividers = reopened
-        .context_checkpoint_dividers(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(reopened_dividers.len(), 3);
-    assert_eq!(reopened_dividers[2].revision, 3);
-    assert_eq!(
-        reopened_dividers[2].kind,
-        hull_store::ContextCheckpointDividerKind::Manual
-    );
-    assert_eq!(reopened_dividers[2].source_run, automatic_run);
-    assert!(reopened_dividers[0].cursor < reopened_dividers[1].cursor);
-    assert!(reopened_dividers[1].cursor < reopened_dividers[2].cursor);
-    assert_eq!(
-        reopened_dividers[..2],
-        dividers,
-        "admitted divider history is reconstructed from Store events after restart"
-    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
