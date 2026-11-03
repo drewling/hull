@@ -1,5 +1,5 @@
 use super::palette_rendering::app_shell_palette_overlay;
-use super::project_home_rendering::{project_home_view, project_scope_view};
+use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::seat_control_feedback;
 use super::widgets::{
     detail_header, disconnected_banner, disconnected_banner_visible, empty_state,
@@ -446,7 +446,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         project_home_view(
-            self.project_home.as_ref(),
+            &ProjectHomeViewInput {
+                model: self.project_home.as_ref(),
+                fallback_project_name: self.snapshot.project_name.as_deref(),
+            },
             theme,
             &cx.entity().downgrade(),
             &self.main_content_focus,
