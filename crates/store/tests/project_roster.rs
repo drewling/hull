@@ -236,7 +236,7 @@ fn old_seat_created_event_without_role_remains_decodable() {
 }
 
 #[test]
-fn project_list_persists_roots_mutations_and_active_first_order() {
+fn project_list_persists_roots_mutations_and_project_setter_retries_do_not_duplicate_events() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let root_a = directory.path().join("workspace-a");
@@ -267,12 +267,43 @@ fn project_list_persists_roots_mutations_and_active_first_order() {
         store.rename_project(create, first, "Other"),
         Err(StoreError::CommandPayloadConflict)
     ));
-    store
-        .reorder_project(CommandId::new(), third, Some(first))
-        .unwrap();
-    store
-        .set_project_archived(CommandId::new(), second, true)
-        .unwrap();
+    let reorder = CommandId::new();
+    let reordered = store.reorder_project(reorder, third, Some(first)).unwrap();
+    assert!(reordered.last_cursor.is_some());
+    let reorder_events = store
+        .events_after(third, EventCursor::ZERO, 20)
+        .unwrap()
+        .events
+        .len();
+    let reorder_retry = store.reorder_project(reorder, third, Some(first)).unwrap();
+    assert!(reorder_retry.last_cursor.is_none());
+    assert_eq!(
+        store
+            .events_after(third, EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .len(),
+        reorder_events
+    );
+
+    let archive = CommandId::new();
+    let archived = store.set_project_archived(archive, second, true).unwrap();
+    assert!(archived.last_cursor.is_some());
+    let archive_events = store
+        .events_after(second, EventCursor::ZERO, 20)
+        .unwrap()
+        .events
+        .len();
+    let archive_retry = store.set_project_archived(archive, second, true).unwrap();
+    assert!(archive_retry.last_cursor.is_none());
+    assert_eq!(
+        store
+            .events_after(second, EventCursor::ZERO, 20)
+            .unwrap()
+            .events
+            .len(),
+        archive_events
+    );
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);
