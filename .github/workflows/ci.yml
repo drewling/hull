@@ -27,7 +27,7 @@ jobs:
     # self-hosted runs are free. Each run uses a fresh checkout. Switch back to
     # macos-latest once billing allows. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
