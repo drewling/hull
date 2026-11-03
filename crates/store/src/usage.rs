@@ -97,8 +97,13 @@ impl Store {
                     && previous.seat == usage.seat
                     && previous.route == usage.route
                     && previous.terminal_reason == usage.terminal_reason;
+                let status_improves = matches!(
+                    (previous.status, usage.status),
+                    (UsageStatus::Unknown, UsageStatus::Estimated | UsageStatus::ProviderReported)
+                        | (UsageStatus::Estimated, UsageStatus::ProviderReported)
+                );
                 if !immutable_match
-                    || usage_status_rank(usage.status) <= usage_status_rank(previous.status)
+                    || !status_improves
                 {
                     return Err(StoreError::UsageConflict);
                 }
@@ -149,13 +154,5 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })
-    }
-}
-
-fn usage_status_rank(status: UsageStatus) -> u8 {
-    match status {
-        UsageStatus::Unknown => 0,
-        UsageStatus::Estimated => 1,
-        UsageStatus::ProviderReported => 2,
     }
 }

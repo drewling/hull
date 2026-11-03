@@ -861,7 +861,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for invalid scope, a conflicting receipt, a source snapshot mismatch, a
-    /// stale owner or checkpoint lineage, human-control restrictions, or malformed records.
+    /// stale owner or revision, human-control restrictions, or malformed records.
     pub fn preflight_manual_context_checkpoint(
         &self,
         request: &ManualContextCheckpointRequest,
@@ -886,7 +886,7 @@ impl Store {
     /// Atomically admits a manually requested checkpoint and its event and command receipt.
     ///
     /// # Errors
-    /// Returns an error for an invalid permit, conflicting receipt, stale owner/source/lineage,
+    /// Returns an error for an invalid permit, conflicting receipt, stale owner/source/revision,
     /// restricted human-control state, or failed persistence.
     #[allow(clippy::needless_pass_by_value)]
     pub fn admit_manual_context_checkpoint(
@@ -1096,47 +1096,29 @@ fn validate_admission(
     {
         return Err(StoreError::RevisionConflict);
     }
-    let (max_revision, tip): (Option<i64>, Option<String>) = transaction.query_row(
-        "SELECT MAX(revision),(SELECT checkpoint_hash FROM context_compaction_checkpoints c
-          WHERE c.project_id=?1 AND c.seat_id=?2 AND NOT EXISTS (
-            SELECT 1 FROM context_compaction_checkpoint_invalidations i WHERE i.project_id=c.project_id AND i.seat_id=c.seat_id AND i.checkpoint_revision=c.revision)
-          ORDER BY revision DESC LIMIT 1)
-         FROM context_compaction_checkpoints WHERE project_id=?1 AND seat_id=?2",
+    let max_revision: Option<i64> = transaction.query_row(
+        "SELECT MAX(revision) FROM context_compaction_checkpoints WHERE project_id=?1 AND seat_id=?2",
         params![request.project.to_string(), request.seat.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
     if u64::try_from(max_revision.unwrap_or(0))
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
         != request.expected_revision
-        || tip != request.expected_parent.as_ref().map(ToString::to_string)
     {
         return Err(StoreError::RevisionConflict);
     }
     if let Some(parent) = &request.expected_parent {
-        let parent: Option<(i64, i64)> = transaction
-            .query_row(
-                "SELECT covered_message_count,owner_generation FROM context_compaction_checkpoints
-                 WHERE project_id=?1 AND seat_id=?2 AND checkpoint_hash=?3",
-                params![
-                    request.project.to_string(),
-                    request.seat.to_string(),
-                    parent.to_string()
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((parent_coverage, parent_generation)) = parent else {
-            return Err(StoreError::RevisionConflict);
-        };
-        let parent_coverage = u64::try_from(parent_coverage)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-        let parent_generation = u64::try_from(parent_generation)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-        let generation = request.owner.generation.get();
-        if request.covered_message_count < parent_coverage
-            || generation < parent_generation
-            || (request.covered_message_count == parent_coverage && generation == parent_generation)
-        {
+        let parent_exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM context_compaction_checkpoints
+             WHERE project_id=?1 AND seat_id=?2 AND checkpoint_hash=?3)",
+            params![
+                request.project.to_string(),
+                request.seat.to_string(),
+                parent.to_string()
+            ],
+            |row| row.get(0),
+        )?;
+        if !parent_exists {
             return Err(StoreError::RevisionConflict);
         }
     }
