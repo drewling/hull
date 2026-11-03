@@ -38,7 +38,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines 
 - [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
-- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
 - [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
 
 ## Merged PRs
