@@ -18,10 +18,9 @@ use super::interaction::{
     UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
     model_controls_status, schedule_list_focus_restore,
 };
-use crate::components::{error_state, loading_state};
+use crate::components::{empty_state, error_state, loading_state, page_title};
 use crate::theme::{
-    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
-    SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
 
 pub(super) fn setting_row(
@@ -126,13 +125,7 @@ impl UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(PAGE_TITLE_SIZE))
-                    .line_height(px(PAGE_TITLE_LINE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Learned"),
-            )
+            .child(page_title("Learned"))
             .child(
                 div()
                     .text_size(px(BODY_SIZE))
@@ -593,19 +586,13 @@ impl UserModelView {
                 body.push(render_stale_bundle_notice(theme));
             }
             body.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(div().text_size(px(BODY_SIZE)).child("Nothing learned yet"))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Beliefs appear here as Hull learns how you decide."),
-                    )
-                    .into_any_element(),
+                empty_state(
+                    gpui_component::IconName::BookOpen,
+                    "Nothing learned yet",
+                    "Beliefs appear here as Hull learns how you decide.",
+                    theme,
+                )
+                .into_any_element(),
             );
             return body;
         };

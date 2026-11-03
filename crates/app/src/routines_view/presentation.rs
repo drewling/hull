@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{empty_state_note, page_title};
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -278,16 +279,12 @@ impl RoutinesView {
                             result.into_any_element()
                         }
                     }
-                    DeclaredResultValue::NoDeclaration => div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No declared result for this run.")
-                        .into_any_element(),
+                    DeclaredResultValue::NoDeclaration => {
+                        empty_state_note("No declared result for this run.", theme)
+                            .into_any_element()
+                    }
                     DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("No result is linked to this run.")
+                        empty_state_note("No result is linked to this run.", theme)
                             .into_any_element()
                     }
                 }
@@ -854,14 +851,10 @@ impl RoutinesView {
                     .justify_between()
                     .gap(px(spacing::SM))
                     .child(
-                        div()
+                        page_title("Routines")
                             .min_w_0()
                             .truncate()
-                            .whitespace_nowrap()
-                            .text_size(px(PAGE_TITLE_SIZE))
-                            .line_height(px(PAGE_TITLE_LINE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Routines"),
+                            .whitespace_nowrap(),
                     )
                     .when(show_header_action, |header| {
                         header.child(

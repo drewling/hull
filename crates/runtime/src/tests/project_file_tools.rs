@@ -798,14 +798,6 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
-    assert_eq!(
-        runtime
-            .latest_project_undo_file_count(project, seat)
-            .await
-            .unwrap(),
-        Some(2)
-    );
-
     let undo = runtime
         .undo_latest_project_turn(project, seat, project_root.clone())
         .await

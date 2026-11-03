@@ -165,6 +165,9 @@ fn home_projection_covers_page(
             snapshot.project == project && snapshot.work_cursor >= page_cursor
         })
         && outcome.todo_plans.is_ok()
+        && outcome.recently_done.as_ref().is_ok_and(|snapshot| {
+            snapshot.project == project && snapshot.work_cursor >= page_cursor
+        })
         && outcome
             .needs_you
             .as_ref()
@@ -506,6 +509,7 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_event_sections(projection.home, projection_is_current);
         }
+        super::project_recently_done_detail::refresh_if_changed(self, cx);
         if projection_is_current {
             self.apply_project_event_seat_snapshot(snapshot);
         }
@@ -889,8 +893,6 @@ mod tests {
                         )),
                         capture_decision: None,
                         capture_answered: false,
-
-                        provider_usage_fixture: None,
                     },
                 )
             }),
