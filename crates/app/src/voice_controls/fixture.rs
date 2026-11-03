@@ -3,7 +3,10 @@ use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
 
-use super::{VoiceControlHandlers, VoiceControlProps, VoiceControlState};
+use super::{
+    VoiceControlHandlers, VoiceControlPreview, VoiceControlProps, VoiceControlState,
+    VoiceStatusSource,
+};
 
 #[cfg(debug_assertions)]
 static CAPTURE_FIXTURE_STATE: OnceLock<Option<VoiceControlState>> = OnceLock::new();
@@ -74,7 +77,7 @@ pub(super) fn render(
     state: VoiceControlState,
 ) -> Option<AnyElement> {
     let handlers = VoiceControlHandlers::default();
-    let status = if props.simulated_status_external {
+    let status = if props.status_source == VoiceStatusSource::External {
         None
     } else {
         simulated_status(state).map(str::to_owned)
@@ -82,8 +85,8 @@ pub(super) fn render(
     let fixture = VoiceControlProps {
         id_prefix: props.id_prefix,
         state,
-        simulated_preview: true,
-        simulated_status_external: props.simulated_status_external,
+        preview: VoiceControlPreview::Simulated,
+        status_source: props.status_source,
         recording_cancel_visibility: props.recording_cancel_visibility,
         status,
         disabled_reason: Some("Voice controls are disabled in the SIMULATED preview.".to_owned()),

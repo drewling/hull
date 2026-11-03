@@ -67,6 +67,25 @@ pub(crate) enum RecordingCancelVisibility {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum VoiceControlPreview {
+    #[default]
+    Live,
+    Simulated,
+}
+
+impl VoiceControlPreview {
+    const fn is_simulated(self) -> bool {
+        matches!(self, Self::Simulated)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum VoiceStatusSource {
+    External,
+    Fixture,
+}
+
 impl VoiceControlState {
     pub(crate) const fn is_busy(self) -> bool {
         matches!(
@@ -110,8 +129,8 @@ pub(crate) struct VoiceControlHandlers {
 pub(crate) struct VoiceControlProps<'a> {
     pub id_prefix: &'a str,
     pub state: VoiceControlState,
-    pub simulated_preview: bool,
-    pub simulated_status_external: bool,
+    pub preview: VoiceControlPreview,
+    pub status_source: VoiceStatusSource,
     pub recording_cancel_visibility: RecordingCancelVisibility,
     pub status: Option<String>,
     pub disabled_reason: Option<String>,
@@ -214,7 +233,7 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
 
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler.clone();
-    if handler.is_none() && !props.simulated_preview {
+    if handler.is_none() && !props.preview.is_simulated() {
         return None;
     }
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
@@ -227,12 +246,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     } else {
         spec.tooltip
     };
-    let active_handler =
-        if props.simulated_preview || (spec.suffix == "voice-record" && !props.record_enabled) {
-            None
-        } else {
-            handler
-        };
+    let active_handler = if props.preview.is_simulated()
+        || (spec.suffix == "voice-record" && !props.record_enabled)
+    {
+        None
+    } else {
+        handler
+    };
     let key_handler = active_handler.clone();
     let selector = id.clone();
     let accessibility_label = match (&props.disabled_reason, spec.suffix) {
@@ -252,13 +272,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .when(spec.suffix == "voice-record", |button| {
             button.disabled(!props.record_enabled)
         })
-        .when(props.simulated_preview, |button| button.disabled(true))
+        .when(props.preview.is_simulated(), |button| button.disabled(true))
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
     if spec.suffix == "voice-record"
         && props.record_enabled
-        && !props.simulated_preview
+        && !props.preview.is_simulated()
         && let Some(pointer_started) = spec.pointer_started.clone()
     {
         let hold_press = spec.hold_press.clone();
@@ -355,7 +375,7 @@ pub(crate) fn status_line(
 
 fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let handler = props.handlers.discard.clone();
-    if handler.is_none() && !props.simulated_preview {
+    if handler.is_none() && !props.preview.is_simulated() {
         return None;
     }
     let label = if props.state == VoiceControlState::DraftEdited {
@@ -372,7 +392,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(false)
-        .when(props.simulated_preview, |button| button.disabled(true))
+        .when(props.preview.is_simulated(), |button| button.disabled(true))
         .when_some(handler.clone(), |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         })
@@ -436,10 +456,10 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
             props.theme,
             props.id_prefix,
             props.state != VoiceControlState::Recording,
-            props.simulated_preview,
+            props.preview.is_simulated(),
         ));
     }
-    if props.simulated_preview && !props.simulated_status_external {
+    if props.preview.is_simulated() && props.status_source == VoiceStatusSource::Fixture {
         children.push(fixture::simulated_marker(props.theme, props.id_prefix));
     }
     let controls = div()
@@ -615,7 +635,7 @@ fn render_recording_controls(
                 props.theme,
                 props.id_prefix,
                 false,
-                props.simulated_preview,
+                props.preview.is_simulated(),
             )
         }))
         .chain(render_stop_control(props))
