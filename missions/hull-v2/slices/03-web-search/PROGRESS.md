@@ -12,6 +12,6 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 
 ## Open gaps
 
-- No real-model, configured-provider or full running-App acceptance has been shown. Demonstrate a source-backed search/fetch answer through App and CLI, including missing-key and unavailable outcomes.
+- No complete real-model acceptance through both App and CLI has been shown. A source-backed CLI run and direct local failed-fetch behavior are recorded above; the running-App path, configured Exa/Tavily providers, missing-key outcomes, and live 429 cooldown remain unshown.
 - Optional extraction and native citations are not exposed and must not be claimed without end-to-end proof.
 - All SPEC proof boxes remain open. Existing fake-provider/loopback tests and one unprovenance-captured direct network smoke do not close slice acceptance.
