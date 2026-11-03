@@ -19,9 +19,10 @@ pub use input_estimate::{InputRequestCoverage, InputTokenProvenance, ProviderInp
 pub use model_capabilities::{ModelCapabilities, model_capabilities};
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
-    ProviderProtocolDiagnostic, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
-    ProviderStream, RateLimitWindowKind,
+    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
+    AnthropicToolUseStartDiagnostic, Provider, ProviderEffort, ProviderError, ProviderErrorClass,
+    ProviderEvent, ProviderFuture, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
+    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind,
 };
 pub use sse::{SseDecoder, SseError};
 
