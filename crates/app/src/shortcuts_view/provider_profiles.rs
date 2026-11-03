@@ -4,7 +4,7 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable, Sizable, tooltip::Tooltip};
 
@@ -515,7 +515,7 @@ fn render_profile_action(
                     "Sign in"
                 })
                 .small()
-                .primary()
+                .outline()
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.provider_profiles.start_action(

@@ -9,7 +9,8 @@ use crate::{
     },
 };
 use hull_core::{
-    CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath, SeatId, Timestamp,
+    AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath, RunId,
+    Scope, SeatId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
 use hull_store::{
@@ -79,10 +80,40 @@ impl Runtime {
         self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
         let operation = self.begin_project_operation(input.project).await?;
-        let result = self
-            .compact_context_under_operation(input, operation.reference())
+        let prepared = self
+            .prepare_manual_compaction(&input, &operation.reference())
             .await;
-        let completion = operation.complete_without_generation(self).await;
+        let (result, generation_bound) = match prepared {
+            Err(error) => (Err(error), false),
+            Ok(ManualCompactionPreparation::Replay(receipt)) => {
+                match operation.bind_generation(receipt.source_run, receipt.source_attempt) {
+                    Ok(()) => (Ok(*receipt), true),
+                    Err(error) => (Err(error), false),
+                }
+            }
+            Ok(ManualCompactionPreparation::Ready(prepared)) => {
+                match operation.bind_generation(
+                    prepared.source.source_run(),
+                    prepared.source.source_attempt(),
+                ) {
+                    Ok(()) => (
+                        self.compact_context_under_operation(
+                            input,
+                            operation.reference(),
+                            *prepared,
+                        )
+                        .await,
+                        true,
+                    ),
+                    Err(error) => (Err(error), false),
+                }
+            }
+        };
+        let completion = if generation_bound {
+            operation.complete_generation(self).await
+        } else {
+            operation.complete_without_generation(self).await
+        };
         match (result, completion) {
             (Ok(receipt), Ok(())) => Ok(receipt),
             (Err(error), _) | (Ok(_), Err(error)) => Err(error),
@@ -93,12 +124,8 @@ impl Runtime {
         &self,
         input: CompactContextInput,
         operation: ProjectOperationRef,
+        prepared: PreparedManualCompaction,
     ) -> Result<ManualContextCheckpointReceipt, RuntimeError> {
-        let prepared = match self.prepare_manual_compaction(&input, &operation).await? {
-            ManualCompactionPreparation::Replay(receipt) => return Ok(*receipt),
-            ManualCompactionPreparation::Ready(prepared) => prepared,
-        };
-
         ensure_not_cancelled(&input.cancellation)?;
         let (summary, summary_usage) = self
             .summarize_history_prefix(SummaryRequest {
@@ -124,6 +151,23 @@ impl Runtime {
             .map_err(|failure| failure.error)?;
         ensure_not_cancelled(&input.cancellation)?;
 
+        let source_run = prepared.source.source_run();
+        let scope = self
+            .store_call(move |store| {
+                store
+                    .run_record(input.project, source_run)?
+                    .map(|record| record.context.scope)
+                    .ok_or(hull_store::StoreError::RunNotFound)
+            })
+            .await?;
+        let usage = manual_compaction_usage(
+            source_run,
+            prepared.source.source_attempt(),
+            scope,
+            input.seat,
+            &prepared.route,
+            summary_usage,
+        );
         let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
             project: input.project,
             seat: input.seat,
@@ -161,18 +205,26 @@ impl Runtime {
         };
         let verify_root = self.inner.artifact_root.clone();
         let verify_relative = relative;
-        self.store_call_with_runtime_error(move |store| {
-            crate::verify_private_artifact_beneath(
-                &verify_root,
-                &verify_relative,
-                &checkpoint_hash,
-                identity,
-            )?;
-            store
-                .admit_manual_context_checkpoint(admission, &operation)
-                .map_err(RuntimeError::Store)
+        let admission_operation = operation.clone();
+        let receipt = self
+            .store_call_with_runtime_error(move |store| {
+                crate::verify_private_artifact_beneath(
+                    &verify_root,
+                    &verify_relative,
+                    &checkpoint_hash,
+                    identity,
+                )?;
+                store
+                    .admit_manual_context_checkpoint(admission, &admission_operation)
+                    .map_err(RuntimeError::Store)
+            })
+            .await?;
+        self.store_call({
+            let operation = operation.clone();
+            move |store| store.record_usage(CommandId::new(), usage, input.owner, &operation)
         })
-        .await
+        .await?;
+        Ok(receipt)
     }
 
     async fn prepare_manual_compaction(
@@ -372,6 +424,38 @@ impl Runtime {
             .max_by_key(|(revision, _)| *revision)
             .map(|(_, hash)| hash);
         Ok((revision, parent))
+    }
+}
+
+fn manual_compaction_usage(
+    run: RunId,
+    attempt: AttemptId,
+    scope: Scope,
+    seat: SeatId,
+    route: &crate::Route,
+    tokens: Option<TokenUsage>,
+) -> UsageRecord {
+    UsageRecord {
+        report_key: format!("manual-compaction-{}", CommandId::new()),
+        run,
+        attempt,
+        scope,
+        seat,
+        route: UsageRoute {
+            provider: route.provider.as_str().to_owned(),
+            model: route.model.clone(),
+            price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
+        },
+        tokens,
+        cost: tokens.and_then(|usage| {
+            crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
+        }),
+        status: if tokens.is_some() {
+            UsageStatus::ProviderReported
+        } else {
+            UsageStatus::Unknown
+        },
+        terminal_reason: TerminalReason::Completed,
     }
 }
 
