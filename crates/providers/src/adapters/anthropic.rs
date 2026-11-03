@@ -22,8 +22,11 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 /// Anthropic Messages API adapter using HTTP and server-sent events.
+///
+/// HTTP client initialization failures are returned as transient provider errors when an
+/// operation is attempted, rather than panicking during adapter construction.
 pub struct AnthropicAdapter {
-    client: Client,
+    client: Result<Client, ProviderError>,
     provider_id: ProviderId,
     base_url: String,
     credentials: AnthropicCredentials,
@@ -38,6 +41,7 @@ enum AnthropicCredentials {
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
+const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
 const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
 const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
     "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
@@ -45,8 +49,7 @@ const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
 impl AnthropicAdapter {
     /// Creates an adapter with an injected credential source and a transport base URL.
     ///
-    /// # Panics
-    /// Panics only if the static HTTP client configuration cannot be initialized.
+    /// If the HTTP client cannot be initialized, provider operations return a transient error.
     #[must_use]
     pub fn new(
         provider_id: ProviderId,
@@ -147,11 +150,11 @@ impl AnthropicAdapter {
             builder = builder.read_timeout(idle_timeout);
         }
         Self {
-            // Client construction can fail while initializing the TLS backend. Its policy and
-            // timeouts are fixed here, so this is not request- or project-data dependent.
+            // Client construction can fail while initializing the TLS backend. Keep adapter
+            // creation infallible, then report the redacted failure from provider operations.
             client: builder
                 .build()
-                .expect("static reqwest client configuration is valid"),
+                .map_err(|error| ProviderError::with_source(ProviderErrorClass::Transient, error)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -312,6 +315,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::UnsupportedCapability);
             }
+            let client = client?;
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -441,6 +445,7 @@ impl Provider for AnthropicAdapter {
             if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
                 return Err(ProviderError::UnsupportedCapability);
             }
+            let client = client?;
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -539,6 +544,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
+            let client = client?;
             let tool_names = wire_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
@@ -763,9 +769,16 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         messages.push(json!({"role":role, "content":content}));
     }
 
+    let max_output_tokens = request.max_output_tokens().unwrap_or_else(|| {
+        crate::model_capabilities(&request.route().model).map_or(4096, |limits| {
+            limits
+                .max_output_tokens
+                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
+        })
+    });
     let mut body = json!({
         "model":request.route().model,
-        "max_tokens":request.max_output_tokens().unwrap_or(4096),
+        "max_tokens":max_output_tokens,
         "messages":messages,
         "stream":true,
     });

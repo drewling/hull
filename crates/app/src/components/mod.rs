@@ -21,6 +21,29 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .child(text)
 }
 
+/// Settings section title: larger and darker than the muted help text beneath it.
+pub(crate) fn settings_section_heading(
+    label: impl IntoElement,
+    trailing: Option<gpui::AnyElement>,
+    theme: &crate::theme::Theme,
+) -> gpui::Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(crate::theme::spacing::XS))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(crate::theme::TITLE_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(label),
+        )
+        .when_some(trailing, gpui::ParentElement::child)
+}
+
 pub(crate) fn section_heading(
     label: impl IntoElement,
     trailing: Option<gpui::AnyElement>,

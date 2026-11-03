@@ -601,13 +601,22 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .write_task_execution_input_artifact(
             project,
             task,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Authored compact intent".into(),
-                }],
-            )],
+            vec![
+                Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: "System context from authored input".into(),
+                    }],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Authored compact intent".into(),
+                    }],
+                ),
+            ],
         )
         .await
         .unwrap();
@@ -882,11 +891,38 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
             "uncovered transcript tail must remain in the provider request"
         );
     }
-    assert!(next_request.iter().any(|message| {
-        message.content().iter().any(|block| {
+    let summary_index = next_request
+        .iter()
+        .position(|message| message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
+        }))
+        .expect("checkpoint summary is sent");
+    let current_request_index = next_request
+        .iter()
+        .position(|message| message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved checkpoint"))
-        })
-    }));
+        }))
+        .expect("current user request is sent");
+    for uncovered in &history[usize::try_from(receipt.covered_message_count).unwrap()..] {
+        let tail_index = next_request
+            .iter()
+            .position(|message| message.id() == uncovered.id())
+            .expect("uncovered transcript tail is sent");
+        assert!(summary_index < tail_index);
+        assert!(tail_index < current_request_index);
+    }
+    assert!(current_request_index > summary_index);
+    for (index, message) in next_request.iter().enumerate() {
+        for block in message.content() {
+            if let ContentBlock::ToolResult(result) = block {
+                assert!(next_request[..index].iter().any(|candidate| {
+                    candidate.content().iter().any(|candidate_block| {
+                        matches!(candidate_block, ContentBlock::ToolCall(call) if call.id() == result.call_id())
+                    })
+                }), "tool result must follow its matching tool call");
+            }
+        }
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

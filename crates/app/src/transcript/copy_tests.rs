@@ -1,5 +1,6 @@
 use super::{
-    TranscriptCopyTarget, TranscriptMessageBlock, TranscriptPageLoadState, TranscriptView,
+    TranscriptCopyTarget, TranscriptMessageBlock, TranscriptMessageKey, TranscriptRow,
+    TranscriptRowKind, TranscriptView,
 };
 use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
 use hull_core::{
@@ -59,25 +60,29 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     };
     let body = "Before\n```rust\nlet value = 42;\n```\nAfter";
     let clock = test_cx.executor();
+    let run = RunId::new();
+    let key = TranscriptMessageKey::Block { run, sequence: 1 };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = TranscriptView::new(data, target, seat, window, cx);
         view.error = None;
-        view.run = Some(RunId::new());
-        view.page_load_state = TranscriptPageLoadState::Loaded;
-        view.blocks = vec![TranscriptMessageBlock {
-            sequence: 1,
-            artifact: ArtifactRef {
-                path: ProjectRelativePath::new("test/message.json").unwrap(),
-                content_hash: ContentHash::sha256(body.as_bytes()),
-                media_type: None,
-            },
-            message: Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text { text: body.into() }],
-            ),
+        view.run = Some(run);
+        view.rows = vec![TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                sequence: 1,
+                artifact: ArtifactRef {
+                    path: ProjectRelativePath::new("test/message.json").unwrap(),
+                    content_hash: ContentHash::sha256(body.as_bytes()),
+                    media_type: None,
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::Text { text: body.into() }],
+                ),
+            }),
         }];
-        view.list.reset(1);
+        view.list.reset(view.rows.len());
         view
     });
     window.update(|window, cx| {
@@ -85,8 +90,10 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    let message_id: &'static str =
+        Box::leak(format!("transcript-message-copy-{}", key.suffix()).into_boxed_str());
     let message = window
-        .debug_bounds("transcript-message-copy-1")
+        .debug_bounds(message_id)
         .expect("message copy is visible");
     window.simulate_click(message.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
@@ -96,13 +103,13 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         );
         assert_eq!(
             view.read(cx).copied_target,
-            Some(TranscriptCopyTarget::Message(1))
+            Some(TranscriptCopyTarget::Message(key))
         );
     });
     clock.advance_clock(Duration::from_millis(1000));
-    let code = window
-        .debug_bounds("transcript-code-copy-1-0")
-        .expect("code copy is visible");
+    let code_id: &'static str =
+        Box::leak(format!("transcript-code-copy-{}-0", key.suffix()).into_boxed_str());
+    let code = window.debug_bounds(code_id).expect("code copy is visible");
     window.simulate_click(code.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
         assert_eq!(
@@ -112,7 +119,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         assert_eq!(
             view.read(cx).copied_target,
             Some(TranscriptCopyTarget::Code {
-                sequence: 1,
+                message: key,
                 index: 0
             })
         );
@@ -122,7 +129,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         assert_eq!(
             view.read(cx).copied_target,
             Some(TranscriptCopyTarget::Code {
-                sequence: 1,
+                message: key,
                 index: 0
             })
         );

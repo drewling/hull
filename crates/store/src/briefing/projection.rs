@@ -53,7 +53,7 @@ impl BriefingProjection {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "This streaming dispatcher validates and folds each event variant in cursor order."
+        reason = "This cursor-ordered dispatcher folds events used to build one briefing snapshot."
     )]
     pub(super) fn push(
         &mut self,
@@ -78,27 +78,6 @@ impl BriefingProjection {
             } => {
                 self.work_outcomes
                     .insert((*task, *item), briefing_text(result));
-            }
-            DomainEvent::EffectIntent {
-                run,
-                effect,
-                tool_name,
-                ..
-            } => {
-                let (intent_run, category) =
-                    load_effect_activity_identity(transaction, project, *effect)?;
-                if intent_run != *run || category != classify_tool_name(tool_name) {
-                    return Err(StoreError::MalformedRecord);
-                }
-            }
-            DomainEvent::EffectDispatchAdmitted { run, effect, .. } => {
-                let (intent_run, _) = load_effect_activity_identity(transaction, project, *effect)?;
-                if intent_run != *run {
-                    return Err(StoreError::MalformedRecord);
-                }
-            }
-            DomainEvent::EffectSettled { effect, .. } => {
-                load_effect_activity_identity(transaction, project, *effect)?;
             }
             DomainEvent::QueueItemClosed {
                 task,
