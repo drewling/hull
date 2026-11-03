@@ -1,35 +1,18 @@
 use super::{
-    DeliveryPolicy, EnsureNativeSeatInput, EnsureNativeSeatReceipt, MAX_SEAT_VIEW_LIMIT, ProjectId,
-    RunId, SeatAttention, SeatId, Store, StoreError, StoredNativeSeatReceipt, Timestamp,
-    Transaction, TransactionBehavior, ViewAvailability, create_native_assistant,
-    ensure_project_active, params, parse_id, parse_policy, parse_seat_lifecycle_state,
-    payload_hash, replay_receipt, run_projection, save_receipt,
+    EnsureNativeSeatInput, EnsureNativeSeatReceipt, SeatId, Store, StoreError,
+    StoredNativeSeatReceipt, Timestamp, TransactionBehavior, create_native_assistant,
+    ensure_project_active, params, parse_id, payload_hash, replay_receipt, save_receipt,
 };
-use hull_core::SeatLifecycleState;
 use rusqlite::OptionalExtension;
 
-#[derive(Clone, Debug)]
-struct StartRoster {
-    seats: Vec<StartSeat>,
-}
-
-#[derive(Clone, Debug)]
-struct StartSeat {
-    seat: SeatId,
-    lifecycle: Option<SeatLifecycleState>,
-    attention: SeatAttention,
-    current_run: ViewAvailability<Option<RunId>>,
-    desired_policy: Option<DeliveryPolicy>,
-}
-
 impl Store {
-    /// Reuses an eligible project seat or creates a native assistant when the complete roster is
-    /// empty or every seat is known to be running. The request command ID is the idempotency key.
-    /// The selected seat is stored in the existing receipt JSON payload and returned on replay.
+    /// Reuses the first project seat without an active run, or creates a native assistant.
+    /// Explicit selection is restricted to the requested seat. The request command ID is the
+    /// idempotency key, and the chosen seat remains in the receipt for replay.
     ///
     /// # Errors
-    /// Returns an error for an unavailable roster, an ineligible explicit seat, a
-    /// blocked project policy, a conflicting command receipt, or persistence failure.
+    /// Returns an error for an archived project, active human control, an explicit seat that is
+    /// missing or already running, a conflicting command receipt, or persistence failure.
     pub fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatInput,
@@ -53,14 +36,32 @@ impl Store {
             ensure_project_active(&transaction, input.project)?;
             crate::ensure_no_project_human_control(&transaction, input.project, Timestamp::now())?;
 
-            let roster = start_roster_in_transaction(&transaction, input.project)?;
-            let selected = select_seat_for_start(&roster.seats, input.explicitly_selected)?;
+            let selected: Option<SeatId> = transaction
+                .query_row(
+                    "SELECT id FROM seats
+                     WHERE project_id=?1
+                       AND (?2 IS NULL OR id=?2)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM runs
+                           WHERE project_id=?1 AND owner_seat=seats.id AND state='running'
+                       )
+                     ORDER BY created_at,id
+                     LIMIT 1",
+                    params![
+                        input.project.to_string(),
+                        input.explicitly_selected.map(|seat| seat.to_string()),
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|seat| parse_id::<SeatId>(&seat))
+                .transpose()?;
+            if input.explicitly_selected.is_some() && selected.is_none() {
+                return Err(StoreError::LifecycleBlocked);
+            }
             let (seat, created, cursor) = if let Some(seat) = selected {
                 (seat, false, None)
             } else {
-                if !can_provision_native_seat(&roster.seats) {
-                    return Err(StoreError::LifecycleBlocked);
-                }
                 create_native_assistant(
                     &transaction,
                     input.project,
@@ -88,134 +89,10 @@ impl Store {
     }
 }
 
-fn start_roster_in_transaction(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-) -> Result<StartRoster, StoreError> {
-    let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM seats WHERE project_id=?1",
-        [project.to_string()],
-        |row| row.get(0),
-    )?;
-    let seat_count = usize::try_from(count)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if seat_count > MAX_SEAT_VIEW_LIMIT {
-        return Err(StoreError::LimitExceeded);
-    }
-
-    let mut statement =
-        transaction.prepare("SELECT id FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
-    let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
-    let mut seats = Vec::with_capacity(seat_count);
-    for row in rows {
-        let seat = parse_id::<SeatId>(&row?)?;
-        seats.push(project_start_seat(transaction, project, seat)?);
-    }
-    Ok(StartRoster { seats })
-}
-
-fn project_start_seat(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<StartSeat, StoreError> {
-    let lifecycle: Option<String> = transaction
-        .query_row(
-            "SELECT state FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let lifecycle = lifecycle
-        .map(|state| parse_seat_lifecycle_state(&state))
-        .transpose()?;
-    let (attention, current_run, _, _) = run_projection(transaction, project, seat)?;
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let desired_policy = policy.as_deref().map(parse_policy).transpose()?;
-    Ok(StartSeat {
-        seat,
-        lifecycle,
-        attention,
-        current_run,
-        desired_policy,
-    })
-}
-
-fn select_seat_for_start(
-    seats: &[StartSeat],
-    explicitly_selected: Option<SeatId>,
-) -> Result<Option<SeatId>, StoreError> {
-    if let Some(seat_id) = explicitly_selected {
-        return seats
-            .iter()
-            .find(|seat| seat.seat == seat_id && seat_is_start_eligible(seat))
-            .map(|seat| Some(seat.seat))
-            .ok_or(StoreError::LifecycleBlocked);
-    }
-    Ok(seats
-        .iter()
-        .filter(|seat| seat_is_start_eligible(seat))
-        .min_by_key(|seat| {
-            let policy_rank = match seat.desired_policy {
-                Some(DeliveryPolicy::Automatic) => 0,
-                Some(DeliveryPolicy::Paused) => 1,
-                None => 2,
-            };
-            let lifecycle_rank = match seat.lifecycle {
-                Some(SeatLifecycleState::Awake | SeatLifecycleState::IdlePending) => 0,
-                Some(SeatLifecycleState::Dormant) => 1,
-                None => 2,
-            };
-            (policy_rank, lifecycle_rank, seat.seat)
-        })
-        .map(|seat| seat.seat))
-}
-
-fn seat_is_start_eligible(seat: &StartSeat) -> bool {
-    matches!(
-        seat.attention,
-        SeatAttention::None
-            | SeatAttention::NeedsAttention {
-                reason: hull_core::AttentionReason::Failed
-            }
-    ) && matches!(&seat.current_run, ViewAvailability::Available(None))
-        && matches!(
-            seat.desired_policy,
-            Some(DeliveryPolicy::Automatic | DeliveryPolicy::Paused)
-        )
-        && matches!(
-            seat.lifecycle,
-            Some(
-                SeatLifecycleState::Awake
-                    | SeatLifecycleState::IdlePending
-                    | SeatLifecycleState::Dormant
-            ) | None
-        )
-}
-
-fn can_provision_native_seat(seats: &[StartSeat]) -> bool {
-    if seats.is_empty() {
-        return true;
-    }
-    seats.iter().all(|seat| {
-        seat.attention == SeatAttention::None
-            && matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
-            && seat.desired_policy == Some(DeliveryPolicy::Automatic)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::CommandId;
+    use hull_core::{CommandId, ProjectId, RunId, TaskId};
     use rusqlite::Connection;
     use std::{
         sync::{
@@ -251,7 +128,8 @@ mod tests {
     }
 
     #[test]
-    fn start_uses_roster_committed_while_immediate_transaction_waits_and_replays_receipt() {
+    fn start_observes_running_row_committed_while_immediate_transaction_waits_and_replays_receipt()
+    {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
         let store = Store::open(&database).unwrap();
@@ -265,23 +143,25 @@ mod tests {
             .unwrap();
 
         let writer = Connection::open(&database).unwrap();
-        writer
-            .execute(
-                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
-            )
-            .unwrap();
         let mut writer = writer;
         let transaction = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
-        let changed = transaction
+        let task = TaskId::new();
+        let run = RunId::new();
+        transaction
             .execute(
-                "UPDATE seat_delivery_controls SET desired_policy='automatic' WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
+                "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,'Active work')",
+                params![task.to_string(), project.to_string()],
             )
             .unwrap();
-        assert_eq!(changed, 1);
+        transaction
+            .execute(
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                 VALUES(?1,?2,?3,'{}','running',?4,1)",
+                params![run.to_string(), project.to_string(), task.to_string(), seat.to_string()],
+            )
+            .unwrap();
 
         let (entered_tx, entered_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
@@ -310,7 +190,7 @@ mod tests {
         let start = thread::spawn(move || start_store.ensure_native_seat_for_start(input));
 
         // The callback fires only after SQLite reports this Store connection is blocked by the
-        // writer's IMMEDIATE transaction. Commit the changed policy before allowing it to retry.
+        // writer's IMMEDIATE transaction. Commit the running row before allowing it to retry.
         let reached_busy_handler = entered_rx.recv_timeout(Duration::from_secs(5)).is_ok();
         let commit = transaction.commit();
         let _ = resume_tx.send(());
@@ -322,18 +202,18 @@ mod tests {
         );
 
         assert_eq!(receipt.command_id, command_id);
-        assert_eq!(receipt.seat, seat);
-        assert!(!receipt.created);
+        assert_eq!(receipt.seat, candidate);
+        assert!(receipt.created);
         assert_eq!(
             store.seat_view_snapshot(project, 100).unwrap().seats.len(),
-            1
+            2
         );
 
         let changed = Connection::open(&database)
             .unwrap()
             .execute(
-                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
+                "UPDATE runs SET state='completed' WHERE id=?1 AND project_id=?2",
+                params![run.to_string(), project.to_string()],
             )
             .unwrap();
         assert_eq!(changed, 1);
@@ -348,7 +228,7 @@ mod tests {
         assert_eq!(replayed, receipt);
         assert_eq!(
             store.seat_view_snapshot(project, 100).unwrap().seats.len(),
-            1
+            2
         );
         *BUSY_GATE.lock().unwrap() = None;
     }
