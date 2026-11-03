@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 637 deleted lines (merged PRs #1219 and #1222). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines (merged PRs #1219, #1222, and #1223). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -12,7 +12,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 637 deleted lines (m
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- [ ] 2. Store mirror tests, core-impl-2 (9k)
+- [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl (8k)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
@@ -45,6 +45,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 637 deleted lines (m
 
 - #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
 - #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
+- #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 
 ## Open PRs
 
