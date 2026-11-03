@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::spinner::Spinner;
@@ -176,12 +176,7 @@ impl ProviderProfiles {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(
-                div()
-                    .text_size(px(LABEL_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Providers"),
-            )
+            .child(super::render_settings_section_heading("Providers", theme))
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -422,10 +417,7 @@ fn render_profile_row(
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
-    let is_saved = matches!(
-        row.status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
-    );
+    let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(&row_id, row, is_saved, theme);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
 
@@ -444,14 +436,16 @@ fn render_profile_row(
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XXXS))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(row.label.clone()),
-                )
+                .when(is_saved, |content| {
+                    content.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(row.label.clone()),
+                    )
+                })
                 .child(status_line)
                 .children(row.feedback.map(|feedback| {
                     div()
@@ -477,10 +471,7 @@ fn render_profile_action(
     cx: &mut Context<ShortcutsView>,
 ) -> Button {
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
-    let is_saved = matches!(
-        row.status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
-    );
+    let is_saved = has_saved_session(row.status);
     match action_kind {
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
             .label(if row.busy {
@@ -548,6 +539,13 @@ fn render_profile_action(
             .disabled(true)
             .track_focus(action_focus),
     }
+}
+
+fn has_saved_session(status: ProfileStatus) -> bool {
+    matches!(
+        status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. })
+    )
 }
 
 fn render_profile_status_line(
@@ -719,6 +717,19 @@ fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generic_route_label_is_hidden_without_a_saved_session() {
+        let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
+        let signed_in = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
+            access_token_expires_at_unix_seconds: 1_000,
+            access_token_expired: false,
+        });
+
+        assert!(!has_saved_session(signed_out));
+        assert!(has_saved_session(signed_in));
+        assert!(!has_saved_session(ProfileStatus::Unavailable));
+    }
 
     #[test]
     fn expired_access_token_remains_signed_in_without_claiming_refresh_failure() {
