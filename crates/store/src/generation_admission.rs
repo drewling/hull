@@ -44,7 +44,7 @@ pub struct WakeGenerateAdmission {
     pub wake_revision: u64,
     pub input_revision: u64,
     pub input: ArtifactRef,
-    pub expected_source_queue_item: hull_core::QueueItemId,
+    pub expected_source_queue_item: Option<hull_core::QueueItemId>,
     pub fence: OwnerFence,
     pub holder: String,
 }
@@ -542,7 +542,7 @@ impl Store {
                 || parse_id::<SeatId>(&target)? != owner
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                     != wake.wake_revision
-                || source_queue_item != Some(wake.expected_source_queue_item)
+                || source_queue_item != wake.expected_source_queue_item
             {
                 return Err(StoreError::WakeNotEligible);
             }
