@@ -277,27 +277,34 @@ fn auto_start_provisions_separate_seats_for_separate_projects() {
 }
 
 #[test]
-fn automatic_start_prefers_automatic_and_explicit_paused_selection_can_queue_work() {
+fn start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
         .create_project(CommandId::new(), project, "Paused seat selection")
         .unwrap();
-    let paused = SeatId::new();
-    let automatic = SeatId::new();
+    let first = SeatId::new();
+    let second = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, paused, "Paused", "assistant")
+        .create_seat(CommandId::new(), project, first, "First", "assistant")
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            project,
-            automatic,
-            "Available",
-            "assistant",
+        .create_seat(CommandId::new(), project, second, "Second", "assistant")
+        .unwrap();
+    let first_by_order = Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT id FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT 1",
+            [project.to_string()],
+            |row| row.get::<_, String>(0),
         )
         .unwrap();
+    let paused = if first_by_order == first.to_string() {
+        first
+    } else {
+        second
+    };
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -316,7 +323,7 @@ fn automatic_start_prefers_automatic_and_explicit_paused_selection_can_queue_wor
             explicitly_selected: None,
         })
         .unwrap();
-    assert_eq!(selected.seat, automatic);
+    assert_eq!(selected.seat, paused);
     assert!(!selected.created);
 
     let explicit = store
@@ -332,7 +339,7 @@ fn automatic_start_prefers_automatic_and_explicit_paused_selection_can_queue_wor
 }
 
 #[test]
-fn missing_or_null_policy_is_not_eligible_for_start() {
+fn missing_or_null_delivery_policy_does_not_block_start() {
     for null_policy in [false, true] {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
@@ -356,54 +363,17 @@ fn missing_or_null_policy_is_not_eligible_for_start() {
             ViewAvailability::Unknown
         );
         for explicitly_selected in [None, Some(seat)] {
-            let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-                command_id: CommandId::new(),
-                project,
-                candidate: SeatId::new(),
-                explicitly_selected,
-            });
-            assert!(matches!(
-                result,
-                Err(hull_store::StoreError::LifecycleBlocked)
-            ));
+            let selected = store
+                .ensure_native_seat_for_start(EnsureNativeSeatInput {
+                    command_id: CommandId::new(),
+                    project,
+                    candidate: SeatId::new(),
+                    explicitly_selected,
+                })
+                .unwrap();
+            assert_eq!(selected.seat, seat);
+            assert!(!selected.created);
         }
-        assert_eq!(
-            store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-            1
-        );
-    }
-}
-
-#[test]
-fn unknown_policy_does_not_allow_provisioning_for_running_seat() {
-    for null_policy in [false, true] {
-        let directory = TempDir::new().unwrap();
-        let database = directory.path().join("hull.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "Running unknown policy")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "Running", "assistant")
-            .unwrap();
-        if null_policy {
-            set_automatic_policy(&store, project, seat);
-        }
-        begin_test_run(&store, project, seat);
-        make_policy_unknown(&database, project, seat, null_policy);
-
-        let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project,
-            candidate: SeatId::new(),
-            explicitly_selected: None,
-        });
-        assert!(matches!(
-            result,
-            Err(hull_store::StoreError::LifecycleBlocked)
-        ));
         assert_eq!(
             store.seat_view_snapshot(project, 500).unwrap().seats.len(),
             1

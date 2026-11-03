@@ -7,16 +7,6 @@ use super::{
 };
 use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
 
-pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
-    hull_runtime::eligible_seat_ids(&hull_core::SeatViewSnapshot {
-        project,
-        cursor: hull_core::EventCursor::new(0),
-        observed_at: hull_core::Timestamp::now(),
-        availability: hull_core::ViewAvailability::Available(()),
-        seats: seats.to_vec(),
-    })
-}
-
 fn clear_accepted_routine_draft(draft: Option<&mut WorkDraft>, submitted_ask: &str) -> bool {
     let Some(draft) = draft else {
         return false;
@@ -42,21 +32,6 @@ fn clear_routine_draft_after_result(
         clear_accepted_routine_draft(draft, submitted_ask)
     } else {
         false
-    }
-}
-
-pub(super) fn start_owner(
-    requested: Option<SeatId>,
-    eligible: &[SeatId],
-    authoritative_empty: bool,
-    candidate: SeatId,
-) -> Option<SeatId> {
-    match requested {
-        Some(selected) => eligible.contains(&selected).then_some(selected),
-        None => eligible
-            .first()
-            .copied()
-            .or_else(|| authoritative_empty.then_some(candidate)),
     }
 }
 
@@ -239,27 +214,7 @@ impl NewWorkComposer {
         let plan = if let Some(plan) = self.status.pending.clone() {
             plan
         } else {
-            let available_seats = available_seat_ids(project, &self.status.seats);
-            let authoritative_empty = self.status.roster_authority
-                == RosterAuthority::Authoritative
-                && self.status.seats.is_empty()
-                && draft.seat.is_none();
-            let Some(owner) = start_owner(
-                draft.seat,
-                &available_seats,
-                authoritative_empty,
-                SeatId::new(),
-            ) else {
-                self.status.error = Some(if draft.seat.is_some() {
-                    "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                } else {
-                    "No idle seat is available for this project. Try again when a seat is free."
-                        .to_owned()
-                });
-                cx.notify();
-                return;
-            };
-            let Some(plan) = work_start_plan(&draft, owner) else {
+            let Some(plan) = work_start_plan(&draft, SeatId::new()) else {
                 self.status.error = Some("Add an ask and choose Run now.".to_owned());
                 cx.notify();
                 return;
