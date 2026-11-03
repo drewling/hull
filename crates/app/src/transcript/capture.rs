@@ -5,8 +5,8 @@ use hull_core::{ArtifactRef, ContentHash, MessageId, ProjectRelativePath};
 use hull_runtime::{ToolActivityPhase, ToolActivitySnapshot};
 
 use super::{
-    AttemptId, ContentBlock, Message, Role, RunId, TranscriptMessageBlock, TranscriptPageLoadState,
-    TranscriptView,
+    AttemptId, ContentBlock, Message, Role, RunId, TranscriptMessageBlock, TranscriptRow,
+    TranscriptRowKind, TranscriptView,
 };
 
 #[derive(Clone, Copy)]
@@ -53,33 +53,37 @@ pub(super) fn install(view: &mut TranscriptView, cx: &mut Context<TranscriptView
     let Some(config) = cx.try_global::<LoaderCapture>().copied() else {
         return false;
     };
+    let run = RunId::new();
+    let attempt = AttemptId::new();
     let Ok(path) = ProjectRelativePath::new("capture-only/simulated-user-message.json") else {
         return false;
     };
-    let run = RunId::new();
-    let attempt = AttemptId::new();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "hi".to_owned(),
+        }],
+    );
     view.run = Some(run);
     view.history_lookup_allowed = false;
-    view.page_load_state = TranscriptPageLoadState::Loaded;
+    view.history_load_state = super::TranscriptHistoryLoadState::Loaded;
     view.error = None;
     // This in-memory user input only gives the real inline status its normal transcript
     // context. No artifact is written and no assistant output or tool result is invented.
-    view.blocks = vec![TranscriptMessageBlock {
-        sequence: 1,
-        artifact: ArtifactRef {
-            path,
-            content_hash: ContentHash::sha256(b"hi"),
-            media_type: Some("application/json".to_owned()),
-        },
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "hi".to_owned(),
-            }],
-        ),
+    view.rows = vec![TranscriptRow {
+        run,
+        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+            sequence: 1,
+            artifact: ArtifactRef {
+                path,
+                content_hash: ContentHash::sha256(b"hi"),
+                media_type: Some("application/json".to_owned()),
+            },
+            message,
+        }),
     }];
-    view.list.reset(view.blocks.len());
+    view.list.reset(view.rows.len());
     let snapshot = ToolActivitySnapshot {
         run,
         attempt,
