@@ -639,10 +639,10 @@ async fn set_seat_turn_limit(
     limit: Option<SeatTurnLimit>,
 ) -> Result<Value, CliError> {
     let seat = parse_id::<SeatId>(seat, "seat")?;
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    if !snapshot.seats.iter().any(|entry| entry.seat == seat) {
-        return Err(CliError("seat was not found in this project".into()));
-    }
+    runtime
+        .store_call(move |store| store.project_seat(project, seat))
+        .await
+        .map_err(project_seat_cli_error)?;
     if let Some(limit) = limit {
         runtime.set_seat_turn_limit(seat, limit).await?;
     } else {
@@ -659,13 +659,11 @@ async fn set_seat_turn_limit(
 
 async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Value, CliError> {
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = snapshot
-        .seats
-        .iter()
-        .find(|seat| seat.seat == seat_id)
-        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let Some(run) = (match seat.current_run {
+    let current_run = runtime
+        .store_call(move |store| store.project_seat_current_run(project, seat_id))
+        .await
+        .map_err(project_seat_cli_error)?;
+    let Some(run) = (match current_run {
         ViewAvailability::Available(run) => run,
         _ => None,
     }) else {
@@ -678,6 +676,15 @@ async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Va
         })
         .await?;
     Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
+}
+
+fn project_seat_cli_error(error: crate::RuntimeError) -> CliError {
+    match error {
+        crate::RuntimeError::Store(hull_store::StoreError::SeatNotFound) => {
+            CliError("seat was not found in this project".into())
+        }
+        error => error.into(),
+    }
 }
 
 async fn execute_routine(

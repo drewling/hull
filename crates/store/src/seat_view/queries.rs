@@ -3,8 +3,9 @@ use super::{
     MAX_HELD_DELIVERY_PAGE_LIMIT, MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES,
     MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot, Store, StoreError,
     TransactionBehavior, TranscriptCursor, TranscriptPage, TranscriptRecord, current_event_cursor,
-    parse_id, seat_view_snapshot_in_transaction, validate_project_seat,
+    parse_id, run_projection, seat_view_snapshot_in_transaction, validate_project_seat,
 };
+use hull_core::{RunId, ViewAvailability};
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
@@ -30,6 +31,28 @@ impl Store {
             let snapshot = seat_view_snapshot_in_transaction(&transaction, project, limit)?;
             transaction.commit()?;
             Ok(snapshot)
+        })
+    }
+
+    /// Reads the current run for one project seat without enumerating its roster.
+    ///
+    /// The result uses the same projection as [`Store::seat_view_snapshot`], including unknown
+    /// availability when multiple running records make the current run ambiguous.
+    ///
+    /// # Errors
+    /// Returns an error if the project or seat is missing, or persisted run data cannot be read.
+    pub fn project_seat_current_run(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<ViewAvailability<Option<RunId>>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            let current_run = run_projection(&transaction, project, seat)?.1;
+            transaction.commit()?;
+            Ok(current_run)
         })
     }
 
