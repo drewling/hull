@@ -21,7 +21,6 @@ fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
     payload_hash: &hull_core::ContentHash,
-    routine_operation: Option<CommandId>,
 ) -> Result<CommitReceipt, StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
@@ -100,43 +99,11 @@ fn persist_create_work(
         task: Some(input.task),
         queue_item: Some(input.first_obligation),
     };
-    if let Some(operation_id) = routine_operation {
-        super::save_routine_receipt(transaction, payload_hash, &receipt, operation_id)?;
-    } else {
-        save_receipt(transaction, payload_hash, &receipt)?;
-    }
+    save_receipt(transaction, payload_hash, &receipt)?;
     Ok(receipt)
 }
 
 impl Store {
-    /// Computes the canonical `CreateWork` commitment Runtime must freeze before creation.
-    ///
-    /// # Errors
-    /// Returns an error if the input cannot be serialized into its canonical commitment.
-    pub fn routine_create_work_stage_binding(
-        input: &CreateWorkInput,
-    ) -> Result<super::RoutineSendStageBinding, StoreError> {
-        let hash = payload_hash(
-            "create_work",
-            &(
-                input.task,
-                &input.scope,
-                &input.title,
-                &input.outcome,
-                &input.done_condition,
-                input.first_obligation,
-                input.owner,
-                &input.source_revision,
-            ),
-        )?;
-        Ok(super::RoutineSendStageBinding {
-            command_id: input.command_id,
-            input_hash: hash.as_str().to_owned(),
-            held_message: None,
-            held_seat: None,
-        })
-    }
-
     /// Creates a mission in a project and records its event and receipt atomically.
     ///
     /// # Errors
@@ -321,44 +288,10 @@ impl Store {
     /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
     /// invalid, or any database or serialization operation fails.
     pub fn create_work(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
-        self.create_work_inner(input, None)
+        self.create_work_inner(input)
     }
 
-    /// Creates routine work and advances its durable operation stage in the same transaction.
-    ///
-    /// # Errors
-    /// Returns an error if the intent binding conflicts, the operation is unauthorized, or the
-    /// work creation transaction fails.
-    pub fn create_work_for_routine(
-        &self,
-        operation_id: CommandId,
-        expected_payload_hash: &str,
-        input: CreateWorkInput,
-        operation: &super::ProjectOperationRef,
-    ) -> Result<CommitReceipt, StoreError> {
-        if input.scope.project() != operation.project() {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = operation.enter(self, input.scope.project())?;
-        let binding = Self::routine_create_work_stage_binding(&input)?;
-        self.create_work_inner(
-            input,
-            Some(super::routine_send::RoutineSendStageGuard {
-                operation_id,
-                payload_hash: expected_payload_hash,
-                command_id: binding.command_id,
-                input_hash: &binding.input_hash,
-                stage: super::RoutineSendStage::WorkCreated,
-                held_delivery: None,
-            }),
-        )
-    }
-
-    fn create_work_inner(
-        &self,
-        input: CreateWorkInput,
-        routine: Option<super::routine_send::RoutineSendStageGuard<'_>>,
-    ) -> Result<CommitReceipt, StoreError> {
+    fn create_work_inner(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
             "create_work",
             &(
@@ -375,56 +308,10 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(guard) = routine {
-                let current = super::routine_send::validate_routine_send_stage(
-                    &transaction,
-                    input.scope.project(),
-                    guard,
-                    &[
-                        super::RoutineSendStage::IntentRecorded,
-                        super::RoutineSendStage::WorkCreated,
-                        super::RoutineSendStage::Held,
-                        super::RoutineSendStage::GenerateAdmitted,
-                    ],
-                )?;
-                if current != super::RoutineSendStage::IntentRecorded {
-                    if let Some(receipt) =
-                        replay_receipt(&transaction, input.command_id, &payload_hash)?
-                    {
-                        transaction.commit()?;
-                        return Ok(receipt);
-                    }
-                    return Err(StoreError::InvalidRoutineSendIntent);
-                }
-            }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
-                if let Some(guard) = routine {
-                    super::routine_send::advance_routine_send(
-                        &transaction,
-                        input.scope.project(),
-                        guard,
-                        super::RoutineSendStage::WorkCreated,
-                        &receipt,
-                    )?;
-                    transaction.commit()?;
-                }
                 return Ok(receipt);
             }
-            let receipt = persist_create_work(
-                &transaction,
-                &input,
-                &payload_hash,
-                routine.map(|guard| guard.operation_id),
-            )?;
-            if let Some(guard) = routine {
-                super::routine_send::advance_routine_send(
-                    &transaction,
-                    input.scope.project(),
-                    guard,
-                    super::RoutineSendStage::WorkCreated,
-                    &receipt,
-                )?;
-            }
+            let receipt = persist_create_work(&transaction, &input, &payload_hash)?;
             transaction.commit()?;
             Ok(receipt)
         })
