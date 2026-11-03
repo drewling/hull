@@ -545,17 +545,36 @@ impl Runtime {
                 .map(|(_, root)| root.clone())
                 .or(roster.project.root);
             let user_root = user_root.clone();
-            let name = call.arguments()["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
+            let arguments = call
+                .arguments()
+                .as_object()
+                .ok_or(RuntimeError::InvalidToolArguments)?;
+            let name = arguments
+                .get("name")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or(RuntimeError::InvalidToolArguments)
+                })
+                .transpose()?;
+            let cursor = arguments
+                .get("cursor")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or(RuntimeError::InvalidToolArguments)
+                })
+                .transpose()?;
             skill_tool::dispatch(
                 cancellation.clone(),
                 self.blocking_call(move || {
-                    Ok(skill_tool::load(
+                    Ok(skill_tool::invoke(
                         project_root.as_deref(),
                         user_root.as_deref(),
-                        &name,
+                        name.as_deref(),
+                        cursor.as_deref(),
                     ))
                 }),
             )
