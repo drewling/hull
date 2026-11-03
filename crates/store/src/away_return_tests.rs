@@ -23,7 +23,7 @@ fn latest_returned_interval_survives_restart_and_new_active_interval() {
     change_presence(&store, first, PresenceMode::Away);
     assert!(store.latest_returned_away_interval().unwrap().is_none());
     change_presence(&store, first, PresenceMode::Present);
-    let returned = store.away_interval(first).unwrap().unwrap();
+    let returned = store.latest_returned_away_interval().unwrap().unwrap();
     assert!(returned.ended.is_some());
     assert_eq!(
         store.latest_returned_away_interval().unwrap(),
@@ -40,10 +40,9 @@ fn latest_returned_interval_survives_restart_and_new_active_interval() {
         Some(returned)
     );
     change_presence(&store, next, PresenceMode::Present);
-    assert_eq!(
-        store.latest_returned_away_interval().unwrap(),
-        store.away_interval(next).unwrap()
-    );
+    let latest = store.latest_returned_away_interval().unwrap().unwrap();
+    assert_eq!(latest.id, next);
+    assert!(latest.ended.is_some());
 }
 #[test]
 fn latest_returned_interval_rejects_a_malformed_owner_journal() {

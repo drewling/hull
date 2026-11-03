@@ -551,7 +551,7 @@ mod tests {
         let first_work = create_work(&store, project, owner);
         let second_work = create_work(&store, project, owner);
         let interval = AwayIntervalId::new();
-        store
+        let start_cursor = store
             .set_presence(hull_core::SetPresenceInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
@@ -559,6 +559,8 @@ mod tests {
                 mode: PresenceMode::Away,
                 interval: Some(interval),
             })
+            .unwrap()
+            .first_cursor
             .unwrap();
         complete_work(&store, first_work.0, first_work.1, owner, fence);
         complete_work(&store, second_work.0, second_work.1, owner, fence);
@@ -585,7 +587,6 @@ mod tests {
             Err(StoreError::InvalidBriefingCursor)
         ));
 
-        let start_cursor = store.away_interval(interval).unwrap().unwrap().start_cursor;
         let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
             schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
             interval,
