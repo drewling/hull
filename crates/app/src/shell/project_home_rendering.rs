@@ -1,12 +1,13 @@
-use super::project_home_age::{active_time_label, waiting_time_label};
+use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::{page_title, status_chip};
+use crate::components::page_title;
 use gpui_component::FocusableExt;
 
 pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     project_home_title_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
@@ -33,7 +34,14 @@ pub(super) fn project_home_view(
             project_home_title_focus,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell, window, cx));
+        content = content.child(project_home_sections(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ));
     }
     div()
         .id("project-home-scroll")
@@ -411,17 +419,6 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         )
 }
 
-pub(super) fn project_home_activity_label(activity: hull_core::LastActivity) -> String {
-    match activity {
-        hull_core::LastActivity::At(at) => format!(
-            "Idle since {}",
-            at.as_utc().with_timezone(&chrono::Local).format("%H:%M")
-        ),
-        hull_core::LastActivity::NeverActive => "Not started yet".to_owned(),
-        hull_core::LastActivity::Unknown => String::new(),
-    }
-}
-
 fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
     visible_row_count == 0 && has_more
 }
@@ -434,6 +431,7 @@ fn project_home_sections(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -635,187 +633,17 @@ fn project_home_sections(
 
     sections = sections
         .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
+    sections = sections.child(
+        super::project_recently_done_rendering::project_home_recently_done(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ),
+    );
 
-    match &model.seats {
-        ProjectHomeSection::Ready(seats) if !seats.is_empty() => {
-            let mut list = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(SURFACE_RADIUS))
-                .overflow_hidden();
-            for (index, seat) in seats.iter().enumerate() {
-                let has_task = matches!(
-                    &seat.view.current_task,
-                    hull_core::ViewAvailability::Available(Some(_))
-                );
-                let mut task = match &seat.view.current_task {
-                    hull_core::ViewAvailability::Available(Some(task)) => task.title.clone(),
-                    _ => project_home_activity_label(seat.view.last_activity),
-                };
-                let seat_id = seat.view.seat.to_string();
-                let status_chip_id = format!("project-home-seat-status-{seat_id}");
-                let seat_id_value = seat.view.seat;
-                let status = home_seat_status(seat);
-                let recorded_run = seat_has_recorded_unconfirmed_run(seat);
-                let status_unconfirmed =
-                    model.folder_issue.is_some() || model.recovery_issue.is_some() || recorded_run;
-                if has_task && status_unconfirmed {
-                    task = format!("Recorded task: {task}");
-                }
-                let displayed_status = if status_unconfirmed {
-                    AppSeatStatus::Unknown
-                } else {
-                    status
-                };
-                let live_age = if status == AppSeatStatus::Running && !status_unconfirmed {
-                    match seat.view.last_activity {
-                        hull_core::LastActivity::At(at) => {
-                            let elapsed_seconds = chrono::Utc::now()
-                                .signed_duration_since(at.as_utc())
-                                .num_seconds();
-                            Some(active_time_label(elapsed_seconds))
-                        }
-                        hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => {
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
-                let role = seat.role.as_deref().unwrap_or("Seat").to_owned();
-                let weak = shell.clone();
-                let weak_message = shell.clone();
-                let group_id = format!("project-home-seat-row-{index}");
-                list = list.child(
-                    h_flex()
-                        .group(group_id.clone())
-                        .h(px(PROJECT_HOME_ROW_HEIGHT))
-                        .w_full()
-                        .px(px(spacing::MD))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(
-                            Button::new(("project-home-seat", index))
-                                .text()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!(
-                                    "{}: {}, {role}, {}",
-                                    seat.view.display_name,
-                                    if status_unconfirmed {
-                                        if has_task {
-                                            &task
-                                        } else {
-                                            "Activity not confirmed"
-                                        }
-                                    } else if has_task {
-                                        &task
-                                    } else {
-                                        "Idle or not started"
-                                    },
-                                    if recorded_run {
-                                        "Run state recorded as running; live execution unconfirmed"
-                                    } else if status_unconfirmed {
-                                        "Seat status recorded; live status unconfirmed"
-                                    } else {
-                                        status.label()
-                                    }
-                                ))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .gap(px(spacing::SM))
-                                        .child(status_chip(displayed_status, status_chip_id, theme))
-                                        .child(
-                                            div()
-                                                .max_w(px(160.))
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .child(seat.view.display_name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .max_w(px(100.))
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child(role),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child(task),
-                                        )
-                                        .when_some(live_age, |row, age| {
-                                            row.child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_size(px(META_SIZE))
-                                                    .text_color(theme.text_faint)
-                                                    .child(age),
-                                            )
-                                        }),
-                                )
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        if let Some(index) = shell
-                                            .snapshot
-                                            .seats
-                                            .iter()
-                                            .position(|seat| seat.id == seat_id)
-                                        {
-                                            shell.selected_index = Some(index);
-                                            shell.rail_index = index;
-                                            shell.set_destination(AppDestination::Seats, cx);
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .when(status == AppSeatStatus::Idle, |row| {
-                            row.child(
-                                Button::new(("project-home-message", index))
-                                    .label("Message")
-                                    .ghost()
-                                    .h(px(CONTROL_HEIGHT_SM))
-                                    .opacity(0.)
-                                    .group_hover(group_id, |style| style.opacity(1.))
-                                    .focus(|style| style.opacity(1.))
-                                    .on_click(move |_, window, cx| {
-                                        let _ = weak_message.update(cx, |shell, cx| {
-                                            shell.open_new_work_for_seat(seat_id_value, window, cx);
-                                        });
-                                    }),
-                            )
-                        }),
-                );
-            }
-            sections = sections.child(project_home_section("Seats", list, theme));
-        }
-        ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_loading_section("Seats", theme));
-        }
-        ProjectHomeSection::Failed(error) => {
-            sections = sections.child(project_home_error_section("Seats", error, theme, shell));
-        }
-        ProjectHomeSection::Ready(_) => {}
-    }
     sections
 }
 

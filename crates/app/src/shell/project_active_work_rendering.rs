@@ -5,6 +5,7 @@ use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
     spacing,
 };
+use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
@@ -24,10 +25,7 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
                 "Active work",
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Nothing active right now"),
+                empty_state_note("Nothing active right now", theme),
                 theme,
             )
             .into_any_element()

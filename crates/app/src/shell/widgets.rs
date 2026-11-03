@@ -1,5 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
+use crate::components::empty_state_note;
 use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -360,10 +361,7 @@ pub(super) fn sidebar(
             .child(
                 div()
                     .px(px(16.))
-                    .py(px(12.))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("No seats yet"),
+                    .child(empty_state_note("No seats yet", theme)),
             );
     } else {
         let theme = *theme;

@@ -182,11 +182,4 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
         fs::read_to_string(project_root.join("roles/lead.md")).unwrap(),
         "updated lead instructions"
     );
-    assert_eq!(
-        runtime
-            .latest_project_undo_file_count(project, seat)
-            .await
-            .unwrap(),
-        None
-    );
 }

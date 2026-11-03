@@ -59,12 +59,20 @@ name = "cli_acceptance"
 path = "tests/cli_acceptance.rs"
 
 [[test]]
+name = "work_routing_acceptance"
+path = "tests/work_routing_acceptance.rs"
+
+[[test]]
 name = "hooks_cli_acceptance"
 path = "tests/hooks_cli_acceptance.rs"
 
 [[test]]
 name = "interrupted_run_recovery"
 path = "tests/interrupted_run_recovery.rs"
+
+[[test]]
+name = "interrupted_effect_recovery"
+path = "tests/interrupted_effect_recovery.rs"
 
 [[test]]
 name = "process_tool_acceptance"
