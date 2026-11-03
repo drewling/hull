@@ -121,7 +121,6 @@ pub use hull_providers::{
 pub use hull_store::{
     BlockedRunResumeEligibility, BlockedRunResumeStatus, BlockedRunResumeUnavailableReason,
 };
-pub use hull_store::{ContextCheckpointDivider, ContextCheckpointDividerKind};
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
