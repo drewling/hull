@@ -13,7 +13,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Sizable,
+    Selectable, Sizable,
     button::{Button, ButtonVariants},
 };
 use hull_core::{
@@ -1068,7 +1068,6 @@ fn render_block(
         weak,
         copied_target,
         code_scroll_controls,
-        expanded_research_results,
         window,
     };
     let expanded = expanded_research_results.contains(&block.sequence);
@@ -1366,7 +1365,7 @@ fn safe_result_origin(raw: &str) -> Option<String> {
     if raw.len() > 4_096 {
         return None;
     }
-    let mut url = url::Url::parse(raw).ok()?;
+    let url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -2006,7 +2005,8 @@ mod tests {
         );
         let bounded =
             research_result_from_json(&payload).expect("long fetch result should be recognized");
-        let preview = bounded.copy_text().lines().last().unwrap_or_default();
+        let copied = bounded.copy_text();
+        let preview = copied.lines().last().unwrap_or_default();
         assert_eq!(preview.chars().count(), MAX_FETCH_PREVIEW_CHARS + 1);
         assert!(preview.ends_with('…'));
     }
