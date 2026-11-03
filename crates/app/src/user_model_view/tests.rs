@@ -381,19 +381,38 @@ fn user_model_tab_order_runs_forward_and_back_across_controls_and_beliefs() {
         UserModelTabStop::Beliefs,
     ];
     for pair in forward.windows(2) {
-        assert_eq!(next_user_model_tab_stop(pair[0], false), Some(pair[1]));
+        assert_eq!(
+            next_user_model_tab_stop(pair[0], false, true),
+            Some(pair[1])
+        );
     }
     assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Beliefs, false),
+        next_user_model_tab_stop(UserModelTabStop::Beliefs, false, true),
         None
     );
 
     for pair in forward.windows(2).rev() {
-        assert_eq!(next_user_model_tab_stop(pair[1], true), Some(pair[0]));
+        assert_eq!(next_user_model_tab_stop(pair[1], true, true), Some(pair[0]));
     }
     assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Scope, true),
+        next_user_model_tab_stop(UserModelTabStop::Scope, true, true),
         None
+    );
+}
+
+#[test]
+fn hidden_update_row_is_skipped_in_both_tab_directions() {
+    assert_eq!(
+        next_user_model_tab_stop(UserModelTabStop::Suggest, false, false),
+        Some(UserModelTabStop::Beliefs)
+    );
+    assert_eq!(
+        next_user_model_tab_stop(UserModelTabStop::Beliefs, true, false),
+        Some(UserModelTabStop::Suggest)
+    );
+    assert_eq!(
+        next_user_model_tab_stop(UserModelTabStop::Update, true, false),
+        Some(UserModelTabStop::Suggest)
     );
 }
 
