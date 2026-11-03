@@ -262,7 +262,8 @@ impl DecisionsView {
                 state,
                 simulated_preview: false,
                 simulated_status_external: false,
-                cancel_button_visible_during_recording: true,
+                recording_cancel_visibility:
+                    crate::voice_controls::RecordingCancelVisibility::Visible,
                 status,
                 disabled_reason: (!can_record)
                     .then(|| "Voice input is unavailable for this question".to_owned()),
