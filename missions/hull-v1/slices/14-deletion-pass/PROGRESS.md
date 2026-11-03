@@ -74,3 +74,5 @@ Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged
 - The `transactions.rs` “usage upgrades” match is current behavior, not schema migration coverage. Next: review schema-36 removal as its own focused change, preserving the current-schema undo behavior tests.
 
 - #1260 trimmed unused ZIP defaults and the app objc2 pin (199 deleted, 40 added).
+
+- #1253 removed the About release check, 320 deleted and 16 added, keeping the installed-version display.
