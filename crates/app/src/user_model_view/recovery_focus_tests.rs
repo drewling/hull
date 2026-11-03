@@ -716,7 +716,6 @@ fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
     });
 
     window.simulate_keystrokes("tab");
-    window.simulate_keystrokes("tab");
     window.update(|window, cx| {
         let view = host.read(cx).view.read(cx);
         let first = view
