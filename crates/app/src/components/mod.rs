@@ -39,5 +39,5 @@ pub(crate) fn section_heading(
         .items_center()
         .gap(px(crate::theme::spacing::XS))
         .child(label)
-        .when_some(trailing, |heading, trailing| heading.child(trailing))
+        .when_some(trailing, gpui::ParentElement::child)
 }
