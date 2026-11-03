@@ -1,10 +1,7 @@
 #[cfg(any(test, feature = "offscreen-capture"))]
 use crate::fixtures::AppSnapshot;
 #[cfg(any(test, feature = "offscreen-capture"))]
-use crate::{
-    fixtures::{AppScreen, fixture_snapshot},
-    provider_usage::{ProviderUsage, UsageWindow},
-};
+use crate::fixtures::{AppScreen, fixture_snapshot};
 use std::{
     env,
     ffi::OsString,
@@ -17,39 +14,8 @@ pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     #[cfg(any(test, feature = "offscreen-capture"))]
     pub fixture: Option<AppSnapshot>,
-    #[cfg(any(test, feature = "offscreen-capture"))]
-    pub provider_usage_fixture: Option<ProviderUsageFixture>,
     pub capture_decision: Option<hull_core::DecisionId>,
     pub capture_answered: bool,
-}
-
-#[cfg(any(test, feature = "offscreen-capture"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderUsageFixture {
-    Warning80,
-    Error95,
-}
-
-#[cfg(any(test, feature = "offscreen-capture"))]
-impl ProviderUsageFixture {
-    #[must_use]
-    pub fn providers(self) -> Vec<ProviderUsage> {
-        let used_fraction = match self {
-            Self::Warning80 => 0.80,
-            Self::Error95 => 0.95,
-        };
-        vec![ProviderUsage {
-            id: "capture-fixture".to_owned(),
-            name: "Fixture".to_owned(),
-            used_fraction: Some(used_fraction),
-            windows: vec![UsageWindow {
-                label: "Observed window".to_owned(),
-                used_fraction: Some(used_fraction),
-                resets_at_unix_seconds: None,
-            }],
-            plan_name: None,
-        }]
-    }
 }
 
 impl AppLaunch {
@@ -57,8 +23,6 @@ impl AppLaunch {
         let mut args = args.into_iter();
         #[cfg(any(test, feature = "offscreen-capture"))]
         let mut fixture = None;
-        #[cfg(any(test, feature = "offscreen-capture"))]
-        let mut provider_usage_fixture = None;
         let mut capture_decision = None;
         let mut capture_answered = false;
         let mut data_dir = None;
@@ -72,11 +36,6 @@ impl AppLaunch {
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
-                }
-                #[cfg(any(test, feature = "offscreen-capture"))]
-                "--capture-usage-fixture" => {
-                    let state = next_value(&mut args, "--capture-usage-fixture")?;
-                    provider_usage_fixture = Some(parse_provider_usage_fixture(&state)?);
                 }
                 "--capture-decision" => {
                     let value = next_value(&mut args, "--capture-decision")?;
@@ -101,10 +60,6 @@ impl AppLaunch {
             }
         }
 
-        #[cfg(any(test, feature = "offscreen-capture"))]
-        if fixture.is_none() && provider_usage_fixture.is_some() {
-            return Err("--capture-usage-fixture requires --capture-fixture".to_owned());
-        }
         if capture_decision.is_some() && data_dir.is_none() {
             return Err("--capture-decision requires --data-dir".to_owned());
         }
@@ -127,8 +82,6 @@ impl AppLaunch {
             data_dir,
             #[cfg(any(test, feature = "offscreen-capture"))]
             fixture,
-            #[cfg(any(test, feature = "offscreen-capture"))]
-            provider_usage_fixture,
             capture_decision,
             capture_answered,
         })
@@ -152,17 +105,6 @@ fn parse_screen(value: &str) -> Result<AppScreen, String> {
         "loading" => Ok(AppScreen::Loading),
         "error" => Ok(AppScreen::LoadError),
         _ => Err(format!("invalid --capture-fixture state: {value}")),
-    }
-}
-
-#[cfg(any(test, feature = "offscreen-capture"))]
-fn parse_provider_usage_fixture(value: &str) -> Result<ProviderUsageFixture, String> {
-    match value {
-        "80" => Ok(ProviderUsageFixture::Warning80),
-        "95" => Ok(ProviderUsageFixture::Error95),
-        _ => Err(format!(
-            "invalid --capture-usage-fixture state: {value} (expected 80 or 95)"
-        )),
     }
 }
 
@@ -229,7 +171,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 pub fn usage() -> &'static str {
     #[cfg(any(test, feature = "offscreen-capture"))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
+        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error]"
     }
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     {
@@ -298,39 +240,6 @@ mod tests {
             Some(hull_core::DecisionId::from_uuid(id))
         );
         assert!(launch.capture_answered);
-    }
-
-    #[test]
-    fn provider_usage_fixture_is_capture_only_and_preserves_threshold_values() {
-        let scratch = std::env::temp_dir().join(format!("hull-usage-capture-{}", Uuid::now_v7()));
-        fs::create_dir_all(&scratch).expect("create test scratch directory");
-        let data_dir = scratch.to_str().expect("UTF-8 temp path");
-        assert_eq!(
-            parse(&["--capture-usage-fixture", "80", "--data-dir", data_dir])
-                .err()
-                .expect("usage fixture requires a visual fixture"),
-            "--capture-usage-fixture requires --capture-fixture"
-        );
-        for (state, expected) in [("80", 0.80), ("95", 0.95)] {
-            let launch = parse(&[
-                "--capture-fixture",
-                "populated",
-                "--capture-usage-fixture",
-                state,
-                "--data-dir",
-                data_dir,
-            ])
-            .expect("valid capture-only usage fixture");
-            assert_eq!(
-                launch
-                    .provider_usage_fixture
-                    .expect("requested usage fixture")
-                    .providers()[0]
-                    .used_fraction,
-                Some(expected)
-            );
-        }
-        fs::remove_dir_all(scratch).expect("remove test scratch directory");
     }
 
     #[test]
