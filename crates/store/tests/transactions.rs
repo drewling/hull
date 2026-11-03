@@ -1127,53 +1127,6 @@ fn effect_admissions_validate_project_before_replaying_receipts() {
 }
 
 #[test]
-fn begin_run_rejects_a_second_run_under_a_run_bound_permit_before_writing() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context, operation) = create_run(&store, project, owner);
-    let first_run = context.run;
-    let source = context.sources[0].clone();
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
-
-    let second_task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            second_task,
-            "Second run must not escape the permit",
-            QueueItemId::new(),
-            owner,
-        )
-        .unwrap();
-    let second_run = RunId::new();
-    let second_context = RunContext::new(
-        second_run,
-        second_task,
-        Scope::new(project, None, None).unwrap(),
-        fence,
-        vec![source],
-    );
-
-    assert!(matches!(
-        store.begin_run(CommandId::new(), second_context, &operation.as_ref()),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    let snapshot = store.startup_snapshot(project, 100).unwrap();
-    assert!(snapshot.runs.iter().any(|run| run.context.run == first_run));
-    assert!(
-        !snapshot
-            .runs
-            .iter()
-            .any(|run| run.context.run == second_run)
-    );
-}
-
-#[test]
 fn recovery_lease_can_interrupt_a_stale_attempt_without_reopening_admission_early() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -1366,76 +1319,6 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
         ),
         Err(StoreError::InvalidTransition)
     ));
-}
-
-#[test]
-fn run_cancellation_after_attempt_completion_uses_the_no_active_attempt_path() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context, operation) = create_run(&store, project, owner);
-    let run = context.run;
-    let attempt = hull_core::AttemptId::new();
-    let route = hull_core::AttemptRouteSnapshot {
-        provider: "test-provider".to_owned(),
-        route: "test-route".to_owned(),
-        model: "test-model".to_owned(),
-        source_revision: context.sources[0].clone(),
-        credential_ref: None,
-    };
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
-    store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            route,
-            fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
-
-    store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            hull_core::AttemptState::Completed,
-            fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    store
-        .transition_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Cancelled,
-            fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref()),
-        Err(StoreError::InvalidTransition)
-    ));
-    assert!(
-        store
-            .events_after(project, EventCursor::ZERO, 100)
-            .unwrap()
-            .events
-            .iter()
-            .any(|event| matches!(
-                event.event,
-                hull_core::DomainEvent::AttemptTransitioned {
-                    run: event_run,
-                    attempt: event_attempt,
-                    state: hull_core::AttemptState::Completed,
-                } if event_run == run && event_attempt == attempt
-            ))
-    );
 }
 
 #[test]

@@ -187,6 +187,8 @@ async fn harness() -> Harness {
                 project,
                 mission,
                 name: "Acceptance mission".into(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await

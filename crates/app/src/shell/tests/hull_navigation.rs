@@ -38,7 +38,7 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-                    capture_retry_proposal: false,
+
                     provider_usage_fixture: None,
                 },
             )
@@ -131,7 +131,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
                     fixture: Some(fixture),
                     capture_decision: None,
                     capture_answered: false,
-                    capture_retry_proposal: false,
+
                     provider_usage_fixture: None,
                 },
             )

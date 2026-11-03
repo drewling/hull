@@ -499,7 +499,7 @@ mod tests {
         ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
         SourceRevision, TaskId, Timestamp, ToolResult, WakeId,
     };
-    use hull_store::{CreateProjectLeadWorkInput, CreateWorkInput};
+    use hull_store::{CreateProjectLeadWorkInput, CreateTaskWithInput, CreateWorkInput};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -527,6 +527,7 @@ mod tests {
     )]
     fn authorized_run_fixture(
         directory: &TempDir,
+        queue_less: bool,
     ) -> (
         Store,
         ProjectId,
@@ -607,31 +608,47 @@ mod tests {
 
         let task = TaskId::new();
         let obligation = QueueItemId::new();
-        let work_input = CreateProjectLeadWorkInput {
-            work: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Ask-user replay task".into(),
-                outcome: "Record the requested decision".into(),
-                done_condition: "The decision is in the Inbox".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
-            execution_input: ArtifactRef {
-                path: ProjectRelativePath::new(format!(
-                    "{project}/work-execution-inputs/{task}/input.json"
-                ))
-                .unwrap(),
-                content_hash: ContentHash::sha256(b"fixture input"),
-                media_type: Some("application/json".into()),
-            },
-            run: lead_run,
-            fence: lead_fence,
-            wake: WakeId::new(),
+        let execution_input = ArtifactRef {
+            path: ProjectRelativePath::new(format!(
+                "{project}/work-execution-inputs/{task}/input.json"
+            ))
+            .unwrap(),
+            content_hash: ContentHash::sha256(b"fixture input"),
+            media_type: Some("application/json".into()),
         };
-        store.create_project_lead_work(&work_input).unwrap();
+        if queue_less {
+            store
+                .create_task_with_input(CreateTaskWithInput {
+                    command_id: CommandId::new(),
+                    project,
+                    task,
+                    title: "Queue-less ask-user task".into(),
+                    queue_item: None,
+                    owner: seat,
+                    input: execution_input,
+                })
+                .unwrap();
+        } else {
+            store
+                .create_project_lead_work(&CreateProjectLeadWorkInput {
+                    work: CreateWorkInput {
+                        command_id: CommandId::new(),
+                        task,
+                        scope: Scope::new(project, None, None).unwrap(),
+                        title: "Ask-user replay task".into(),
+                        outcome: "Record the requested decision".into(),
+                        done_condition: "The decision is in the Inbox".into(),
+                        first_obligation: obligation,
+                        owner: seat,
+                        source_revision: None,
+                    },
+                    execution_input,
+                    run: lead_run,
+                    fence: lead_fence,
+                    wake: WakeId::new(),
+                })
+                .unwrap();
+        }
         lead_operation
             .bind_generation(lead_run, lead_attempt)
             .unwrap();
@@ -906,7 +923,7 @@ mod tests {
     )]
     async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
         let directory = TempDir::new().unwrap();
-        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory);
+        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory, false);
         let artifact_bytes = b"canonical image bytes";
         let artifact_path = ProjectRelativePath::new("outputs/diagram.png").unwrap();
         std::fs::create_dir_all(directory.path().join("outputs")).unwrap();
@@ -1154,5 +1171,55 @@ mod tests {
             store.run_source_obligation(run_id, AttemptId::new(), owner),
             Err(error) if error.is_kind(&StoreError::AttemptNotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn ask_user_records_inbox_decision_for_queue_less_seat_send() {
+        let directory = TempDir::new().unwrap();
+        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory, true);
+        let shared_store = Arc::new(Mutex::new(Some(store.clone())));
+        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+        let registration =
+            tool_registration(shared_store, workers, directory.path().to_path_buf()).unwrap();
+        let crate::tools::ToolBackend::Host(tool) = registration.backend else {
+            panic!("ask-user registration must be a Runtime-owned host tool");
+        };
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            TOOL_NAME,
+            json!({"question":"Blue or green?", "options":["Blue", "Green"]}),
+        )
+        .unwrap();
+        let run_id = run.run;
+        let task_id = run.task;
+        let outcome = tool
+            .invoke_with_project_operation(
+                ToolExecutionContext {
+                    run,
+                    attempt,
+                    effect: EffectId::new(),
+                },
+                call,
+                CancellationToken::new(),
+                operation.as_ref(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(outcome, ToolOutcome::Success { .. }));
+
+        let inbox = store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                hull_store::DecisionInboxFilter::WaitingOnYou,
+                None,
+                10,
+            )
+            .unwrap();
+        assert_eq!(inbox.decisions.len(), 1);
+        assert_eq!(inbox.decisions[0].source_run, Some(run_id));
+        assert_eq!(inbox.decisions[0].request.origin.task, Some(task_id));
+        assert_eq!(inbox.decisions[0].request.origin.obligation, None);
+        assert!(inbox.decisions[0].blocker_pin.is_none());
     }
 }
