@@ -790,7 +790,6 @@ mod tests {
             super::super::DecisionsView::new(
                 data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                false,
                 window,
                 cx,
             )
@@ -907,7 +906,6 @@ mod tests {
             super::super::DecisionsView::new(
                 data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                false,
                 window,
                 cx,
             )

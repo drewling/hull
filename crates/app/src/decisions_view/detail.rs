@@ -1507,7 +1507,6 @@ mod review_link_display_tests {
             DecisionsView::new(
                 data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                false,
                 window,
                 cx,
             )
@@ -1611,7 +1610,6 @@ mod review_link_display_tests {
             DecisionsView::new(
                 data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                false,
                 window,
                 cx,
             )

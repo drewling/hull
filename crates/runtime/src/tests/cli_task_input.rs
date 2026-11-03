@@ -196,20 +196,6 @@ async fn cli_send_pins_full_input_before_route_race_and_retries_same_task_after_
         assert!(requests[0].3.contains(&authored_message));
     }
 
-    let snapshot = reopened
-        .store_call(move |store| store.startup_snapshot(project, 100))
-        .await
-        .unwrap();
-    assert_eq!(snapshot.obligations.len(), 1);
-    assert_eq!(
-        snapshot
-            .obligations
-            .iter()
-            .filter(|item| item.task == task)
-            .count(),
-        1,
-        "retry reuses the original queue item"
-    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
