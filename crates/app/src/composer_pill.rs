@@ -404,10 +404,11 @@ impl ComposerPill {
             .h(px(CONTROL_HEIGHT_SM))
             .toggled(selected)
             .selected(selected)
+            .border_1()
+            .border_color(theme.border.opacity(0.))
             .when(selected, |button| {
                 button
                     .bg(theme.selected)
-                    .border_1()
                     .border_color(theme.accent)
                     .text_color(theme.accent)
             })
