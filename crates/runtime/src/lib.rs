@@ -121,7 +121,6 @@ pub use hull_providers::{
 pub use hull_store::{
     BlockedRunResumeEligibility, BlockedRunResumeStatus, BlockedRunResumeUnavailableReason,
 };
-pub use hull_store::{ContextCheckpointDivider, ContextCheckpointDividerKind};
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
@@ -156,8 +155,8 @@ pub use seat_credentials::{
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
-    TranscriptMessageBlock,
+    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, SubmitHeldDeliveryInput,
+    TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -1240,11 +1239,14 @@ impl Runtime {
             conversation.extend(prior_chat_history.iter().cloned());
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            let projected_transcript =
+            let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
+            let projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
                 generation_activation::transcript_without_builtin_prompt(&transcript_history)
                     .into_iter()
                     .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                    .collect::<Vec<_>>();
+                    .filter(|message| !request_message_ids.contains(&message.id()))
+                    .collect(),
+            );
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();

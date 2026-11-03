@@ -31,15 +31,17 @@ const TAVILY_ENDPOINT: &str = "https://api.tavily.com/search";
 const DUCKDUCKGO_ENDPOINT: &str = "https://html.duckduckgo.com/html/";
 const DUCKDUCKGO_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-const TOOL_SCHEMA: &str = r#"{
-  "type":"object",
-  "properties":{
-    "query":{"type":"string","minLength":1,"maxLength":512},
-    "max_results":{"type":"integer"}
-  },
-  "required":["query"],
-  "additionalProperties":false
-}"#;
+fn tool_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "minLength": 1, "maxLength": 512},
+            "max_results": {"type": "integer"}
+        },
+        "required": ["query"],
+        "additionalProperties": false
+    })
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "lowercase")]

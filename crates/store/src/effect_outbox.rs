@@ -1,15 +1,85 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    Generation, OwnerFence, ProjectId, ProjectOperationRef, RunContext, RunId, Store, StoreError,
-    Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version,
-    parse_id, payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
+    Generation, OwnerFence, ProjectId, ProjectOperationRef, RecoveryRef, RunContext, RunId, SeatId,
+    Store, StoreError, Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
+    validate_run_owner_fence,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>, String);
 
 impl Store {
+    /// Settles ambiguous effects from abandoned running runs without redispatching them.
+    ///
+    /// The caller must own project recovery. A definitive late receipt wins a race with this
+    /// reconciliation and is never downgraded to unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the recovery permit is invalid, the bounded effect set is too large,
+    /// a persisted dispatch fence is malformed, or a settlement fails.
+    pub fn settle_abandoned_effects_for_project(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+        recovery: &RecoveryRef,
+    ) -> Result<(), StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
+        if max_records == 0 || max_records > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit =
+            i64::try_from(max_records.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+        let effects = self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT e.effect_id,e.dispatch_seat,e.dispatch_generation
+                 FROM effects e JOIN runs r ON r.id=e.run_id
+                 WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')
+                 ORDER BY e.rowid LIMIT ?2",
+            )?;
+            let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            })?;
+            let mut effects = Vec::new();
+            for row in rows {
+                if effects.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                effects.push(row?);
+            }
+            Ok(effects)
+        })?;
+
+        for (effect, seat, generation) in effects {
+            let generation = u64::try_from(generation.ok_or(StoreError::MalformedRecord)?)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let generation = Generation::new(generation)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let fence = OwnerFence::new(
+                parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?,
+                generation,
+            );
+            match self.settle_effect(
+                CommandId::new(),
+                parse_id::<EffectId>(&effect)?,
+                ToolOutcome::Unknown {
+                    reason: "Runtime stopped before receiving the tool result".to_owned(),
+                },
+                fence,
+            ) {
+                Ok(_) | Err(StoreError::EffectOutcomeConflict) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// Records a tool-effect intent before any external dispatch is authorized.
     ///
     /// # Errors
@@ -318,10 +388,32 @@ impl Store {
                 let existing: ToolOutcome = serde_json::from_str(
                     prior_outcome.as_deref().ok_or(StoreError::MalformedRecord)?,
                 )?;
-                if existing != outcome {
+                if existing == outcome {
+                    let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
+                    save_receipt(&transaction, &payload_hash, &receipt)?;
+                    transaction.commit()?;
+                    return Ok(receipt);
+                }
+                if !matches!(existing, ToolOutcome::Unknown { .. })
+                    || matches!(outcome, ToolOutcome::Unknown { .. })
+                {
                     return Err(StoreError::EffectOutcomeConflict);
                 }
-                let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
+                let context: RunContext = serde_json::from_str(&context_json)?;
+                transaction.execute(
+                    "UPDATE effects SET outcome_json=?2 WHERE effect_id=?1 AND state='settled'",
+                    params![effect.to_string(), serde_json::to_string(&outcome)?],
+                )?;
+                let cursor = append_event(
+                    &transaction,
+                    &context.scope,
+                    AggregateId::Effect(effect),
+                    next_aggregate_version(&transaction, "effect", &effect.to_string())?,
+                    command_id,
+                    Actor::Seat(recorded_dispatch_fence.seat),
+                    DomainEvent::EffectSettled { effect, outcome },
+                )?;
+                let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
                 save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);

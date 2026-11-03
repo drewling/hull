@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::page_title;
 use hull_core::Actor;
 use hull_runtime::{ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, WorkSnapshot};
 
@@ -53,13 +54,7 @@ pub(super) fn recently_done_detail(
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(back_button(shell.clone(), return_focus.clone()))
-        .child(
-            div()
-                .text_size(px(PAGE_TITLE_SIZE))
-                .line_height(px(PAGE_TITLE_LINE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(item.title.clone()),
-        )
+        .child(page_title(item.title.clone()))
         .child(
             h_flex()
                 .items_center()

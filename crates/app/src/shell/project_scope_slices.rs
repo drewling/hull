@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::empty_state_note;
 
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
@@ -26,12 +27,7 @@ pub(super) fn project_scope_slices(
     let mut rows = div().w_full().flex().flex_col().gap(px(spacing::XXS));
 
     if mission.slices.is_empty() {
-        rows = rows.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("No slices in this mission."),
-        );
+        rows = rows.child(empty_state_note("No slices in this mission.", theme));
     } else {
         for slice in &mission.slices {
             let Ok(slice_scope) =

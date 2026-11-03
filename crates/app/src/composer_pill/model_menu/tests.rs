@@ -61,8 +61,8 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             show_schedule: false,
             show_routine: false,
             routine_selected: false,
-            project: "Project".to_owned(),
-            seat: "Seat".to_owned(),
+            project: Some("Project".to_owned()),
+            seat: Some("Seat".to_owned()),
             model: "Auto".to_owned(),
             model_choices: vec![
                 ModelPickerChoice {

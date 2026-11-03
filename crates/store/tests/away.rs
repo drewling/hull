@@ -353,10 +353,6 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     assert_eq!(store.set_presence(start).unwrap(), started);
     assert_eq!(store.away_policy().unwrap().revision.get(), 2);
     assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
-    assert_eq!(
-        store.away_interval(interval).unwrap().unwrap().start_cursor,
-        start_cursor
-    );
 
     let away_noop = store
         .set_presence(SetPresenceInput {
@@ -412,16 +408,10 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     assert_eq!(store.set_presence(close).unwrap(), returned);
     assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
-    assert_eq!(
-        store
-            .away_interval(interval)
-            .unwrap()
-            .unwrap()
-            .ended
-            .unwrap()
-            .end_cursor,
-        end_cursor
-    );
+    let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
+    assert_eq!(returned_interval.id, interval);
+    assert_eq!(returned_interval.start_cursor, start_cursor);
+    assert_eq!(returned_interval.ended.unwrap().end_cursor, end_cursor);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -436,7 +426,7 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
 
     let reopened = Store::open(&database).unwrap();
     assert_eq!(reopened.away_policy().unwrap().mode, PresenceMode::Present);
-    let saved = reopened.away_interval(interval).unwrap().unwrap();
+    let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
     assert_eq!(reopened.set_presence(start).unwrap(), started);
