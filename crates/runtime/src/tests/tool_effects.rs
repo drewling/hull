@@ -12,7 +12,7 @@ async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() 
         root.path(),
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
-            saw_tool_result: saw_result,
+            saw_tool_result: saw_result.clone(),
             tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "../outside.txt",
@@ -45,8 +45,19 @@ async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() 
             Some(64),
         ))
         .await;
-    assert!(matches!(result, Err(RuntimeError::InvalidToolArguments)));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        result.is_ok(),
+        "invalid arguments are returned as a tool error"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
+        })
+    }));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
     assert!(!project_root.parent().unwrap().join("outside.txt").exists());
     let events = runtime
         .events_after(project, EventCursor::ZERO)
@@ -55,7 +66,19 @@ async fn traversal_project_write_is_rejected_before_any_effect_or_file_change() 
         .events;
     assert!(!events.iter().any(|envelope| matches!(
         envelope.event,
-        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+        hull_core::DomainEvent::EffectIntent {
+            run: event_run,
+            tool_name: ref name,
+            ..
+        } if event_run == run && name == "project.write_file"
+    )));
+    assert!(!events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::FileWriteIntent { .. }
+    )));
+    assert!(!events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::FileWriteSettled { run: event_run, .. } if event_run == run
     )));
 }
 
