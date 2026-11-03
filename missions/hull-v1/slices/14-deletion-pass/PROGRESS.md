@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 8,901 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, and #1243. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 8,946 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, #1243, and #1249. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -61,6 +61,11 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,901 deleted lines 
 - #1226 deleted 1,392 lines and added 3 while removing the fixed-corpus voice benchmark harness, corpus, runner, and test; production capture and transcription remain. Merged into `staging` at 2026-11-03 06:46 UTC; GitHub records no independent review.
 - #1229 deleted 94 lines and added 21 in Area 21 by removing unused capture-sizing and proof-fixture scaffolding; the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were retained because they back persisted `AcceptWork` state. Merged into `staging` at 2026-11-03 06:52 UTC; GitHub records no independent review.
 - #1243 deleted 200 lines and added 9 by removing migration-only tests for schemas 17, 37, and 42 from `crates/store/tests/user_model.rs`; schema 43 cursor-preservation coverage remains. Merged into `staging` at 2026-11-03 07:09 UTC.
+- #1249 deleted 45 lines and added 1 from `crates/providers/src/adapters/openai_tests.rs`, removing duplicate OpenAI tool-name coverage while retaining the round-trip test that checks response mapping from `hull_612e62` to `a.b`. Merged into `staging` at 2026-11-03 07:33 UTC.
+
+## Open PRs
+
+- #1260 removes the app's unused direct `objc2` edge and narrows ZIP defaults while retaining the iOS archive extraction features. The PR is open against `staging` as of 2026-11-03.
 
 ## Read-only store audit (2026-11-03)
 
