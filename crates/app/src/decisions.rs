@@ -336,10 +336,6 @@ impl InboxState {
     pub fn displayed_waiting_count(&self, count: usize) -> usize {
         count.saturating_sub(self.snoozed.len())
     }
-    #[cfg(test)]
-    pub fn set_project_names(&mut self, names: HashMap<ProjectId, String>) {
-        self.project_names = names;
-    }
     pub fn apply_load_metadata(
         &mut self,
         request: CommandId,
@@ -965,11 +961,13 @@ pub(crate) mod tests {
         let beta_project = beta.request.scope.project();
         let alpha_id = alpha.request.id;
         let beta_id = beta.request.id;
-        let mut state = InboxState::default();
-        state.set_project_names(HashMap::from([
-            (alpha_project, "Alpha".to_owned()),
-            (beta_project, "Beta".to_owned()),
-        ]));
+        let mut state = InboxState {
+            project_names: HashMap::from([
+                (alpha_project, "Alpha".to_owned()),
+                (beta_project, "Beta".to_owned()),
+            ]),
+            ..InboxState::default()
+        };
         let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
         state.finish_load(load, Ok(page(vec![beta, alpha])), false);
 
