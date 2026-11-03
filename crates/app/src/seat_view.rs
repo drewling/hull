@@ -1323,6 +1323,23 @@ mod tests {
             .borrow()
             .clone()
             .expect("seat view was created with the focus harness");
+        view.update_in(test_cx, |view, _, cx| {
+            view.apply_todo_plan(
+                target,
+                Ok(hull_core::TodoPlan {
+                    project,
+                    seat: seat_id,
+                    revision: 1,
+                    items: vec![hull_core::TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Verify handback".into(),
+                        status: hull_core::TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
+                }),
+                cx,
+            );
+        });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
             test_cx.debug_bounds("seat-view-stop-run").is_some(),
