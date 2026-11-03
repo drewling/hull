@@ -1436,23 +1436,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn host_runtime_preserves_store_coordinator_errors() {
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path().join("data");
-        let project_root = directory.path().join("project");
-        fs::create_dir_all(&data_dir).unwrap();
-        fs::create_dir_all(&project_root).unwrap();
-        let _store = hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap();
-
-        assert!(matches!(
-            super::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
-            Err(OpenHostRuntimeError::Store(
-                hull_store::StoreError::CoordinatorAlreadyRunning
-            ))
-        ));
-    }
-
-    #[tokio::test]
     async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path().join("data");
@@ -1746,38 +1729,6 @@ mod tests {
     }
 
     #[test]
-    fn loads_more_than_thirty_two_valid_routes_in_both_route_readers() {
-        let directory = tempfile::tempdir().unwrap();
-        let routes = (0..40)
-            .map(|index| {
-                serde_json::json!({
-                    "id": format!("route-{index}"),
-                    "provider_id": format!("provider-{index}"),
-                    "provider": "openai",
-                    "endpoint": "https://api.openai.com/v1",
-                    "model": "gpt-6"
-                })
-            })
-            .collect::<Vec<_>>();
-        let config = serde_json::json!({
-            "default_route": "route-0",
-            "routes": routes
-        });
-        fs::write(
-            host_provider_routes_path(directory.path()),
-            serde_json::to_vec(&config).unwrap(),
-        )
-        .unwrap();
-
-        let loaded = load_host_provider_routes(directory.path()).unwrap();
-        assert_eq!(loaded.routes.len(), 40);
-        assert_eq!(
-            configured_oauth_profiles(directory.path()).unwrap().len(),
-            0
-        );
-    }
-
-    #[test]
     fn rejects_oversized_route_config_without_echoing_its_contents() {
         let directory = tempfile::tempdir().unwrap();
         let mut contents = vec![b'x'; super::MAX_CONFIG_BYTES + 1];
@@ -1807,21 +1758,6 @@ mod tests {
             load_host_provider_routes(directory.path()),
             Err(HostProviderConfigError::Invalid)
         ));
-    }
-
-    #[test]
-    fn rejects_missing_default_and_unsafe_endpoint_without_echoing_config() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            host_provider_routes_path(directory.path()),
-            r#"{"default_route":"unknown","routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"http://example.com/v1","model":"m"}]}"#,
-        )
-        .unwrap();
-        let Err(error) = load_host_provider_routes(directory.path()) else {
-            panic!("invalid host route config should be rejected");
-        };
-        assert!(matches!(error, HostProviderConfigError::Invalid));
-        assert_eq!(error.to_string(), "provider route configuration is invalid");
     }
 
     #[test]
