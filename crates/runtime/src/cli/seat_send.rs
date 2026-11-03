@@ -84,11 +84,6 @@ pub(super) async fn send(
             "seat generation is unknown; refresh the seat projection".into(),
         ));
     };
-    if compact.is_some() && generation.is_none() {
-        return Err(CliError(
-            "seat generation is unknown; refresh the seat projection".into(),
-        ));
-    }
     let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
         return Err(CliError("seat control revision is unknown".into()));
     };
@@ -293,22 +288,30 @@ pub(super) async fn send(
         }
     }
     if let Some(compact) = compact {
-        let generation = generation.ok_or_else(|| {
-            CliError("seat generation is unknown; refresh the seat projection".into())
-        })?;
+        let (owner, acquired_holder) = if let Some(generation) = generation {
+            (hull_core::OwnerFence::new(seat_id, generation), None)
+        } else {
+            let holder = super::compact::owner_holder(command);
+            let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
+            let lease = runtime
+                .acquire_owner(project, seat_id, holder.clone(), expires_at)
+                .await?;
+            (lease.fence, Some(holder))
+        };
         return super::compact::start(
             runtime,
             crate::CompactContextInput {
                 command_id: command,
                 project,
                 seat: seat_id,
-                owner: hull_core::OwnerFence::new(seat_id, generation),
+                owner,
                 route,
                 what_to_keep: compact.what_to_keep,
                 effort,
                 max_output_tokens,
                 cancellation: tokio_util::sync::CancellationToken::new(),
             },
+            acquired_holder,
         )
         .await;
     }
