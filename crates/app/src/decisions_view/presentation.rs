@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::page_title;
 use gpui_component::IconName;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
@@ -70,7 +71,7 @@ impl DecisionsView {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().text_size(px(PAGE_TITLE_SIZE)).child("Inbox"))
+            .child(page_title("Inbox"))
             .child(
                 Button::new("refresh-inbox")
                     .icon(IconName::RefreshCw)

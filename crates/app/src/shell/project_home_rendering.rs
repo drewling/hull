@@ -1,6 +1,6 @@
 use super::project_home_age::{active_time_label, waiting_time_label};
 use super::*;
-use crate::components::status_chip;
+use crate::components::{page_title, status_chip};
 use gpui_component::FocusableExt;
 
 pub(super) fn project_home_view(
@@ -102,20 +102,12 @@ pub(super) fn project_scope_view(
                 }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
-        let mut content = content
-            .child(
-                div()
-                    .text_size(px(PAGE_TITLE_SIZE))
-                    .line_height(px(PAGE_TITLE_LINE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(format!("{needs_you_count} waiting on you")),
-            );
+        let mut content = content.child(page_title(name.to_owned())).child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(format!("{needs_you_count} waiting on you")),
+        );
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, theme, shell));
             if let Some(slices) =

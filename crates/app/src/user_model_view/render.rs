@@ -18,10 +18,9 @@ use super::interaction::{
     UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
     model_controls_status, schedule_list_focus_restore,
 };
-use crate::components::{error_state, loading_state};
+use crate::components::{error_state, loading_state, page_title};
 use crate::theme::{
-    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
-    SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
 
 pub(super) fn setting_row(
@@ -126,13 +125,7 @@ impl UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(PAGE_TITLE_SIZE))
-                    .line_height(px(PAGE_TITLE_LINE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Learned"),
-            )
+            .child(page_title("Learned"))
             .child(
                 div()
                     .text_size(px(BODY_SIZE))
