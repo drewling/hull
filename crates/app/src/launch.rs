@@ -21,7 +21,6 @@ pub struct AppLaunch {
     pub provider_usage_fixture: Option<ProviderUsageFixture>,
     pub capture_decision: Option<hull_core::DecisionId>,
     pub capture_answered: bool,
-    pub capture_retry_proposal: bool,
 }
 
 #[cfg(any(test, feature = "offscreen-capture"))]
@@ -62,7 +61,6 @@ impl AppLaunch {
         let mut provider_usage_fixture = None;
         let mut capture_decision = None;
         let mut capture_answered = false;
-        let mut capture_retry_proposal = false;
         let mut data_dir = None;
 
         while let Some(argument) = args.next() {
@@ -87,7 +85,6 @@ impl AppLaunch {
                     capture_decision = Some(hull_core::DecisionId::from_uuid(id));
                 }
                 "--capture-answered" => capture_answered = true,
-                "--capture-retry-proposal" => capture_retry_proposal = true,
                 "--data-dir" => {
                     if data_dir.is_some() {
                         return Err("--data-dir may be specified only once".to_owned());
@@ -114,9 +111,6 @@ impl AppLaunch {
         if capture_answered && capture_decision.is_none() {
             return Err("--capture-answered requires --capture-decision".to_owned());
         }
-        if capture_retry_proposal && capture_decision.is_none() {
-            return Err("--capture-retry-proposal requires --capture-decision".to_owned());
-        }
         #[cfg(any(test, feature = "offscreen-capture"))]
         let fixture_mode = fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
@@ -137,7 +131,6 @@ impl AppLaunch {
             provider_usage_fixture,
             capture_decision,
             capture_answered,
-            capture_retry_proposal,
         })
     }
 }
@@ -236,11 +229,11 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 pub fn usage() -> &'static str {
     #[cfg(any(test, feature = "offscreen-capture"))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
+        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95]"
     }
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal]"
+        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered]"
     }
 }
 
@@ -292,12 +285,10 @@ mod tests {
         let id = Uuid::now_v7();
         assert!(parse(&["--capture-decision", &id.to_string()]).is_err());
         assert!(parse(&["--capture-answered"]).is_err());
-        assert!(parse(&["--capture-retry-proposal"]).is_err());
         let launch = parse(&[
             "--capture-decision",
             &id.to_string(),
             "--capture-answered",
-            "--capture-retry-proposal",
             "--data-dir",
             ".",
         ])
@@ -307,7 +298,6 @@ mod tests {
             Some(hull_core::DecisionId::from_uuid(id))
         );
         assert!(launch.capture_answered);
-        assert!(launch.capture_retry_proposal);
     }
 
     #[test]

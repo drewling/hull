@@ -28,6 +28,16 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
                     rusqlite::params![task.to_string(), project.to_string(), title],
                 )
                 .expect("seed historical task");
+            transaction
+                .execute(
+                    "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+                    rusqlite::params![
+                        hull_core::QueueItemId::new().to_string(),
+                        task.to_string(),
+                        hull_core::SeatId::new().to_string(),
+                    ],
+                )
+                .expect("seed historical work item");
             expected.insert((task.to_string(), title));
         }
         transaction.commit().expect("commit task fixture");

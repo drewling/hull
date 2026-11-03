@@ -167,18 +167,6 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let now = hull_core::Timestamp::now();
-    let owner_holder = "compact-recovery-acceptance".to_owned();
-    let owner_lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            owner_holder.clone(),
-            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
-
     let first = send(
         &runtime,
         project,
@@ -217,10 +205,6 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
         saved_request["what_to_keep"].as_str(),
         Some("Keep the exact decision and next action.")
     );
-    runtime
-        .release_owner(project, owner_lease.fence, owner_holder)
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -284,17 +268,6 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 3);
-
-    let now = hull_core::Timestamp::now();
-    let _reopened_owner_lease = reopened
-        .acquire_owner(
-            project,
-            seat,
-            "compact-recovery-acceptance-reopened".into(),
-            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
 
     let second = send(
         &reopened,
@@ -380,17 +353,6 @@ async fn compact_retry_warns_when_no_receipt_does_not_prove_no_provider_call() {
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let now = hull_core::Timestamp::now();
-    let owner_holder = "uncertain-compact-retry".to_owned();
-    let owner_lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            owner_holder.clone(),
-            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
     let error = send(
         &runtime,
         project,
@@ -424,9 +386,5 @@ async fn compact_retry_warns_when_no_receipt_does_not_prove_no_provider_call() {
     assert_eq!(replay["command_id"], command.to_string());
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 
-    runtime
-        .release_owner(project, owner_lease.fence, owner_holder)
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
