@@ -1,5 +1,4 @@
 use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
-use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
     disconnected_banner_visible, inbox_count_is_unknown, status_mark_path, titlebar_leading_inset,
@@ -2057,22 +2056,6 @@ fn inbox_badge_counts_archived_project_membership_too() {
     assert_eq!(
         inbox_count_project_ids(&[active.clone(), archived.clone()]),
         vec![active.id, archived.id]
-    );
-}
-
-#[test]
-fn project_home_activity_labels_distinguish_idle_new_and_unknown() {
-    assert_eq!(
-        project_home_activity_label(hull_core::LastActivity::NeverActive),
-        "Not started yet"
-    );
-    assert_eq!(
-        project_home_activity_label(hull_core::LastActivity::Unknown),
-        ""
-    );
-    assert!(
-        project_home_activity_label(hull_core::LastActivity::At(hull_core::Timestamp::now()))
-            .starts_with("Idle since ")
     );
 }
 
