@@ -17,7 +17,7 @@ use hull_runtime::{EvidenceEpisodePage, EvidencePageCursor};
 use super::beliefs::trust_label;
 use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
 use super::{EvidencePageState, EvidenceRenderContext, UserModelView};
-use crate::components::{error_state, loading_state};
+use crate::components::{empty_state_note, error_state, loading_state};
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing};
 
@@ -117,21 +117,9 @@ impl UserModelView {
                     .into_any_element(),
             ];
             if bundle.evidence.next.is_none() {
-                items.push(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No evidence recorded.")
-                        .into_any_element(),
-                );
+                items.push(empty_state_note("No evidence recorded.", theme).into_any_element());
             } else {
-                items.push(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No evidence on this page.")
-                        .into_any_element(),
-                );
+                items.push(empty_state_note("No evidence on this page.", theme).into_any_element());
             }
             if let Some(pagination) = self.render_evidence_pagination(theme, cx) {
                 items.push(pagination);

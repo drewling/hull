@@ -1,6 +1,6 @@
 use super::{
     Arc, Client, ContentHash, Duration, HashMap, Mutex, Path, REQUEST_DEADLINE, SearchProvider,
-    TOOL_SCHEMA, ToolSchema, Value, WebSearchTool, load_providers,
+    ToolSchema, WebSearchTool, load_providers, tool_schema,
 };
 
 impl WebSearchTool {
@@ -29,11 +29,9 @@ impl WebSearchTool {
         configuration_error: bool,
         client: Result<Client, reqwest::Error>,
     ) -> Self {
-        let schema_value: Value =
-            serde_json::from_str(TOOL_SCHEMA).expect("the static web_search schema is valid JSON");
-        let schema_hash = ContentHash::sha256(
-            &serde_json::to_vec(&schema_value).expect("the static tool schema serializes"),
-        );
+        let schema_value = tool_schema();
+        let schema_json = schema_value.to_string();
+        let schema_hash = ContentHash::sha256(schema_json.as_bytes());
         Self {
             schema: ToolSchema {
                 name: "web_search".to_owned(),

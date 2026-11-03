@@ -11,7 +11,7 @@ use hull_runtime::DecisionReadContext;
 
 use crate::{
     away_footer::AwayFooterStatus,
-    components::{empty_state, error_state, loading_state, page_title},
+    components::{empty_state, empty_state_note, error_state, loading_state, page_title},
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, Theme, spacing,
     },
@@ -1337,12 +1337,9 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
     }
     if item.summary.is_none() && item.detail.is_none() {
         facts = facts.child(
-            div()
+            empty_state_note("No details recorded.", theme)
                 .w_full()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("No details recorded."),
+                .min_w_0(),
         );
     }
     facts

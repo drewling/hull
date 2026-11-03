@@ -67,7 +67,7 @@ Conversational voice is intended as a mode of the same Hull conversation, not a 
 
 ## Reference shots
 
-All are in-app screenshots, not docs pages. Mobbin shots are public curated captures.
+All are in-app screenshots, not docs pages. Mobbin shots are public curated captures. Broader screen sets are in the [Mobbin reference collections](mobbin-references.md), organized by screen type. Those private collections keep their screenshots on Mobbin.
 
 - [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Missions and Seats as children. Seats group under actual pod names only when multiple pods exist; unassigned seats appear under Ungrouped. See the [annotated Slice 04 target](ia/projects-first-sidebar-reorder.svg).
 - [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
