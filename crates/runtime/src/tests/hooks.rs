@@ -592,12 +592,19 @@ async fn pre_tool_use_transform_cannot_escape_project_root() {
     .to_string()
     .replace('\'', "'\\''");
     let command = format!("cat >/dev/null; printf '%s' '{traversal}'");
-    let (runtime, _project, _run, project_root, submission) =
+    let (runtime, project, run, project_root, submission) =
         Box::pin(run_hooked_project_write(root.path(), initial, &command)).await;
-    assert!(matches!(
-        submission,
-        Err(RuntimeError::InvalidToolArguments)
-    ));
+    assert!(
+        submission.is_ok(),
+        "invalid transformed arguments are returned as a tool error"
+    );
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
+        })
+    }));
     assert!(
         !project_root
             .parent()
@@ -605,6 +612,28 @@ async fn pre_tool_use_transform_cannot_escape_project_root() {
             .join("outside-from-hook.txt")
             .exists()
     );
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent {
+            run: event_run,
+            tool_name: ref name,
+            ..
+        } if event_run == run && name == "project.write_file"
+    )));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.event, hull_core::DomainEvent::FileWriteIntent { .. }))
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::FileWriteSettled { run: event_run, .. } if event_run == run
+    )));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
