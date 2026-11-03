@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::page_title;
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -876,14 +877,10 @@ impl RoutinesView {
                     .justify_between()
                     .gap(px(spacing::SM))
                     .child(
-                        div()
+                        page_title("Routines")
                             .min_w_0()
                             .truncate()
-                            .whitespace_nowrap()
-                            .text_size(px(PAGE_TITLE_SIZE))
-                            .line_height(px(PAGE_TITLE_LINE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Routines"),
+                            .whitespace_nowrap(),
                     )
                     .when(show_header_action, |header| {
                         header.child(
