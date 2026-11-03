@@ -15,10 +15,16 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
 
-## Batch 2 (to scope)
+## Batch 2 (est. lines)
 
-- [ ] Conversation and decisions views, app
-- [ ] User model bulk and recovery-focus tests
-- [ ] Briefing, away, startup snapshot
-- [ ] Never-called `pub` items and one-impl traits, all crates
-- [ ] Error taxonomies and wrappers, all crates
+- [ ] 11. Decisions view, ui-impl-2 (3k)
+- [ ] 12. User model, core-app-split (4k)
+- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [ ] 14. Project home and events, ui-impl (2k)
+- [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
+- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+
+## Batch 3 (scope after batch 1 lands and real removal ratios are known)
+
+- [ ] Conversation view recovery and find, app
+- [ ] Remaining inline test modules not covered above
