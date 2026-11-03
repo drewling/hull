@@ -341,7 +341,6 @@ mod tests {
             Err(StoreError::ProjectLeadUnavailable)
         ));
 
-        drop(operation_ref);
         drop(operation);
         drop(store);
         let reopened = Store::open(&database).unwrap();
