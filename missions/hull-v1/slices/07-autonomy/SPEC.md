@@ -25,6 +25,7 @@ Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../
 
 ## Proof contract
 
-- [ ] Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
+- [ ] KEEP: one real away period, briefing matches history. Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
+- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Independent review approved, PRs merged to main, DECISIONS.md updated.
 
 Neither box is established by the presence/briefing storage alone. No acceptance evidence is added by this documentation change.

@@ -33,7 +33,9 @@ Store persists membership and command receipts, Runtime validates the project an
 
 ## Proof contract
 
-- [ ] End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
-- [ ] A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler.
-- [ ] A seat schedules, lists and cancels its own one-off, interval, daily and weekly wake-ups; invalid intervals are rejected at creation, and scheduled work survives restart.
+- [ ] KEEP: the core job, one real run. End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
+- [ ] SIMPLIFY: missions keep goal and done condition, check-ins reuse routines. A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler.
+- [ ] SIMPLIFY: a seat can schedule and cancel a wake-up, and it survives restart. Drop the claim and replay-protection proof. A seat schedules, lists and cancels its own one-off, interval, daily and weekly wake-ups; invalid intervals are rejected at creation, and scheduled work survives restart with durable occurrence claims and replay protection. This does not claim exactly-once external effects.
   - [x] A seat can list a bounded page of its non-deleted routines, with schedule and next-run details, without exposing routines targeted to other seats.
+- [ ] CUT: alpha has no real user data, no historical-run compatibility needed. Historical routine-run compatibility: terminal occurrences with missing optional task or obligation links do not break the routine list; the declared result stays unavailable unless its exact persisted binding can be proven. The v21-to-v22 migration copies occurrence JSON unchanged, so current admission checks do not prove compatibility with older or imported records.
+- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Independent review approved, PRs merged to main, DECISIONS.md updated.
