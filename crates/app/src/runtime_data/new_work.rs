@@ -1131,6 +1131,12 @@ mod tests {
             });
         });
 
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(!draft.routine_intent);
+        });
+
         window.simulate_keystrokes("tab");
         window.simulate_keystrokes("space");
 

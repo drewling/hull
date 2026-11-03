@@ -566,7 +566,11 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
     Ok(json!({
         "project": project,
         "event_cursor": snapshot.cursor,
-        "tasks": snapshot.tasks.len(),
+        "tasks": snapshot
+            .tasks
+            .iter()
+            .filter(|task| !task.queue_items.is_empty())
+            .count(),
         "seats": seats.seats.len(),
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),

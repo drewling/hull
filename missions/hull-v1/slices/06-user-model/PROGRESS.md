@@ -9,7 +9,8 @@ State: in progress. The user-model contract is in [docs/architecture/user-model.
 - Versioned, project-scoped learning sources, episodes, revisions, permission state and decision lineage.
 - Fixed-high-water journal reads reject boundaries beyond the project's committed head, preventing learned cursors from advancing into future event positions.
 - Learning failure does not block the user's answer.
-- Read-only local import preview supports text, Markdown and versioned JSONL. Structured decisions are explicit opt-in, start unselected, and are rechecked before atomic adoption; plain text remains preview-only.
+- The Runtime retains read-only local import preview for text, Markdown and versioned JSONL. Structured decisions are explicit opt-in, start unselected, and are rechecked before atomic adoption; plain text remains preview-only.
+- Learned no longer exposes the Import preview/adoption UI or an Imported trust label. Runtime/store import APIs and stored imported evidence remain for compatibility.
 - Selections above Runtime's five-file preview window retain their original paths and can be inspected as bounded, read-only pages. Each page can preview only; cross-page selection and adoption remain open.
 - Re-enabling model-level Learn advances registered source cursors to the current project journal head, so events committed while Learn was off are not backfilled. Per-source permission changes on an active source remain unsupported.
 - Forgetting removes source episodes and dependent retained revisions while marking the source removed. User-authored adoption remains distinct from imported attribution.

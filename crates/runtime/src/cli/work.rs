@@ -105,7 +105,12 @@ pub(super) async fn work_list(
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
     let snapshot = runtime.snapshot(project).await?;
-    let task_ids: Vec<_> = snapshot.tasks.iter().map(|task| task.id).collect();
+    let work_tasks = snapshot
+        .tasks
+        .into_iter()
+        .filter(|task| !task.queue_items.is_empty())
+        .collect::<Vec<_>>();
+    let task_ids: Vec<_> = work_tasks.iter().map(|task| task.id).collect();
     let mut runs_by_task = HashMap::new();
     // Each batch is a coherent read, not a shared snapshot across batches.
     for batch in task_ids.chunks(10_000) {
@@ -116,8 +121,7 @@ pub(super) async fn work_list(
             runs_by_task.insert(record.context.task, (record.context.run, record.state));
         }
     }
-    let works = snapshot
-        .tasks
+    let works = work_tasks
         .into_iter()
         .map(|task| {
             let status = task_status(task.queue_items.iter().map(|item| item.state.as_str()));
@@ -150,6 +154,9 @@ pub(super) async fn work_status(
         }
         Err(error) => return Err(error.into()),
     };
+    if work.obligations.is_empty() {
+        return Err(CliError("work was not found in this project".into()));
+    }
     let latest_run = runtime.latest_run_for_task(project, task).await?;
     let status = if let Some(pending) = work
         .obligations

@@ -140,7 +140,6 @@ impl AppShell {
         if let Some(view) = &self.shortcuts_view {
             view.update(cx, |view, cx| {
                 view.set_provider_data(provider_data, cx);
-                view.focus_filter(window, cx);
             });
         }
         cx.notify();

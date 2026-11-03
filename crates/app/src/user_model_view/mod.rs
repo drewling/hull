@@ -6,10 +6,7 @@
 
 mod beliefs;
 mod evidence;
-mod import;
 mod interaction;
-#[cfg(test)]
-mod recovery_focus_tests;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -30,7 +27,6 @@ use std::{cell::Cell, cell::RefCell, rc::Rc};
 use crate::shell::runtime_data::{
     ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
 };
-use import::ImportPanelState;
 use interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
@@ -109,8 +105,6 @@ pub(crate) struct UserModelView {
     show_all_focus: RefCell<Option<(BeliefRowId, FocusHandle)>>,
     pending_show_all_reveal: Rc<Cell<bool>>,
     selected_belief: Option<BeliefRowId>,
-    import_panel: ImportPanelState,
-    import_focus: FocusHandle,
     scroll_handle: ScrollHandle,
     pending_belief_reveal: Rc<Cell<bool>>,
 }
@@ -165,15 +159,13 @@ impl UserModelView {
             load_task: None,
             // `tab_stop(true)` on a div only applies to handles it creates, so
             // tracked handles must carry it too or the window tab order skips
-            // them when it moves to or from Retry and Go to Inbox.
+            // them when it moves to or from Retry.
             list_focus: cx.focus_handle().tab_stop(true),
             scope_focus: cx.focus_handle().tab_stop(true),
             learn_focus: cx.focus_handle().tab_stop(true),
             suggest_focus: cx.focus_handle().tab_stop(true),
             update_focus: cx.focus_handle().tab_stop(true),
             selected_belief: None,
-            import_panel: ImportPanelState::default(),
-            import_focus: cx.focus_handle().tab_stop(true),
             scroll_handle,
             pending_belief_reveal: Rc::new(Cell::new(false)),
         };
@@ -200,7 +192,6 @@ impl UserModelView {
         self.selected_belief = None;
         self.pending_belief_reveal.set(false);
         self.correcting = None;
-        self.import_panel = ImportPanelState::default();
         self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
@@ -215,8 +206,8 @@ impl UserModelView {
     }
 
     #[cfg(test)]
-    pub(crate) fn update_and_import_focus_handles_for_test(&self) -> (FocusHandle, FocusHandle) {
-        (self.update_focus.clone(), self.import_focus.clone())
+    pub(crate) fn update_focus_handle_for_test(&self) -> FocusHandle {
+        self.update_focus.clone()
     }
 
     /// Whether `render_body` draws the belief list, the only body tab stop
@@ -225,27 +216,6 @@ impl UserModelView {
         self.bundle
             .as_ref()
             .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
-    }
-
-    fn shows_import_panel(&self) -> bool {
-        self.bundle
-            .as_ref()
-            .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
-            || self.import_panel.preview.is_some()
-            || self.import_panel.loading
-            || self.import_panel.error.is_some()
-    }
-
-    fn shows_empty_import_action(&self) -> bool {
-        self.bundle
-            .as_ref()
-            .is_some_and(|bundle| bundle.snapshot.active_revision.is_none())
-            && !self.shows_import_panel()
-    }
-
-    fn has_import_tab_stop(&self) -> bool {
-        (self.shows_import_panel() || self.shows_empty_import_action())
-            && !self.import_action_disabled()
     }
 
     pub(crate) fn focus_tab_stop(
@@ -259,8 +229,6 @@ impl UserModelView {
             // disclosure button is reachable in both directions. The list itself remains a
             // composite stop in the page-level focus cycle.
             Some(UserModelTabStop::Beliefs)
-        } else if self.import_focus.contains_focused(window, cx) {
-            Some(UserModelTabStop::Import)
         } else if self.update_focus.contains_focused(window, cx) {
             Some(UserModelTabStop::Update)
         } else if self.suggest_focus.contains_focused(window, cx) {
@@ -276,7 +244,7 @@ impl UserModelView {
             return false;
         };
         let entering_show_all = (!backwards && current == UserModelTabStop::Beliefs)
-            || (backwards && current == UserModelTabStop::Import);
+            || (backwards && current == UserModelTabStop::Update);
         if entering_show_all && self.shows_belief_list() {
             let focus = self
                 .show_all_focus
@@ -294,13 +262,9 @@ impl UserModelView {
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
-        if self.failed
-            && self.shows_empty_import_action()
-            && ((current == UserModelTabStop::Update && !backwards)
-                || (current == UserModelTabStop::Import && backwards))
-        {
-            // The retained empty bundle draws Retry before its empty-state
-            // Import action. Let native traversal visit Retry in both directions.
+        if self.failed && current == UserModelTabStop::Update && !backwards {
+            // Retry is the first body control after Update on either failed
+            // state. Let native traversal reach it before the list or page exit.
             return false;
         }
         if self.failed && current == UserModelTabStop::Beliefs && backwards {
@@ -309,16 +273,8 @@ impl UserModelView {
             // control higher in the Learned view.
             return false;
         }
-        // Loading and initial failure states do not draw an Import control.
-        // Let native Tab reach their visible recovery control, or leave this
-        // page when there is no body control, instead of focusing a hidden
-        // handle.
-        if next == UserModelTabStop::Import && !self.has_import_tab_stop() {
-            return false;
-        }
-        // Without a belief list the body shows its own control instead
-        // (Retry or Import). Move to the next stop actually drawn so
-        // focus never lands on a list that is not on screen.
+        // Without a belief list, move out of the page instead of focusing a
+        // list that is not on screen.
         if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
             window.focus_next(cx);
             cx.notify();
@@ -335,17 +291,11 @@ impl UserModelView {
             }
             self.pending_belief_reveal.set(true);
         }
-        if current == UserModelTabStop::Import && !backwards {
-            window.focus_next(cx);
-            cx.notify();
-            return true;
-        }
         let next_focus = match next {
             UserModelTabStop::Scope => &self.scope_focus,
             UserModelTabStop::Learn => &self.learn_focus,
             UserModelTabStop::Suggest => &self.suggest_focus,
             UserModelTabStop::Update => &self.update_focus,
-            UserModelTabStop::Import => &self.import_focus,
             UserModelTabStop::Beliefs => &self.list_focus,
         };
         next_focus.focus(window, cx);
@@ -356,7 +306,6 @@ impl UserModelView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
-        self.import_panel = ImportPanelState::default();
         self.evidence_page = EvidencePageState::Idle;
         if user_model_error_capture_fixture() {
             self.loading = false;
@@ -464,7 +413,6 @@ impl UserModelView {
         ) {
             return;
         }
-        self.import_panel = ImportPanelState::default();
         let snapshot = &bundle.snapshot;
         let controls = snapshot.controls;
         let next = if learning {

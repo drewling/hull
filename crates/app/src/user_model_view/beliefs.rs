@@ -39,7 +39,7 @@ pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
     match trust {
         EvidenceTrust::ExplicitUser => "You said",
         EvidenceTrust::ObservedUserChoice => "You chose",
-        EvidenceTrust::ImportedAttributed => "Imported",
+        EvidenceTrust::ImportedAttributed => "Past choice",
         EvidenceTrust::AgentInference => "Hull inferred",
     }
 }

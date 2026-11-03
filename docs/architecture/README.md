@@ -2,12 +2,12 @@
 
 One Rust app: a headless runtime plus a GPUI viewport, in process. Seven workspace crates. Each crate README maps its source entry points and ownership.
 
-A separate headless `hull` process may run the one operator for staffing, repairs and app restart on the same SQLite store, using the same harness, commands, events and ownership fences, not a second harness or service.
+One operator seat handles staffing, repairs and app restart through the same harness, commands and events. One host runs at a time and holds the Store lock. On next start, running tasks are marked interrupted.
 
 | Crate | Owns | Depends on | Must not own |
 | --- | --- | --- | --- |
 | `hull-core` | Typed IDs, project/seat/run context, messages, lifecycle values, events | none | GPUI, SQL, network |
-| `hull-store` | SQLite transactions, migrations, owner fences, event cursor | core | Rendering, provider calls |
+| `hull-store` | SQLite transactions, migrations, event cursor | core | Rendering, provider calls |
 | `hull-providers` | Normalized provider requests and streams, auth, fallback, cost | core | Task routing, authorization |
 | `hull-mcp` | MCP sessions, negotiation, transports, tool descriptors | core | Execution approval, inbox policy |
 | `hull-runtime` | Seat and run supervisor, harness loop, cancellation, tool effects, command and query facade | core, store, providers, mcp | GPUI, treating UI focus as authority |
