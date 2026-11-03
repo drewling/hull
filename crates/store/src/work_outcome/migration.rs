@@ -4,6 +4,8 @@ use rusqlite::Transaction;
 
 /// Applies only inside the schema registry's exclusive migration transaction.
 /// Existing accepted work deliberately receives no inferred completion record.
+/// The current-schema snapshot supersedes this one-time upgrade path.
+#[allow(dead_code)]
 pub(crate) fn apply(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE work_outcomes(

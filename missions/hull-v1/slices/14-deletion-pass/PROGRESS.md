@@ -1,25 +1,23 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 9,082 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, #1243, #1249, #1254, and #1258. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged refactor/test/perf PRs since 00:00Z on 2026-11-03, +1,549 −12,415, net −10,866. Rust lines on staging: 279,083 (`git show` sum, 08:23Z), from about 289k at start. Biggest: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1226 −1,389, #1223 −795, #1266 −599. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
-- Before this follow-through, `cargo tree -d --workspace` reported 123 duplicate package/version headings across 57 crate names on the host, and 252 headings across 114 names with `--target all`. Most duplicate versions are upstream- or target-selected; no safe version unification was found.
-- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source use manually. PR #1221 removed direct `jiff-tzdb` and `sherpa-onnx-sys` declarations, the duplicate provider `tokio` dev-dependency, and Hull's direct `tokio-util` codec feature request. Those changes alone did not remove resolved packages or features.
-- This follow-through removes the app's unused direct `objc2` pin. `objc2-app-kit` still enables `objc2/std`, and the resolved `objc2 v0.6.5` remains in `Cargo.lock`; only the direct manifest edge is removed.
-- Sherpa's vendored `zip` build dependency now disables defaults and enables only `deflate-flate2-zlib-rs`. The pinned iOS archive uses Stored or Deflate entries, so extraction and iOS support remain. The resolved graph drops 17 package versions previously pulled by ZIP defaults, including `zstd`, `zopfli`, `deflate64`, and alternate crypto versions.
-- After PR #1224 removed Runtime's `terminal.rs` and `portable_pty`, `cargo tree -d --workspace` reports 115 duplicate package/version headings across 54 crate names on the host; `--target all` reports 225 headings across 101 names. Most duplicates remain upstream- or target-selected.
-- On code head `616e88b05` (staging `9819484d7`), `cargo fmt --all --check`, `cargo metadata --locked --format-version 1`, `cargo check --workspace --all-targets --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on 2026-11-03.
+- `cargo tree -d` on `origin/staging` reported 77 package headings across 39 crate names; 22 names have multiple distinct versions. Examples: `base64` 0.22/0.23, `bzip2` 0.4/0.6, `getrandom` 0.2/0.3/0.4, `itertools` 0.11/0.13/0.14, and `objc2` 0.5/0.6. Most are upstream-selected; no safe version unification was identified.
+- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source imports manually. Removed the unused direct `jiff-tzdb` and `sherpa-onnx-sys` entries, both still required transitively, and the duplicate provider `tokio` dev-dependency.
+- Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
+- This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
 
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
-- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
+- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
-- [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
-- [ ] 7. Routine send stages then routine editor, core-store-split then core-lint-and-panics (4.5k)
+- [x] 6. Compaction checkpoint lineage, #1230, #1231, #1241 (-839 net; Store keeps expected_parent and CAS)
+- [ ] 7. Routine send ledger done (#1227, -3,073); 7b leftovers audited, 0 lines left. Routine editor remains, core-lint-and-panics
 - [ ] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4k)
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
@@ -28,10 +26,11 @@ Status: active. Target: 50k+ lines removed. Removed so far: 9,082 deleted lines 
 
 - [ ] 11. Decisions view, ui-impl-2 (3k)
 - [ ] 12. User model, core-app-split (4k)
-- [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
+- [x] 13. Briefing, away, startup snapshot: closed at 0 production lines (code is live); away test trims in #1223
+  (core-qa reviewed the away change: redundant full-journal duplicate-interval pre-scan removed)
 - [ ] 14. Project home and events, ui-impl (2k)
-- [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
-- [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
+- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net)
+- [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1268; reviewed `adapters/tests.rs` and both auth modules, retaining behavior, refresh/rotation, cross-process locking, redaction, and failure coverage)
 
 ## Batch 3 (est. lines)
 
@@ -40,35 +39,30 @@ Status: active. Target: 50k+ lines removed. Removed so far: 9,082 deleted lines 
 - [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
-- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
 - [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
 
 ## Merged PRs
 
-- #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
-- #1220 added 74 lines and deleted 1 while restoring the shared shell-test fixture and normalizing a portable source path; combined with #1219, the app mirror-test change removes 153 source lines. Merged into `staging` at 2026-11-03 04:25 UTC; GitHub records no independent review.
-- #1222 deleted 413 lines and added 141 while removing worker-permit plumbing and inlining four single-caller gate checks. Merged into `staging` at 2026-11-03 05:25 UTC; GitHub records no independent review.
-- #1223 removed 812 lines from `crates/store/tests/away.rs`. It trimmed presence, briefing-facts, and declared-outcome tests while retaining Slice 06-protected briefing cursor/page and send/replay protections. Merged into `staging` at 2026-11-03 05:38 UTC; GitHub records no independent review.
-- #1221 removed redundant manifest declarations and a direct feature request. Merged into `staging` at 2026-11-03 04:45 UTC; GitHub records no independent review.
-- #1230 removed 227 net lines from runtime compaction checkpoint lineage gates. Merged into `staging` at 2026-11-03 05:49 UTC; GitHub records no independent review.
-- #1227 removed 3,073 net lines by deleting the Store routine-send ledger. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases. Merged into `staging` at 2026-11-03 05:58 UTC; GitHub records no independent review.
-- #1231 removed 258 lines by deleting Store compaction lineage enforcement. Merged into `staging` at 2026-11-03 06:07 UTC; GitHub records no independent review.
-- #1232 removed 23 net code lines by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain. Merged into `staging` at 2026-11-03 06:14 UTC; GitHub records no independent review.
-- #1224 deleted 1,482 lines and added 63 while removing Runtime's unused PTY/session subsystem, public facade, input gate, dependency, and architecture contract. Run terminal-state settlement and shell-task behavior remain. Merged into `staging` at 2026-11-03 06:27 UTC; GitHub records no independent review.
-- #1237 deleted 103 lines and added 4 by removing obsolete pending-wake and human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`; current-schema replay and transaction behavior tests remain. Merged into `staging` at 2026-11-03 06:34 UTC; GitHub records no independent review.
-- #1225 deleted 92 lines and added 6 while removing the inbox shortcut mapping mirror test. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path. Merged into `staging` at 2026-11-03 06:39 UTC; GitHub records no independent review.
-- #1241 deleted 471 lines and added 29 while trimming obsolete Runtime compaction-lineage coverage. Merged into `staging` at 2026-11-03 06:45 UTC; GitHub records no independent review.
-- #1226 deleted 1,392 lines and added 3 while removing the fixed-corpus voice benchmark harness, corpus, runner, and test; production capture and transcription remain. Merged into `staging` at 2026-11-03 06:46 UTC; GitHub records no independent review.
-- #1229 deleted 94 lines and added 21 in Area 21 by removing unused capture-sizing and proof-fixture scaffolding; the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were retained because they back persisted `AcceptWork` state. Merged into `staging` at 2026-11-03 06:52 UTC; GitHub records no independent review.
-- #1243 deleted 200 lines and added 9 by removing migration-only tests for schemas 17, 37, and 42 from `crates/store/tests/user_model.rs`; schema 43 cursor-preservation coverage remains. Merged into `staging` at 2026-11-03 07:09 UTC.
-- #1249 deleted 45 lines and added 1 from `crates/providers/src/adapters/openai_tests.rs`, removing duplicate OpenAI tool-name coverage while retaining the round-trip test that checks response mapping from `hull_612e62` to `a.b`. Merged into `staging` at 2026-11-03 07:33 UTC.
-- #1258 deleted 39 lines and added 13 while consolidating interrupted retry dispatch. Merged into `staging` at 2026-11-03 07:43 UTC.
-- #1254 deleted 97 lines and added 84 while removing stale identity checks from recovery gates. Merged into `staging` at 2026-11-03 07:45 UTC.
+- #1219 removed 226 lines from the red seat-detail focus-order mirror test and its private helpers. #1220 restored the shared fixture and normalized a portable source path, for a net 153 source lines removed across the pair. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
+- #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
+- #1227 deleted 3,096 lines and added 23, for 3,073 net lines removed. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
+- #1232 deleted 34 lines and added 12, for 22 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
+- #1237 deleted 103 lines and added 3, for 100 net lines removed, by dropping the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`. Current-schema replay and transaction behavior tests remain.
+- #1224 changed 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributed 1,477 deletions and 56 additions). It deleted Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final head `0edd13e` passed Rust CI.
+- #1225 deleted the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs`. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
+- #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
+- #1243 deleted 197 lines from `crates/store/tests/user_model.rs` by removing schema 17, 37, and 42 migration-only tests. Schema 43 cursor-preservation coverage remains.
+- #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
+
+- #1260 trimmed unused ZIP defaults and the app objc2 pin (199 deleted, 40 added).
 
 ## Open PRs
 
-- #1260 removes the app's unused direct `objc2` edge and narrows ZIP defaults while retaining the iOS archive extraction features. The PR is open against `staging` as of 2026-11-03.
-
+- Item 24 follow-up (current change) removes the App-only transcript Undo confirmation, toolbar/overflow and palette action, focus bindings, Runtime App wrappers, and the 961-line `transcript/undo.rs` implementation. Runtime and Store undo support remain intact. It also removes the retired Undo capture scenarios and their `capture_seed` fixture path. This change removes 1,489 lines and adds 75 (1,414 net). Retained behavior coverage includes `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, and `search_result_copy_redacts_untrusted_urls_and_keeps_status_details` / `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview` / `tool_error_copy_redacts_embedded_web_urls`. App tests: 559 passed, 3 ignored; formatting, strict App Clippy, and strict `hull-runtime` `capture_seed` example Clippy passed.
+- #1249 removes 45 lines from `crates/providers/src/adapters/openai_tests.rs`. The deleted test duplicated the non-alias check covered by `openai_tool_wire_names_round_trip_without_aliasing`, which also verifies response mapping from `hull_612e62` back to `a.b`.
+- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
 ## Read-only store audit (2026-11-03)
 
 - Retain migration coverage for schema 8 run/attempt/transcript continuity and foreign-key integrity; schema 9 unknown project creation time; schema 10 roster/event cursor continuity; schema 13 event-row and sequence conversion; schema 31 lifecycle backfill; schema 43 behavior cursor; schema 47 pending staged-write identity and hashes; schema 49 work obligations; and schema 51 delivery policy and cursor. Each protects distinct persisted-state behavior.

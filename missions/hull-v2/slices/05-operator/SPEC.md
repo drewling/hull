@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.18.4"]
 
 # Slice 05: The operator
 
-After 04. One operator is both staffing agent and Hull helper. It runs as a second headless `hull` process on the same Store, so it can repair/restart the desktop app without restarting itself. Reuse the same harness, not another service, queue or control plane.
+After 04. One operator is both staffing agent and Hull helper. It restarts the desktop app through the existing path (decision C: one host at a time, the Store lock stays, no second process on the Store). Reuse the same harness, not another service, queue or control plane.
 
 Current bounded cut (PR #1097): startup preserves work under an unexpired persisted owner lease while the existing exclusive Store lock remains in place. This does not implement shared-Store two-host operation or satisfy any proof-contract box.
 
@@ -26,8 +26,7 @@ Current bounded cut (PR #1097): startup preserves work under an unexpired persis
 
 ## Proof contract
 
-- [ ] SIMPLIFY: operator can restart the app and the CLI reconnects. Drop the shared-host readiness proof. The second headless `hull` process shares the app's SQLite Store, remains alive with its task/transcript while restarting the correct app/data directory, and confirms the new app is actually ready after graceful shutdown.
-- [ ] KEEP: operator hires a seat and delegates. In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
-- [ ] KEEP: one real repair. The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
-- [ ] CUT: fencing, duplicate-launch and uncertain-restart machinery. One host at a time is enough in alpha. Shared-host shutdown/recovery fencing, duplicate launch, cancellation and uncertain restart cannot steal work, duplicate effects or affect an unrelated process.
-- [ ] SIMPLIFY: briefing shows what changed and why. Drop the cost and undo guarantees. Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.
+- [ ] Decision C (Tayo, 06:27Z): the exclusive Store lock stays and the two-host proof is dropped. The operator restarts the app through the existing path, and on next start running tasks are marked interrupted. No second process shares the SQLite Store, no fencing or process-safe admission. Acceptance is one real hire and one real repair, with the stranded task settled at next start.
+- [ ] OPEN: operator hires a seat and delegates. In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
+- [ ] OPEN: one real repair. The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
+- [ ] OPEN: briefing shows what changed and why. Drop the cost and undo guarantees. Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.

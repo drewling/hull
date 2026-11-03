@@ -6,7 +6,7 @@
 
 ## Product wording decision
 
-- The sidebar destination is "Settings". When that destination opens the existing shortcuts-only view, its page title is "Settings", with "Shortcuts" as the section title. A direct Shortcuts destination, if implemented separately, is titled "Shortcuts". Do not imply unbuilt Settings sections are available.
+- The sidebar destination is "Settings". When that destination opens the Settings page, its page title is "Settings", with "Shortcuts" as the section title. A direct Shortcuts destination, if implemented separately, is titled "Shortcuts".
 - Shortcut groups use the shared action table's existing labels: "General", "Work", "Seat", "Inbox" and "Navigation". Do not duplicate or invent groups.
 - Instruction: "Select a shortcut, then press the new keys." Filter: "Filter by action or key". Empty filter: "No shortcuts match “{query}”." and "Clear filter".
 - Edit state: "Type shortcut"; hint "Press Escape to cancel. Backspace or Delete clears." Conflict: "Used by {action}" with "Swap" and "Cancel" only when those actions are available. Keep "Reset", "Restore defaults", "Undo" and "Open keymap file" for their existing actions.
@@ -24,7 +24,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 ## Where it lives
 
 - Settings is a main-area page: the sidebar footer settings entry, `⌘,`, and the palette ("Open settings", "Open shortcuts") all lead to it. Shortcuts is its first section.
-- Only list sections that are built. No placeholder nav items for Providers, Away and so on.
+- Only list sections that are built: Providers, Shortcuts, Voice.
 - Content column: max width 720, centered, same side padding as project home. Check it at 900 and 1600 wide.
 
 ## Layout, top to bottom

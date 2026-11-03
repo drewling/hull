@@ -58,17 +58,14 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         seat: seat_id,
         epoch: 1,
     };
-    let (view, window) = cx.add_window_view(move |window, cx| {
-        let focus = cx.focus_handle();
-        TranscriptView::new(data, target, seat, focus, window, cx)
-    });
+    let (view, window) =
+        cx.add_window_view(move |window, cx| TranscriptView::new(data, target, seat, window, cx));
     let run = RunId::new();
     let attempt = AttemptId::new();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.request_generation += 1;
             view.load_task = None;
-            view.undo_task = None;
             view.run = Some(run);
             let generation = view.tool_activity_generation;
             let pending = ToolActivitySnapshot {

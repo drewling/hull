@@ -262,7 +262,7 @@ impl SeatTodoView {
                     .text_color(self.theme.status_error)
                     .child(todo_load_error(error))
                     .into_any_element(),
-                TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => div()
+                TodoPlanLoadState::Ready(plan) => div()
                     .id("seat-todo-plan-scroll")
                     .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
                     .track_scroll(&self.plan_scroll)
@@ -295,13 +295,7 @@ impl SeatTodoView {
                             cx.on_next_frame(window, |_, _, cx| cx.notify());
                         }),
                     )
-                    .child(render_plan(plan, None, &self.theme))
-                    .into_any_element(),
-                TodoPlanLoadState::Ready(_) => div()
-                    .py(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
-                    .child("No saved steps yet")
+                    .child(render_plan(plan, &self.theme))
                     .into_any_element(),
             })
             .when(has_more_steps, |content| {
@@ -318,6 +312,9 @@ impl SeatTodoView {
 
 impl Render for SeatTodoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.items.is_empty()) {
+            return div();
+        }
         if self.expanded
             && matches!(&self.state, TodoPlanLoadState::Ready(plan) if !plan.items.is_empty())
             && !self.cue_measure_scheduled
@@ -344,23 +341,8 @@ impl Render for SeatTodoView {
     }
 }
 
-fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl IntoElement {
-    if plan.items.is_empty() {
-        return div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .child(todo_heading(
-                seat_name.unwrap_or("Work plan"),
-                "No saved steps yet",
-                theme,
-            ));
-    }
+fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
     let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
-    if let Some(seat_name) = seat_name {
-        content = content.child(todo_heading(seat_name, &plan_summary(plan), theme));
-    }
     for (index, item) in plan.items.iter().enumerate() {
         content = content.child(todo_item_row(index, item, theme));
     }
@@ -368,9 +350,6 @@ fn render_plan(plan: &TodoPlan, seat_name: Option<&str>, theme: &Theme) -> impl 
 }
 
 pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
-    if plan.items.is_empty() {
-        return "No saved steps".to_owned();
-    }
     let completed = plan
         .items
         .iter()
@@ -385,29 +364,6 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
 
 fn plan_has_blocked_step(plan: &TodoPlan) -> bool {
     plan.items.iter().any(|item| item.blocked_reason.is_some())
-}
-
-fn todo_heading(title: &str, summary: &str, theme: &Theme) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(spacing::SM))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(title.to_owned()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(summary.to_owned()),
-        )
 }
 
 fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
@@ -615,6 +571,64 @@ mod tests {
     }
 
     #[gpui::test]
+    fn ready_empty_seat_plan_renders_nothing(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor starts");
+        let project = hull_core::ProjectId::new();
+        let target = SeatViewTarget {
+            project,
+            seat: hull_core::SeatId::new(),
+            epoch: 1,
+        };
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test Store opens"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test Runtime starts");
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Empty seat plan test",
+        );
+        let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (view, window) =
+            test_cx.add_window_view(|_, cx| SeatTodoView::new(data.clone(), target, &theme, cx));
+
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.apply_projection(
+                    target,
+                    Ok(TodoPlan {
+                        project,
+                        seat: target.seat,
+                        revision: 1,
+                        items: Vec::new(),
+                    }),
+                    cx,
+                );
+            });
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                gpui_kit::base::test_support::snapshots(window).is_empty(),
+                "a ready empty plan has no visible or accessible controls"
+            );
+        });
+
+        drop(view);
+        drop(runtime);
+        drop(executor);
+    }
+
+    #[gpui::test]
     fn seat_plan_controls_follow_tab_order_and_activate_with_enter_or_space(
         test_cx: &mut gpui::TestAppContext,
     ) {
@@ -664,9 +678,14 @@ mod tests {
                     project,
                     seat: target.seat,
                     revision: 1,
-                    items: Vec::new(),
+                    items: vec![TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Step".into(),
+                        status: TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
                 }));
-                assert!(!view.expanded, "an empty plan stays collapsed");
+                assert!(!view.expanded, "an unblocked plan stays collapsed");
                 cx.notify();
             });
         });

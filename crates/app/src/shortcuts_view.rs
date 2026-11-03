@@ -3,6 +3,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::{
+    Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     kbd::Kbd,
@@ -431,7 +432,7 @@ impl ShortcutsView {
             return;
         }
         if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("f") {
-            window_focus_filter(&self.filter, window, cx);
+            self.focus_filter(window, cx);
             cx.stop_propagation();
         }
     }
@@ -568,16 +569,15 @@ impl Render for ShortcutsView {
                         &theme,
                         cx,
                     ))
-                    .child(render_voice_preference(&theme, cx))
-                    .when_some(keymap.file_error_line, |page, line| {
-                        page.child(render_keymap_file_error(line, &theme, cx))
-                    })
                     .child(render_shortcut_filter(
                         &self.filter,
                         conflict_count,
                         self.conflicts_only,
                         cx,
                     ))
+                    .when_some(keymap.file_error_line, |page, line| {
+                        page.child(render_keymap_file_error(line, &theme, cx))
+                    })
                     .when(no_results, |page| {
                         page.child(render_no_shortcut_matches(&self.filter, &theme, cx))
                     })
@@ -591,6 +591,7 @@ impl Render for ShortcutsView {
                             .gap(px(spacing::LG))
                             .children(groups),
                     )
+                    .child(render_voice_section(&theme, cx))
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
                     })
@@ -779,13 +780,7 @@ fn render_shortcuts_section_header(
                 .min_w(px(0.0))
                 .flex_col()
                 .gap(px(spacing::XXS))
-                .child(
-                    div()
-                        .text_size(px(TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child("Shortcuts"),
-                )
+                .child(render_settings_section_heading("Shortcuts", theme))
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
@@ -801,9 +796,34 @@ fn render_shortcuts_section_header(
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
         .label("Open keymap file")
+        .small()
         .ghost()
         .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
+}
+
+pub(super) fn render_settings_section_heading(
+    label: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .text_size(px(TITLE_SIZE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(label)
+}
+
+fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+    div()
+        .w_full()
+        .pt(px(spacing::MD))
+        .border_t_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(render_settings_section_heading("Voice", theme))
+        .child(render_voice_preference(theme, cx))
 }
 
 fn render_keymap_file_error(

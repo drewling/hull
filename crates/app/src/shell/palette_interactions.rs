@@ -240,9 +240,6 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
             }
-            PaletteResultId::Command(PaletteCommandId::UndoFileChanges) => {
-                self.request_selected_seat_undo(window, cx);
-            }
             PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
                 self.close_palette(window, cx);
                 if let Some(composer) = self.new_work.clone() {
@@ -337,41 +334,6 @@ impl AppShell {
             PaletteCommandId::NewWork => self.open_new_work(window, cx),
             _ => {}
         }
-    }
-
-    fn request_selected_seat_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.selected_index.and_then(|index| {
-            self.snapshot
-                .seats
-                .get(index)
-                .and_then(|selected| {
-                    self.runtime_seats
-                        .iter()
-                        .find(|seat| seat.seat.to_string() == selected.id)
-                })
-                .map(|seat| (seat.project, seat.seat))
-        });
-        self.close_palette(window, cx);
-        self.set_destination(AppDestination::Seats, cx);
-        let Some((project, seat)) = selected else {
-            self.palette_notice = Some("Select a seat first".to_owned());
-            cx.notify();
-            return;
-        };
-        let Some(view) = self.seat_view.clone() else {
-            self.palette_notice =
-                Some("Open the selected seat before undoing file changes".to_owned());
-            cx.notify();
-            return;
-        };
-        let requested = view.update(cx, |view, cx| {
-            view.request_undo_file_changes_for(project, seat, window, cx)
-        });
-        if !requested {
-            self.palette_notice =
-                Some("Open the selected seat before undoing file changes".to_owned());
-        }
-        cx.notify();
     }
 
     fn open_selected_seat_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
