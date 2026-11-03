@@ -11,32 +11,6 @@ use std::collections::HashMap;
 
 use crate::{CommitReceipt, Store, StoreError};
 
-pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 23 {
-        return Ok(());
-    }
-    if version != 22 {
-        return Err(StoreError::MalformedRecord);
-    }
-
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE seat_todo_plans(
-             project_id TEXT NOT NULL REFERENCES projects(id),
-             seat_id TEXT NOT NULL REFERENCES seats(id),
-             revision INTEGER NOT NULL CHECK(revision > 0),
-             items_json TEXT NOT NULL,
-             updated_at TEXT NOT NULL,
-             event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-             PRIMARY KEY(project_id,seat_id)
-         );
-         PRAGMA user_version=23;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplaceSeatTodoPlanInput {
     pub command_id: CommandId,

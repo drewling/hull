@@ -360,38 +360,6 @@ fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
-pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version < 29 {
-        return Err(StoreError::MalformedRecord);
-    }
-    if version >= 30 {
-        return Ok(());
-    }
-    if version != 29 {
-        return Err(StoreError::MalformedRecord);
-    }
-    let existing_columns: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('lead_state','lead_seat_id')",
-        [],
-        |row| row.get(0),
-    )?;
-    if existing_columns == 1 {
-        return Err(StoreError::MalformedRecord);
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    if existing_columns == 0 {
-        transaction.execute_batch(
-            "ALTER TABLE projects ADD COLUMN lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated','revoked'));
-             ALTER TABLE projects ADD COLUMN lead_seat_id TEXT REFERENCES seats(id)
-                 CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL));",
-        )?;
-    }
-    transaction.execute_batch("PRAGMA user_version=30;")?;
-    transaction.commit()?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,36 +375,6 @@ mod tests {
             .expect("lead is included in startup lifecycle snapshot");
         assert_eq!(seat.state, hull_core::SeatLifecycleState::Awake);
         assert_eq!(seat.revision, 1);
-    }
-
-    #[test]
-    fn v29_projects_migrate_without_inferred_lead_authority() {
-        let mut connection = Connection::open_in_memory().expect("open migration database");
-        connection
-            .execute_batch(
-                "CREATE TABLE projects(id TEXT PRIMARY KEY);
-                 CREATE TABLE seats(id TEXT PRIMARY KEY);
-                 INSERT INTO projects(id) VALUES ('legacy-project');
-                 PRAGMA user_version=29;",
-            )
-            .expect("prepare v29 database");
-
-        migrate(&mut connection).expect("migrate lead designation");
-
-        let designation: (String, Option<String>) = connection
-            .query_row(
-                "SELECT lead_state,lead_seat_id FROM projects WHERE id='legacy-project'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("read migrated designation");
-        assert_eq!(designation, ("uninitialized".to_owned(), None));
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .expect("read schema version"),
-            30
-        );
     }
 
     #[test]

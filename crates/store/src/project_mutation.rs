@@ -62,49 +62,6 @@ pub struct ProjectMutationAfterImage {
     pub after_hash: Option<ContentHash>,
 }
 
-pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 25 {
-        return Ok(());
-    }
-    if version != 24 {
-        return Err(StoreError::MalformedRecord);
-    }
-
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE IF NOT EXISTS project_mutation_rounds(
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-             seat_id TEXT NOT NULL,
-             run_id TEXT NOT NULL,
-             tool_round INTEGER NOT NULL CHECK(tool_round > 0),
-             root_identity TEXT NOT NULL,
-             state TEXT NOT NULL CHECK(state IN ('available','unavailable')) DEFAULT 'available',
-             UNIQUE(project_id,run_id,tool_round),
-             FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
-         );
-         CREATE INDEX IF NOT EXISTS project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
-         CREATE TABLE IF NOT EXISTS project_mutation_snapshots(
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             round_id INTEGER NOT NULL REFERENCES project_mutation_rounds(id) ON DELETE CASCADE,
-             path TEXT NOT NULL,
-             before_exists INTEGER NOT NULL CHECK(before_exists IN (0,1)),
-             before_bytes BLOB,
-             before_hash TEXT,
-             after_hash TEXT,
-             state TEXT NOT NULL CHECK(state IN ('pending','installed')) DEFAULT 'pending',
-             UNIQUE(round_id,path),
-             CHECK((before_exists=1 AND before_bytes IS NOT NULL AND before_hash IS NOT NULL)
-                   OR (before_exists=0 AND before_bytes IS NULL AND before_hash IS NULL))
-         );
-         CREATE INDEX IF NOT EXISTS project_mutation_snapshots_by_round ON project_mutation_snapshots(round_id,id);
-         PRAGMA user_version=25;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
 impl Store {
     /// Lists retained, available mutation rounds for an explicit local user undo request.
     ///
