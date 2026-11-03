@@ -13,6 +13,7 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 - Accessible keyboard paths, focus handling, project switching and project/seat navigation. Project Home shows confirmed scope, lists navigable mission child slices with nonzero projected waiting-on-you counts and an empty state, and distinguishes recorded activity from live activity when Runtime cannot confirm execution.
 - Project Home's "See all in Inbox" opens the active project's Needs you inbox; the global Inbox remains all-projects scoped.
 - PR #1065 restored Recently done accepted-work rows and linked completion reports; evidence is shown only when it matches the accepted report. A Retry key-handling test passed before rebase, not an in-app keyboard proof. Current detail, legacy and unavailable-state frames remain unverified.
+- Recently done completion reports resolve seat actor IDs against the current project-scoped seat snapshot and fall back to “a seat” when the seat is unavailable or no longer present. This is current-name attribution, not historical naming; focused actor-label coverage is added, while mounted visual proof remains open.
 
 ## Acceptance gaps
 

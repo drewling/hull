@@ -204,6 +204,29 @@ impl HullConversationView {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
+    fn edit_unadmitted_turn(
+        &mut self,
+        command: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(turn) = self.turns.iter().find(|turn| turn.command_id == command) else {
+            return;
+        };
+        if !is_editable_unadmitted_turn(turn)
+            || self.sending
+            || !self.editor.read(cx).value().is_empty()
+        {
+            return;
+        }
+
+        let message = turn.user_text.clone();
+        self.editor.update(cx, |editor, editor_cx| {
+            editor.set_value(message, window, editor_cx);
+        });
+        self.focus_composer(window, cx);
+    }
+
     pub(crate) fn set_command_source(
         &mut self,
         source: Option<RuntimeProjectData>,
@@ -912,6 +935,8 @@ impl HullConversationView {
         let theme = *theme;
         let weak = cx.entity().downgrade();
         let copied_command = self.copied_command;
+        let sending = self.sending;
+        let composer_has_draft = !self.editor.read(cx).value().is_empty();
         let partial_text = self.partial_text.clone();
         let local_errors = self.local_errors.clone();
         let stream_unavailable = self.stream_unavailable.clone();
@@ -931,6 +956,8 @@ impl HullConversationView {
                             local_errors.contains(&turn.command_id),
                             local_errors.contains(&turn.command_id)
                                 || stream_unavailable.contains(&turn.command_id),
+                            sending,
+                            composer_has_draft,
                             (turn.state == HostConversationTurnState::Pending
                                 && streaming_command == Some(turn.command_id)
                                 && !stream_reconciling.contains(&turn.command_id)
@@ -1272,6 +1299,7 @@ async fn reconcile_stream(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 fn render_turn(
     turn: &HostConversationTurn,
     theme: &Theme,
@@ -1279,6 +1307,8 @@ fn render_turn(
     copied: bool,
     local_error: bool,
     retry_status: bool,
+    sending: bool,
+    composer_has_draft: bool,
     response_text: Option<(String, bool)>,
 ) -> gpui::Div {
     div()
@@ -1303,7 +1333,15 @@ fn render_turn(
             this.child(render_response(turn, theme, weak, copied, response))
         })
         .when_some(
-            render_turn_status(turn, theme, weak, local_error, retry_status),
+            render_turn_status(
+                turn,
+                theme,
+                weak,
+                local_error,
+                retry_status,
+                sending,
+                composer_has_draft,
+            ),
             gpui::ParentElement::child,
         )
 }
@@ -1368,12 +1406,15 @@ fn render_response(
         )
 }
 
+#[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
 fn render_turn_status(
     turn: &HostConversationTurn,
     theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     local_error: bool,
     retry_status: bool,
+    sending: bool,
+    composer_has_draft: bool,
 ) -> Option<gpui::Div> {
     let retry_selector = format!("hull-refresh-status-{}", turn.command_id);
     let has_status = turn.state == HostConversationTurnState::Pending
@@ -1455,8 +1496,49 @@ fn render_turn_status(
                                 .unwrap_or_else(|| "Could not complete the reply.".to_owned()),
                         ),
                 )
+                .when(is_editable_unadmitted_turn(turn), |this| {
+                    let command = turn.command_id;
+                    let edit_selector = format!("hull-edit-retry-{command}");
+                    let message_preview = turn.user_text.chars().take(40).collect::<String>();
+                    let disabled_reason = if sending {
+                        Some("Wait for the current message to finish sending.")
+                    } else if composer_has_draft {
+                        Some("Finish or clear your draft first.")
+                    } else {
+                        None
+                    };
+                    this.child(
+                        Button::new(edit_selector.clone())
+                            .debug_selector({
+                                let edit_selector = edit_selector.clone();
+                                move || edit_selector.clone()
+                            })
+                            .label("Edit and retry")
+                            .accessibility_label(format!("Edit and retry: {message_preview}"))
+                            .small()
+                            .ghost()
+                            .disabled(disabled_reason.is_some())
+                            .tooltip(
+                                disabled_reason
+                                    .unwrap_or("Load into the composer. Choose Send when ready."),
+                            )
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, window, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        view.edit_unadmitted_turn(command, window, cx);
+                                    });
+                                }
+                            }),
+                    )
+                })
             }),
     )
+}
+
+fn is_editable_unadmitted_turn(turn: &HostConversationTurn) -> bool {
+    turn.state == HostConversationTurnState::Failed
+        && turn.failure.as_deref() == Some(UNADMITTED_TURN_FAILURE)
 }
 
 #[cfg(test)]

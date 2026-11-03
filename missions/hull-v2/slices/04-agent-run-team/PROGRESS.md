@@ -9,6 +9,6 @@ The trusted lead can read the current project's mission and slice tree through `
 ## Open gaps
 
 - Complete authored seat definitions, full default lead behavior and general workspace definition revision/conflict handling beyond the existing lead-instruction update path.
-- Add visible recovery for missing project roots and route/credential failures.
+- Add visible recovery for route/credential failures. Missing and unavailable project roots now surface in the team tree and direct users to Project Home recovery (code commit `637184f0`; `cargo test -p hull-app pathless_missing_root_renders_notice_without_retry`: 1 passed).
 - Complete block/resume, ask-lead, atomic handoff and exact-retry behavior without a duplicate successor.
 - Complete live sidebar/tree and briefing updates, receipt-backed undo, and real lead/worker app acceptance. All SPEC proof boxes remain open. Operator staffing belongs to slice 05.

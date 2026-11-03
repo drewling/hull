@@ -20,6 +20,8 @@ const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
 const MAX_RESOURCE_BYTES: u64 = 64 * 1024;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 const MAX_INDEX_DESCRIPTION_CHARS: usize = 320;
+const MAX_SKILL_LIST_PAGE_ENTRIES: usize = 16;
+const MAX_SKILL_LIST_DESCRIPTION_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillScope {
@@ -51,6 +53,25 @@ pub struct SkillDiagnostic {
     pub message: String,
     pub kind: SkillDiagnosticKind,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillListEntry {
+    pub name: String,
+    pub description: String,
+    pub scope: SkillScope,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillListPage {
+    pub entries: Vec<SkillListEntry>,
+    /// Pass this name as the next cursor to continue after the last entry on this page.
+    pub next_cursor: Option<String>,
+    pub discovery_incomplete: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error("skill listing cursor is invalid")]
+pub struct SkillListCursorError;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
@@ -191,11 +212,66 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
+    /// Returns one bounded metadata-only page of skills that permit model invocation.
+    ///
+    /// The cursor is the last skill name from the previous page. Names are validated and bounded
+    /// by the same rules used during discovery, so an untrusted cursor cannot grow without limit.
+    ///
+    /// # Errors
+    /// Returns [`SkillListCursorError`] when the cursor is not a valid skill name.
+    pub fn list_page(&self, cursor: Option<&str>) -> Result<SkillListPage, SkillListCursorError> {
+        if cursor.is_some_and(|cursor| !valid_name(cursor)) {
+            return Err(SkillListCursorError);
+        }
+
+        let mut entries = Vec::new();
+        let mut has_more = false;
+        for entry in self.entries.iter().filter(|entry| {
+            !entry.disable_model_invocation
+                && cursor.is_none_or(|cursor| entry.name.as_str() > cursor)
+        }) {
+            if entries.len() == MAX_SKILL_LIST_PAGE_ENTRIES {
+                has_more = true;
+                break;
+            }
+            let description = entry
+                .description
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MAX_SKILL_LIST_DESCRIPTION_CHARS)
+                .collect();
+            entries.push(SkillListEntry {
+                name: entry.name.clone(),
+                description,
+                scope: entry.scope,
+            });
+        }
+
+        let next_cursor = if has_more {
+            entries.last().map(|entry| entry.name.clone())
+        } else {
+            None
+        };
+        let discovery_incomplete = self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
+
+        Ok(SkillListPage {
+            entries,
+            next_cursor,
+            discovery_incomplete,
+        })
+    }
+
     /// Returns the bounded metadata-only index supplied to the model.
     #[must_use]
     pub fn model_index(&self) -> String {
-        let mut index =
-            String::from("Available skills. Call skill(name) to load one explicitly:\n");
+        let mut index = String::from(
+            "Available skills. Use skill without a name to list metadata pages, pass a cursor to continue, or pass a name to load one explicitly:\n",
+        );
         let mut omitted = 0;
         for entry in &self.entries {
             if entry.disable_model_invocation {
@@ -217,6 +293,15 @@ impl SkillRegistry {
             let _ = writeln!(
                 index,
                 "- {omitted} additional skills omitted from this index."
+            );
+        }
+        if self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+        {
+            index.push_str(
+                "- Skill discovery is incomplete; additional skills may be missing. Treat this index as partial.\n",
             );
         }
         index
