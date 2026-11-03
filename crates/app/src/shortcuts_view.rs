@@ -11,7 +11,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::components::{page_title, section_heading};
+use crate::components::{page_title, settings_section_heading};
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
@@ -585,7 +585,7 @@ fn render_shortcuts_section_header(
         .flex()
         .flex_col()
         .gap(px(spacing::XXS))
-        .child(section_heading("Shortcuts", trailing, theme))
+        .child(settings_section_heading("Shortcuts", trailing, theme))
         .child(
             div()
                 .text_size(px(BODY_SIZE))
@@ -612,7 +612,7 @@ fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl 
         .flex()
         .flex_col()
         .gap(px(spacing::SM))
-        .child(section_heading("Voice", None, theme))
+        .child(settings_section_heading("Voice", None, theme))
         .child(render_voice_preference(theme, cx))
 }
 
