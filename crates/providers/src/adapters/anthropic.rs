@@ -119,22 +119,6 @@ impl AnthropicAdapter {
         )
     }
 
-    fn with_oauth_timeouts(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: AnthropicCredentials,
-        connect_timeout: Duration,
-        idle_timeout: Duration,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            base_url,
-            credentials,
-            connect_timeout,
-            Some(idle_timeout),
-        )
-    }
-
     fn with_optional_oauth_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
@@ -167,12 +151,12 @@ impl AnthropicAdapter {
         provider_id: ProviderId,
         sessions: Arc<AnthropicOAuthSessionManager>,
     ) -> Self {
-        Self::with_oauth_timeouts(
+        Self::with_optional_oauth_timeouts(
             provider_id,
             API_BASE_URL,
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_IDLE_TIMEOUT,
+            Some(DEFAULT_IDLE_TIMEOUT),
         )
     }
 
@@ -218,12 +202,12 @@ impl AnthropicAdapter {
         base_url: impl Into<String>,
         sessions: Arc<AnthropicOAuthSessionManager>,
     ) -> Self {
-        Self::with_oauth_timeouts(
+        Self::with_optional_oauth_timeouts(
             provider_id,
             base_url,
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_IDLE_TIMEOUT,
+            Some(DEFAULT_IDLE_TIMEOUT),
         )
     }
 
