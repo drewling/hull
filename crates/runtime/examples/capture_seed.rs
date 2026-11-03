@@ -30,7 +30,7 @@ use hull_runtime::{
     Runtime, RuntimeCommand, SetSeatPodInput, ShutdownMode, TransitionDecisionProposalInput,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput,
     ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
 };
 use std::{
