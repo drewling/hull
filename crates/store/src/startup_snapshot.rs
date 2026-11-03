@@ -222,6 +222,21 @@ impl Store {
         )
     }
 
+    /// Returns whether durable project state requires startup recovery before new work begins.
+    ///
+    /// The query covers active runs and attempts, unresolved external effects, staged writes, and
+    /// pending patch snapshots in one SQLite read transaction.
+    pub fn project_has_recovery_blockers(&self, project: ProjectId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+            let blocked = project_has_recovery_blockers(&transaction, project)?;
+            transaction.commit()?;
+            Ok(blocked)
+        })
+    }
+
     fn startup_recovery_snapshot_with_page_hook(
         &self,
         project: ProjectId,
@@ -352,6 +367,25 @@ impl Store {
             })
         })
     }
+}
+
+pub(crate) fn project_has_recovery_blockers(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))
+             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
+             OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
+             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')
+             OR EXISTS(SELECT 1 FROM project_mutation_snapshots s
+                       JOIN project_mutation_rounds r ON r.id=s.round_id
+                       WHERE r.project_id=?1 AND s.state='pending')",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
 }
 
 fn load_generation_retry_run(

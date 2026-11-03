@@ -302,7 +302,6 @@ async fn start_attempt(
         operation,
     } = input;
     let cleanup_operation = operation.clone();
-    let operation_ref = operation.reference();
     let start_attempt = runtime
         .store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
@@ -316,7 +315,6 @@ async fn start_attempt(
                     attempt,
                     &route_snapshot,
                     fence,
-                    &operation_ref,
                 )
             } else if retry_interrupted {
                 store.admit_interrupted_generate_with_dispatch_tracking(
@@ -326,7 +324,6 @@ async fn start_attempt(
                     attempt,
                     &route_snapshot,
                     fence,
-                    &operation_ref,
                 )
             } else {
                 store.start_attempt_with_dispatch_tracking(
@@ -335,7 +332,6 @@ async fn start_attempt(
                     attempt,
                     route_snapshot,
                     fence,
-                    &operation_ref,
                 )
             }
         })

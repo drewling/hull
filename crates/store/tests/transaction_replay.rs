@@ -1186,27 +1186,13 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
     };
     let command = CommandId::new();
     let receipt = store
-        .commit_transcript(
-            command,
-            run,
-            artifact.clone(),
-            1,
-            original_fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(command, run, artifact.clone(), 1, original_fence)
         .unwrap();
     assert!(receipt.first_cursor.is_some());
     release_owner(&store, project, original_fence, "replay-test-owner");
     assert_eq!(
         store
-            .commit_transcript(
-                command,
-                run,
-                artifact.clone(),
-                1,
-                original_fence,
-                &operation.as_ref(),
-            )
+            .commit_transcript(command, run, artifact.clone(), 1, original_fence,)
             .unwrap(),
         receipt
     );
@@ -1222,7 +1208,6 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
             second_artifact.clone(),
             2,
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(second_receipt.first_cursor > receipt.first_cursor);
@@ -1261,39 +1246,18 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
         .unwrap()
         .fence;
     assert!(matches!(
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            artifact.clone(),
-            1,
-            successor_fence,
-            &operation.as_ref(),
-        ),
+        store.commit_transcript(CommandId::new(), run, artifact.clone(), 1, successor_fence,),
         Err(StoreError::WrongOwner)
     ));
 
     assert_eq!(
         store
-            .commit_transcript(
-                command,
-                run,
-                artifact.clone(),
-                1,
-                original_fence,
-                &operation.as_ref(),
-            )
+            .commit_transcript(command, run, artifact.clone(), 1, original_fence,)
             .unwrap(),
         receipt
     );
     let identical_new_command = store
-        .commit_transcript(
-            CommandId::new(),
-            run,
-            artifact.clone(),
-            1,
-            original_fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(CommandId::new(), run, artifact.clone(), 1, original_fence)
         .unwrap();
     assert!(identical_new_command.first_cursor.is_none());
     let third_artifact = ArtifactRef {
@@ -1308,7 +1272,6 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
             third_artifact.clone(),
             3,
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(third_receipt.first_cursor > second_receipt.first_cursor);
@@ -1324,7 +1287,6 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
             },
             1,
             original_fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -1388,14 +1350,11 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
             Some(ContentHash::sha256(b"before")),
             b"agent version",
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     std::fs::write(&target, b"human edit").unwrap();
 
-    let first = store
-        .install_staged_write(&root, command, fence, &operation.as_ref())
-        .unwrap();
+    let first = store.install_staged_write(&root, command, fence).unwrap();
     assert_eq!(first.status, FileWriteStatus::Conflict);
     assert_eq!(
         first.conflict_reason,
@@ -1407,9 +1366,7 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"human edit");
     assert_eq!(
-        store
-            .install_staged_write(&root, command, fence, &operation.as_ref())
-            .unwrap(),
+        store.install_staged_write(&root, command, fence).unwrap(),
         first
     );
     assert_eq!(store.events_after(project, EventCursor::ZERO, 100).unwrap().events.iter()

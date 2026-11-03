@@ -5,8 +5,8 @@ use hull_core::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
-    CommitReceipt, ProjectOperationRef, Store, StoreError, append_event, load_run_context,
-    next_aggregate_version, payload_hash, replay_receipt, save_receipt, validate_run_owner_fence,
+    CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
+    payload_hash, replay_receipt, save_receipt, validate_run_owner_fence,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -34,9 +34,7 @@ impl Store {
     pub fn record_tool_call_not_dispatched(
         &self,
         input: RecordToolCallNotDispatchedInput,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
         let payload = payload_hash(
             "record_tool_call_not_dispatched",
             &(
@@ -50,12 +48,11 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, input.run, operation.project())?;
+            let context = load_run_context(&transaction, input.run)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
                 return Ok(receipt);
             }
             let project = validate_run_owner_fence(&transaction, input.run, input.fence)?;
-            let context = load_run_context(&transaction, input.run)?;
             if context.scope.project() != project {
                 return Err(StoreError::MalformedRecord);
             }

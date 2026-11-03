@@ -84,14 +84,7 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         };
         self.store_call(move |store| {
-            store.commit_transcript(
-                CommandId::new(),
-                run,
-                artifact.clone(),
-                sequence,
-                fence,
-                &operation,
-            )?;
+            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
             Ok(artifact)
         })
         .await

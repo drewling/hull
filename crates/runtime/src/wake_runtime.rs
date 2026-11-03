@@ -312,7 +312,6 @@ impl Runtime {
                                 input.wake.target,
                                 selection.revision,
                                 &target,
-                                None,
                             )
                             .await?;
                         if failed

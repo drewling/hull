@@ -1,10 +1,9 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    Generation, OwnerFence, ProjectId, ProjectOperationRef, RecoveryRef, RunContext, RunId, SeatId,
-    Store, StoreError, Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context,
-    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
-    validate_run_owner_fence,
+    Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store, StoreError, Timestamp,
+    ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -13,20 +12,18 @@ type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>,
 impl Store {
     /// Settles ambiguous effects from abandoned running runs without redispatching them.
     ///
-    /// The caller must own project recovery. A definitive late receipt wins a race with this
-    /// reconciliation and is never downgraded to unknown.
+    /// A definitive late receipt wins a race with this reconciliation and is never downgraded to
+    /// unknown.
     ///
     /// # Errors
     ///
-    /// Returns an error when the recovery permit is invalid, the bounded effect set is too large,
-    /// a persisted dispatch fence is malformed, or a settlement fails.
+    /// Returns an error when the bounded effect set is too large, a persisted dispatch fence is
+    /// malformed, or a settlement fails.
     pub fn settle_abandoned_effects_for_project(
         &self,
         project: ProjectId,
         max_records: usize,
-        recovery: &RecoveryRef,
     ) -> Result<(), StoreError> {
-        let _recovery_use = recovery.enter(self, project)?;
         if max_records == 0 || max_records > 10_000 {
             return Err(StoreError::LimitExceeded);
         }
@@ -84,8 +81,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the operation permit, run, attempt, fence, or effect
-    /// transition is invalid, or if persistence fails.
+    /// Returns a typed store error if the run, attempt, fence, or effect transition is invalid,
+    /// or if persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn record_effect_intent(
         &self,
@@ -97,7 +94,6 @@ impl Store {
         tool_name: &str,
         arguments_hash: ContentHash,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.record_effect_intent_inner(
             command_id,
@@ -108,7 +104,6 @@ impl Store {
             tool_name,
             arguments_hash,
             fence,
-            operation,
             None,
         )
     }
@@ -130,7 +125,6 @@ impl Store {
         tool_name: &str,
         arguments_hash: ContentHash,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
         project: ProjectId,
     ) -> Result<CommitReceipt, StoreError> {
         self.record_effect_intent_inner(
@@ -142,7 +136,6 @@ impl Store {
             tool_name,
             arguments_hash,
             fence,
-            operation,
             Some(project),
         )
     }
@@ -158,10 +151,8 @@ impl Store {
         tool_name: &str,
         arguments_hash: ContentHash,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
         required_lead_project: Option<ProjectId>,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash(
             "record_effect_intent",
             &(
@@ -176,7 +167,6 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -243,29 +233,14 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::EffectNotFound`] for an unknown effect,
-    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, or a permit, fence, or
+    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, a fence, or a
     /// database error.
     pub fn mark_effect_dispatched(
         &self,
         command_id: CommandId,
         effect: EffectId,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let run = self.with_connection(|connection| {
-            let run: Option<String> = connection
-                .query_row(
-                    "SELECT run_id FROM effects WHERE effect_id=?1",
-                    [effect.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(run) = run else {
-                return Err(StoreError::EffectNotFound);
-            };
-            parse_id::<RunId>(&run)
-        })?;
-        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash("mark_effect_dispatched", &(effect, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -280,7 +255,6 @@ impl Store {
                 return Err(StoreError::EffectNotFound);
             };
             let run = parse_id::<RunId>(&run)?;
-            super::execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }

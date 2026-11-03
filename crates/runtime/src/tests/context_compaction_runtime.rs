@@ -809,7 +809,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
-    let operation = runtime.begin_project_operation(project).await.unwrap();
     let state = runtime
         .load_summary_candidate_for_generation(context_compaction::LoadSummaryCandidateRequest {
             project,
@@ -820,7 +819,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
             history: history.clone(),
             finalization: Arc::new(tokio::sync::Mutex::new(())),
             cancellation: CancellationToken::new(),
-            operation: operation.reference(),
         })
         .await
         .unwrap();
@@ -829,10 +827,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .expect("manual summary is available to later generation");
     assert_eq!(candidate.content_hash, receipt.checkpoint_hash);
     assert!(candidate.checkpoint.covers_prefix(&history));
-    operation
-        .complete_without_generation(&runtime)
-        .await
-        .unwrap();
     runtime
         .release_owner(project, lease.fence, holder)
         .await

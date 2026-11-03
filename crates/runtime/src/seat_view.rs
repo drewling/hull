@@ -498,16 +498,9 @@ impl Runtime {
             runtime_epoch: lease.runtime_epoch,
             lease_hash: ContentHash::sha256(lease.token.to_string().as_bytes()),
         };
-        let operation = self.begin_project_operation(lease.project).await?;
-        let operation_ref = operation.reference();
-        let result = self
-            .store_call(move |store| store.release_seat_control(command_id, input, &operation_ref))
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        let status = match (result, completion) {
-            (Ok(status), Ok(())) => status,
-            (Err(error), _) | (_, Err(error)) => return Err(error),
-        };
+        let status = self
+            .store_call(move |store| store.release_seat_control(command_id, input))
+            .await?;
         self.inner
             .active_control
             .lock()

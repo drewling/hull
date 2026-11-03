@@ -1961,14 +1961,8 @@ async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_def
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
                     lease.fence,
-                    &operation.as_ref(),
                 )?;
-                store.mark_effect_dispatched(
-                    CommandId::new(),
-                    effect,
-                    lease.fence,
-                    &operation.as_ref(),
-                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
             }
             store.prepare_staged_write(
                 CommandId::new(),
@@ -1980,7 +1974,6 @@ async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_def
                 None,
                 b"recovered durable write",
                 lease.fence,
-                &operation.as_ref(),
             )?;
             Ok(())
         })

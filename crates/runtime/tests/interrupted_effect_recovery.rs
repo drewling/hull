@@ -84,7 +84,7 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
         )
         .unwrap();
     store
-        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, fence, &operation_ref)
+        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, fence)
         .unwrap();
 
     let mut effects = Vec::new();
@@ -106,11 +106,10 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 name,
                 ContentHash::sha256(index.to_string().as_bytes()),
                 fence,
-                &operation_ref,
             )
             .unwrap();
         store
-            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation_ref)
+            .mark_effect_dispatched(CommandId::new(), effect, fence)
             .unwrap();
         if index < 2 {
             store

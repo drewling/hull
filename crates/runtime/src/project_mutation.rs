@@ -152,7 +152,6 @@ impl Runtime {
         let project = input.project;
         let run = input.mutation.run.run;
         let fence = input.mutation.fence();
-        let operation = input.mutation.operation.clone();
         let tool_round = input.mutation.tool_round;
         let expected_hash = input.expected_hash.clone();
         let prepared = if capture.undo_unavailable_on_install {
@@ -166,7 +165,6 @@ impl Runtime {
                     expected_hash,
                     &bytes,
                     fence,
-                    &operation,
                     tool_round,
                 )
             })
@@ -182,7 +180,6 @@ impl Runtime {
                     expected_hash,
                     &bytes,
                     fence,
-                    &operation,
                 )
             })
             .await
@@ -218,11 +215,8 @@ impl Runtime {
         let fence = context.fence();
         let seat = fence.seat;
         let tool_round = context.tool_round;
-        let operation = context.operation.clone();
         let installed = self
-            .store_call(move |store| {
-                store.install_staged_write(root, prepared.command_id, fence, &operation)
-            })
+            .store_call(move |store| store.install_staged_write(root, prepared.command_id, fence))
             .await;
         match installed {
             Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {

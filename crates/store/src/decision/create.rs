@@ -20,10 +20,16 @@ pub(super) fn create_decision(
 pub(super) fn create_decision_for_run(
     store: &Store,
     input: CreateDecisionForRunInput,
-    operation: &crate::ProjectOperationRef,
 ) -> Result<CommitReceipt, StoreError> {
-    let _operation_use = operation.enter_run(store, input.run)?;
-    let project = operation.project();
+    let project = store.with_connection(|connection| {
+        crate::execution::validate_run_attempt_fence(
+            connection,
+            input.run,
+            input.attempt,
+            input.fence,
+        )
+        .map(|(project, _)| project)
+    })?;
     let ordinary = CreateDecisionInput {
         command_id: input.command_id,
         actor: input.actor,
@@ -70,7 +76,7 @@ fn validate_run_decision_authority(
     (run, attempt, project): (RunId, AttemptId, ProjectId),
     input: &CreateDecisionInput,
 ) -> Result<(), StoreError> {
-    crate::execution::validate_operation_run(transaction, run, project)?;
+    crate::execution::validate_run_project(transaction, run, project)?;
     let run_project = crate::validate_run_attempt_fence(transaction, run, attempt, input.fence)?.0;
     let context = crate::load_run_context(transaction, run)?;
     let (run_task_text, source_item_text, run_control_revision): (String, Option<String>, i64) =

@@ -604,7 +604,6 @@ fn seed_transcript(
             },
             sequence,
             fence,
-            &operation.as_ref(),
         )?;
     }
     let items = capture_seed_todo_items();
