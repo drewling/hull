@@ -1,4 +1,3 @@
-mod import;
 mod matcher;
 mod proposals;
 mod rewrite;
@@ -10,17 +9,10 @@ use hull_core::{
     SourcePermissions, SourceRevision, SourceStatus, Timestamp, UserModelId,
 };
 use hull_store::{
-    AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
-    EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
-    ModelSourcePageCursor, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
-    SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
-};
-use std::{collections::BTreeSet, path::PathBuf};
-
-pub use import::{
-    IMPORT_FILE_WINDOW_SIZE, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
-    ImportParseError, ImportPreview, ImportSourcePreview, parse_import_bytes,
-    preview_selected_files, read_selected_file,
+    AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
+    EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
+    RegisterModelSourceInput, RemoveModelSourceInput, SetLearningControlsInput, UserBehaviorCursor,
+    UserModelSnapshot,
 };
 pub use matcher::{
     BehaviorPair, ConversationMessage, MessageRole, extract_behavior_pairs, is_decision_proposal,
@@ -111,58 +103,6 @@ impl crate::Runtime {
     ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
         self.store_call(move |store| store.correct_user_model_evidence(input))
             .await
-    }
-
-    /// Reads selected local files into a preview without adopting candidates or contacting a provider.
-    ///
-    /// # Errors
-    /// Returns [`ImportParseError::EmptySelection`] or [`ImportParseError::TooManyFiles`] for an
-    /// invalid selection, or `ShuttingDown` if the Runtime is unavailable.
-    pub async fn preview_user_model_import(
-        &self,
-        paths: Vec<PathBuf>,
-    ) -> Result<ImportPreview, crate::RuntimeError> {
-        self.blocking_call(move || {
-            preview_selected_files(&paths).map_err(crate::RuntimeError::UserModelImport)
-        })
-        .await
-    }
-
-    /// Revalidates a local preview and atomically adopts explicitly selected structured decisions.
-    ///
-    /// Adoption only accepts versioned JSONL decisions. Plain-text candidates remain preview-only.
-    /// The caller must explicitly provide learning and disclosure permissions for each source.
-    ///
-    /// # Errors
-    /// Returns a fixed import error for changed or ineligible sources, invalid user-model input,
-    /// a Store conflict for stale state or disabled learning, or `ShuttingDown` if unavailable.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn adopt_user_model_import(
-        &self,
-        command_id: hull_core::CommandId,
-        model: UserModelId,
-        scope: ModelScope,
-        expected_state: ModelStateRevision,
-        paths: Vec<PathBuf>,
-        preview: ImportPreview,
-        selections: Vec<ImportAdoptionSelection>,
-    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
-        let build_scope = scope.clone();
-        let sources = self
-            .blocking_call(move || {
-                build_import_adoption_sources(&build_scope, &paths, &preview, selections)
-            })
-            .await?;
-        self.store_call(move |store| {
-            store.adopt_imported_evidence(AdoptImportedEvidenceInput {
-                command_id,
-                model,
-                scope,
-                expected_state,
-                sources,
-            })
-        })
-        .await
     }
 
     /// Ingests at most one new committed, manually answered text choice from the project journal.
@@ -573,169 +513,6 @@ pub(crate) fn default_user_model_id(scope: &ModelScope) -> UserModelId {
         &USER_MODEL_ID_NAMESPACE,
         name.as_bytes(),
     ))
-}
-
-#[allow(clippy::too_many_lines)]
-fn build_import_adoption_sources(
-    scope: &ModelScope,
-    paths: &[PathBuf],
-    preview: &ImportPreview,
-    selections: Vec<ImportAdoptionSelection>,
-) -> Result<Vec<ImportedEvidenceSource>, crate::RuntimeError> {
-    const MAX_BATCH_BYTES: usize = 10 * 1024 * 1024;
-    if paths.len() != preview.sources().len()
-        || selections.is_empty()
-        || selections.len() > import::IMPORT_FILE_WINDOW_SIZE
-    {
-        return Err(crate::RuntimeError::InvalidUserModelInput);
-    }
-    let mut selected_indexes = BTreeSet::new();
-    let mut total_bytes = 0usize;
-    let mut batches = Vec::with_capacity(selections.len());
-    let recorded_at = preview.previewed_at();
-    for selection in selections {
-        if !selected_indexes.insert(selection.selection_index)
-            || selection.candidate_ids.is_empty()
-            || !selection.permissions.learn()
-        {
-            return Err(crate::RuntimeError::InvalidUserModelInput);
-        }
-        let source_preview = preview
-            .sources()
-            .get(selection.selection_index)
-            .ok_or(crate::RuntimeError::InvalidUserModelInput)?;
-        if source_preview.error().is_some()
-            || source_preview.decision_schema() != Some(1)
-            || source_preview.parser_version() != Some(import::DECISION_PARSER_VERSION)
-        {
-            return Err(crate::RuntimeError::UserModelImport(
-                ImportParseError::NotAdoptable,
-            ));
-        }
-        let bytes = read_selected_file(&paths[selection.selection_index])
-            .map_err(crate::RuntimeError::UserModelImport)?;
-        total_bytes = total_bytes.saturating_add(bytes.len());
-        if total_bytes > MAX_BATCH_BYTES {
-            return Err(crate::RuntimeError::UserModelImport(
-                ImportParseError::TooManyFiles,
-            ));
-        }
-        let actual_hash = ContentHash::sha256(&bytes);
-        if source_preview.content_hash() != Some(&actual_hash) {
-            return Err(crate::RuntimeError::UserModelImport(
-                ImportParseError::ChangedSincePreview,
-            ));
-        }
-        let file_name = paths[selection.selection_index]
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let candidates =
-            parse_import_bytes(file_name, &bytes).map_err(crate::RuntimeError::UserModelImport)?;
-        if candidates != source_preview.candidates() {
-            return Err(crate::RuntimeError::UserModelImport(
-                ImportParseError::ChangedSincePreview,
-            ));
-        }
-        let mut candidate_ids = BTreeSet::new();
-        let mut selected = Vec::with_capacity(selection.candidate_ids.len());
-        for candidate_id in &selection.candidate_ids {
-            if !candidate_ids.insert(candidate_id.as_str()) {
-                return Err(crate::RuntimeError::InvalidUserModelInput);
-            }
-            let candidate = candidates
-                .iter()
-                .find(|candidate| candidate.id() == candidate_id)
-                .ok_or(crate::RuntimeError::InvalidUserModelInput)?;
-            let answer = candidate.selection_or_correction().ok_or_else(|| {
-                crate::RuntimeError::UserModelImport(ImportParseError::NotAdoptable)
-            })?;
-            selected.push((candidate, answer));
-        }
-        let parser_version = import::DECISION_PARSER_VERSION.to_owned();
-        let source_id = stable_import_id(scope, &actual_hash, &parser_version)?;
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new(format!("imports/{source_id}"))
-                .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?,
-            actual_hash,
-        );
-        let source = ModelSource::new(
-            source_id,
-            scope.clone(),
-            source_revision.clone(),
-            parser_version,
-            selection.permissions,
-            SourceStatus::Active,
-            recorded_at,
-        )
-        .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
-        let episodes = selected
-            .into_iter()
-            .map(|(candidate, answer)| {
-                let mut identity = source_id.to_string();
-                identity.push(':');
-                identity.push_str(candidate.id());
-                let episode_id = deterministic_episode_id(&identity)?;
-                EvidenceEpisode::new_imported_attributed(EvidenceEpisodeInput {
-                    id: episode_id,
-                    source: source_id,
-                    source_revision: source_revision.clone(),
-                    origin_event: None,
-                    dedup_key: candidate.id().to_owned(),
-                    scope: scope.clone(),
-                    actor: Actor::System,
-                    trust: EvidenceTrust::ImportedAttributed,
-                    situation: candidate.situation().to_owned(),
-                    options: candidate.options().to_vec(),
-                    selection_or_correction: answer.to_owned(),
-                    rationale: candidate.rationale().map(str::to_owned),
-                    supersedes: None,
-                    occurred_at: None,
-                    recorded_at,
-                })
-                .map_err(|_| crate::RuntimeError::InvalidUserModelInput)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        batches.push(ImportedEvidenceSource { source, episodes });
-    }
-    Ok(batches)
-}
-
-fn stable_import_id(
-    scope: &ModelScope,
-    content_hash: &ContentHash,
-    parser_version: &str,
-) -> Result<ModelSourceId, crate::RuntimeError> {
-    let scope =
-        serde_json::to_vec(scope).map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
-    let mut identity = scope;
-    identity.extend_from_slice(content_hash.as_str().as_bytes());
-    identity.extend_from_slice(parser_version.as_bytes());
-    let hash = ContentHash::sha256(&identity);
-    let uuid = uuid::Uuid::parse_str(&format!(
-        "{}-{}-{}-{}-{}",
-        &hash.as_str()[..8],
-        &hash.as_str()[8..12],
-        &hash.as_str()[12..16],
-        &hash.as_str()[16..20],
-        &hash.as_str()[20..32]
-    ))
-    .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
-    Ok(ModelSourceId::from_uuid(uuid))
-}
-
-fn deterministic_episode_id(identity: &str) -> Result<EvidenceEpisodeId, crate::RuntimeError> {
-    let hash = ContentHash::sha256(identity.as_bytes());
-    let uuid = uuid::Uuid::parse_str(&format!(
-        "{}-{}-{}-{}-{}",
-        &hash.as_str()[..8],
-        &hash.as_str()[8..12],
-        &hash.as_str()[12..16],
-        &hash.as_str()[16..20],
-        &hash.as_str()[20..32]
-    ))
-    .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?;
-    Ok(EvidenceEpisodeId::from_uuid(uuid))
 }
 
 fn observed_choice_episode(
