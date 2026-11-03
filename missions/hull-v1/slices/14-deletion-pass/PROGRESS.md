@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 4,681 deleted lines (merged PRs #1219, #1222, #1223, #1227, #1232, and #1237). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,163 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1227, #1232, and #1237). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -13,7 +13,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 4,681 deleted lines 
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
-- [ ] 3. App mirror tests, ui-impl (8k)
+- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
 - [ ] 6. Compaction checkpoint lineage, core-runtime-split (4.5k)
@@ -43,15 +43,16 @@ Status: active. Target: 50k+ lines removed. Removed so far: 4,681 deleted lines 
 
 ## Merged PRs
 
-- #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1219 removed 226 lines from the red seat-detail focus-order mirror test and its private helpers. #1220 restored the shared fixture and normalized a portable source path, for a net 153 source lines removed across the pair. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
 - #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
 - #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1227 deleted 3,096 lines and added 23, for 3,073 net lines removed. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
 - #1232 deleted 34 lines and added 12, for 22 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
 - #1237 deleted 103 lines and added 3, for 100 net lines removed, by dropping the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`. Current-schema replay and transaction behavior tests remain.
+- #1224 changed 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributed 1,477 deletions and 56 additions). It deleted Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final head `0edd13e` passed Rust CI.
 
 ## Open PRs
 
-- #1224 changes 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributes 1,477 deletions and 56 additions). It deletes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final-head validation is being rerun after staging reconciliation.
-- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. Recalculate exact totals against staging after #1224 lands.
+- #1225 removes the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs` (91 deletions and 8 additions across two files). The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
+- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. Recalculate exact totals against staging after #1225 lands.
 - `crates/store/tests/user_model.rs` removes the schema 17, 37, and 42 migration-only tests, net 197 lines; schema 43 cursor-preservation coverage remains.
