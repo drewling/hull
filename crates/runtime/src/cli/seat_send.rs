@@ -73,6 +73,11 @@ pub(super) async fn send(
         None
     };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    if compact.is_some() {
+        runtime
+            .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
+    }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let seat = snapshot
         .seats
