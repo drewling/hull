@@ -854,7 +854,7 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         })
         .await
         .unwrap();
-    let requests = observed_requests.lock().unwrap();
+    let requests = observed_requests.lock().unwrap().clone();
     assert_eq!(
         requests.len(),
         2,
@@ -887,7 +887,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
             matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved checkpoint"))
         })
     }));
-    drop(requests);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
