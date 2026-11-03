@@ -769,6 +769,9 @@ fn render_shortcuts_section_header(
     cx: &mut Context<ShortcutsView>,
 ) -> impl IntoElement {
     div()
+        .pt(px(spacing::MD))
+        .border_t_1()
+        .border_color(theme.border)
         .flex()
         .items_start()
         .justify_between()
