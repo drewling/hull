@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 1,704 (PR #1219: 226, PR #1224: 1,478 deletions). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines (merged PRs #1219, #1222, and #1223). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -12,7 +12,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,704 (PR #1219: 226
 ## Batch 1 (est. lines)
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- [ ] 2. Store mirror tests, core-impl-2 (9k)
+- [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
 - [ ] 3. App mirror tests, ui-impl (8k)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k)
@@ -31,14 +31,23 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,704 (PR #1219: 226
 - [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
 - [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
 
-## Batch 3 (scope after batch 1 lands and real removal ratios are known)
+## Batch 3 (est. lines)
 
-- [ ] Conversation view recovery and find, app
-- [ ] Remaining inline test modules not covered above
-- [ ] Never-called `pub` items and one-impl traits, all crates
-- [ ] Error taxonomies and wrappers, all crates
+- [ ] 17. Recently done, ui-impl-2 (1.8k)
+- [ ] 18. Schema migrations, core-impl-2 (0.9k)
+- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
+- [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
+- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
+
+## Merged PRs
+
+- #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
+- #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 
 ## Open PRs
 
-- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
-- #1224 removes 1,478 lines and adds 57 while deleting Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
+- #1224 removes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
+- #1226 changes 10 files against current staging: 1,392 deletions and 5 additions (net 1,387 fewer lines; 1,389 deletions are the benchmark cleanup). It removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.

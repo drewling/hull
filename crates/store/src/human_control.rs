@@ -151,7 +151,46 @@ impl Store {
             let _operation_use = operation.enter(self, project)?;
             transition()
         } else {
-            self.while_ready_operation(operation, project, transition)
+            if !std::sync::Arc::ptr_eq(&self.inner, &operation.inner)
+                || operation.project() != project
+            {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            let mut gate = self.lock_recovery_gate()?;
+            let state = gate
+                .projects
+                .get_mut(&project)
+                .ok_or(StoreError::InvalidOperationPermit)?;
+            if state.admission != crate::recovery_gate::AdmissionState::Ready {
+                return Err(if state.recovery.is_some() {
+                    StoreError::RecoveryInProgress
+                } else {
+                    StoreError::RecoveryRequired
+                });
+            }
+            if state.recovery.is_some() {
+                return Err(StoreError::RecoveryInProgress);
+            }
+            let current = state
+                .operations
+                .get_mut(&operation.token)
+                .filter(|current| current.owner_live)
+                .ok_or(StoreError::InvalidOperationPermit)?;
+            current.in_flight = current
+                .in_flight
+                .checked_add(1)
+                .ok_or(StoreError::RecoveryTokenExhausted)?;
+
+            let result = transition();
+
+            if let Some(current) = gate
+                .projects
+                .get_mut(&project)
+                .and_then(|state| state.operations.get_mut(&operation.token))
+            {
+                current.in_flight = current.in_flight.saturating_sub(1);
+            }
+            result
         }
     }
 
