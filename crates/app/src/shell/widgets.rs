@@ -198,17 +198,6 @@ pub(super) fn palette_notice(notice: &str, theme: &Theme) -> impl IntoElement {
         .child(notice.to_owned())
 }
 
-pub(super) fn truncate_palette_query(query: &str, max_chars: usize) -> String {
-    let chars = query.chars().collect::<Vec<_>>();
-    if chars.len() <= max_chars {
-        return query.to_owned();
-    }
-    let prefix = chars[..max_chars.saturating_sub(1)]
-        .iter()
-        .collect::<String>();
-    format!("{prefix}…")
-}
-
 pub(super) fn swallow_held_palette_enter(
     is_held: bool,
     palette_open: bool,
