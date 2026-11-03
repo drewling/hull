@@ -18,6 +18,7 @@ These are interaction-copy decisions, not verification that new Settings navigat
 
 - Zeron Settings > Shortcuts (MIT, `zeron/crates/ui/src/settings/shortcuts.rs`, adapt freely): grouped rows, click-to-record chip, Escape cancels, per-row Reset and Restore defaults. Hull keeps its existing visual system and refuses a chord already used by another action, naming that action. Annotated crop: [shortcuts-ref.webp](../ia/shortcuts-ref.webp).
 - Zed keymap editor (GPL, learn only, `zed/crates/keymap_editor`): action-name filter, a Conflicts filter, unbound actions listed, edits written back to a keymap file the user can open.
+- [Attio Web Screen on Mobbin](https://mobbin.com/screens/32cea3b9-598c-46f0-af99-8beebfa3e23a): grouped settings navigation, a breadcrumb and a focused detail page with permission scopes. Use it only as a hierarchy reference for nested settings. Do not copy its CRM taxonomy or permission-picker complexity: Hull's Shortcuts section remains a searchable, grouped action list with immediate in-place edits.
 
 Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-column table. Take only Zed's filter field and conflict marking.
 
