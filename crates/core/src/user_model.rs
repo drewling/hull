@@ -246,6 +246,22 @@ mod tests {
     }
 
     #[test]
+    fn imported_attributed_episodes_remain_readable() {
+        let mut input = episode_input();
+        input.actor = Actor::System;
+        input.trust = EvidenceTrust::ImportedAttributed;
+        input.origin_event = None;
+        let episode = EvidenceEpisode::new_imported_attributed(input).unwrap();
+
+        let encoded = serde_json::to_value(&episode).unwrap();
+        assert_eq!(encoded["trust"], "ImportedAttributed");
+        assert_eq!(
+            serde_json::from_value::<EvidenceEpisode>(encoded).unwrap(),
+            episode
+        );
+    }
+
+    #[test]
     fn episode_text_options_and_self_supersession_are_bounded() {
         let mut input = episode_input();
         input.options = (0..17).map(|index| format!("option-{index}")).collect();

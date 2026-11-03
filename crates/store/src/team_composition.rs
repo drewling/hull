@@ -357,32 +357,6 @@ pub(super) fn validate_lead_mutation(
     Ok(())
 }
 
-pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 29 {
-        return Ok(());
-    }
-    if version != 28 {
-        return Err(StoreError::MalformedRecord);
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE pods(
-             id TEXT PRIMARY KEY,
-             project_id TEXT NOT NULL REFERENCES projects(id),
-             name TEXT NOT NULL,
-             created_at TEXT NOT NULL,
-             UNIQUE(project_id,name)
-         );
-         CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
-         ALTER TABLE seats ADD COLUMN pod_id TEXT REFERENCES pods(id);
-         CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
-         PRAGMA user_version=29;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
 fn valid_pod_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
 }

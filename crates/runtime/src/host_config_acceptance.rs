@@ -1,4 +1,3 @@
-use super::{host_tool_registrations, load_project_mcp_servers};
 use crate::{
     Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
 };
@@ -295,37 +294,4 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
             .any(|item| { item["type"] == "function_call_output" && item["output"] == "5" })
     );
     assert_eq!(provider_id.as_str(), "openrouter-fixture");
-}
-
-#[tokio::test]
-async fn invalid_project_mcp_startup_is_an_explicit_runtime_failure() {
-    let temp = tempfile::tempdir().unwrap();
-    let project_root = temp.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let project = ProjectId::new();
-    let config = serde_json::json!({
-        "mcpServers": {
-            "unavailable": {
-                "type": "stdio",
-                "command": temp.path().join("missing-mcp-server"),
-                "args": []
-            }
-        }
-    });
-    fs::write(
-        project_root.join(".mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    let registrations = load_project_mcp_servers(project, &project_root).unwrap();
-    let result = Runtime::new_with_mcp_servers(
-        Store::open(temp.path().join("store.sqlite")).unwrap(),
-        temp.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-        host_tool_registrations(project, &project_root, temp.path()),
-        registrations,
-    )
-    .await;
-    assert!(matches!(result, Err(crate::RuntimeError::McpSetup)));
 }

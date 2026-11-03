@@ -5,14 +5,10 @@ use super::{
     routine_target_guidance,
 };
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, EvidenceEpisode,
-    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope,
-    ModelSource, ModelSourceId, ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SeatId,
-    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
-    ViewAvailability,
+    CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
+    ModelStateRevision, ProjectId, Scope, SeatId, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
-use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
-use hull_runtime::{RuntimeCommand, ShutdownMode};
+use hull_runtime::{ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
 use std::{
     fs,
     future::Future,
@@ -740,79 +736,39 @@ fn unavailable_model_update_is_project_only_and_creates_no_task() {
 #[test]
 fn configured_route_update_creates_exactly_one_rebuild_task() {
     let fixture = ComposerStartFixture::new();
-    let model = UserModelId::new();
     let scope = ModelScope::Project(fixture.project);
+    let answer = super::test_support::create_routed_question(&fixture.data);
     fixture.executor.block_on(async {
+        let model = fixture
+            .runtime
+            .get_or_create_default_user_model(scope.clone())
+            .await
+            .unwrap();
         fixture
             .runtime
             .set_user_model_controls(
                 CommandId::new(),
-                model,
+                model.model,
                 scope.clone(),
-                ModelStateRevision::new(0),
+                model.state_revision,
                 LearningControls::new(true, true),
             )
             .await
             .unwrap();
-        let snapshot = fixture
+        let submission = fixture
             .runtime
-            .user_model_snapshot(model, scope.clone())
+            .answer_decision_with_learning(answer)
             .await
             .unwrap();
-        let source_id = ModelSourceId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("imports/update-proof.jsonl").unwrap(),
-            ContentHash::sha256(b"update proof evidence"),
-        );
-        let source = ModelSource::new(
-            source_id,
-            scope.clone(),
-            source_revision.clone(),
-            "decision-jsonl-v1".to_owned(),
-            SourcePermissions::new(true, true),
-            SourceStatus::Active,
-            Timestamp::now(),
-        )
-        .unwrap();
-        let episode = EvidenceEpisode::new_imported_attributed(EvidenceEpisodeInput {
-            id: EvidenceEpisodeId::new(),
-            source: source_id,
-            source_revision,
-            origin_event: None,
-            dedup_key: "update-proof-choice".into(),
-            scope: scope.clone(),
-            actor: Actor::System,
-            trust: EvidenceTrust::ImportedAttributed,
-            situation: "Choose a reversible next step".into(),
-            options: vec!["reversible".into(), "permanent".into()],
-            selection_or_correction: "reversible".into(),
-            rationale: None,
-            supersedes: None,
-            occurred_at: None,
-            recorded_at: Timestamp::now(),
-        })
-        .unwrap();
-        fixture
-            .store
-            .adopt_imported_evidence(AdoptImportedEvidenceInput {
-                command_id: CommandId::new(),
-                model,
-                scope: scope.clone(),
-                expected_state: snapshot.state_revision,
-                sources: vec![ImportedEvidenceSource {
-                    source,
-                    episodes: vec![episode],
-                }],
-            })
-            .unwrap();
+        assert_eq!(submission.learning, ManualAnswerLearningStatus::Drained);
         let snapshot = fixture
             .runtime
-            .user_model_snapshot(model, scope.clone())
+            .user_model_snapshot(model.model, scope.clone())
             .await
             .unwrap();
         let outcome = fixture
             .data
-            .update_user_model(model, scope, snapshot.state_revision)
+            .update_user_model(model.model, scope, snapshot.state_revision)
             .await;
         let task = outcome
             .task
