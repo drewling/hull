@@ -255,7 +255,7 @@ impl RuntimeTool for AskUserTool {
                             .run_source_obligation(run, attempt, input.fence)
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
-                        input.request.origin.obligation = Some(source_obligation);
+                        input.request.origin.obligation = source_obligation;
                         store
                             .create_decision_for_run(input, &operation_for_store)
                             .map_err(RuntimeError::Store)
@@ -1090,7 +1090,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let source_obligation = store.run_source_obligation(run_id, attempt, owner).unwrap();
+        let source_obligation = store
+            .run_source_obligation(run_id, attempt, owner)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             inbox.decisions[0].request.origin.obligation,
             Some(source_obligation),
