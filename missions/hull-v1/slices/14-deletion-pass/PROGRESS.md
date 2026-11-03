@@ -49,5 +49,5 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 
 ## Open PRs
 
-- #1224 removes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
+- #1224 changes 25 files against current staging: 1,480 deletions and 61 additions (net 1,419 fewer lines; PTY removal contributes 1,477 deletions and 56 additions). It deletes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
 - #1226 changes 10 files against current staging: 1,392 deletions and 5 additions (net 1,387 fewer lines; 1,389 deletions are the benchmark cleanup). It removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
