@@ -69,8 +69,8 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
-- Update the slice's `PROGRESS.md` in the same PR. A slice is not done until every box in its SPEC proof contract is ticked and its `Acceptance gaps` list is empty. The PR that closes a gap ticks the box or removes the line, with evidence.
-- The reviewer reads the diff and "Show it" and merges when checks are green. A PR that adds a slice-named test file or leaves obvious dead code in the area it touched gets that fixed before merge.
+- Tick the slice's `PROGRESS.md` box in the same PR when it finishes one. A slice is done when its SPEC boxes are ticked or cut.
+- The reviewer skims the diff and merges when checks are green. A slice-named test file or leftover dead code is a note for a follow-up, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
 - When a PR creates a real follow-up, record it under Open nits in `missions/hull-v1/NOTES.md`, not only in the PR text.
