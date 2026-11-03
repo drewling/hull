@@ -4,6 +4,8 @@
 
 User/project hook configuration, recorded SessionStart and Runtime-owned command execution are implemented. Prompt/pre-tool veto, post-tool feedback, bounded Stop continuation and automatic PreCompact have deterministic coverage. The headless CLI test `pipe_cli_dispatches_pre_tool_use_replacement_input` now proves a valid PreToolUse path/content replacement reaches the actual file dispatch, writing the transformed path and leaving the original untouched. A successful low-effort Claude Haiku 5.5 CLI smoke (`hi` → `HOOK_OK`) verified that UserPromptSubmit context reached the provider in an isolated scratch project. These are supporting evidence, not slice acceptance. Hook failures after settled effects do not undo or replay those effects.
 
+Unsupported SessionStart matcher groups outside `startup` and `resume` remain ignored, but no longer create a repeated System diagnostic on each run. The SessionStart Runtime test verifies the unsupported handler is not executed and the warning is absent from the provider transcript; other configuration diagnostics remain covered.
+
 ## Open gaps
 
 - Complete UserPromptSubmit restart-idempotence and broader App/CLI acceptance. The headless test covers a valid PreToolUse replacement reaching actual file dispatch, but not the full schema/path-transform proof.
@@ -19,4 +21,3 @@ Second CLI run (3 Nov 2026, staging `ed4675167`, `hull` built 10:55 CST, Haiku l
 - A `Stop` hook exiting 2 ran once and settled `error` `process_exit_2` with its stderr. It did not continue the run. Whether exit 2 should request one bounded continuation here is unproven.
 - Manual `/compact` ran no `PreCompact` hook (no mark written) though a checkpoint was stored. This matches the open manual-PreCompact item above. Automatic PreCompact was not run.
 - Not run: app path, cancellation. Boxes stay open.
-
