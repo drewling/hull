@@ -65,7 +65,6 @@ impl RuntimeProjectData {
 
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
-    #[allow(dead_code, reason = "Consumed by project-home view wiring")]
     pub async fn load_project_home(
         &self,
         selection: super::ProjectSelection,

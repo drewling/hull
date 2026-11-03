@@ -237,11 +237,8 @@ pub struct ProjectLoadOutcome {
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
 }
 
-#[allow(
-    dead_code,
-    reason = "Consumed by the projects-first sidebar integration"
-)]
 pub struct ProjectListLoadOutcome {
+    #[cfg(test)]
     pub offset: usize,
     pub result: Result<ProjectListPage, ProjectLoadError>,
 }
@@ -251,10 +248,6 @@ pub struct ProjectListSnapshotLoadOutcome {
     pub result: Result<ProjectListSnapshot, ProjectLoadError>,
 }
 
-#[allow(
-    dead_code,
-    reason = "Consumed by the projects-first sidebar integration"
-)]
 #[derive(Debug)]
 pub enum ProjectCommandError {
     ExecutorStopped,
@@ -1034,10 +1027,6 @@ impl RuntimeProjectData {
 
     /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
     #[must_use]
-    #[allow(
-        dead_code,
-        reason = "Consumed by the projects-first sidebar integration"
-    )]
     pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
         self.host.for_project(project, project_name)
     }
@@ -1112,16 +1101,16 @@ impl RuntimeHostData {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consumed by the projects-first sidebar integration"
-    )]
     pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
         let runtime = self.runtime.clone();
         let result = self
             .run_tracked_read(async move { runtime.list_projects(offset, limit).await })
             .await;
-        ProjectListLoadOutcome { offset, result }
+        ProjectListLoadOutcome {
+            #[cfg(test)]
+            offset,
+            result,
+        }
     }
 
     pub async fn load_project_list_snapshot(
@@ -1192,10 +1181,6 @@ impl RuntimeHostData {
         .await
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consumed by the connected-provider sidebar surface"
-    )]
     pub async fn provider_usage_snapshot(
         &self,
     ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
@@ -1204,10 +1189,6 @@ impl RuntimeHostData {
             .await
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consumed by the projects-first sidebar integration"
-    )]
     pub async fn submit_project_command(
         &self,
         command: RuntimeCommand,
