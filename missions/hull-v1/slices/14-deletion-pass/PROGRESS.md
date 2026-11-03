@@ -107,3 +107,5 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 
 - #1305 removed Shortcuts swap-on-conflict and undo (-692). #1310 replaced Loader 2 with a plain spinner and merged the truncate helpers (-416 net).
 - Shortcuts conflicts-only filter chip removed (this PR): recording already refuses a taken chord, so a conflict only comes from a hand-edited keymap file, and rows still flag it. Net -42 lines.
+
+- #1320 removed the Shortcuts conflicts-only filter chip (-42 code). #1315 ticked the Providers frames in Slice 11.
