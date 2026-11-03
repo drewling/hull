@@ -50,4 +50,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 ## Open PRs
 
 - #1224 deletes 1,478 lines and adds 57, removing Runtime PTY support and its related tests.
-- #1226 deletes 1,389 lines and adds 3, removing the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
+- #1226 changes 10 files against current staging: 1,392 deletions and 5 additions (net 1,387 fewer lines; 1,389 deletions are the benchmark cleanup). It removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
