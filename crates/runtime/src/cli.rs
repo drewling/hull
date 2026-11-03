@@ -166,6 +166,13 @@ mod help;
 pub use help::{is_help_request, open_help_runtime};
 mod init;
 pub use init::is_init_request;
+/// Recognizes the reserved seat-scoped `/undo` operation, including malformed argument forms.
+#[must_use]
+pub fn is_undo_request(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("/undo")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
 mod headless_keychain;
 mod mission_history;
 mod pipe;

@@ -5,7 +5,7 @@ use super::{
     HeldDeliveryId, HeldDeliveryInput, HeldDeliveryReason, HeldDeliverySource, Message, MessageId,
     Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
     ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, json_error, parse_id,
+    Timestamp, ViewAvailability, json_error, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -58,6 +58,12 @@ pub(super) async fn send(
     if super::is_help_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::help::dispatch(runtime, project, Some(seat), text).await;
+    }
+    if super::is_undo_request(text) {
+        if text.trim() != "/undo" {
+            return Err(CliError("/undo takes no arguments".into()));
+        }
+        return undo(runtime, project, artifact_root, seat_id).await;
     }
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
