@@ -33,13 +33,13 @@ Initial source-search items were inferred gaps, not live-validated. Confirm each
 
 - [x] Stop a running turn from the seat view. Implemented with a Stop button and Escape targeting the active RunId; the focused integration test exercises Escape. Native visual and mouse acceptance remains open. Zed agent panel, Claude Code, ChatGPT.
 - [ ] KEEP: users expect copy on every chat. Copy from seat view messages and copy a code block (inferred: Hull chat copies a completed reply, seat view and code blocks show no copy in source). ChatGPT, Claude Code, Zed agent panel.
-- [ ] CUT: not an alpha job, agents read files from the project. Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
-- [ ] CUT: the OS and transcripts are searchable elsewhere, new view and state for little gain. Find in the chat (Cmd-F). Acceptance: Cmd-F opens chat search, shows match count, moves between matches by keyboard, and Escape returns focus without changing the conversation; no-match and unloaded history are explicit. Zed, Claude Code transcript.
+- [ ] SIMPLIFY: one attach path (picker or paste) for one file or image, no gallery or preview state. A new user brings context in this way (GOAL item 8). Attach a file or image by drop or picker in the composer. No drop or picker found. Codex, ChatGPT, Cursor.
+- [ ] KEEP: Hull chat Find is built and graded passing. SIMPLIFY the seat view to reuse the same find component, no new state. Find in the chat (Cmd-F). Acceptance: Cmd-F opens chat search, shows match count, moves between matches by keyboard, and Escape returns focus without changing the conversation; no-match and unloaded history are explicit. Zed, Claude Code transcript.
 - [ ] KEEP: the Inbox needs you when Hull is backgrounded. One native notification, no queue. OS notification when a decision needs you while Hull is in the background. No notification path found. Slack, Linear, Conductor.
 - [ ] KEEP: one menu item. Project menu "Open in Finder" (ia.md lists it). The #1003 menu has Rename, Move and Archive only. Zed, Conductor.
 - [ ] SIMPLIFY: Retry of a failed send only, no edit. Retry or edit-and-resend a failed or last user message. No resend path found. ChatGPT, Claude Code.
 - [ ] CUT: version string only, no GitHub release check on a private alpha. Update check and version in About. About exists, no update check found. Zed, Linear.
-- [ ] CUT: duplicates the "..." menu. Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
+- [ ] SIMPLIFY: the project right-click menu is built and stays. CUT only the unbuilt seat and list row menus, which duplicate the "..." menu. Per-row context menu on right click in sidebar and lists, matching the "..." menu. Not found. Linear, Zed.
 - [x] When quitting would interrupt an active Hull chat response, show one warning that says the response will be interrupted. Warn for explicit app Quit and a last-window close only. Auxiliary or other non-final window closes do not warn, cancellation leaves the response running, and idle quit stays direct. GPUI regressions cover non-final, last-window and idle close behavior. Native prompt acceptance remains unobserved. Conductor, Zed.
 
 ## Proposed simpler first view
