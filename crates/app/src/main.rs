@@ -94,6 +94,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
+            cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
