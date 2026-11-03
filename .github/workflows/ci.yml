@@ -60,8 +60,9 @@ jobs:
       - name: Run tests
         if: github.event_name != 'pull_request'
         run: |
-          cargo test --locked --workspace --all-targets
-          cargo test --locked --workspace --doc
+          set -o pipefail
+          { cargo test --locked --workspace --all-targets
+            cargo test --locked --workspace --doc; } 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       - name: Promote main to the tested commit
         if: github.event_name == 'push'
@@ -70,9 +71,9 @@ jobs:
           git merge-base --is-ancestor origin/main "$GITHUB_SHA"
           git push origin "$GITHUB_SHA:refs/heads/main"
 
-      - name: Queue the failure for the PR authors
+      - name: Tell main-lead the run failed
         if: failure() && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL"
+        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL" "$RUNNER_TEMP/test.log"
