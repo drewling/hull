@@ -83,7 +83,10 @@ impl DecisionsView {
                 note: None,
             },
             fence: None,
-            continuation_wake: continuation_wake(&answer.payload, snapshot.blocker_pin.is_some()),
+            continuation_wake: continuation_wake(
+                &answer.payload,
+                snapshot.blocker_pin.is_some() || snapshot.source_run.is_some(),
+            ),
         };
         self.begin_submission(input, cx);
     }
