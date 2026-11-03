@@ -886,6 +886,45 @@ impl ProjectOperationRef {
         self.project
     }
 
+    /// Closes project admission when an operation may have left an effect unreconciled.
+    /// Existing Store calls drain normally, but no admitted operation can start another call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] for a stale reference or
+    /// [`StoreError::Poisoned`] if the gate lock is poisoned.
+    pub fn require_recovery(&self) -> Result<(), StoreError> {
+        let mut gate = lock_inner_gate(&self.inner)?;
+        let removable = {
+            let state = gate
+                .projects
+                .get_mut(&self.project)
+                .ok_or(StoreError::InvalidOperationPermit)?;
+            if !state.operations.contains_key(&self.token) {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            state.admission = AdmissionState::Closing;
+            state
+                .operations
+                .iter_mut()
+                .filter_map(|(token, operation)| {
+                    operation.owner_live = false;
+                    (operation.in_flight == 0 && operation.children == 0).then_some(*token)
+                })
+                .collect::<Vec<_>>()
+        };
+        for token in removable {
+            if gate
+                .projects
+                .get(&self.project)
+                .is_some_and(|state| state.operations.contains_key(&token))
+            {
+                remove_operation(&mut gate, self.project, token, false)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Binds an admitted generation before its Store call returns to the Runtime owner.
     ///
     /// # Errors
@@ -1314,6 +1353,57 @@ mod tests {
             store.begin_project_recovery(project),
             Ok(RecoveryStart::AlreadyReady)
         ));
+    }
+
+    #[test]
+    fn requiring_recovery_closes_operation_and_waits_for_active_store_calls() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let reference = permit.as_ref();
+        let sibling = store
+            .begin_project_operation(project)
+            .expect("concurrent operation is admitted");
+        let sibling_reference = sibling.as_ref();
+        let in_flight = reference
+            .enter(&store, project)
+            .expect("Store call enters before cutoff");
+        let sibling_in_flight = sibling_reference
+            .enter(&store, project)
+            .expect("concurrent Store call enters before cutoff");
+
+        reference
+            .require_recovery()
+            .expect("uncertain operation closes admission");
+        assert!(matches!(
+            reference.enter(&store, project),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            sibling_reference.enter(&store, project),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+
+        drop(in_flight);
+        drop(sibling_in_flight);
+        let RecoveryStart::Lease(lease) = store
+            .begin_project_recovery(project)
+            .expect("recovery can start after active Store calls drain")
+        else {
+            panic!("closed project must yield a recovery lease");
+        };
+        drop(lease);
+        drop(sibling);
+        drop(permit);
     }
 
     #[test]
