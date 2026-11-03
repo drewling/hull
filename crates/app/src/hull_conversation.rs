@@ -457,6 +457,7 @@ impl HullConversationView {
 
     fn startup_load(&self, cx: &mut Context<Self>) -> Task<()> {
         let controller = self.controller.clone();
+        let composer_edit_generation = self.composer_edit_generation;
         cx.spawn(async move |this, cx| {
             let result = async {
                 controller.recover_after_restart().await?;
@@ -479,11 +480,16 @@ impl HullConversationView {
                         this.unread = false;
                         this.draft_revision = draft.revision;
                         this.draft_text.clone_from(&draft.text);
-                        let editor = this.editor.clone();
-                        let _ = this.window_handle.update(cx, |_, window, cx| {
-                            editor
-                                .update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
-                        });
+                        if this.composer_edit_generation == composer_edit_generation {
+                            let editor = this.editor.clone();
+                            let _ = this.window_handle.update(cx, |_, window, cx| {
+                                editor.update(cx, |editor, cx| {
+                                    editor.set_value(draft.text, window, cx);
+                                });
+                            });
+                        } else {
+                            this.save_draft(cx);
+                        }
                     }
                     Err(_) => {
                         this.history_load = HistoryLoad::Failed;
@@ -1880,7 +1886,8 @@ fn is_editable_unadmitted_turn(turn: &HostConversationTurn) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::{Runtime, ShutdownMode, Store};
+    use std::time::{Duration, Instant};
 
     fn test_controller() -> (
         tempfile::TempDir,
@@ -1897,6 +1904,112 @@ mod tests {
             .expect("test Runtime starts");
         let controller = HullConversationController::new(runtime, executor.handle().clone());
         (root, executor, controller)
+    }
+
+    #[gpui::test]
+    fn draft_typed_during_startup_load_survives_runtime_restart(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("isolated chat data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("test Runtime starts");
+        let controller =
+            HullConversationController::new(runtime.clone(), executor.handle().clone());
+        let startup_controller = controller.clone();
+        let (host, window) = test_cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(startup_controller, window, cx));
+            ConversationHost { view }
+        });
+        let expected_draft = "Draft typed while conversation history loads";
+
+        window.update(|window, cx| {
+            let view = host.read(cx).view.clone();
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let composer_focused = window.update(|window, cx| {
+            let view = host.read(cx).view.read(cx);
+            view.editor.read(cx).focus_handle(cx).is_focused(window)
+        });
+        assert!(composer_focused, "composer should receive simulated input");
+        window.simulate_input(expected_draft);
+
+        let input_state = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                matches!(view.history_load, HistoryLoad::Loading),
+                view.editor.read(cx).value().to_string(),
+            )
+        });
+        assert_eq!(input_state, (true, expected_draft.to_owned()));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let _ = executor.block_on(controller.load_draft());
+            window.run_until_parked();
+            if window
+                .update(|_, cx| host.read(cx).view.read(cx).history_load != HistoryLoad::Loading)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "conversation startup load did not finish"
+            );
+        }
+
+        let composer_value = window.update(|_, cx| {
+            host.read(cx)
+                .view
+                .read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert_eq!(composer_value, expected_draft);
+
+        let save_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            window.run_until_parked();
+            let saved = executor
+                .block_on(controller.load_draft())
+                .expect("draft can be read before Runtime restart");
+            if saved.text == expected_draft {
+                break;
+            }
+            assert!(
+                Instant::now() < save_deadline,
+                "startup draft edit was not persisted"
+            );
+        }
+
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("first Runtime shuts down cleanly");
+        let reopened_runtime = Runtime::new(
+            Store::open(root.path().join("hull.sqlite"))
+                .expect("Store reopens from same data directory"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("Runtime reopens from same data directory");
+        let reopened_controller =
+            HullConversationController::new(reopened_runtime.clone(), executor.handle().clone());
+        let reopened_draft = executor
+            .block_on(reopened_controller.load_draft())
+            .expect("draft loads after Runtime restart");
+        assert_eq!(reopened_draft.text, expected_draft);
+        executor
+            .block_on(reopened_runtime.shutdown(ShutdownMode::Drain))
+            .expect("reopened Runtime shuts down cleanly");
     }
 
     fn pending_turn(command_id: CommandId) -> HostConversationTurn {
