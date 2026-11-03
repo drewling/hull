@@ -243,100 +243,6 @@ async fn default_user_model_identity_and_controls_survive_runtime_restart() {
 }
 
 #[tokio::test]
-async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evidence() {
-    let directory = tempfile::tempdir().unwrap();
-    let fixture = Box::pin(ingestion_fixture(&directory)).await;
-
-    let automatic_answer = answer_payload(
-        &fixture.automatic,
-        Actor::System,
-        hull_core::AnswerOrigin::Automatic {
-            delegating_authority: Actor::User,
-        },
-    );
-    assert!(matches!(
-        fixture
-            .runtime
-            .submit(RuntimeCommand::AnswerDecision(automatic_answer.clone()))
-            .await,
-        Err(RuntimeError::Store(StoreError::AutonomyNotEnabled))
-    ));
-    fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer_payload(
-            &fixture.manual,
-            Actor::User,
-            hull_core::AnswerOrigin::Manual,
-        )))
-        .await
-        .unwrap();
-    let policy = fixture.runtime.away_policy().await.unwrap();
-    fixture
-        .runtime
-        .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(hull_core::AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-    fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(automatic_answer))
-        .await
-        .unwrap();
-
-    let first = fixture
-        .runtime
-        .ingest_user_behavior(
-            CommandId::new(),
-            fixture.model,
-            fixture.scope.clone(),
-            fixture.source.clone(),
-            fixture.before_answers.event_cursor,
-            fixture.before_answers.state_revision,
-            100,
-        )
-        .await
-        .unwrap();
-    assert_eq!(first.recorded, 1);
-    assert!(first.next_cursor > fixture.before_answers.event_cursor);
-
-    let after_first = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    let replay = fixture
-        .runtime
-        .ingest_user_behavior(
-            CommandId::new(),
-            fixture.model,
-            fixture.scope.clone(),
-            fixture.source,
-            fixture.before_answers.event_cursor,
-            after_first.state_revision,
-            100,
-        )
-        .await
-        .unwrap();
-    assert!(replay.next_cursor > fixture.before_answers.event_cursor);
-    let evidence = fixture
-        .runtime
-        .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(evidence.episodes.len(), 1);
-    assert_eq!(evidence.episodes[0].selection_or_correction(), "keep");
-    assert_eq!(
-        evidence.episodes[0].trust(),
-        hull_core::EvidenceTrust::ObservedUserChoice
-    );
-}
-
-#[tokio::test]
 async fn durable_cursor_ingests_only_answers_committed_after_source_registration() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
@@ -362,6 +268,37 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
     let answer_receipt = fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+    let automatic_answer = answer_payload(
+        &fixture.automatic,
+        Actor::System,
+        hull_core::AnswerOrigin::Automatic {
+            delegating_authority: Actor::User,
+        },
+    );
+    assert!(matches!(
+        fixture
+            .runtime
+            .submit(RuntimeCommand::AnswerDecision(automatic_answer.clone()))
+            .await,
+        Err(RuntimeError::Store(StoreError::AutonomyNotEnabled))
+    ));
+    let policy = fixture.runtime.away_policy().await.unwrap();
+    fixture
+        .runtime
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let automatic_receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(automatic_answer))
         .await
         .unwrap();
 
@@ -398,6 +335,30 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         .unwrap();
     assert_eq!(cursor.checkpoint_cursor, progress.next_cursor);
     assert_eq!(cursor.checkpoint_revision, 1);
+    let skipped_automatic = fixture
+        .runtime
+        .ingest_user_behavior_from_cursor_through(
+            CommandId::new(),
+            fixture.model,
+            ModelScope::Project(project),
+            fixture.source.clone(),
+            progress.state_revision,
+            100,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(skipped_automatic.recorded, 0);
+    assert_eq!(
+        skipped_automatic.next_cursor,
+        automatic_receipt.last_cursor.unwrap()
+    );
+    let cursor = fixture
+        .runtime
+        .user_behavior_cursor(project, fixture.model, fixture.source.id())
+        .await
+        .unwrap();
+    assert_eq!(cursor.checkpoint_cursor, skipped_automatic.next_cursor);
     let evidence = fixture
         .runtime
         .user_model_evidence_page(
@@ -748,25 +709,46 @@ async fn failed_learning_registration_is_reported_without_blocking_manual_answer
 async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
     fixture
         .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer_payload(
-            &fixture.manual,
-            Actor::User,
-            hull_core::AnswerOrigin::Manual,
-        )))
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: fixture.before_answers.state_revision,
+            before_answer: Some(answer.answer.command),
+            reactivate_removed: false,
+            source: fixture.source.clone(),
+        })
         .await
         .unwrap();
+    let registered = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let answer_receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+    let project = fixture.manual.scope.project();
     let ingested = fixture
         .runtime
-        .ingest_user_behavior(
+        .ingest_user_behavior_from_cursor_through(
             CommandId::new(),
             fixture.model,
-            fixture.scope.clone(),
+            ModelScope::Project(project),
             fixture.source.clone(),
-            fixture.before_answers.event_cursor,
-            fixture.before_answers.state_revision,
+            registered.state_revision,
             100,
+            answer_receipt.last_cursor,
         )
         .await
         .unwrap();
@@ -965,8 +947,8 @@ async fn proposal_uses_configured_route_without_disclosure_approval() {
         .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
         .await
         .unwrap();
-    let project = match fixture.scope {
-        ModelScope::Project(project) => project,
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
         ModelScope::OwnerGlobal => unreachable!("fixture is project scoped"),
     };
     assert_eq!(
@@ -1313,25 +1295,49 @@ async fn runtime_forget_source_purges_model_content_and_survives_restart() {
 }
 
 async fn prepare_rewrite(fixture: &IngestionFixture) -> (ProjectId, TaskId, ModelStateRevision) {
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
     fixture
         .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer_payload(
-            &fixture.manual,
-            Actor::User,
-            hull_core::AnswerOrigin::Manual,
-        )))
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: fixture.before_answers.state_revision,
+            before_answer: Some(answer.answer.command),
+            reactivate_removed: false,
+            source: fixture.source.clone(),
+        })
         .await
         .unwrap();
+    let registered = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let answer_receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project scoped"),
+    };
     let ingestion = fixture
         .runtime
-        .ingest_user_behavior(
+        .ingest_user_behavior_from_cursor_through(
             CommandId::new(),
             fixture.model,
-            fixture.scope.clone(),
+            ModelScope::Project(project),
             fixture.source.clone(),
-            fixture.before_answers.event_cursor,
-            fixture.before_answers.state_revision,
+            registered.state_revision,
             100,
+            answer_receipt.last_cursor,
         )
         .await
         .unwrap();

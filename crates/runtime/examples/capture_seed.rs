@@ -988,22 +988,17 @@ async fn prepare_proposal_fixture(
         .await?;
     let model = model_snapshot.model;
     let scope = ModelScope::Project(project);
-
-    for index in [1, 9, 10] {
-        seed_answered_example(runtime, &questions[index].0).await?;
-    }
-
-    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     runtime
         .set_user_model_controls(
             CommandId::new(),
             model,
             scope.clone(),
-            snapshot.state_revision,
+            model_snapshot.state_revision,
             LearningControls::new(true, true),
         )
         .await?;
-    let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
+
+    let model_snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     let source = ModelSource::new(
         ModelSourceId::new(),
         scope.clone(),
@@ -1016,15 +1011,41 @@ async fn prepare_proposal_fixture(
         SourceStatus::Active,
         Timestamp::now(),
     )?;
+    runtime
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model,
+            scope: scope.clone(),
+            expected_state: model_snapshot.state_revision,
+            before_answer: None,
+            reactivate_removed: false,
+            source: source.clone(),
+        })
+        .await?;
+    let model_snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
+
+    for index in [1, 9, 10] {
+        seed_answered_example(runtime, &questions[index].0).await?;
+    }
+
     ingest_fixture_answers(
         runtime,
         model,
         scope.clone(),
         source.clone(),
-        model_snapshot.event_cursor,
-        snapshot.state_revision,
+        model_snapshot.state_revision,
     )
     .await?;
+
+    let sources = runtime
+        .user_model_sources_page(model, scope.clone(), None, 10)
+        .await?;
+    let source = sources
+        .sources
+        .into_iter()
+        .find(|source| source.status() == SourceStatus::Active)
+        .ok_or("manual-answer learning did not register its source")?;
     let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     let seat = questions[0].1;
     let task = TaskId::new();
@@ -1086,25 +1107,23 @@ async fn ingest_fixture_answers(
     model: hull_core::UserModelId,
     scope: ModelScope,
     source: ModelSource,
-    mut after: hull_core::EventCursor,
     mut expected_state: hull_core::ModelStateRevision,
 ) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let progress = runtime
-            .ingest_user_behavior(
+            .ingest_user_behavior_from_cursor_through(
                 CommandId::new(),
                 model,
                 scope.clone(),
                 source.clone(),
-                after,
                 expected_state,
                 100,
+                None,
             )
             .await?;
         if progress.recorded == 0 {
             return Ok(());
         }
-        after = progress.next_cursor;
         expected_state = progress.state_revision;
     }
 }
