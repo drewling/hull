@@ -118,7 +118,7 @@ fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
 }
 
 fn palette_no_matches(query: &str, theme: &Theme) -> impl IntoElement {
-    let query_preview = truncate_palette_query(query, 32);
+    let query_preview = crate::format::ellipsize(query, 32);
     div()
         .min_h(px(120.0))
         .flex_shrink_0()

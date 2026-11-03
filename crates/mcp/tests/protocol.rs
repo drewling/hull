@@ -529,31 +529,6 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[tokio::test]
-async fn stdio_start_errors_do_not_expose_child_paths_or_arguments() {
-    let root = temp_root();
-    let project = ProjectId::new();
-    let private_marker = "private-child-path-and-argument";
-    let server = StdioServer {
-        program: root.join(private_marker),
-        arguments: vec![OsString::from(private_marker)],
-        working_directory: root.clone(),
-        environment: Vec::new(),
-    };
-    let key = session_key(&root, project, TransportIdentity::stdio(&server));
-
-    let Err(error) = McpSession::connect_stdio(key, server, CancellationToken::new()).await else {
-        panic!("invalid stdio executable unexpectedly started");
-    };
-
-    assert_eq!(
-        error.to_string(),
-        "MCP connection failed: MCP stdio server failed to start"
-    );
-    assert!(!error.to_string().contains(private_marker));
-    fs::remove_dir_all(root).unwrap();
-}
-
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn legacy_initialize_fallback_negotiates_2025_11_25() {

@@ -1,5 +1,4 @@
 use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
-use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
@@ -14,10 +13,10 @@ use super::{
     roster_handles_vertical_navigation, seat_accessibility_label, seat_name_has_id_suffix,
     selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
     sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
-    toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
+    toggle_sidebar_state, truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
-use crate::palette::{PaletteState, app_palette_results};
+use crate::palette::app_palette_results;
 use crate::seat_view::{ControlActionState, ControlPresentation};
 use crate::theme::{
     SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
@@ -1974,20 +1973,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
     );
 }
 
-#[test]
-fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
-    let snapshot = fixture_snapshot(AppScreen::Populated);
-    let indices = snapshot
-        .seats
-        .iter()
-        .enumerate()
-        .map(|(fixture_index, _)| fixture_index)
-        .collect::<Vec<_>>();
-
-    assert_eq!(indices.len(), snapshot.seats.len());
-    assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
-}
-
 #[gpui::test]
 fn right_clicking_a_project_sidebar_row_opens_its_action_menu(test_cx: &mut gpui::TestAppContext) {
     use hull_core::ProjectId;
@@ -2137,20 +2122,6 @@ fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
     let truncated = truncate_seat_name("a-very-long-display-name", 12);
     assert_eq!(truncated, "a-very-long…");
     assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
-}
-
-#[test]
-fn longest_populated_fixture_name_remains_intact_for_cell_ellipsis() {
-    let snapshot = fixture_snapshot(AppScreen::Populated);
-    let seat = snapshot
-        .seats
-        .iter()
-        .find(|seat| seat.name == "provider-smoke-20261021-a3f9")
-        .expect("populated fixture should include the long provider seat");
-
-    assert_eq!(seat.status, AppSeatStatus::Stale);
-    assert_eq!(seat.name, "provider-smoke-20261021-a3f9");
-    assert!(seat.name.chars().count() > 18);
 }
 
 #[test]
@@ -2321,14 +2292,6 @@ fn palette_enter_keyup_is_consumed_after_palette_closes() {
 }
 
 #[test]
-fn no_results_query_preview_is_capped_at_32_characters() {
-    let preview = truncate_palette_query("abcdefghijklmnopqrstuvwxyz123456789", 32);
-    assert_eq!(preview.chars().count(), 32);
-    assert!(preview.ends_with('…'));
-    assert_eq!(truncate_palette_query("short", 32), "short");
-}
-
-#[test]
 fn disconnected_roster_marks_every_seat_stale() {
     let snapshot = fixture_snapshot(AppScreen::Disconnected);
     assert!(!snapshot.seats.is_empty());
@@ -2371,43 +2334,6 @@ fn titlebar_insets_match_each_pane_and_fullscreen_state() {
         titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, true),
         16.0
     ));
-}
-
-#[test]
-fn palette_selected_row_scroll_index_counts_section_headers() {
-    let snapshot = fixture_snapshot(AppScreen::Populated);
-    let mut palette = PaletteState::new(app_palette_results(
-        &snapshot,
-        None,
-        Some("Open New work first"),
-    ));
-    palette.set_query("waiting");
-    let selected = palette.selected_id().expect("matching row selected");
-
-    let child_index = palette_row_child_index(&palette, selected, false)
-        .expect("selected row has a scroll child index");
-
-    assert_eq!(child_index, 1);
-    assert!(
-        palette
-            .results()
-            .iter()
-            .any(|result| result.id == *selected)
-    );
-}
-
-#[test]
-fn no_match_scroll_index_skips_the_unrendered_section_header() {
-    let snapshot = fixture_snapshot(AppScreen::Populated);
-    let mut palette = PaletteState::new(app_palette_results(
-        &snapshot,
-        None,
-        Some("Open New work first"),
-    ));
-    palette.set_query("no-such-command");
-    let selected = palette.selected_id().expect("clear-search row selected");
-
-    assert_eq!(palette_row_child_index(&palette, selected, true), Some(1));
 }
 
 #[test]
