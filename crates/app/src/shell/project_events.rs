@@ -534,7 +534,25 @@ impl AppShell {
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
         self.refresh_model_pickers(&page.events, cx);
+        self.apply_project_event_selected_seat(
+            projection,
+            *project,
+            projection_is_current,
+            window,
+            cx,
+        );
+        cx.notify();
+        true
+    }
 
+    fn apply_project_event_selected_seat(
+        &mut self,
+        projection: &ProjectEventProjection<'_>,
+        project: ProjectId,
+        projection_is_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
             self.runtime_seats
@@ -563,10 +581,12 @@ impl AppShell {
                 view.update(cx, |view, cx| {
                     view.set_target(data, target, seat.clone(), window, cx);
                     if projection_is_current
-                        && let Some(plan) =
-                            projection.home.todo_plans.as_ref().ok().and_then(|plans| {
-                                plans.iter().find(|plan| plan.seat == target.seat)
-                            })
+                        && let Some(plan) = projection
+                            .home
+                            .todo_plans
+                            .as_ref()
+                            .ok()
+                            .and_then(|plans| plans.iter().find(|plan| plan.seat == target.seat))
                     {
                         view.apply_todo_plan(target, plan.plan.clone(), cx);
                     }
@@ -587,7 +607,7 @@ impl AppShell {
                 })
         });
         let selected_transcript_changed = selected_run.is_some_and(|run| {
-            page.events.iter().any(|envelope| {
+            projection.page.events.iter().any(|envelope| {
                 matches!(
                     &envelope.event,
                     hull_core::DomainEvent::TranscriptCommitted { run: committed, .. }
@@ -597,12 +617,10 @@ impl AppShell {
         });
         if selected_transcript_changed
             && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
-            && target.project == *project
+            && target.project == project
         {
             view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
         }
-        cx.notify();
-        true
     }
 
     fn refresh_model_pickers(&self, events: &[hull_core::EventEnvelope], cx: &mut Context<Self>) {
