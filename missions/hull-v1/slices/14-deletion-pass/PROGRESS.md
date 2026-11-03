@@ -38,7 +38,7 @@ Status: active. Target: 50k+ lines removed. Measured 09:25Z from `gh`: 37 merged
 - [x] 18. Schema migrations: #1266 (-599) initializes fresh databases from the current schema; `schema_migration.rs` is now 119 lines
 - [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
-- [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
+- [x] 21. Proof scaffolding in production code, core-lint-and-panics: capture-only app fixtures are now compiled for tests and `offscreen-capture`, not normal builds; persisted `AcceptWork` behavior remains live.
 - [x] 22. Cancelled by Tayo: Settings shortcuts editor and provider profiles stay (0)
 - [x] 23. Workflows and terminal modules, core-impl-3 (audited, 0 lines, terminal.rs gone in #1224)
 
@@ -68,6 +68,7 @@ Status: active. Target: 50k+ lines removed. Measured 09:25Z from `gh`: 37 merged
 - #1284 removes 163 lines from `crates/store/tests/transaction_replay.rs`: three direct-SQL/internal receipt-validation mirrors. Public-path replay, atomicity, transcript, staged-write and persistence proof remain. Local fmt, strict Store Clippy, and the focused 15-test acceptance module passed; CI is pending.
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
 - Runtime hooks follow-through (this PR) removes 105 lines from `crates/runtime/src/tests/hooks.rs`. Exit-code-2 parser mappings remain covered by unit tests; retained JSON-veto Runtime tests verify provider blocking, transcript reason, no write, and no effect dispatch.
+- Item 21 (current change) moves the static screenshot roster and provider-usage fixtures out of normal app builds while retaining the `scripts/ui-capture` route. `cargo test -p hull-app`: 547 passed, 3 ignored; default and all-feature checks plus strict app Clippy passed. #1229 already moved the web-search proof suite; persisted `AcceptWork` code remains because it backs live behavior.
 
 ## Read-only store audit (2026-11-03)
 
