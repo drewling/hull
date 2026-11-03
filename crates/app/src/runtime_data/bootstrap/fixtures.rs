@@ -70,7 +70,6 @@ impl Provider for StartProofProvider {
 }
 
 pub(super) struct ComposerStartFixture {
-    pub(super) root: std::path::PathBuf,
     pub(super) executor: tokio::runtime::Runtime,
     pub(super) runtime: Runtime,
     pub(super) store: Store,
@@ -167,7 +166,6 @@ impl ComposerStartFixture {
             root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
         };
         Self {
-            root,
             executor,
             runtime,
             store,
