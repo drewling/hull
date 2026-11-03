@@ -41,7 +41,6 @@ impl HullConversationView {
                     .child(
                         Textarea::new(&self.editor)
                             .w_full()
-                            .disabled(self.history_load != HistoryLoad::Ready)
                             .h(px(editor_height))
                             .text_size(px(COMPOSER_INPUT_SIZE))
                             .appearance(false)
