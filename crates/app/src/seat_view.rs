@@ -2009,7 +2009,7 @@ mod tests {
         });
         reopened_window
             .condition(&reopened_view, |view, cx| {
-                crate::transcript::tests::has_load_error(&view.transcript.read(cx))
+                crate::transcript::tests::has_load_error(view.transcript.read(cx))
             })
             .await;
         reopened_window.update(|_, cx| {

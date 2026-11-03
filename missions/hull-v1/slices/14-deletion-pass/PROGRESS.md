@@ -119,4 +119,5 @@ Status: active. Target: 50k+ lines removed. Measured 14:00Z from `gh`: since 10:
 - #1320 removed the Shortcuts conflicts-only filter chip (-42 code). #1315 ticked the Providers frames in Slice 11.
 - #1333 fit the Hull chat composer to the chat column. #1345 fixed the seat message box clipping its third line (+8 px height).
 - Project home no longer renders the Seat plans section (ia.md Project home item 4), net -191. The seat view's own plan strip and its loader stay.
-- Sidebar footer provider usage chip removed (this PR, net -523): not in ia.md, sidebar.md, GOAL or GOAL-V2. Cost stays on Project home and the seat view; the context ring is separate. Runtime provider_usage_snapshot and the CLI pipe stay.
+- Item 14 (Project home), part 2: removed the Seats list from Project home (ia.md item 4) with its dead helpers, the seat preselect path in New work and its test, net -260. The header still shows working/idle counts. Remaining item 14: legacy rootless fallback is core-app-split's.
+- Sidebar footer provider usage chip removed (#1351, net -523): not in ia.md, sidebar.md, GOAL or GOAL-V2. Cost stays on Project home and the seat view; the context ring is separate. Runtime provider_usage_snapshot and the CLI pipe stay.
