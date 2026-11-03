@@ -14,7 +14,7 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 
 - `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` checks the proposed destination, redacted query secrets, and exactly one HTTP request using the redirect fixture.
 - `search_429_cools_one_route_before_fallback_and_skips_its_next_attempt` and `search_429_without_retry_after_uses_default_cooldown_without_hot_retry` check `Retry-After` and the 60-second default without hot retries. `fetch_output_budget_truncates_a_twenty_thousand_token_fixture` checks reported truncation just above the 80 KiB output budget, below the 2 MiB body cap. `cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart` retains the hostile-page untrusted-evidence path.
-- After syncing staging, `git diff --check` and JSON parsing passed. Cargo tests have not run on the merged branch yet because other seats' Cargo builds are active.
+- Validation on the synced PR head (3 Nov 2026): formatting, `git diff --check`, fixture JSON parsing, strict Runtime Clippy, and the Runtime all-target suite passed with the private fixture target directory. No live Exa/Tavily 429 or running-App acceptance was exercised.
 
 ## Open gaps
 
