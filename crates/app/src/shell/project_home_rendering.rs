@@ -7,6 +7,7 @@ pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     project_home_title_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
@@ -33,7 +34,14 @@ pub(super) fn project_home_view(
             project_home_title_focus,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell, window, cx));
+        content = content.child(project_home_sections(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ));
     }
     div()
         .id("project-home-scroll")
@@ -423,6 +431,7 @@ fn project_home_sections(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -624,6 +633,17 @@ fn project_home_sections(
 
     sections = sections
         .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
+    sections = sections.child(
+        super::project_recently_done_rendering::project_home_recently_done(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ),
+    );
+
     sections
 }
 

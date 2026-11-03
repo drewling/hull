@@ -80,6 +80,8 @@ mod project_home_age;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
+mod project_recently_done_detail;
+mod project_recently_done_rendering;
 mod project_root_recovery;
 mod project_scope_slices;
 mod seat_control_feedback;
@@ -245,6 +247,8 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    recently_done_detail_task: Option<Task<()>>,
+    recently_done_detail_request_epoch: u64,
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
@@ -444,6 +448,8 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            recently_done_detail_task: None,
+            recently_done_detail_request_epoch: 0,
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
