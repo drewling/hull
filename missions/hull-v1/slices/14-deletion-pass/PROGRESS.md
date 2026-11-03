@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 4,774 deleted lines across merged PRs #1219, #1222, #1223, #1230, and #1227. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 5,032 deleted lines across merged PRs #1219, #1222, #1223, #1230, #1227, and #1231. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -51,3 +51,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 4,774 deleted lines 
 - #1221 removed redundant manifest declarations and a direct feature request. Merged into `staging` at 2026-11-03 04:45 UTC; GitHub records no independent review.
 - #1230 removed 227 net lines from runtime compaction checkpoint lineage gates. Merged into `staging` at 2026-11-03 05:49 UTC; GitHub records no independent review.
 - #1227 removed 3,073 net lines by deleting the Store routine-send ledger. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases. Merged into `staging` at 2026-11-03 05:58 UTC; GitHub records no independent review.
+- #1231 removed 258 lines by deleting Store compaction lineage enforcement. Merged into `staging` at 2026-11-03 06:07 UTC; GitHub records no independent review.
