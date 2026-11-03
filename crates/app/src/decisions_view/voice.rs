@@ -14,7 +14,6 @@ use crate::{
     voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
 };
 
-const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -167,9 +166,14 @@ impl DecisionsView {
                 Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
             ),
             VoiceState::Recording { started, .. } => {
-                let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
+                let seconds = started
+                    .elapsed()
+                    .as_secs()
+                    .min(hull_runtime::MAX_VOICE_RECORDING_DURATION.as_secs());
                 let status = if self.inbox_voice.dictate_hold_active {
-                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                    let remaining = hull_runtime::MAX_VOICE_RECORDING_DURATION
+                        .as_secs()
+                        .saturating_sub(seconds);
                     if remaining <= 5 {
                         format!("Listening. {remaining}s left")
                     } else {
@@ -417,11 +421,7 @@ impl DecisionsView {
                             }
                             _ => return false,
                         };
-                        if started.elapsed() >= MAX_RECORDING {
-                            this.notices.confirm_action(
-                                "Stopped at 30 seconds. Dictate again to continue.",
-                                Instant::now(),
-                            );
+                        if started.elapsed() >= hull_runtime::MAX_VOICE_RECORDING_DURATION {
                             this.stop_answer_recording(app);
                             return false;
                         }
@@ -502,7 +502,12 @@ impl DecisionsView {
             return;
         }
         match result {
-            Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
+            Ok(VoiceUpdate::Draft {
+                target,
+                text,
+                reached_duration_limit,
+                ..
+            }) if target == context.target => {
                 if let Some((replacement, cursor)) =
                     replace_at_selection(&context.previous_text, context.selection, text.as_str())
                 {
@@ -517,6 +522,12 @@ impl DecisionsView {
                         editor.replace_all(replacement, window, cx);
                         editor.set_selected_range(cursor..cursor, cx);
                     });
+                    if reached_duration_limit {
+                        self.notices.confirm_action(
+                            crate::voice_controls::duration_limit_notice(),
+                            Instant::now(),
+                        );
+                    }
                 } else {
                     self.inbox_voice.context = None;
                     self.inbox_voice.state = VoiceState::Failed;
@@ -1002,6 +1013,7 @@ mod tests {
                     .map(|context| context.attempt),
                 view.inbox_voice.state,
                 view.state.answer_status.clone(),
+                view.notices.toast.as_ref().map(|toast| toast.text.clone()),
             )
         });
         assert_eq!(current.0, Some(new_attempt));
@@ -1011,6 +1023,10 @@ mod tests {
         assert_eq!(
             current.2.as_deref(),
             Some("Recording cancelled. Your answer draft is unchanged.")
+        );
+        assert_eq!(
+            current.3, None,
+            "cancelled completion must not report a limit"
         );
 
         let transcript = TranscriptText::new("spoken words", 64).expect("valid transcript");
@@ -1023,6 +1039,7 @@ mod tests {
                         session: new_session,
                         target: new_target,
                         text: transcript,
+                        reached_duration_limit: true,
                     }),
                     window,
                     cx,
@@ -1041,6 +1058,7 @@ mod tests {
                 view.state.answer_status.clone(),
                 view.answer_task.is_none(),
                 view.confirmation.is_none(),
+                view.notices.toast.as_ref().map(|toast| toast.text.clone()),
             )
         });
         assert_eq!(inserted.0, "prefix spoken words suffix");
@@ -1058,6 +1076,10 @@ mod tests {
         assert!(
             inserted.6,
             "transcript completion must not open confirmation"
+        );
+        assert_eq!(
+            inserted.7.as_deref(),
+            Some("Stopped at 60 seconds. Dictate again to continue.")
         );
     }
 

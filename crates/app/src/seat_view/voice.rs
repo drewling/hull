@@ -9,7 +9,7 @@ use hull_core::{DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, V
 use super::SeatView;
 use crate::{shell::runtime_data::VoiceTaskError, voice_controls::VoiceControlState};
 
-const MAX_RECORDING: Duration = Duration::from_secs(30);
+const MAX_RECORDING: Duration = hull_runtime::MAX_VOICE_RECORDING_DURATION;
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
@@ -153,6 +153,7 @@ impl SeatView {
         ) {
             return;
         }
+        self.composer_notice = None;
         self.voice_attempt = self.voice_attempt.wrapping_add(1);
         let attempt = self.voice_attempt;
         let target = VoiceTarget::composer(
@@ -357,7 +358,12 @@ impl SeatView {
                         return;
                     }
                     match result {
-                        Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
+                        Ok(VoiceUpdate::Draft {
+                            target,
+                            text,
+                            reached_duration_limit,
+                            ..
+                        }) if target == context.target => {
                             let mut replacement = context.previous_text.clone();
                             let range = context.selection.clone();
                             if range.start <= range.end && range.end <= replacement.len()
@@ -375,6 +381,11 @@ impl SeatView {
                                     editor.replace_all(replacement, window, app);
                                     editor.set_selected_range(cursor..cursor, app);
                                 });
+                                if reached_duration_limit {
+                                    this.composer_notice = Some(
+                                        crate::voice_controls::duration_limit_notice(),
+                                    );
+                                }
                             } else {
                                 this.voice_context = None;
                                 this.voice_state = SeatVoiceState::Failed;
@@ -492,9 +503,6 @@ impl SeatView {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
-                            this.composer_notice = Some(
-                                "Stopped at 30 seconds. Dictate again to continue.".to_owned(),
-                            );
                             this.stop_voice_capture(app);
                             return false;
                         }

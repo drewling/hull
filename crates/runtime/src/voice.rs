@@ -10,7 +10,8 @@ use hull_voice::{CaptureOptions, CaptureSession, ParakeetModelFiles, ParakeetTra
 use thiserror::Error;
 use tokio::sync::Mutex;
 
-const MAX_RECORDING: Duration = Duration::from_secs(30);
+use super::MAX_VOICE_RECORDING_DURATION;
+
 const TRANSCRIPT_LIMIT_BYTES: u64 = 16 * 1024;
 const MODEL_DIRECTORY: &str = "voice/parakeet-v3-int8";
 
@@ -103,7 +104,7 @@ impl VoiceRuntime {
                 let cancellation = cancellation.clone();
                 move || {
                     CaptureSession::start_cancellable(
-                        CaptureOptions::with_max_duration(MAX_RECORDING),
+                        CaptureOptions::with_max_duration(MAX_VOICE_RECORDING_DURATION),
                         cancellation,
                     )
                     .map_err(map_capture_error)
@@ -173,6 +174,7 @@ impl VoiceRuntime {
                 return Err(VoiceOperationError::WorkerFailed);
             }
         };
+        let reached_duration_limit = audio.reached_duration_limit();
         if cancellation.is_cancelled() {
             self.clear_if_current(session_id).await;
             return Err(VoiceOperationError::Cancelled);
@@ -186,8 +188,7 @@ impl VoiceRuntime {
             .collect::<Vec<_>>();
         let format = PcmFormat::new(audio.sample_rate_hz(), 1)
             .map_err(|_| VoiceOperationError::TranscriptionFailed)?;
-        let limits = VoiceLimits::new(480_000, 480_000, TRANSCRIPT_LIMIT_BYTES)
-            .map_err(|_| VoiceOperationError::TranscriptionFailed)?;
+        let limits = voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, format)?;
         let request = TranscriptionRequest::new(
             session.id(),
             format,
@@ -227,6 +228,7 @@ impl VoiceRuntime {
             session: session.id(),
             target: session.target().clone(),
             text,
+            reached_duration_limit,
         })
     }
 
@@ -297,6 +299,22 @@ impl VoiceRuntime {
         *loaded = Some(Arc::clone(&transcriber));
         Ok(transcriber)
     }
+}
+
+fn voice_limits_for_duration(
+    duration: Duration,
+    format: PcmFormat,
+) -> Result<VoiceLimits, VoiceOperationError> {
+    let max_audio_frames = duration
+        .as_nanos()
+        .checked_mul(u128::from(format.sample_rate_hz()))
+        .map(|frames| frames / 1_000_000_000)
+        .and_then(|frames| u64::try_from(frames).ok())
+        .filter(|frames| *frames > 0)
+        .ok_or(VoiceOperationError::TranscriptionFailed)?;
+
+    VoiceLimits::new(max_audio_frames, max_audio_frames, TRANSCRIPT_LIMIT_BYTES)
+        .map_err(|_| VoiceOperationError::TranscriptionFailed)
 }
 
 impl super::Runtime {
@@ -421,6 +439,34 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+
+    #[test]
+    fn transcription_budget_matches_selected_capture_duration() {
+        let format = PcmFormat::new(16_000, 1).expect("valid PCM format");
+        let limits = voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, format)
+            .expect("selected capture duration has a representable frame budget");
+
+        assert_eq!(limits.max_audio_frames(), 960_000);
+        assert_eq!(limits.max_chunk_frames(), 960_000);
+
+        let alternate_format = PcmFormat::new(48_000, 1).expect("valid PCM format");
+        let alternate_limits =
+            voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, alternate_format)
+                .expect("selected capture duration has a representable frame budget");
+        assert_eq!(alternate_limits.max_audio_frames(), 2_880_000);
+    }
+
+    #[test]
+    fn transcription_budget_rejects_unrepresentable_durations() {
+        assert_eq!(
+            voice_limits_for_duration(Duration::ZERO, PcmFormat::new(16_000, 1).unwrap()),
+            Err(VoiceOperationError::TranscriptionFailed)
+        );
+        assert_eq!(
+            voice_limits_for_duration(Duration::MAX, PcmFormat::new(16_000, 1).unwrap()),
+            Err(VoiceOperationError::TranscriptionFailed)
+        );
+    }
 
     #[tokio::test]
     async fn cancellation_during_model_load_prevents_capture_start() {
