@@ -4,10 +4,12 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Reco
 
 ## Dependency audit (2026-11-03)
 
-- `cargo tree -d` on `origin/staging` reported 77 package headings across 39 crate names; 22 names have multiple distinct versions. Examples: `base64` 0.22/0.23, `bzip2` 0.4/0.6, `getrandom` 0.2/0.3/0.4, `itertools` 0.11/0.13/0.14, and `objc2` 0.5/0.6. Most are upstream-selected; no safe version unification was identified.
-- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source imports manually. Removed the unused direct `jiff-tzdb` and `sherpa-onnx-sys` entries, both still required transitively, and the duplicate provider `tokio` dev-dependency.
-- Removed the direct `tokio-util` `codec` feature request because Hull source does not use its codec API. `h2`/Reqwest still enable it transitively, so the resolved feature set is unchanged. No other safe feature reduction was identified.
-- This batch cleans manifest declarations, not resolved packages; no package or compiled feature was removed from the graph.
+- Before this follow-through, `cargo tree -d --workspace` reported 123 duplicate package/version headings across 57 crate names on the host, and 252 headings across 114 names with `--target all`. Most duplicate versions are upstream- or target-selected; no safe version unification was found.
+- `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source use manually. PR #1221 removed direct `jiff-tzdb` and `sherpa-onnx-sys` declarations, the duplicate provider `tokio` dev-dependency, and Hull's direct `tokio-util` codec feature request. Those changes alone did not remove resolved packages or features.
+- This follow-through removes the app's unused direct `objc2` pin. `objc2-app-kit` still enables `objc2/std`, and the resolved `objc2 v0.6.5` remains in `Cargo.lock`; only the direct manifest edge is removed.
+- Sherpa's vendored `zip` build dependency now disables defaults and enables only `deflate-flate2-zlib-rs`. The pinned iOS archive uses Stored or Deflate entries, so extraction and iOS support remain. The resolved graph drops 17 package versions previously pulled by ZIP defaults, including `zstd`, `zopfli`, `deflate64`, and alternate crypto versions.
+- After these changes, `cargo tree -d --workspace` reports 118 duplicate package/version headings across 55 crate names on the host; `--target all` reports 230 headings across 103 names. `portable_pty` stays until core-impl-3's planned `terminal.rs` deletion.
+- Validation passed: `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`, strict `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `RUST_TEST_THREADS=1 cargo test --locked --workspace`.
 
 ## Batch 1 (est. lines)
 
@@ -38,6 +40,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Reco
 - [ ] Never-called `pub` items and one-impl traits, all crates
 - [ ] Error taxonomies and wrappers, all crates
 
-## Open PRs
+## Recent PRs
 
-- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open. Merged into `staging` at 2026-11-03 04:17 UTC.
+- #1221 removed redundant manifest declarations and a direct feature request. Merged into `staging` at 2026-11-03 04:45 UTC. GitHub records no independent review for this PR, and its reviewer queue item remains in progress.
