@@ -260,6 +260,9 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             has_credential_metadata: true,
         }],
     };
+    let project_contexts = data.project_contexts.clone();
+    let dispatch_nudge = project_contexts.changed().notified();
+    tokio::pin!(dispatch_nudge);
 
     let lead_task = TaskId::new();
     let started = data
@@ -292,6 +295,9 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         .await
         .unwrap();
     started.completion.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(1), &mut dispatch_nudge)
+        .await
+        .expect("completed foreground run nudges the due-wake consumer");
     assert!(
         offered_tools
             .lock()
