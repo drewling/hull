@@ -9,7 +9,6 @@ description = "Local voice transcription adapter for Hull"
 [dependencies]
 hull-core = { path = "../core" }
 sherpa-onnx.workspace = true
-sherpa-onnx-sys.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 
