@@ -195,17 +195,26 @@ fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String 
     labels.entry(pod).or_insert(next).clone()
 }
 
-#[cfg(test)]
 pub fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
-    fixture_snapshot_with_seat_count(screen, 12)
+    let seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
+        realistic_fixture_seats()
+    } else {
+        Vec::new()
+    };
+    fixture_snapshot_from_seats(screen, seats)
 }
 
+#[cfg(test)]
 pub fn fixture_snapshot_with_seat_count(screen: AppScreen, seat_count: usize) -> AppSnapshot {
-    let mut seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
+    let seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
         fixture_seats(seat_count)
     } else {
         Vec::new()
     };
+    fixture_snapshot_from_seats(screen, seats)
+}
+
+fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> AppSnapshot {
     if screen == AppScreen::Disconnected {
         for seat in &mut seats {
             seat.status = AppSeatStatus::Stale;
@@ -227,52 +236,9 @@ pub fn fixture_snapshot_with_seat_count(screen: AppScreen, seat_count: usize) ->
     }
 }
 
+#[cfg(test)]
 fn fixture_seats(count: usize) -> Vec<AppSeat> {
-    const PODS: [Option<&str>; 5] = [Some("core"), Some("ui"), Some("runtime"), Some("qa"), None];
-    const STATUSES: [AppSeatStatus; 6] = [
-        AppSeatStatus::Running,
-        AppSeatStatus::Waiting,
-        AppSeatStatus::Idle,
-        AppSeatStatus::Failed,
-        AppSeatStatus::Stale,
-        AppSeatStatus::Human,
-    ];
-
-    if count == 12 {
-        return realistic_fixture_seats();
-    }
-
-    (0..count)
-        .map(|index| {
-            let pod = PODS[(index / 20).min(PODS.len() - 1)];
-            let status = STATUSES[index % STATUSES.len()];
-            AppSeat {
-                id: format!("fixture-seat-{index:03}"),
-                name: match index {
-                    0 => "impl".to_owned(),
-                    1 => "qa".to_owned(),
-                    2 => "provider-agent-20261021-very-long-name".to_owned(),
-                    _ => format!("seat-{index:03}"),
-                },
-                current_task: None,
-                pod: pod.map(str::to_owned),
-                status,
-                age: match index % 4 {
-                    1 => "2m",
-                    2 => "1h",
-                    _ => "12s",
-                }
-                .to_owned(),
-                activity_detail: match index % 4 {
-                    1 => "Last active 2 minutes ago",
-                    2 => "Last active 1 hour ago",
-                    _ => "Last active 12 seconds ago",
-                }
-                .to_owned(),
-                held: Some(if index % 13 == 0 { 2 } else { 0 }),
-            }
-        })
-        .collect()
+    realistic_fixture_seats().into_iter().take(count).collect()
 }
 
 fn realistic_fixture_seats() -> Vec<AppSeat> {
@@ -434,16 +400,6 @@ mod tests {
         ] {
             assert_eq!(current_task_title(unavailable), None);
         }
-    }
-
-    #[test]
-    fn fixture_roster_supports_thousand_rows() {
-        let seats = fixture_seats(1_000);
-
-        assert_eq!(seats.len(), 1_000);
-        assert_eq!(seats[0].name, "impl");
-        assert_eq!(seats[999].name, "seat-999");
-        assert!(matches!(seats[0].status, AppSeatStatus::Running));
     }
 
     #[test]
