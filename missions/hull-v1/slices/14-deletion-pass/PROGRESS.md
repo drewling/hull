@@ -56,6 +56,8 @@ Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged
 - #1243 deleted 197 lines from `crates/store/tests/user_model.rs` by removing schema 17, 37, and 42 migration-only tests. Schema 43 cursor-preservation coverage remains.
 - #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
 
+- #1259 removed 123 lines of duplicate work-routing coverage in core-qa's work routing tests (8 added).
+
 ## Open PRs
 
 - Item 24 follow-up (current change) removes the App-only transcript Undo confirmation, toolbar/overflow and palette action, focus bindings, Runtime App wrappers, and the 961-line `transcript/undo.rs` implementation. Runtime and Store undo support remain intact. It also removes the retired Undo capture scenarios and their `capture_seed` fixture path. This change removes 1,489 lines and adds 75 (1,414 net). Retained behavior coverage includes `message_and_code_copy_keep_the_latest_feedback`, `stop_stays_pending_until_runtime_send_completion`, `draft_survives_reopen_and_older_saves_cannot_replace_it`, `interrupted_run_persists_and_only_explicit_new_attempt_restarts_it`, and `search_result_copy_redacts_untrusted_urls_and_keeps_status_details` / `fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview` / `tool_error_copy_redacts_embedded_web_urls`. App tests: 559 passed, 3 ignored; formatting, strict App Clippy, and strict `hull-runtime` `capture_seed` example Clippy passed.
