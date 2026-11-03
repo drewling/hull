@@ -1,9 +1,9 @@
+use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
     Generation, OwnerFence, ProjectId, ProjectOperationRef, RunContext, RunId, Store, StoreError,
     Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
-    validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -124,7 +124,8 @@ impl Store {
                 fence.seat,
                 Timestamp::now(),
             )?;
-            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            let _source_queue_item =
+                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
             let attempt_state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -225,7 +226,8 @@ impl Store {
                 Timestamp::now(),
             )?;
             let context = load_run_context(&transaction, run)?;
-            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            let _source_queue_item =
+                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
             let attempt_state: String = transaction.query_row(
                 "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                 params![run.to_string(), attempt],

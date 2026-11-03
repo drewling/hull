@@ -489,13 +489,9 @@ impl Store {
         project: ProjectId,
         archived: bool,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("set_project_archived", &(project, archived))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let current: Option<Option<String>> = transaction
                 .query_row(
                     "SELECT archived_at FROM projects WHERE id=?1",
@@ -508,7 +504,6 @@ impl Store {
             };
             if current.is_some() == archived {
                 let receipt = project_receipt(command_id, None);
-                save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -537,7 +532,6 @@ impl Store {
                 DomainEvent::ProjectArchived { archived_at },
             )?;
             let receipt = project_receipt(command_id, Some(cursor));
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -554,13 +548,9 @@ impl Store {
         project: ProjectId,
         before: Option<ProjectId>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("reorder_project", &(project, before))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let mut statement = transaction.prepare(
                 "SELECT id FROM projects WHERE archived_at IS NULL ORDER BY sort_order,id",
             )?;
@@ -608,7 +598,6 @@ impl Store {
             }
             if unchanged {
                 let receipt = project_receipt(command_id, None);
-                save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -636,7 +625,6 @@ impl Store {
                 DomainEvent::ProjectReordered { before },
             )?;
             let receipt = project_receipt(command_id, Some(cursor));
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
