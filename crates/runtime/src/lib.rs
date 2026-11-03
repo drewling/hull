@@ -2204,6 +2204,7 @@ impl Runtime {
                 && !cancellation_committed
                 && !effect_uncertain
                 && !committed_turn
+                && !generation_activity_started
                 && provider_error.as_ref().is_some_and(|error| {
                     matches!(
                         error,
