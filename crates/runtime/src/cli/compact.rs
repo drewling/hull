@@ -27,10 +27,24 @@ pub(super) async fn saved(
 pub(super) async fn start(
     runtime: &Runtime,
     input: CompactContextInput,
+    acquired_holder: Option<String>,
 ) -> Result<Value, CliError> {
     let context = DecisionReadContext::for_local_user(vec![input.project])?;
-    runtime.remember_compact_request(&context, &input).await?;
-    dispatch(runtime, input).await
+    if let Err(error) = runtime.remember_compact_request(&context, &input).await {
+        if let Some(holder) = acquired_holder.as_deref() {
+            release_owner(runtime, input.project, input.owner, holder).await;
+        }
+        return Err(error.into());
+    }
+    let project = input.project;
+    let owner = input.owner;
+    let result = dispatch(runtime, input).await;
+    if result.is_ok()
+        && let Some(holder) = acquired_holder.as_deref()
+    {
+        release_owner(runtime, project, owner, holder).await;
+    }
+    result
 }
 
 pub(super) async fn retry(
@@ -43,7 +57,30 @@ pub(super) async fn retry(
     let input = runtime
         .recover_compact_request(&context, project, seat, command, CancellationToken::new())
         .await?;
-    dispatch(runtime, input).await
+    let owner = input.owner;
+    let result = dispatch(runtime, input).await;
+    if result.is_ok() {
+        release_owner(runtime, project, owner, &owner_holder(command)).await;
+    }
+    result
+}
+
+async fn release_owner(
+    runtime: &Runtime,
+    project: ProjectId,
+    owner: hull_core::OwnerFence,
+    holder: &str,
+) {
+    if let Err(error) = runtime
+        .release_owner(project, owner, holder.to_owned())
+        .await
+    {
+        tracing::debug!(%error, %project, %holder, "could not release CLI compaction owner lease");
+    }
+}
+
+pub(super) fn owner_holder(command: CommandId) -> String {
+    format!("cli-compact-{command}")
 }
 
 async fn dispatch(runtime: &Runtime, input: CompactContextInput) -> Result<Value, CliError> {
