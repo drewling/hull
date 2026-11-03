@@ -32,7 +32,7 @@ impl Runtime {
         self.store_call(|store| store.away_policy()).await
     }
 
-    /// Sets app-wide presence for the local user using the Store's replay-safe command contract.
+    /// Sets app-wide presence for the local user using optimistic revision checking.
     ///
     /// Runtime supplies the local-user actor rather than accepting an authority claim from the
     /// caller. Revision and interval validation remain owned by Store.
