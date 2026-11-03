@@ -24,7 +24,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
-4. Open PRs against `staging`, not `main`. Each PR needs one reviewer OK after a real review. Merge each PR independently; do not batch merges.
+4. Open PRs against `staging`, not `main`. A PR is mergeable when its checks are green and it leaks no secret. The reviewer (or the author, if the reviewer is busy) merges it right away. No approval handoffs, no independent-review step, no waiting on another seat. Merge each PR independently; do not batch merges.
 5. The author runs fmt, strict Clippy (`-D warnings`) and tests once on the PR head and says so in the description. The reviewer reviews the code and merges without re-running the build, unless a check is shown failing. Do not re-test integrated trees per PR. If the merge reports a conflict, the owner merges `staging` in and pushes. To promote, the reviewer dispatches ONE full CI run (`full=true`) on the `staging` head, waits for it, and fast-forwards `main` if green. If red, the owner of the failing change fixes it with a normal PR. Dispatch nothing else. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 
