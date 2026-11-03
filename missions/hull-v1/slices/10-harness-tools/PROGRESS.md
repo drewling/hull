@@ -21,6 +21,7 @@ State: in progress.
 ## Acceptance gaps
 
 - Demonstrate the complete real-App and CLI flow for edit, search, directory mapping, compaction, loop-stop and truthful cache read/write counts. No real-cheap-model end-to-end acceptance is established.
+- Real manual compaction (CLI, 3 Nov 2026, staging 57c5a6471, `hull` 14:32 CST, Haiku low, scratch store, 11 turns with 1.5K filler): `/compact` returned a receipt covering 73 messages, a `manual-compaction-*` usage row was recorded (output 413, cache write 25,946), and recall of a planted code passed. Not met: the next request was not smaller (35,389 tokens against 35,366 before compacting), so the "summary plus uncovered tail" claim does not hold on the real CLI path. Filed to core-impl-2. Rerun after the fix. App path not run.
 - Prove manual compaction and admitted checkpoint discovery/resume through App and CLI after restart. Crash-before-admission, cancellation/finalization races, non-Unix artifact privacy and cross-Runtime recovery remain open.
 - Prove the native App truncation warning and real-model flow. Source bounds and warning persistence do not prove recovery of an already admitted run.
 - Prove native Retry interaction and real-provider continuation for a loop-interrupted run. Inbox acknowledgement alone does not resume work; the explicit Retry action must preserve the answer draft and exact command binding.
