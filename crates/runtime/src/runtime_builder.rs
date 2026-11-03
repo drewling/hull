@@ -1,7 +1,7 @@
 use super::{
     ContentHash, McpServerRegistration, McpSession, McpTransportConfig, ProviderRegistration,
     Route, Runtime, RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user,
-    close_mcp_sessions, hooks, project_edit, shell, store_workers::StoreWorkerPool, terminal, todo,
+    close_mcp_sessions, hooks, project_edit, shell, store_workers::StoreWorkerPool, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, Semaphore, broadcast};
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio_util::sync::CancellationToken;
 
 fn ensure_project_tool_names_do_not_collide(
@@ -270,10 +270,7 @@ impl Runtime {
                 routine_scheduler_clock: Mutex::new(None),
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
-                terminals: Arc::new(terminal::TerminalRuntime::default()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
-                terminal_input_gate: AsyncMutex::new(()),
-                terminal_input_queue: Semaphore::new(16),
                 #[cfg(target_os = "macos")]
                 voice: super::voice::VoiceRuntime::new(&artifact_root),
                 #[cfg(test)]
