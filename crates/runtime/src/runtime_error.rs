@@ -147,8 +147,6 @@ pub enum RuntimeError {
     InvalidWorkExecutionInput,
     #[error("task execution input predates retry-option pinning and cannot be retried safely")]
     TaskRetryOptionsUnavailable,
-    #[error("user-model import selection is invalid: {0}")]
-    UserModelImport(#[source] crate::ImportParseError),
     #[error("user-model input or scope is invalid")]
     InvalidUserModelInput,
     #[error("user-model rewrite is unavailable for this provider route or policy")]
