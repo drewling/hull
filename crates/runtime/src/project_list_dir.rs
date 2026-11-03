@@ -110,7 +110,9 @@ fn list_dir_sync_with_cursor(
     cursor: Option<&serde_json::Value>,
 ) -> Result<String, ListDirError> {
     let (canonical_root, base) = resolve_base(root, selected).map_err(|()| ListDirError::Failed)?;
-    let scope = selected.unwrap_or(".");
+    let scope = selected
+        .filter(|selected| !selected.is_empty() && *selected != ".")
+        .unwrap_or(".");
     let root_identity = root_identity(&canonical_root);
     let walk_cursor = parse_walk_cursor(cursor, &root_identity, scope, depth)?;
     let start_walk_after = walk_cursor.as_ref().map(|state| state.walk_after.clone());
@@ -540,7 +542,7 @@ fn root_identity(root: &Path) -> String {
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
     let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
     let mut candidate = canonical_root.clone();
-    if let Some(selected) = selected {
+    if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
         let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;
         for component in relative.as_str().split('/') {
             candidate.push(component);
@@ -656,6 +658,14 @@ mod tests {
         fs::write(temp.path().join("z.txt"), "z").unwrap();
         fs::write(temp.path().join("src/a.rs"), "a").unwrap();
         let output = list_dir_sync(temp.path(), None, 2, 500).unwrap();
+        assert_eq!(
+            list_dir_sync(temp.path(), Some("."), 2, 500).unwrap(),
+            output
+        );
+        assert_eq!(
+            list_dir_sync(temp.path(), Some(""), 2, 500).unwrap(),
+            output
+        );
         assert!(output.find("src/").unwrap() < output.find("z.txt").unwrap());
         assert!(output.contains("node_modules/ [ignored]"));
         assert!(output.contains("src/\n  a.rs"));
