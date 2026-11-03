@@ -525,6 +525,110 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
 }
 
 #[tokio::test]
+async fn malformed_anthropic_tool_start_reports_redacted_shape_flags() {
+    let private_id = "toolu-private-id";
+    let private_name = "private_unrecognized_tool";
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":private_id,"name":private_name,"input":{}}}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let error = events
+        .into_iter()
+        .find_map(Result::err)
+        .expect("unrecognized tool name reports a protocol diagnostic");
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
+        panic!("expected a protocol diagnostic");
+    };
+    assert_eq!(diagnostic.event_type, "content_block_start");
+    assert_eq!(
+        diagnostic.anthropic_tool_use_start,
+        Some(crate::AnthropicToolUseStartDiagnostic {
+            index: crate::AnthropicToolIndexShape::Valid,
+            id: crate::AnthropicToolIdShape::NonEmpty,
+            name: crate::AnthropicToolNameMatch::NotRequested,
+        })
+    );
+    let formatted = [error.to_string(), format!("{error:?}")];
+    for text in &formatted {
+        assert!(!text.contains(private_id));
+        assert!(!text.contains(private_name));
+    }
+}
+
+#[tokio::test]
+async fn malformed_anthropic_tool_start_records_invalid_index_and_empty_id() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":"invalid","content_block":{"type":"tool_use","id":"","name":"lookup","input":{}}}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    let error = events
+        .into_iter()
+        .find_map(Result::err)
+        .expect("invalid index reports a protocol diagnostic");
+    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
+        panic!("expected a protocol diagnostic");
+    };
+    assert_eq!(
+        diagnostic.anthropic_tool_use_start,
+        Some(crate::AnthropicToolUseStartDiagnostic {
+            index: crate::AnthropicToolIndexShape::Invalid,
+            id: crate::AnthropicToolIdShape::Empty,
+            name: crate::AnthropicToolNameMatch::Requested,
+        })
+    );
+}
+
+#[tokio::test]
 async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
