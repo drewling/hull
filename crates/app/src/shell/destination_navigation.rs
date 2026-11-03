@@ -210,24 +210,16 @@ impl AppShell {
             } else {
                 hull_runtime::DecisionInboxFilter::WaitingOnYou
             };
-            let capture_retry_proposal = self.capture_retry_proposal;
             let inbox = cx.new(|cx| {
                 let mut view = match project_scope {
                     Some(project) => crate::decisions_view::DecisionsView::new_scoped(
                         data,
                         filter,
                         Some(project),
-                        capture_retry_proposal,
                         window,
                         cx,
                     ),
-                    None => crate::decisions_view::DecisionsView::new(
-                        data,
-                        filter,
-                        capture_retry_proposal,
-                        window,
-                        cx,
-                    ),
+                    None => crate::decisions_view::DecisionsView::new(data, filter, window, cx),
                 };
                 view.restore_session_snoozes(
                     self.session_snoozed_decisions.clone(),

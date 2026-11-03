@@ -495,10 +495,10 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
         .runtime
         .submit(generate_command(&h, RunId::new(), AttemptId::new()))
         .await;
-    assert!(matches!(
-        result,
-        Err(hull_runtime::RuntimeError::InvalidToolArguments)
-    ));
+    assert!(
+        result.is_ok(),
+        "task submission should return its receipt before tool dispatch validates the process input"
+    );
     assert!(
         !side_effect.exists(),
         "oversized input must not start the command"
@@ -514,7 +514,11 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
             .iter()
             .any(|event| matches!(&event.event, hull_core::DomainEvent::EffectIntent { .. }))
     );
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"
+    ));
 }
 
 #[tokio::test]

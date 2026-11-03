@@ -84,6 +84,7 @@ fn validate_run_decision_authority(
         .as_deref()
         .map(crate::parse_id)
         .transpose()?;
+    let queue_less_task = crate::run_state::is_queue_less_execution_task(transaction, run_task)?;
     let run_control_revision = u64::try_from(run_control_revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     if run_control_revision
@@ -97,7 +98,7 @@ fn validate_run_decision_authority(
         || input.request.origin.requester != input.fence.seat
         || input.request.origin.requester_generation != input.fence.generation
         || input.request.origin.task != Some(run_task)
-        || source_item.is_none()
+        || (source_item.is_none() && !queue_less_task)
         || input.request.origin.obligation != source_item
         || input.request.scope != context.scope
     {
@@ -164,6 +165,10 @@ fn persist_decision_create(
             item,
             input.command_id,
         )?),
+        // Plain seat sends have a durable task and execution-input pin but intentionally no
+        // queue obligation. Their Inbox question must not manufacture or block queued work.
+        (Some(_), Some(_), None) => None,
+        (Some(_), None, _) => return Err(StoreError::InvalidDecision),
         (_, _, _) => match (
             request.question_kind,
             request.origin.task,
