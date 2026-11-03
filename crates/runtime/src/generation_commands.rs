@@ -349,43 +349,17 @@ impl Runtime {
             .as_ref()
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
         let context = run_record.context.clone();
-        let existing_attempt = snapshot.requested_attempt.as_ref();
-        if let Some(existing_attempt) = existing_attempt {
-            let route = existing_attempt.route.clone();
-            return self
-                .generate(
-                    command_id,
-                    run,
-                    attempt,
-                    context.task,
-                    context.scope,
-                    context.owner.seat,
-                    RouteId::from(route.route.as_str()),
-                    route.source_revision,
-                    messages,
-                    max_output_tokens,
-                    effort,
-                    true,
-                    None,
-                    None,
-                    None,
-                    ToolDispatchMode::Enabled,
-                    None,
-                    None,
-                    None,
-                    false,
-                    None,
-                )
-                .await;
-        }
-        if run_record.state != RunState::Interrupted {
+        let route = if let Some(existing_attempt) = snapshot.requested_attempt.as_ref() {
+            existing_attempt.route.clone()
+        } else if run_record.state == RunState::Interrupted {
+            snapshot
+                .latest_attempt
+                .as_ref()
+                .map(|record| record.route.clone())
+                .ok_or(RuntimeError::StartupReconciliationRequired)?
+        } else {
             return Err(RuntimeError::StartupReconciliationRequired);
-        }
-        let prior_attempt = snapshot.latest_attempt.as_ref();
-        let route = prior_attempt
-            .map(|record| record.route.clone())
-            .ok_or(RuntimeError::StartupReconciliationRequired)?;
-        let route_id = RouteId::from(route.route.as_str());
+        };
         self.generate(
             command_id,
             run,
@@ -393,7 +367,7 @@ impl Runtime {
             context.task,
             context.scope,
             context.owner.seat,
-            route_id,
+            RouteId::from(route.route.as_str()),
             route.source_revision,
             messages,
             max_output_tokens,

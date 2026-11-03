@@ -181,7 +181,6 @@ mod tests {
             .unwrap();
         operation.bind_generation(run, attempt).unwrap();
         operation.complete_generation(&store).unwrap();
-        drop(operation_ref);
         drop(store);
 
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host restarts");
