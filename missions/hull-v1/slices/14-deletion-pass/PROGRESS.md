@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 6,744 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, and #1225. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 8,607 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, and #1241. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -57,7 +57,5 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,744 deleted lines 
 - #1224 deleted 1,482 lines and added 63 while removing Runtime's unused PTY/session subsystem, public facade, input gate, dependency, and architecture contract. Run terminal-state settlement and shell-task behavior remain. Merged into `staging` at 2026-11-03 06:27 UTC; GitHub records no independent review.
 - #1237 deleted 103 lines and added 4 by removing obsolete pending-wake and human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`; current-schema replay and transaction behavior tests remain. Merged into `staging` at 2026-11-03 06:34 UTC; GitHub records no independent review.
 - #1225 deleted 92 lines and added 6 while removing the inbox shortcut mapping mirror test. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path. Merged into `staging` at 2026-11-03 06:39 UTC; GitHub records no independent review.
-
-## Open PRs
-
-- #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription.
+- #1241 deleted 471 lines and added 29 while trimming obsolete Runtime compaction-lineage coverage. Merged into `staging` at 2026-11-03 06:45 UTC; GitHub records no independent review.
+- #1226 deleted 1,392 lines and added 3 while removing the fixed-corpus voice benchmark harness, corpus, runner, and test; production capture and transcription remain. Merged into `staging` at 2026-11-03 06:46 UTC; GitHub records no independent review.
