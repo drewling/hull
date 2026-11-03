@@ -241,8 +241,9 @@ mod tests {
         std::fs::write(&executable, "").unwrap();
 
         assert_eq!(
-            repository_root_from_paths(Some(&executable), &build_repository.join("crates/runtime")),
-            Some(executable_repository)
+            repository_root_from_paths(Some(&executable), &build_repository.join("crates/runtime"))
+                .map(|path| std::fs::canonicalize(path).unwrap()),
+            Some(std::fs::canonicalize(executable_repository).unwrap())
         );
     }
 

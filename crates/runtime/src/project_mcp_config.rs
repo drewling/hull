@@ -263,7 +263,7 @@ mod tests {
         match &servers[0].transport {
             crate::McpTransportConfig::Stdio(server) => {
                 assert_eq!(
-                    server.working_directory,
+                    fs::canonicalize(&server.working_directory).unwrap(),
                     fs::canonicalize(directory.path()).unwrap()
                 );
                 assert_eq!(server.program, std::path::Path::new("fixture-server"));
