@@ -84,7 +84,7 @@ pub(super) fn render(
         state,
         simulated_preview: true,
         simulated_status_external: props.simulated_status_external,
-        cancel_button_visible_during_recording: props.cancel_button_visible_during_recording,
+        recording_cancel_visibility: props.recording_cancel_visibility,
         status,
         disabled_reason: Some("Voice controls are disabled in the SIMULATED preview.".to_owned()),
         shortcut: props.shortcut.clone(),

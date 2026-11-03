@@ -60,6 +60,13 @@ pub(crate) enum VoiceControlState {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum RecordingCancelVisibility {
+    #[default]
+    Visible,
+    Hidden,
+}
+
 impl VoiceControlState {
     pub(crate) const fn is_busy(self) -> bool {
         matches!(
@@ -105,7 +112,7 @@ pub(crate) struct VoiceControlProps<'a> {
     pub state: VoiceControlState,
     pub simulated_preview: bool,
     pub simulated_status_external: bool,
-    pub cancel_button_visible_during_recording: bool,
+    pub recording_cancel_visibility: RecordingCancelVisibility,
     pub status: Option<String>,
     pub disabled_reason: Option<String>,
     pub shortcut: Option<String>,
@@ -613,8 +620,7 @@ fn render_recording_controls(
         }))
         .chain(render_stop_control(props))
         .chain(
-            props
-                .cancel_button_visible_during_recording
+            (props.recording_cancel_visibility == RecordingCancelVisibility::Visible)
                 .then(|| render_cancel_control(props, true))
                 .flatten(),
         )

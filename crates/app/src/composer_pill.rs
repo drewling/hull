@@ -17,7 +17,9 @@ use crate::theme::{
     META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, WAITING_MARK_INLINE_SIZE,
     spacing,
 };
-use crate::voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls};
+use crate::voice_controls::{
+    RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
+};
 use crate::waiting_mark::waiting_mark;
 
 mod model_chip;
@@ -207,7 +209,7 @@ pub(crate) struct ComposerPill {
     voice_status: Option<String>,
     voice_disabled_reason: Option<String>,
     voice_record_enabled: bool,
-    voice_cancel_button_visible_during_recording: bool,
+    recording_cancel_visibility: RecordingCancelVisibility,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -262,7 +264,7 @@ impl ComposerPill {
             voice_status: None,
             voice_disabled_reason: None,
             voice_record_enabled: true,
-            voice_cancel_button_visible_during_recording: true,
+            recording_cancel_visibility: RecordingCancelVisibility::Visible,
         }
     }
 
@@ -291,8 +293,11 @@ impl ComposerPill {
         self
     }
 
-    pub(crate) fn voice_cancel_button_visible_during_recording(mut self, visible: bool) -> Self {
-        self.voice_cancel_button_visible_during_recording = visible;
+    pub(crate) fn recording_cancel_visibility(
+        mut self,
+        visibility: RecordingCancelVisibility,
+    ) -> Self {
+        self.recording_cancel_visibility = visibility;
         self
     }
 
@@ -695,8 +700,7 @@ impl ComposerPill {
             state: self.voice_state,
             simulated_preview: false,
             simulated_status_external: true,
-            cancel_button_visible_during_recording: self
-                .voice_cancel_button_visible_during_recording,
+            recording_cancel_visibility: self.recording_cancel_visibility,
             status: None,
             disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,

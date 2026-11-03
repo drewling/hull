@@ -761,7 +761,9 @@ impl Render for NewWorkComposer {
         let pill = {
             let (state, status) = self.voice_control_presentation();
             pill.voice_controls(state, status)
-                .voice_cancel_button_visible_during_recording(false)
+                .recording_cancel_visibility(
+                    crate::voice_controls::RecordingCancelVisibility::Hidden,
+                )
         };
         div()
             .absolute()
