@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 8,701 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, and #1229. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 8,901 deleted lines across merged PRs #1219, #1220, #1222, #1223, #1230, #1227, #1231, #1232, #1224, #1237, #1225, #1226, #1241, #1229, and #1243. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -8,8 +8,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,701 deleted lines 
 - `cargo-machete` and `cargo-udeps` were unavailable, so manifests were checked against source use manually. PR #1221 removed direct `jiff-tzdb` and `sherpa-onnx-sys` declarations, the duplicate provider `tokio` dev-dependency, and Hull's direct `tokio-util` codec feature request. Those changes alone did not remove resolved packages or features.
 - This follow-through removes the app's unused direct `objc2` pin. `objc2-app-kit` still enables `objc2/std`, and the resolved `objc2 v0.6.5` remains in `Cargo.lock`; only the direct manifest edge is removed.
 - Sherpa's vendored `zip` build dependency now disables defaults and enables only `deflate-flate2-zlib-rs`. The pinned iOS archive uses Stored or Deflate entries, so extraction and iOS support remain. The resolved graph drops 17 package versions previously pulled by ZIP defaults, including `zstd`, `zopfli`, `deflate64`, and alternate crypto versions.
-- Before the later PTY deletion, `cargo tree -d --workspace` reported 118 duplicate package/version headings across 55 crate names on the host; `--target all` reported 230 headings across 103 names. Core-impl-3 PR #1224 has now deleted Runtime's `terminal.rs` subsystem and its `portable_pty` dependency. Duplicate counts will be refreshed on the reconciled head.
-- On the earlier head `7e5532cd`, formatting, locked workspace all-target check, and strict Clippy passed. Its full test run was stopped when staging advanced; final-head validation is being rerun after reconciliation.
+- After PR #1224 removed Runtime's `terminal.rs` and `portable_pty`, `cargo tree -d --workspace` reports 115 duplicate package/version headings across 54 crate names on the host; `--target all` reports 225 headings across 101 names. Most duplicates remain upstream- or target-selected.
+- On pre-#1243 head `a384da10f`, `cargo fmt --all --check`, `cargo metadata --locked`, `cargo check --workspace --all-targets --locked`, strict Clippy, and `cargo test --workspace --locked` passed. Staging then advanced with PR #1243, so validation must be rerun on the reconciled final head.
 
 ## Batch 1 (est. lines)
 
@@ -60,3 +60,9 @@ Status: active. Target: 50k+ lines removed. Removed so far: 8,701 deleted lines 
 - #1241 deleted 471 lines and added 29 while trimming obsolete Runtime compaction-lineage coverage. Merged into `staging` at 2026-11-03 06:45 UTC; GitHub records no independent review.
 - #1226 deleted 1,392 lines and added 3 while removing the fixed-corpus voice benchmark harness, corpus, runner, and test; production capture and transcription remain. Merged into `staging` at 2026-11-03 06:46 UTC; GitHub records no independent review.
 - #1229 deleted 94 lines and added 21 in Area 21 by removing unused capture-sizing and proof-fixture scaffolding; the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were retained because they back persisted `AcceptWork` state. Merged into `staging` at 2026-11-03 06:52 UTC; GitHub records no independent review.
+- #1243 deleted 200 lines and added 9 by removing migration-only tests for schemas 17, 37, and 42 from `crates/store/tests/user_model.rs`; schema 43 cursor-preservation coverage remains. Merged into `staging` at 2026-11-03 07:09 UTC.
+
+## Read-only store audit (2026-11-03)
+
+- No additional safe legacy-test deletion was identified. Retain schema-13 event-row and sequence conversion coverage, schema-49 work-obligation preservation, and schema-51 delivery-policy and cursor preservation. These protect persisted data and distinctions not shown to be covered by current-schema tests.
+- Next: continue with another candidate only when its migration assertions are redundant with retained current-schema protections.
