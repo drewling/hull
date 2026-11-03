@@ -1157,9 +1157,8 @@ fn valid_tool_name(name: &str) -> bool {
 }
 
 fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
-    let schema_hash = hull_core::ContentHash::sha256(
-        &serde_json::to_vec(&schema).expect("JSON schema serialization is infallible"),
-    );
+    let schema_json = schema.to_string();
+    let schema_hash = hull_core::ContentHash::sha256(schema_json.as_bytes());
     ToolSchema {
         name: name.to_owned(),
         version: 1,
