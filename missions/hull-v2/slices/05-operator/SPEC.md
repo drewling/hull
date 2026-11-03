@@ -13,8 +13,6 @@ depends_on: ["OPR.99.0.18.4"]
 
 After 04. One operator is both staffing agent and Hull helper. It restarts the desktop app through the existing path (decision C: one host at a time, the Store lock stays, no second process on the Store). Reuse the same harness, not another service, queue or control plane.
 
-GOAL-V2 section 05 wording gap, awaiting Tayo (do not edit GOAL-V2 until he answers). Main still says the operator stays alive in a second headless `hull` process on the same SQLite store, reuses "owner fences", and that "Concurrent hosts must not steal live work or duplicate effects". Proposed replacement: "can restart the app through the existing path. Running tasks stranded by the restart are marked interrupted on the next start. No second process shares the Store, so there are no owner fences and no concurrent hosts. Reuse the same harness, command/event paths and tools." Drop the "Concurrent hosts" sentence.
-
 Current bounded cut (PR #1097): startup preserves work under an unexpired persisted owner lease while the existing exclusive Store lock remains in place. This does not implement shared-Store two-host operation or satisfy any proof-contract box.
 
 ## Observable requirements
