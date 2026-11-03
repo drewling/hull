@@ -580,6 +580,47 @@ impl Store {
         })
     }
 
+    /// Returns the revisioned input pin for a persisted task, including queue-less execution tasks.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// absent or belongs to another project, and a database or decoding error on corrupt state.
+    pub fn task_execution_input_pin(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<Option<hull_core::WorkExecutionInputPin>, StoreError> {
+        self.with_connection(|connection| {
+            let task_project: Option<String> = connection
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let task_project = task_project.ok_or(StoreError::TaskNotFound)?;
+            if parse_id::<ProjectId>(&task_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let input: Option<(i64, String)> = connection
+                .query_row(
+                    "SELECT revision,artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    params![task.to_string(), project.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            input
+                .map(|(revision, artifact)| {
+                    Ok(hull_core::WorkExecutionInputPin {
+                        revision: u64::try_from(revision)
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                        artifact: serde_json::from_str(&artifact)?,
+                    })
+                })
+                .transpose()
+        })
+    }
+
     /// Returns a pinned input only while its task has one unblocked pending obligation owned by
     /// `owner` and no admitted run. This permits retry after a pre-admission failure without
     /// replaying work that may already have reached a provider.
