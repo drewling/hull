@@ -74,13 +74,6 @@ pub(crate) struct InboxCountInvalidated {
     pub snoozed_decisions: HashSet<DecisionId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CaptureRetryInjection {
-    Disabled,
-    Armed,
-    Injected,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ConfirmationFocusState {
     #[default]
@@ -157,7 +150,6 @@ pub(crate) struct DecisionsView {
     proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
     proposal_transition: Option<TransitionDecisionProposalInput>,
     proposal_transition_in_flight: bool,
-    capture_retry_injection: CaptureRetryInjection,
     _clock: Task<()>,
 }
 
@@ -246,25 +238,16 @@ impl DecisionsView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
-        capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_scoped(
-            data,
-            initial_filter,
-            None,
-            capture_retry_proposal,
-            window,
-            cx,
-        )
+        Self::new_scoped(data, initial_filter, None, window, cx)
     }
 
     pub(crate) fn new_scoped(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         project_scope: Option<ProjectId>,
-        capture_retry_proposal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -357,11 +340,6 @@ impl DecisionsView {
             proposal_evidence_errors: HashMap::new(),
             proposal_transition: None,
             proposal_transition_in_flight: false,
-            capture_retry_injection: if capture_retry_proposal {
-                CaptureRetryInjection::Armed
-            } else {
-                CaptureRetryInjection::Disabled
-            },
             _clock: clock,
         };
         view.state.filter = initial_filter;
