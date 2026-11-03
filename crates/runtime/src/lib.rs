@@ -47,7 +47,6 @@ mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
 mod project_operation;
-mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
@@ -130,7 +129,6 @@ pub use project_definition::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
-pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
@@ -196,10 +194,9 @@ pub use hull_store::{
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord,
-    ProjectRoster, ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput,
-    RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
+    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
     SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
     WakeIntent, WorkCancellationRecord, WorkSnapshot,

@@ -11,10 +11,7 @@ use hull_core::{
     UsageCoverage, UsageStatus, ViewAvailability,
 };
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
-use hull_runtime::{
-    PodRecord, ProjectMissionSnapshot, ProjectRecentlyDoneItem, ProjectRecentlyDoneSnapshot,
-    ProjectRecord, WorkSnapshot,
-};
+use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -280,12 +277,6 @@ pub(crate) struct ProjectHomeModel {
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
-    pub recently_done: ProjectHomeSection<ProjectRecentlyDoneSnapshot>,
-    pub recently_done_expanded: Option<bool>,
-    pub opened_recently_done: Option<ProjectRecentlyDoneItem>,
-    pub opened_recently_done_index: usize,
-    pub recently_done_detail: Option<ProjectHomeSection<WorkSnapshot>>,
-    pub recently_done_detail_refreshing: bool,
     pub cost: ProjectCostSummary,
     pub mission_usage: ProjectHomeSection<SeatUsage>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
@@ -298,7 +289,6 @@ pub(crate) struct ProjectHomeModel {
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
     todo_plans_cursor: Option<hull_core::EventCursor>,
     needs_you_cursor: Option<hull_core::EventCursor>,
-    recently_done_cursor: Option<hull_core::EventCursor>,
 }
 
 pub(crate) fn scope_is_in_mission_snapshot(
@@ -370,12 +360,6 @@ impl ProjectHomeModel {
             seats: ProjectHomeSection::Loading,
             todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
-            recently_done: ProjectHomeSection::Loading,
-            recently_done_expanded: None,
-            opened_recently_done: None,
-            opened_recently_done_index: 0,
-            recently_done_detail: None,
-            recently_done_detail_refreshing: false,
             cost: ProjectCostSummary::unknown(),
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
@@ -388,7 +372,6 @@ impl ProjectHomeModel {
             active_work_seat_freshness: None,
             todo_plans_cursor: None,
             needs_you_cursor: None,
-            recently_done_cursor: None,
         }
     }
 
@@ -441,44 +424,6 @@ impl ProjectHomeModel {
             | ProjectHomeSection::Failed(_)
             | ProjectHomeSection::Ready(_) => None,
         }
-    }
-
-    pub(crate) fn apply_recently_done(
-        &mut self,
-        result: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
-    ) -> bool {
-        let may_apply = match &result {
-            Ok(snapshot) if snapshot.project == self.project => {
-                projection_cursor_is_current(snapshot.work_cursor, self.recently_done_cursor)
-            }
-            Ok(_) | Err(_) => self.recently_done_cursor.is_none(),
-        };
-        if !may_apply {
-            return false;
-        }
-
-        self.recently_done = match result {
-            Ok(snapshot) if snapshot.project == self.project => {
-                self.recently_done_cursor = Some(snapshot.work_cursor);
-                ProjectHomeSection::Ready(snapshot)
-            }
-            Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
-            Err(error) => ProjectHomeSection::Failed(error),
-        };
-        true
-    }
-
-    pub(crate) fn recently_done_detail_needs_refresh(&self) -> bool {
-        let Some(opened) = &self.opened_recently_done else {
-            return false;
-        };
-        let ProjectHomeSection::Ready(snapshot) = &self.recently_done else {
-            return false;
-        };
-        if snapshot.project != self.project {
-            return false;
-        }
-        snapshot.items.iter().find(|item| item.task == opened.task) != Some(opened)
     }
 
     pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {
@@ -605,7 +550,6 @@ impl ProjectHomeModel {
             lead_designation,
             needs_you,
             todo_plans,
-            recently_done,
             folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
@@ -691,7 +635,6 @@ impl ProjectHomeModel {
             &roster_context.requester_names,
             snapshot_cursor,
         );
-        self.apply_recently_done(recently_done);
         true
     }
 
@@ -1793,27 +1736,6 @@ mod tests {
     }
 
     #[test]
-    fn older_recently_done_snapshot_cannot_replace_newer_acceptance_page() {
-        let project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let mut home = ProjectHomeModel::new(selection, "Project");
-
-        assert!(home.apply_recently_done(Ok(recently_done_snapshot(
-            project,
-            hull_core::EventCursor::new(12),
-        ))));
-        assert!(!home.apply_recently_done(Ok(recently_done_snapshot(
-            project,
-            hull_core::EventCursor::new(11),
-        ))));
-
-        let ProjectHomeSection::Ready(snapshot) = &home.recently_done else {
-            panic!("the newest accepted-work page remains available");
-        };
-        assert_eq!(snapshot.work_cursor, hull_core::EventCursor::new(12));
-    }
-
-    #[test]
     fn older_mission_tree_cannot_replace_a_newer_project_snapshot() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
@@ -2226,7 +2148,6 @@ mod tests {
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
-            recently_done: Err(ProjectLoadError::Busy),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -2246,18 +2167,6 @@ mod tests {
             has_more: false,
             work_cursor,
             seat_snapshot: ViewAvailability::Unknown,
-        }
-    }
-
-    fn recently_done_snapshot(
-        project: ProjectId,
-        work_cursor: hull_core::EventCursor,
-    ) -> ProjectRecentlyDoneSnapshot {
-        ProjectRecentlyDoneSnapshot {
-            project,
-            items: Vec::new(),
-            has_more: false,
-            work_cursor,
         }
     }
 
