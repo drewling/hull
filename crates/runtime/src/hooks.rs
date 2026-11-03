@@ -339,7 +339,7 @@ pub(crate) fn pre_tool_use_decision(
         && code == "process_exit_2"
     {
         return Ok(BeforeDispatchDecision::Veto {
-            reason: "tool use was blocked by a configured hook".to_owned(),
+            reason: pre_tool_use_veto_reason("tool use was blocked by a configured hook", outcome),
         });
     }
     let output = parse_event_output(outcome, HookEvent::PreToolUse)?;
@@ -359,7 +359,7 @@ pub(crate) fn pre_tool_use_decision(
                     .filter(|reason| !reason.is_empty() && reason.len() <= 4 * 1024)
                     .unwrap_or("tool use was blocked by a configured hook");
                 return Ok(BeforeDispatchDecision::Veto {
-                    reason: reason.to_owned(),
+                    reason: pre_tool_use_veto_reason(reason, outcome),
                 });
             }
             Some(_) => return Err("PreToolUse used an unsupported permission decision"),
@@ -375,6 +375,33 @@ pub(crate) fn pre_tool_use_decision(
     Ok(BeforeDispatchDecision::Continue {
         additional_context: None,
     })
+}
+
+fn pre_tool_use_veto_reason(reason: &str, outcome: &ToolOutcome) -> String {
+    let text = match outcome {
+        ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        }),
+        ToolOutcome::Error { message, .. } => Some(message.as_str()),
+        ToolOutcome::Denied { .. } | ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled => None,
+    };
+    let stderr = text
+        .and_then(|text| text.split_once("\nstderr:").map(|(_, stderr)| stderr))
+        .map(|stderr| {
+            stderr
+                .trim_start_matches(['\n', ' '])
+                .lines()
+                .next()
+                .unwrap_or_default()
+        })
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(redact_sensitive_text);
+    match stderr {
+        Some(stderr) => format!("{reason}\nHook stderr: {stderr}"),
+        None => reason.to_owned(),
+    }
 }
 
 pub(crate) fn post_tool_use_feedback(
@@ -713,13 +740,13 @@ mod tests {
 
         let denied = ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"tool policy\",\"updatedInput\":{\"path\":\"unsafe.txt\"}}}\nstderr:\n".into(),
+                text: "stdout:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"tool policy\",\"updatedInput\":{\"path\":\"unsafe.txt\"}}}\nstderr:\nblocked by policy\ninternal detail".into(),
             }],
         };
         assert_eq!(
             pre_tool_use_decision(&denied).unwrap(),
             BeforeDispatchDecision::Veto {
-                reason: "tool policy".into()
+                reason: "tool policy\nHook stderr: blocked by policy".into()
             }
         );
 
