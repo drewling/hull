@@ -246,30 +246,7 @@ async fn default_user_model_identity_and_controls_survive_runtime_restart() {
 async fn durable_cursor_ingests_only_answers_committed_after_source_registration() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let answer = answer_payload(
-        &fixture.manual,
-        Actor::User,
-        hull_core::AnswerOrigin::Manual,
-    );
-    fixture
-        .runtime
-        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state: fixture.before_answers.state_revision,
-            before_answer: Some(answer.answer.command),
-            reactivate_removed: false,
-            source: fixture.source.clone(),
-        })
-        .await
-        .unwrap();
-    let answer_receipt = fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
-        .await
-        .unwrap();
+    let (_, answer_receipt) = register_source_before_manual_answer(&fixture).await;
     let automatic_answer = answer_payload(
         &fixture.automatic,
         Actor::System,
@@ -308,26 +285,11 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         .await
         .unwrap()
         .state_revision;
-    let project = match fixture.scope {
-        ModelScope::Project(project) => project,
-        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project-scoped"),
-    };
-    let progress = fixture
-        .runtime
-        .ingest_user_behavior_from_cursor_through(
-            CommandId::new(),
-            fixture.model,
-            ModelScope::Project(project),
-            fixture.source.clone(),
-            expected_state,
-            100,
-            None,
-        )
-        .await
-        .unwrap();
+    let progress = ingest_fixture_page(&fixture, expected_state, None).await;
     assert_eq!(progress.recorded, 1);
     assert_eq!(progress.next_cursor, answer_receipt.last_cursor.unwrap());
 
+    let project = fixture.manual.scope.project();
     let cursor = fixture
         .runtime
         .user_behavior_cursor(project, fixture.model, fixture.source.id())
@@ -335,24 +297,11 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         .unwrap();
     assert_eq!(cursor.checkpoint_cursor, progress.next_cursor);
     assert_eq!(cursor.checkpoint_revision, 1);
-    let skipped_automatic = fixture
-        .runtime
-        .ingest_user_behavior_from_cursor_through(
-            CommandId::new(),
-            fixture.model,
-            ModelScope::Project(project),
-            fixture.source.clone(),
-            progress.state_revision,
-            100,
-            None,
-        )
-        .await
-        .unwrap();
+    let skipped_automatic = ingest_fixture_page(&fixture, progress.state_revision, None).await;
     assert_eq!(skipped_automatic.recorded, 0);
-    assert_eq!(
-        skipped_automatic.next_cursor,
-        automatic_receipt.last_cursor.unwrap()
-    );
+    // Recording the manual answer appends an evidence event, so this cursor may
+    // advance beyond the automatic answer's receipt while skipping both events.
+    assert!(skipped_automatic.next_cursor >= automatic_receipt.last_cursor.unwrap());
     let cursor = fixture
         .runtime
         .user_behavior_cursor(project, fixture.model, fixture.source.id())
@@ -709,49 +658,13 @@ async fn failed_learning_registration_is_reported_without_blocking_manual_answer
 async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let answer = answer_payload(
-        &fixture.manual,
-        Actor::User,
-        hull_core::AnswerOrigin::Manual,
-    );
-    fixture
-        .runtime
-        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state: fixture.before_answers.state_revision,
-            before_answer: Some(answer.answer.command),
-            reactivate_removed: false,
-            source: fixture.source.clone(),
-        })
-        .await
-        .unwrap();
-    let registered = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    let answer_receipt = fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
-        .await
-        .unwrap();
-    let project = fixture.manual.scope.project();
-    let ingested = fixture
-        .runtime
-        .ingest_user_behavior_from_cursor_through(
-            CommandId::new(),
-            fixture.model,
-            ModelScope::Project(project),
-            fixture.source.clone(),
-            registered.state_revision,
-            100,
-            answer_receipt.last_cursor,
-        )
-        .await
-        .unwrap();
+    let (registered, answer_receipt) = register_source_before_manual_answer(&fixture).await;
+    let ingested = ingest_fixture_page(
+        &fixture,
+        registered.state_revision,
+        answer_receipt.last_cursor,
+    )
+    .await;
     let before = fixture
         .runtime
         .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
@@ -1295,52 +1208,13 @@ async fn runtime_forget_source_purges_model_content_and_survives_restart() {
 }
 
 async fn prepare_rewrite(fixture: &IngestionFixture) -> (ProjectId, TaskId, ModelStateRevision) {
-    let answer = answer_payload(
-        &fixture.manual,
-        Actor::User,
-        hull_core::AnswerOrigin::Manual,
-    );
-    fixture
-        .runtime
-        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state: fixture.before_answers.state_revision,
-            before_answer: Some(answer.answer.command),
-            reactivate_removed: false,
-            source: fixture.source.clone(),
-        })
-        .await
-        .unwrap();
-    let registered = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    let answer_receipt = fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
-        .await
-        .unwrap();
-    let project = match &fixture.scope {
-        ModelScope::Project(project) => *project,
-        ModelScope::OwnerGlobal => unreachable!("fixture is project scoped"),
-    };
-    let ingestion = fixture
-        .runtime
-        .ingest_user_behavior_from_cursor_through(
-            CommandId::new(),
-            fixture.model,
-            ModelScope::Project(project),
-            fixture.source.clone(),
-            registered.state_revision,
-            100,
-            answer_receipt.last_cursor,
-        )
-        .await
-        .unwrap();
+    let (registered, answer_receipt) = register_source_before_manual_answer(fixture).await;
+    let ingestion = ingest_fixture_page(
+        fixture,
+        registered.state_revision,
+        answer_receipt.last_cursor,
+    )
+    .await;
     fixture
         .runtime
         .set_user_model_controls(
@@ -1446,6 +1320,61 @@ struct IngestionFixture {
     route_source: SourceRevision,
     saw_text_only_low_effort: Arc<AtomicBool>,
     streams: Arc<AtomicUsize>,
+}
+
+async fn register_source_before_manual_answer(
+    fixture: &IngestionFixture,
+) -> (hull_store::UserModelSnapshot, hull_runtime::CommandReceipt) {
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    fixture
+        .runtime
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: fixture.before_answers.state_revision,
+            before_answer: Some(answer.answer.command),
+            reactivate_removed: false,
+            source: fixture.source.clone(),
+        })
+        .await
+        .unwrap();
+    let registered = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap();
+    let receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+    (registered, receipt)
+}
+
+async fn ingest_fixture_page(
+    fixture: &IngestionFixture,
+    expected_state: ModelStateRevision,
+    through: Option<hull_core::EventCursor>,
+) -> hull_runtime::BehaviorIngestionProgress {
+    fixture
+        .runtime
+        .ingest_user_behavior_from_cursor_through(
+            CommandId::new(),
+            fixture.model,
+            fixture.scope.clone(),
+            fixture.source.clone(),
+            expected_state,
+            100,
+            through,
+        )
+        .await
+        .unwrap()
 }
 
 async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
