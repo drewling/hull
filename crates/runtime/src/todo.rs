@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -169,7 +169,10 @@ pub(super) fn tool_registration(
                 "items": {
                     "type": "object",
                     "properties": {
-                        "id": {"type": "string"},
+                        "id": {
+                            "type": "string",
+                            "description": "A UUID string. Preserve item IDs returned by todo read when replacing the plan."
+                        },
                         "title": {"type": "string"},
                         "status": {
                             "type": "string",
@@ -254,6 +257,12 @@ impl TodoTool {
             }
             let parsed = serde_json::from_value::<TodoArguments>(call.arguments().clone());
             let Ok(arguments) = parsed else {
+                if has_invalid_todo_item_id(call.arguments()) {
+                    return Ok(tool_error(
+                        "invalid_todo_item_id",
+                        "Todo item IDs must be UUID strings. Preserve IDs returned by todo read when replacing a plan.",
+                    ));
+                }
                 return Ok(tool_error(
                     "invalid_arguments",
                     "Todo arguments are invalid.",
@@ -271,6 +280,20 @@ impl TodoTool {
             .await
         })
     }
+}
+
+fn has_invalid_todo_item_id(arguments: &Value) -> bool {
+    arguments.get("action").and_then(Value::as_str) == Some("replace")
+        && arguments
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.get("id").is_some_and(|id| {
+                        serde_json::from_value::<hull_core::TodoItemId>(id.clone()).is_err()
+                    })
+                })
+            })
 }
 
 async fn execute_todo_action(
@@ -661,6 +684,67 @@ mod tests {
         assert!(diagnostics.contains("todo tool store mutex is poisoned"));
         assert!(diagnostics.contains("error=poisoned lock"));
         assert!(!diagnostics.contains("test poison"));
+    }
+
+    #[tokio::test]
+    async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(Some(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+        )));
+        let registration = tool_registration(
+            store,
+            Arc::new(crate::store_workers::StoreWorkerPool::new(
+                crate::STORE_CONCURRENCY,
+            )),
+        )
+        .unwrap();
+        let crate::tools::ToolBackend::Host(tool) = registration.backend else {
+            panic!("todo registration must use the Runtime tool backend");
+        };
+        let id_description =
+            tool.schema().schema["properties"]["items"]["items"]["properties"]["id"]["description"]
+                .as_str()
+                .expect("todo item ID has a schema description");
+        assert!(id_description.contains("UUID string"));
+        assert!(id_description.contains("Preserve item IDs"));
+
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let context = crate::tools::ToolExecutionContext {
+            run: RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(project, None, None).unwrap(),
+                OwnerFence::new(seat, Generation::new(1).unwrap()),
+                Vec::new(),
+            ),
+            attempt: AttemptId::new(),
+            effect: EffectId::new(),
+        };
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            TOOL_NAME,
+            json!({
+                "action": "replace",
+                "expected_revision": 0,
+                "items": [{"id":"1","title":"First step","status":"in_progress"}]
+            }),
+        )
+        .unwrap();
+
+        let outcome = tool
+            .invoke(context, call, CancellationToken::new())
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ToolOutcome::Error { ref code, ref message }
+                if code == "invalid_todo_item_id"
+                    && message.contains("UUID strings")
+                    && message.contains("todo read")
+        ));
     }
 
     #[test]
