@@ -134,7 +134,7 @@ impl Store {
     /// Returns the most recently returned interval, even when a newer interval is active.
     ///
     /// Returns `None` until the first valid return is recorded. The complete presence journal
-    /// is validated in one read transaction, just as for an explicitly requested interval.
+    /// is validated in one read transaction.
     ///
     /// # Errors
     /// Returns an error if the owner journal is malformed or exceeds its per-event bound.
@@ -145,20 +145,6 @@ impl Store {
             let (_, _, returned) = replay_presence(&transaction, None)?;
             transaction.commit()?;
             Ok(returned)
-        })
-    }
-
-    /// Returns an interval reconstructed from its start and optional return events.
-    ///
-    /// # Errors
-    /// Returns an error if the owner journal is malformed or an event exceeds its payload bound.
-    pub fn away_interval(&self, id: AwayIntervalId) -> Result<Option<AwayInterval>, StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let (_, interval) = load_presence(&transaction, Some(id))?;
-            transaction.commit()?;
-            Ok(interval)
         })
     }
 }
@@ -367,7 +353,7 @@ mod tests {
 
         let reopened = Store::open(&path).unwrap();
         assert_eq!(reopened.away_policy().unwrap().mode, PresenceMode::Present);
-        let saved = reopened.away_interval(interval).unwrap().unwrap();
+        let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
         assert_eq!(saved.start_cursor, first_receipt.first_cursor.unwrap());
         assert_eq!(
             saved.ended.unwrap().end_cursor,
@@ -421,7 +407,10 @@ mod tests {
         let store = Store::open(&database).unwrap();
         assert_eq!(store.away_policy().unwrap().revision.get(), 3);
         assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
-        assert_eq!(store.away_interval(interval).unwrap().unwrap().id, interval);
+        assert_eq!(
+            store.latest_returned_away_interval().unwrap().unwrap().id,
+            interval
+        );
     }
 
     #[test]
@@ -496,7 +485,7 @@ mod tests {
 
         let store = Store::open(&database).unwrap();
         assert!(matches!(
-            store.away_interval(first_interval),
+            store.latest_returned_away_interval(),
             Err(StoreError::MalformedRecord)
         ));
     }
