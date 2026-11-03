@@ -1,5 +1,127 @@
 use super::*;
 
+struct PartialToolThenTransientProvider {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for PartialToolThenTransientProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let events = if invocation == 0 {
+                let provider_call_id = ProviderCallId::new("partial-call").unwrap();
+                vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "echo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "echo".into(),
+                        arguments: serde_json::json!({"text": "hello"}),
+                    }),
+                    Err(ProviderError::Transient),
+                ]
+            } else {
+                vec![
+                    Ok(ProviderEvent::TextDelta("fallback response".into())),
+                    Ok(ProviderEvent::Completed),
+                ]
+            };
+            Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
+}
+
+#[tokio::test]
+async fn route_fallback_does_not_replay_a_partial_tool_call_after_stream_error() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_id = ProviderId::from("scripted");
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let adapter: Arc<dyn Provider> = Arc::new(PartialToolThenTransientProvider {
+        calls: provider_calls.clone(),
+    });
+    let capabilities = || RouteCapabilities {
+        required: BTreeSet::from([Capability::Streaming]).into(),
+        available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+    };
+    let primary_route = RouteId::from("primary-route");
+    let fallback_route = RouteId::from("fallback-route");
+    let make_route = |id: RouteId| {
+        Route::new(
+            id,
+            provider_id.clone(),
+            "https://example.invalid",
+            "test-model",
+            None,
+            capabilities(),
+        )
+    };
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![
+            make_route(primary_route.clone()),
+            make_route(fallback_route.clone()),
+        ],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter,
+        }],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let result = runtime
+        .submit(RuntimeCommand::GenerateRoutes {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            routes: vec![
+                (AttemptId::new(), primary_route),
+                (AttemptId::new(), fallback_route),
+            ],
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "call echo".into(),
+                }],
+            )],
+            max_output_tokens: Some(64),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Provider(ProviderError::Transient))
+    ));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn provider_failure_is_persisted_without_a_transcript() {
     let root = tempfile::tempdir().unwrap();
