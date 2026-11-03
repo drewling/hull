@@ -60,9 +60,9 @@ Delete: stage transition guard, per-stage binding validation, reconcile and reti
 
 ## 4. Routines view
 
-Evidence: about 400 lines of capture fixtures (`routines_capture_fixture`, `load_*_capture`) live in the production file, against the rule that capture is capture, look, attach. A revision-conflict draft flow (`ConflictDraft`, `RevisionConflictNotice`, `EditBaseState`) carries a 320-line test.
+Evidence: PR #1218 removed 465 production lines of debug capture selectors, synthetic fixtures, and fixture-only retry/editor paths, while preserving normal Runtime loading. The revision-conflict flow is not capture scaffolding. Mounted regression `mounted_stale_edit_refreshes_and_preserves_the_draft` drives a stale save, a refresh, another concurrent routine revision, and Review draft. It asserts the latest revision is restored alongside the user's unsaved text, selected target, and recurrence. Other proposed trims are active user paths, not fixtures: `docs/design/ia.md` requires last-run, next-run, and result-destination context. `crates/app/src/runtime_data/routines.rs` loads routine previews, and `declared_result_requires_matching_project_task_and_source_run` protects result provenance. The editor Tab-order regression `routine_editor_tab_moves_out_of_instruction_and_wraps_within_dialog` protects keyboard use. No repo evidence establishes pagination or the compact/wide row variants as dead or redundant.
 
-Delete: all capture fixtures. Replace the conflict flow with "reload and show the newer version". Keep the stale-edit test only if it protects an unsaved draft. Risk: low. Estimate -550 prod, -250 test.
+Status: retain the conflict flow and its mounted regression. Replacing it with reload-and-show-newer-version can discard unsaved routine text and schedule choices. No further deletion is justified by this audit. Area 21 PR #1286 moved app-wide screenshot/provider fixtures out of normal builds while keeping `scripts/ui-capture`. That work is separate evidence and does not make the Routines conflict path obsolete.
 
 ## 5. Conversation view
 

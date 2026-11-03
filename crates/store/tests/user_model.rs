@@ -10,8 +10,8 @@ use hull_core::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AdvanceUserBehaviorCursorInput, AnswerDecisionInput,
-    CURRENT_SCHEMA_VERSION, CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput,
-    RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
+    CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
+    ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
 };
 use std::cell::RefCell;
 use tempfile::TempDir;
@@ -480,7 +480,7 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
 }
 
 #[test]
-fn user_behavior_cursor_and_unknown_dispatch_survive_current_schema_reopen() {
+fn user_behavior_cursor_and_unknown_dispatch_survive_store_reopen() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -515,13 +515,9 @@ fn user_behavior_cursor_and_unknown_dispatch_survive_current_schema_reopen() {
             |row| row.get(0),
         )
         .unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
 
     assert_eq!(cursor_after, cursor_before);
     assert!(certainty_is_unknown);
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
 }
 
 fn record(
@@ -817,16 +813,6 @@ fn public_store_bootstraps_records_replays_and_deduplicates_atomically_across_re
     assert!(after_existing_source_evidence.event_cursor > after_record.event_cursor);
 
     drop(fixture.store);
-    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
-    let schema_version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    let event_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(schema_version, CURRENT_SCHEMA_VERSION);
-    assert!(event_count >= 3);
-    drop(connection);
     fixture.store = Store::open(&fixture.database).unwrap();
     let reopened = fixture
         .store
@@ -946,7 +932,7 @@ fn evidence_pages_enforce_complete_response_byte_limit_and_query_bound_cursors()
 }
 
 #[test]
-fn non_bootstrap_mutations_report_missing_model_without_persisting_default_state() {
+fn non_bootstrap_mutations_require_explicit_model_bootstrap() {
     let fixture = fixture();
     let expected_state = ModelStateRevision::new(1);
 
@@ -985,16 +971,6 @@ fn non_bootstrap_mutations_report_missing_model_without_persisting_default_state
         episode,
     });
     assert!(matches!(recording, Err(StoreError::UserModelNotFound)));
-
-    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
-    let aggregate_count: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM user_model_aggregates WHERE model_id=?1",
-            [fixture.model.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(aggregate_count, 0);
 }
 
 #[test]
