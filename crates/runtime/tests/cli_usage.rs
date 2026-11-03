@@ -156,6 +156,7 @@ fn assert_usage_text(text: &str, continuation: &str) {
         "Older versions saved omitted cache counts as zero",
         "legacy zero values cannot be distinguished",
         "those reports are excluded from cache metrics",
+        "Recorded cost estimates may treat omitted cache counters as zero; cache metrics require reported counters",
         "not invoice or subscription charges",
         "historical-catalog",
         "Recorded tokens:",

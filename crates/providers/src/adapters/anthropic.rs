@@ -38,6 +38,7 @@ enum AnthropicCredentials {
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_DIAGNOSTIC_EVENT_TYPES: usize = 12;
+const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
 const OAUTH_BETA_HEADERS: &str = "claude-code-20250219,oauth-2025-04-20";
 const CLAUDE_AGENT_SDK_SYSTEM_IDENTITY: &str =
     "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
@@ -763,9 +764,16 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         messages.push(json!({"role":role, "content":content}));
     }
 
+    let max_output_tokens = request.max_output_tokens().unwrap_or_else(|| {
+        crate::model_capabilities(&request.route().model).map_or(4096, |limits| {
+            limits
+                .max_output_tokens
+                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
+        })
+    });
     let mut body = json!({
         "model":request.route().model,
-        "max_tokens":request.max_output_tokens().unwrap_or(4096),
+        "max_tokens":max_output_tokens,
         "messages":messages,
         "stream":true,
     });
