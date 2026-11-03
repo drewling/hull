@@ -265,6 +265,16 @@ const PROVISIONAL_CAPACITY: usize = 128;
 const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
+fn is_route_fallback_error(error: &RuntimeError) -> bool {
+    let RuntimeError::Provider(provider_error) = error else {
+        return false;
+    };
+    matches!(
+        provider_error.failure_kind(),
+        hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
+    ) || matches!(provider_error, ProviderError::MaxTokens)
+}
+
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
@@ -2238,17 +2248,7 @@ impl Runtime {
                 && !effect_uncertain
                 && !committed_turn
                 && !generation_activity_started
-                && provider_error.as_ref().is_some_and(|error| {
-                    matches!(
-                        error,
-                        RuntimeError::Provider(provider_error)
-                            if matches!(
-                                provider_error.failure_kind(),
-                                hull_providers::FailureKind::RateLimited
-                                    | hull_providers::FailureKind::Transient
-                            )
-                    )
-                });
+                && provider_error.as_ref().is_some_and(is_route_fallback_error);
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
