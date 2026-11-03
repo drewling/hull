@@ -355,6 +355,26 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
             "completed history merges task input and transcript by message ID"
         );
     }
+
+    let follow_up_task = serde_json::from_value::<TaskId>(follow_up["task"].clone()).unwrap();
+    let history = runtime.seat_transcript_runs(project, seat).await.unwrap();
+    assert_eq!(history.len(), 2);
+    let newest_run = runtime
+        .latest_run_for_task(project, follow_up_task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(history[0].run, newest_run.context.run);
+    assert_eq!(history[0].task, follow_up_task);
+    assert!(matches!(
+        history[0].user_messages.as_slice(),
+        [message] if matches!(
+            message.content().first(),
+            Some(ContentBlock::Text { text }) if text == "Follow up"
+        )
+    ));
+    assert_eq!(history[1].task, task);
+    assert_eq!(history[1].user_messages, authored.messages);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
