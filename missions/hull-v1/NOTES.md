@@ -36,6 +36,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Project shell uses the project cwd and preserves allowlisted host HOME; isolated CLI child HOME propagation is verified. Retain this policy absent a product reason to change it; this is not a sandbox. #521/#569, core-impl-3, not UI.
 - Unattended turn cap still has no app screen or CLI command to set it (docs say so). Landing now persists a note when the final response requests undispatched tools. #525, core-impl-3, not UI.
 
+- An unsigned `cargo build --release -p hull-app` is refused by `scripts/ui-capture/capture.sh` (it needs an Apple Development signature). Either capture.sh signs it or the ui-capture README says to sign first. UI tooling, product-partner.
+- Dev and staging builds past schema v54 (#1227) cannot be opened by older binaries ("could not open the Hull Store"). Do not mix binaries on one data dir. This one-way upgrade is accepted in alpha. product-partner.
 - Clarify small-cap Anthropic truncation and thinking-budget diagnostics (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Determine whether the Luna proof needed token refresh or persisted it elsewhere; unchanged metadata is not refresh proof, and no new live auth run is authorized by this nit. #569, core-qa, not UI.
 - Separate the project-home working/idle separator from the next status dot (comment 6406982407; also in PROGRESS item 5). #581, ui-impl-2, UI.

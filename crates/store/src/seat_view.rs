@@ -907,7 +907,11 @@ impl UsageAccumulator {
     pub(crate) fn add_record(&mut self, record: &UsageRecord) -> Result<(), StoreError> {
         self.attempts_with_usage
             .insert((record.run, record.attempt));
-        self.status = less_certain_usage_status(self.status, record.status);
+        self.status = match (self.status, record.status) {
+            (UsageStatus::Unknown, _) | (_, UsageStatus::Unknown) => UsageStatus::Unknown,
+            (UsageStatus::Estimated, _) | (_, UsageStatus::Estimated) => UsageStatus::Estimated,
+            _ => UsageStatus::ProviderReported,
+        };
         if let Some(tokens) = record.tokens {
             let total_input = total_input_tokens_for_record(record, tokens)?;
             if let Some(input) = total_input {
@@ -1119,14 +1123,6 @@ fn total_input_tokens_for_record(
             Ok(None)
         }
         _ => Ok(Some(tokens.input)),
-    }
-}
-
-fn less_certain_usage_status(current: UsageStatus, next: UsageStatus) -> UsageStatus {
-    match (current, next) {
-        (UsageStatus::Unknown, _) | (_, UsageStatus::Unknown) => UsageStatus::Unknown,
-        (UsageStatus::Estimated, _) | (_, UsageStatus::Estimated) => UsageStatus::Estimated,
-        _ => UsageStatus::ProviderReported,
     }
 }
 
