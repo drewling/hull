@@ -1106,5 +1106,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "web_search/acceptance.rs"]
+#[path = "web_search/tests/acceptance.rs"]
 mod acceptance;

@@ -759,7 +759,7 @@ async fn cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart() 
     let fetch_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let fetch_url = format!("http://{}/hostile", fetch_listener.local_addr().unwrap());
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../missions/hull-v2/slices/03-web-search/fixtures/prompt-injection-page.json"
+        "../../../../../missions/hull-v2/slices/03-web-search/fixtures/prompt-injection-page.json"
     ))
     .unwrap();
     let article_body = fixture["request"]["response"]["body"]
