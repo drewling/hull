@@ -168,7 +168,6 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
             .expect("Learned view mounted")
             .read(cx);
         let scope = view.scope_focus_handle_for_test();
-        let update = view.update_focus_handle_for_test();
         assert!(
             window
                 .focused(cx)

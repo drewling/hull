@@ -205,11 +205,6 @@ impl UserModelView {
         self.scope_focus.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn update_focus_handle_for_test(&self) -> FocusHandle {
-        self.update_focus.clone()
-    }
-
     /// Whether `render_body` draws the belief list, the only body tab stop
     /// this view routes to itself.
     fn shows_belief_list(&self) -> bool {
