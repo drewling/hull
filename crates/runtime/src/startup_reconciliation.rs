@@ -32,12 +32,13 @@ impl Runtime {
     /// state before this Runtime attempts new provider dispatch. Generate calls this check
     /// automatically; supervisors may call it explicitly to surface Store recovery blockers early.
     ///
-    /// Pending or uncertain non-file effects are never replayed automatically. If Store state
-    /// cannot be reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`]
-    /// and keeps the shared `StoreInner` admission gate closed. This process-local gate coordinates
-    /// only Runtime instances sharing that `StoreInner`. It does not fence independently opened
-    /// Store handles or other processes, and cannot prove quiescence of external descendants that
-    /// outlive Runtime shutdown or a process crash.
+    /// Abandoned dispatched effects are durably settled as unknown before their runs are
+    /// interrupted. They are never redispatched automatically. If other Store state cannot be
+    /// reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`] and keeps
+    /// the shared `StoreInner` admission gate closed. This process-local gate coordinates only
+    /// Runtime instances sharing that `StoreInner`. It does not fence independently opened Store
+    /// handles or other processes, and cannot prove quiescence of external descendants that outlive
+    /// Runtime shutdown or a process crash.
     ///
     /// When another reconciliation owns recovery for the same Store coordinator, this waits up to 60
     /// seconds for that lease to finish. The wait is cancellation-aware and does not cancel the
@@ -141,6 +142,34 @@ impl Runtime {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
+
+        let recovery_for_effects = recovery_ref.clone();
+        let effect_settlement = self
+            .store_call(move |store| {
+                store.settle_abandoned_effects_for_project(
+                    project,
+                    max_records,
+                    &recovery_for_effects,
+                )
+            })
+            .await;
+        match effect_settlement {
+            Ok(()) => {}
+            Err(RuntimeError::Store(StoreError::LimitExceeded)) => {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            Err(error) => return Err(error),
+        }
+
+        let snapshot = self
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
+            .await?;
+        if snapshot.pending_project_mutation_snapshots {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+        ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
         let interrupted_runs = snapshot
             .runs
             .iter()
