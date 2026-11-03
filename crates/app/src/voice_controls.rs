@@ -42,6 +42,13 @@ pub(crate) const MODEL_MISSING_MESSAGE: &str = "To record, run hull voice instal
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 pub(crate) const VOICE_CANCELING_STATUS: &str = "Canceling…";
 
+pub(crate) fn duration_limit_notice() -> String {
+    format!(
+        "Stopped at {} seconds. Dictate again to continue.",
+        hull_runtime::MAX_VOICE_RECORDING_DURATION.as_secs()
+    )
+}
+
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
 }

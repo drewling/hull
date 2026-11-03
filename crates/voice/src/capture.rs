@@ -695,6 +695,24 @@ mod tests {
     }
 
     #[test]
+    fn user_stop_below_selected_limit_returns_audio_without_limit_outcome() {
+        let max_duration = Duration::from_secs(1);
+        let capacity = capture_capacity(16_000, max_duration).unwrap();
+        let (session, mut producer, limit_reached, _, _) =
+            fake_session_with_limit(capacity, max_duration);
+
+        push_mono_frames(&[0.1, 0.2], 1, &mut producer, &limit_reached);
+        assert!(session.is_recording());
+        assert!(!limit_reached.load(Ordering::Acquire));
+
+        let audio = session
+            .stop()
+            .expect("user stop should preserve captured audio");
+        assert_eq!(audio.samples().len(), 2);
+        assert!(!audio.reached_duration_limit());
+    }
+
+    #[test]
     fn capture_rejects_duration_unrepresentable_at_transcriber_rate_before_start() {
         let max_duration = Duration::from_micros(30);
         assert_eq!(capture_capacity(48_000, max_duration), Ok(1));

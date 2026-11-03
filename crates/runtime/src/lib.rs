@@ -181,6 +181,12 @@ pub use user_model::{
 pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
+
+/// Maximum duration of a single voice capture.
+///
+/// Runtime derives the transcription frame budget from this value so capture
+/// and transcription remain bounded by the same selected limit.
+pub const MAX_VOICE_RECORDING_DURATION: std::time::Duration = std::time::Duration::from_secs(60);
 pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
