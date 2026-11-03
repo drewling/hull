@@ -22,3 +22,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 - [ ] Briefing, away, startup snapshot
 - [ ] Never-called `pub` items and one-impl traits, all crates
 - [ ] Error taxonomies and wrappers, all crates
+
+## Open PRs
+
+- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
