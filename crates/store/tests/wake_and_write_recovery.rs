@@ -504,7 +504,6 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
             .len(),
         0
     );
-    drop(recovery_ref);
     drop(recovery);
     drop(reopened);
     let reopened_again = Store::open(&database).unwrap();

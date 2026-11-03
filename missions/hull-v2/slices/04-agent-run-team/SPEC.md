@@ -28,13 +28,12 @@ After 03b. Seats are system prompts over the same harness, not fixed agent types
 
 ## Proof contract
 
-- [ ] CUT: conflict and interrupted-write protection for seat definitions, last write wins in alpha. Workspace definitions and used revisions survive conflicts/interrupted writes without overwriting newer intent.
   - First cut: extend the existing revision-checked lead-instruction edit to preserve newer file contents on a conflicting write; keep the broader workspace and restart proof open. Verified by `cargo test -p hull-store --test portable_source_write newer_lead_instruction_contents_survive_a_staged_write_conflict` (1 passed).
-- [ ] KEEP: lead creates seats and delegates. This also needs the Lead CreateSeat tool that does not exist yet. A real lead authors a seat prompt, manages team structure and delegates; a worker cannot gain authority by changing its prompt or arguments.
+- [ ] OPEN: lead creates seats and delegates. This also needs the Lead CreateSeat tool that does not exist yet. A real lead authors a seat prompt, manages team structure and delegates; a worker cannot gain authority by changing its prompt or arguments.
   - First cut: expose the existing mission-create command through a trusted-lead Runtime tool and deny the same operation to a worker.
-- [ ] SIMPLIFY: handoff creates one successor, exact retry returns it. Drop the restart and conflict matrix. Create/claim/block and atomic handoff preserve one owner and one successor through retries, conflict and restart. The receiver consumes authored input and reports a real result.
+- [ ] OPEN: handoff creates one successor, exact retry returns it. Drop the restart and conflict matrix. Create/claim/block and atomic handoff preserve one owner and one successor through retries, conflict and restart. The receiver consumes authored input and reports a real result.
   - First cut: make the existing handoff return the same successor on exact retry and leave work unchanged on a conflicting retry.
-- [ ] SIMPLIFY: live sidebar update only. Undo of team changes is cut, file undo already exists. Changes appear live in the sidebar and briefing. Undo restores a safe change or explains conflict without erasing work/history.
+- [ ] OPEN: live sidebar update only. Undo of team changes is cut, file undo already exists. Changes appear live in the sidebar and briefing. Undo restores a safe change or explains conflict without erasing work/history.
   - First cut: emit one actor-bearing team-structure change through the existing event path and show it in the sidebar; briefing and undo remain open.
-- [ ] KEEP: default lead prompt and model picker as the only manual control. Default lead behavior and model-picker-only manual setting are shown in the running app. Use normal checks, review and designer workflow, with no new gate.
+- [ ] OPEN: default lead prompt and model picker as the only manual control. Default lead behavior and model-picker-only manual setting are shown in the running app. Use normal checks, review and designer workflow, with no new gate.
   - First cut: show a lead delegation and the existing provider/model control in the running app; keep the full default-lead and settings proof open.

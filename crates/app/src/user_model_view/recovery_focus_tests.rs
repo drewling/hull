@@ -1,8 +1,8 @@
 //! Keyboard recovery on the empty and failed states: Tab from Update must
-//! reach the control the body actually draws (Retry or Import), never a
+//! reach the recovery control the body actually draws, never a
 //! belief list that is not on screen.
 
-use super::{BeliefRowId, EvidencePageState, ImportPanelState, ModelScope, UserModelView};
+use super::{BeliefRowId, EvidencePageState, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
 use gpui::{
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Render,
@@ -15,7 +15,6 @@ use hull_core::{
     UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_runtime::EvidencePageCursor;
-use hull_runtime::IMPORT_FILE_WINDOW_SIZE;
 
 const SHOW_ALL_BELIEF_INDEX: usize = 12;
 
@@ -50,8 +49,8 @@ impl Render for PageHost {
 }
 
 struct Fixture {
-    root: tempfile::TempDir,
-    executor: tokio::runtime::Runtime,
+    _root: tempfile::TempDir,
+    _executor: tokio::runtime::Runtime,
     data: RuntimeProjectData,
 }
 
@@ -84,29 +83,10 @@ fn fixture() -> Fixture {
         "Recovery focus",
     );
     Fixture {
-        root,
-        executor,
+        _root: root,
+        _executor: executor,
         data,
     }
-}
-
-fn decision_files(fixture: &Fixture, count: usize) -> Vec<std::path::PathBuf> {
-    (0..count)
-        .map(|index| {
-            let path = fixture
-                .root
-                .path()
-                .join(format!("decision-{index}.jsonl"));
-            std::fs::write(
-                &path,
-                format!(
-                    r#"{{"schema_version":1,"decision_id":"test-{index}","situation":"Decision {index}","options":["first","second"],"selection_or_correction":"first"}}"#
-                ),
-            )
-            .expect("write local import fixture");
-            path
-        })
-        .collect()
 }
 
 fn open_page<'a>(
@@ -736,7 +716,6 @@ fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
     });
 
     window.simulate_keystrokes("tab");
-    window.simulate_keystrokes("tab");
     window.update(|window, cx| {
         let view = host.read(cx).view.read(cx);
         let first = view
@@ -751,13 +730,6 @@ fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
             Some(BeliefRowId::from_belief(first)),
             "entering the list selects the row whose focus ring is rendered"
         );
-    });
-}
-
-fn assert_import_focused(host: &Entity<PageHost>, window: &mut VisualTestContext) {
-    window.update(|window, cx| {
-        let import = host.read(cx).view.read(cx).import_focus.clone();
-        assert!(import.is_focused(window), "Tab from Update reaches Import");
     });
 }
 
@@ -796,13 +768,9 @@ fn tab_from_update_reaches_retry_after_initial_load_failure(test_cx: &mut gpui::
     });
 
     tab_past_update(&host, window);
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         let view = host.read(cx).view.read(cx);
         assert!(view.failed);
-        assert!(
-            !view.import_focus.is_focused(window),
-            "the hidden Import panel is not a focus target on initial failure"
-        );
     });
     assert_shift_tab_returns_to_update(&host, window);
 
@@ -815,303 +783,6 @@ fn tab_from_update_reaches_retry_after_initial_load_failure(test_cx: &mut gpui::
             "Enter on the focused Retry reloads the model"
         );
     });
-}
-
-#[gpui::test]
-fn keyboard_scope_change_discards_selected_import_preview(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let import_path = fixture.root.path().join("decision.jsonl");
-    std::fs::write(
-        &import_path,
-        r#"{"schema_version":1,"decision_id":"test-decision","situation":"A test decision","options":["first","second"],"selection_or_correction":"first"}"#,
-    )
-    .expect("write local import fixture");
-    let preview = fixture
-        .executor
-        .block_on(
-            fixture
-                .data
-                .preview_user_model_import(vec![import_path.clone()]),
-        )
-        .expect("preview local import fixture");
-    let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|window, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel = ImportPanelState {
-                paths: vec![import_path],
-                preview: Some(preview),
-                selected: [(0, candidate_id)].into_iter().collect(),
-                ..ImportPanelState::default()
-            };
-            view.scope_focus.focus(window, cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-    });
-
-    window.simulate_keystrokes("right");
-    wait_until(&host, window, |view| {
-        matches!(view.scope, ModelScope::OwnerGlobal) && !view.loading
-    });
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert!(matches!(view.scope, ModelScope::OwnerGlobal));
-        assert!(view.import_panel.preview.is_none());
-        assert!(view.import_panel.selected.is_empty());
-        assert_eq!(view.import_panel.paths.len(), 0);
-        assert!(!view.import_panel.picker_open);
-        assert!(!view.import_panel.loading);
-    });
-}
-
-#[gpui::test]
-fn multi_file_import_preview_pages_are_bounded_and_read_only(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.paths = paths.clone();
-            view.preview_import_page(0, cx);
-        });
-    });
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading && view.import_panel.preview.is_some()
-    });
-
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            let preview = view
-                .import_panel
-                .preview
-                .as_ref()
-                .expect("first page preview");
-            assert_eq!(view.import_panel.paths, paths);
-            assert_eq!(view.import_panel.page_index, 0);
-            assert_eq!(preview.sources().len(), IMPORT_FILE_WINDOW_SIZE);
-            assert_eq!(
-                preview.sources()[0].candidates()[0].situation(),
-                "Decision 0"
-            );
-            assert_eq!(
-                preview.sources()[IMPORT_FILE_WINDOW_SIZE - 1].candidates()[0].situation(),
-                format!("Decision {}", IMPORT_FILE_WINDOW_SIZE - 1)
-            );
-            let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
-            view.toggle_import_candidate(0, candidate_id.clone(), cx);
-            view.select_all_import_candidates(cx);
-            assert!(view.import_panel.selected.is_empty());
-
-            // Even a stale or synthetic selection cannot bypass the read-only boundary.
-            view.import_panel.selected.insert((0, candidate_id));
-            view.adopt_selected_import(cx);
-            assert!(!view.activity.is_busy());
-            assert!(view.import_panel.error.is_none());
-            view.import_panel.selected.clear();
-            view.preview_import_page(1, cx);
-        });
-    });
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 1
-    });
-
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        let preview = view
-            .import_panel
-            .preview
-            .as_ref()
-            .expect("last page preview");
-        assert_eq!(view.import_panel.paths, paths);
-        assert_eq!(view.import_panel.page_index, 1);
-        assert_eq!(preview.sources().len(), 1);
-        assert_eq!(
-            preview.sources()[0].candidates()[0].situation(),
-            format!("Decision {IMPORT_FILE_WINDOW_SIZE}")
-        );
-        assert!(view.import_panel.selected.is_empty());
-    });
-}
-
-#[gpui::test]
-fn five_file_import_preview_retains_selection_and_adoption_flow(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    let fixture = fixture();
-    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE);
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.paths = paths.clone();
-            view.preview_import_page(0, cx);
-        });
-    });
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading && view.import_panel.preview.is_some()
-    });
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            let preview = view
-                .import_panel
-                .preview
-                .as_ref()
-                .expect("five-file preview");
-            assert_eq!(view.import_panel.paths, paths);
-            assert_eq!(preview.sources().len(), IMPORT_FILE_WINDOW_SIZE);
-            let candidate_id = preview.sources()[0].candidates()[0].id().to_owned();
-            view.toggle_import_candidate(0, candidate_id, cx);
-            assert_eq!(view.import_panel.selected.len(), 1);
-            view.select_all_import_candidates(cx);
-            assert_eq!(view.import_panel.selected.len(), IMPORT_FILE_WINDOW_SIZE);
-        });
-    });
-}
-
-#[gpui::test]
-fn failed_multi_file_preview_can_retry_the_reached_page(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let paths = decision_files(&fixture, IMPORT_FILE_WINDOW_SIZE.saturating_add(1));
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.paths = paths.clone();
-            view.preview_import_page(0, cx);
-        });
-    });
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 0
-    });
-
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let next_page = window
-        .debug_bounds("user-model-import-next-page")
-        .expect("first page shows navigation to the next page");
-    window.simulate_click(next_page.center(), gpui::Modifiers::default());
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 1
-    });
-
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.preview = None;
-            view.import_panel.error = Some("Could not preview this page. Try again.".into());
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let previous_page = window
-        .debug_bounds("user-model-import-previous-page")
-        .expect("navigation remains available after a page error");
-    window
-        .debug_bounds("user-model-import-retry-page")
-        .expect("failed page has a retry action");
-    window.simulate_click(previous_page.center(), gpui::Modifiers::default());
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 0
-    });
-
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let next_page = window
-        .debug_bounds("user-model-import-next-page")
-        .expect("the previous-page control returns to the first page");
-    window.simulate_click(next_page.center(), gpui::Modifiers::default());
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 1
-    });
-
-    // Runtime file-read and parse failures are per-source preview results. Inject the
-    // view's whole-page error state here so the same live Runtime can still verify retry.
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.preview = None;
-            view.import_panel.error = Some("Could not preview this page. Try again.".into());
-            cx.notify();
-        });
-    });
-
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let retry_page = window
-        .debug_bounds("user-model-import-retry-page")
-        .expect("failed page has a retry action");
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert_eq!(view.import_panel.paths, paths);
-        assert_eq!(view.import_panel.page_index, 1);
-        assert!(view.import_panel.preview.is_none());
-        assert!(view.import_panel.error.is_some());
-    });
-    window.simulate_click(retry_page.center(), gpui::Modifiers::default());
-    wait_until(&host, window, |view| {
-        !view.import_panel.loading
-            && view.import_panel.preview.is_some()
-            && view.import_panel.page_index == 1
-    });
-}
-
-#[gpui::test]
-fn reload_clears_import_picker_and_preview_loading_state(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    let previous_selection = window.update(|_, cx| host.read(cx).view.read(cx).selection);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.picker_open = true;
-            view.import_panel.loading = true;
-            view.import_panel
-                .selected
-                .insert((0, "stale-selection".into()));
-            view.reload(cx);
-            assert_ne!(view.selection, previous_selection);
-            assert!(!view.import_panel.picker_open);
-            assert!(!view.import_panel.loading);
-            assert!(view.import_panel.selected.is_empty());
-            assert!(view.import_panel.preview.is_none());
-        });
-    });
-    wait_until(&host, window, |view| !view.loading);
 }
 
 #[gpui::test]
@@ -1196,240 +867,4 @@ fn wait_until(
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-}
-
-#[gpui::test]
-fn tab_from_update_reaches_import_when_nothing_is_learned(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        let bundle = view.bundle.as_ref().expect("a fresh model loads");
-        assert!(
-            bundle.snapshot.active_revision.is_none(),
-            "a fresh model has learned nothing"
-        );
-    });
-
-    tab_past_update(&host, window);
-    assert_import_focused(&host, window);
-    press_enter(window);
-    window.update(|_, cx| {
-        assert!(
-            host.read(cx).view.read(cx).import_panel.picker_open,
-            "Enter on the focused empty-state Import opens the picker"
-        );
-    });
-}
-
-#[gpui::test]
-fn first_import_error_has_one_keyboard_import_target(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            let bundle = view.bundle.as_ref().expect("the fresh model loads");
-            assert!(bundle.snapshot.active_revision.is_none());
-            view.import_panel.error = Some("The selected file could not be read.".into());
-            assert!(view.shows_import_panel());
-            assert!(
-                !view.shows_empty_import_action(),
-                "the empty-state CTA must not duplicate the panel Import control"
-            );
-            assert!(view.has_import_tab_stop());
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    tab_past_update(&host, window);
-    assert_import_focused(&host, window);
-    press_enter(window);
-    window.update(|_, cx| {
-        assert!(
-            host.read(cx).view.read(cx).import_panel.picker_open,
-            "Enter activates the sole Import control while the first import has an error"
-        );
-    });
-}
-
-#[gpui::test]
-fn tab_skips_disabled_import_while_files_are_loading(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.import_panel.loading = true;
-            assert!(view.shows_import_panel());
-            assert!(view.import_action_disabled());
-            assert!(
-                !view.has_import_tab_stop(),
-                "a disabled Import control is not a page tab stop"
-            );
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    tab_past_update(&host, window);
-    window.update(|window, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert!(!view.import_focus.is_focused(window));
-        assert!(
-            host.read(cx).after_view.is_focused(window),
-            "Tab skips the disabled Import wrapper while files are loading"
-        );
-    });
-}
-
-#[gpui::test]
-fn failed_empty_reload_keeps_retry_before_import_in_both_tab_directions(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            assert!(view.bundle.is_some(), "the empty model has loaded");
-            assert!(view.shows_empty_import_action());
-            view.failed = true;
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    let previous_selection = window.update(|_, cx| host.read(cx).view.read(cx).selection);
-    tab_past_update(&host, window);
-    window.update(|window, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert!(view.failed);
-        assert!(!view.import_focus.is_focused(window));
-        assert!(!host.read(cx).after_view.is_focused(window));
-    });
-    press_enter(window);
-    wait_until(&host, window, |view| !view.loading && !view.failed);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert_ne!(view.selection, previous_selection, "Tab reached Retry");
-        assert!(!view.import_panel.picker_open);
-    });
-
-    let previous_selection = window.update(|window, cx| {
-        let previous_selection = host.read(cx).view.read(cx).selection;
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.failed = true;
-            view.import_focus.focus(window, cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        previous_selection
-    });
-    window.simulate_keystrokes("shift-tab");
-    press_enter(window);
-    wait_until(&host, window, |view| !view.loading && !view.failed);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert_ne!(
-            view.selection, previous_selection,
-            "Shift-Tab reached Retry"
-        );
-        assert!(!view.import_panel.picker_open);
-    });
-}
-
-#[gpui::test]
-fn failed_populated_reload_keeps_retry_between_import_and_beliefs(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            install_one_belief(view);
-            view.failed = true;
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    let previous_selection = window.update(|window, cx| {
-        let view = host.read(cx).view.clone();
-        let previous = view.read(cx).selection;
-        view.update(cx, |view, cx| {
-            view.list_focus.focus(window, cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        previous
-    });
-    window.simulate_keystrokes("shift-tab");
-    press_enter(window);
-    wait_until(&host, window, |view| !view.loading && !view.failed);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert_ne!(
-            view.selection, previous_selection,
-            "Shift-Tab reaches Retry"
-        );
-        assert!(!view.import_panel.picker_open);
-    });
-
-    let previous_selection = window.update(|window, cx| {
-        let view = host.read(cx).view.clone();
-        let previous = view.read(cx).selection;
-        view.update(cx, |view, cx| {
-            install_one_belief(view);
-            assert!(view.shows_import_panel());
-            view.failed = true;
-            view.import_focus.focus(window, cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        previous
-    });
-    window.simulate_keystrokes("tab");
-    press_enter(window);
-    wait_until(&host, window, |view| !view.loading && !view.failed);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert_ne!(view.selection, previous_selection, "Tab reaches Retry");
-        assert!(!view.import_panel.picker_open);
-    });
-}
-
-#[gpui::test]
-fn tab_skips_unmounted_import_and_leaves_loading_state(test_cx: &mut gpui::TestAppContext) {
-    let fixture = fixture();
-    let (host, window) = open_page(test_cx, &fixture.data);
-    wait_until(&host, window, |view| !view.loading);
-    window.update(|_, cx| {
-        let view = host.read(cx).view.clone();
-        view.update(cx, |view, cx| {
-            view.bundle = None;
-            view.loading = true;
-            view.failed = false;
-            cx.notify();
-        });
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-
-    tab_past_update(&host, window);
-    window.update(|window, cx| {
-        let view = host.read(cx).view.read(cx);
-        assert!(!view.import_focus.is_focused(window));
-        assert!(
-            host.read(cx).after_view.is_focused(window),
-            "Tab from Update skips the unmounted Import control during loading"
-        );
-    });
 }

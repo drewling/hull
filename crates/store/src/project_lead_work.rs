@@ -244,7 +244,7 @@ fn validate_project_lead_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProjectOperationPermit, ProjectOperationRef};
+    use crate::ProjectOperationPermit;
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
         TaskId, Timestamp,
@@ -279,8 +279,7 @@ mod tests {
             )
             .unwrap();
 
-        let (run, fence, operation, operation_ref) =
-            start_lead_run(&store, project, lead, lead_task);
+        let (run, fence, operation) = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -341,7 +340,6 @@ mod tests {
             Err(StoreError::ProjectLeadUnavailable)
         ));
 
-        drop(operation_ref);
         drop(operation);
         drop(store);
         let reopened = Store::open(&database).unwrap();
@@ -359,12 +357,7 @@ mod tests {
         project: ProjectId,
         lead: SeatId,
         task: TaskId,
-    ) -> (
-        RunId,
-        OwnerFence,
-        ProjectOperationPermit,
-        ProjectOperationRef,
-    ) {
+    ) -> (RunId, OwnerFence, ProjectOperationPermit) {
         let operation = store.begin_project_operation(project).unwrap();
         let operation_ref = operation.as_ref();
         let fence = store
@@ -394,6 +387,6 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
-        (run, fence, operation, operation_ref)
+        (run, fence, operation)
     }
 }

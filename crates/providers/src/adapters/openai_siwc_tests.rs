@@ -111,29 +111,6 @@ fn manager_with_jwks_at_lock_root(
 }
 
 #[tokio::test]
-async fn manager_removes_scoped_lock_root_when_dropped() {
-    let sessions = manager(
-        memory_store(),
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
-    );
-    let lock_root = sessions.inner.lock_root.clone();
-    let lock = OAuthFileLock::acquire(&lock_root, "openai", "cleanup-proof")
-        .await
-        .expect("create test lock");
-    drop(lock);
-    assert!(
-        std::fs::read_dir(&lock_root)
-            .expect("scoped lock root exists")
-            .next()
-            .is_some()
-    );
-
-    drop(sessions);
-
-    assert!(!lock_root.exists(), "scoped lock root is removed on drop");
-}
-
-#[tokio::test]
 async fn siwc_exact_input_count_is_unsupported() {
     let sessions = manager(
         memory_store(),

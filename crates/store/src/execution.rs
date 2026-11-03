@@ -284,8 +284,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a recovery-lease error for a stale or foreign capability, or the same transition,
-    /// fence, and persistence errors as [`Store::transition_attempt`].
+    /// Returns a recovery-lease error when no live recovery is registered for the project, or the
+    /// same transition, fence, and persistence errors as [`Store::transition_attempt`].
     #[doc(hidden)]
     #[allow(
         clippy::too_many_arguments,
@@ -541,8 +541,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a recovery-lease error for a stale or foreign capability, or the same transition,
-    /// fence, and persistence errors as [`Store::transition_run`].
+    /// Returns a recovery-lease error when no live recovery is registered for the project, or the
+    /// same transition, fence, and persistence errors as [`Store::transition_run`].
     #[doc(hidden)]
     pub fn transition_run_during_recovery(
         &self,

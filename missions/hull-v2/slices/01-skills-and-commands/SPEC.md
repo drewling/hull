@@ -23,6 +23,11 @@ First in V2. [GOAL-V2](../../../../GOAL-V2.md#01-skills-and-slash-commands) is t
 
 ## Proof contract
 
-- [ ] KEEP: this is the feature. A real seat loads a skill on demand and runs a custom command with arguments and file context through app and CLI. Source, original message and expansion are visible.
-- [ ] SIMPLIFY: prove project isolation, precedence and one malformed entry in one run; the rest is unit-test territory. Project isolation, precedence, malformed/duplicate entries, long-name parsing, disabled invocation, refresh/restart and missing resources behave as specified. Built-ins remain distinct operations.
+- [ ] OPEN: this is the feature. A real seat loads a skill on demand and runs a custom command with arguments and file context through app and CLI. Source, original message and expansion are visible.
+  - Proof plan, two live transcripts (app, then CLI), cheapest real model, low effort, tiny prompt:
+  - Setup in a scratch project: `.agents/skills/greet/SKILL.md` (name, description, one sentence body), `.agents/commands/say.md` using `$1` and one `@notes.txt` reference, plus one malformed command file.
+  - App transcript: type `/say hi @notes.txt`, then ask the seat to use the greet skill. Capture the composer suggestions (source and description), the original message, the labelled expansion and the skill load in one screenshot set.
+  - CLI transcript: run the same two prompts with `hull seat <id> send` and keep the output. The expansion text and skill source must match the app's byte for byte.
+  - Pass when both transcripts show source, original message and expansion, the malformed file shows one error without blocking the rest, and a second project does not see these. Paste both in the PR and tick this box and the next one.
+- [ ] OPEN: prove project isolation, precedence and one malformed entry in one run; the rest is unit-test territory. Project isolation, precedence, malformed/duplicate entries, long-name parsing, disabled invocation, refresh/restart and missing resources behave as specified. Built-ins remain distinct operations.
 - [x] Running-app evidence covers keyboard discovery and empty/error states. Use normal local checks, review and existing design review. No new gate or mandatory test suite.

@@ -404,7 +404,13 @@ impl ComposerPill {
             .h(px(CONTROL_HEIGHT_SM))
             .toggled(selected)
             .selected(selected)
-            .when(selected, |button| button.bg(theme.selected))
+            .when(selected, |button| {
+                button
+                    .bg(theme.selected)
+                    .border_1()
+                    .border_color(theme.accent)
+                    .text_color(theme.accent)
+            })
             .tooltip("Send this prompt to the project lead as routine intent")
             .disabled(handler.is_none())
             .tab_stop(false)
