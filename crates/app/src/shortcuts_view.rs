@@ -627,7 +627,7 @@ fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) ->
     Button::new(id)
         .label("Open keymap file")
         .small()
-        .ghost()
+        .outline()
         .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
