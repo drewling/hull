@@ -184,7 +184,7 @@ pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput,
+    RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput, SeatTranscriptRunSource,
     UpdateSeatControlOutcomeInput,
 };
 use seat_view::{
