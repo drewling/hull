@@ -91,14 +91,7 @@ impl DecisionsView {
             .px_3()
             .border_b_1()
             .border_color(theme.border);
-        let waiting_label = match self.state.inbox_count {
-            crate::decisions::InboxCountState::Ready(count) => format!(
-                "Waiting on you  {}",
-                self.state.displayed_waiting_count(count)
-            ),
-            crate::decisions::InboxCountState::Loading
-            | crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
-        };
+        let waiting_label = waiting_tab_label(&self.state);
         for (index, label, filter) in [
             (
                 0usize,
@@ -172,6 +165,22 @@ impl DecisionsView {
             .into_iter()
             .map(|(_, name, ids)| (name, ids))
             .collect()
+    }
+}
+
+fn waiting_tab_label(state: &InboxState) -> String {
+    match state.inbox_count {
+        crate::decisions::InboxCountState::Ready(count) => {
+            let count = state.displayed_waiting_count(count);
+            if count == 0 {
+                "Waiting on you".to_owned()
+            } else {
+                format!("Waiting on you  {count}")
+            }
+        }
+        crate::decisions::InboxCountState::Loading | crate::decisions::InboxCountState::Failed => {
+            "Waiting on you".to_owned()
+        }
     }
 }
 
@@ -271,4 +280,20 @@ fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement 
         .bg(theme.raised)
         .text_color(theme.text)
         .child(message.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::waiting_tab_label;
+    use crate::decisions::{InboxCountState, InboxState};
+
+    #[test]
+    fn waiting_tab_omits_zero_count_and_keeps_positive_count() {
+        let mut state = InboxState::default();
+        state.inbox_count = InboxCountState::Ready(0);
+        assert_eq!(waiting_tab_label(&state), "Waiting on you");
+
+        state.inbox_count = InboxCountState::Ready(3);
+        assert_eq!(waiting_tab_label(&state), "Waiting on you  3");
+    }
 }
