@@ -1735,6 +1735,18 @@ async fn seed_completed_run(
 }
 
 #[tokio::test]
+async fn runtime_holds_exclusive_store_coordinator_while_open() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    assert!(matches!(
+        Store::open(root.path().join("store.sqlite")),
+        Err(StoreError::CoordinatorAlreadyRunning)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(Store::open(root.path().join("store.sqlite")).is_ok());
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
     let root = tempfile::tempdir().unwrap();
