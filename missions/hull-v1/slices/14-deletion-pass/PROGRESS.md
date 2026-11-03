@@ -26,3 +26,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 0 (nothing merged). 
 ## Open PRs
 
 - #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
+- Pending Store routine-send ledger deletion: 3,073 net lines removed. The Store-specific stage ledger and tables are gone; scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes the ledger tables from existing databases.
