@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::{DeliveryPolicy, SeatModelRoute, SeatModelTarget};
 
 struct UndoAvailabilityProvider {
     calls: Arc<AtomicUsize>,
@@ -137,6 +138,135 @@ async fn successful_write_reports_when_undo_is_unavailable() {
                 && text.contains("undo is unavailable")
                 && text.contains("complete before-image was not retained"))
     }));
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This CLI regression covers fresh-store routing, queue-less execution, and the installed file in one real path."
+)]
+async fn plain_seat_send_can_write_a_project_file_on_a_fresh_store() {
+    let scratch = tempfile::tempdir().unwrap();
+    let data_dir = scratch.path().join("data");
+    let project_root = scratch.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        &data_dir,
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            tool_name: "project.write_file",
+            arguments: serde_json::json!({
+                "path": "notes.txt",
+                "content": "alpha",
+                "expected_hash": null
+            }),
+            fragment: r#"{"path":"notes.txt","content":"alpha","expected_hash":null}"#.into(),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fresh store write".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .store_call(move |store| {
+            store.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat,
+                None,
+                0,
+                DeliveryPolicy::Automatic,
+            )
+        })
+        .await
+        .unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("routes/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"fresh store plain send write"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", source).unwrap()),
+        )
+        .await
+        .unwrap();
+
+    let response = crate::cli::execute(
+        &runtime,
+        project,
+        &data_dir.join("artifacts"),
+        &crate::cli::CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: "Write notes.txt containing alpha".into(),
+            route: None,
+            source: None,
+            effort: Some(ProviderEffort::Low),
+            max_output_tokens: Some(128),
+        },
+    )
+    .await
+    .unwrap();
+    let task: TaskId = serde_json::from_value(response["task"].clone()).unwrap();
+    let snapshot = runtime.snapshot(project).await.unwrap();
+    let task_record = snapshot
+        .tasks
+        .iter()
+        .find(|record| record.id == task)
+        .unwrap();
+    assert!(
+        task_record.queue_items.is_empty(),
+        "SeatSend remains queue-less"
+    );
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(
+        events.iter().any(|envelope| matches!(
+            envelope.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: hull_core::ToolOutcome::Success { .. },
+                ..
+            }
+        )),
+        "the queue-less write is returned as a successful tool result"
+    );
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes.txt")).unwrap(),
+        "alpha"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
