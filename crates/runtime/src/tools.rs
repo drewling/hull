@@ -769,14 +769,15 @@ impl ToolRegistration {
             "project.delegate_work",
             serde_json::json!({
                 "type": "object",
+                "description": "Create work for another seat in this project. Supply all seven required fields; use null for mission and slice when no such scope applies.",
                 "properties": {
-                    "title": {"type": "string"},
-                    "outcome": {"type": "string"},
-                    "done_condition": {"type": "string"},
-                    "instruction": {"type": "string"},
-                    "owner": {"type": "string"},
-                    "mission": {"type": ["string", "null"]},
-                    "slice": {"type": ["string", "null"]}
+                    "title": {"type": "string", "description": "Required: the work title."},
+                    "outcome": {"type": "string", "description": "Required: the intended work result."},
+                    "done_condition": {"type": "string", "description": "Required: how completion will be verified."},
+                    "instruction": {"type": "string", "description": "Required: the authored instructions the worker should follow."},
+                    "owner": {"type": "string", "description": "Required: the ID of an existing seat in this project."},
+                    "mission": {"type": ["string", "null"], "description": "Required: a mission ID, or null when the work is not mission-scoped."},
+                    "slice": {"type": ["string", "null"], "description": "Required: a slice ID, or null when the work is not slice-scoped. A slice requires a mission."}
                 },
                 "required": ["title", "outcome", "done_condition", "instruction", "owner", "mission", "slice"],
                 "additionalProperties": false
