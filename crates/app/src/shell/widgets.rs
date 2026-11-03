@@ -1,6 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
-use crate::components::empty_state_note;
+use crate::components::{empty_state_note, page_title};
 use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -58,6 +58,7 @@ pub(super) fn sidebar_overlay(
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
+    provider_usage: &[crate::provider_usage::ProviderUsage],
 ) -> impl IntoElement {
     let focused_handle = selection
         .overlay_focus
@@ -91,6 +92,7 @@ pub(super) fn sidebar_overlay(
         theme,
         &overlay_selection,
         shell.clone(),
+        provider_usage,
         switcher,
     );
     let mut overlay = div()
@@ -250,6 +252,7 @@ pub(super) fn sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
+    provider_usage: &[crate::provider_usage::ProviderUsage],
     switcher: AnyElement,
 ) -> impl IntoElement {
     let mut sidebar = div()
@@ -411,7 +414,28 @@ pub(super) fn sidebar(
             selection.destination == AppDestination::Settings,
             shell.clone(),
         ));
-    sidebar
+    sidebar.child(provider_usage_footer(provider_usage, theme))
+}
+
+pub(super) fn provider_usage_footer(
+    providers: &[crate::provider_usage::ProviderUsage],
+    theme: &Theme,
+) -> impl IntoElement {
+    div().when(!providers.is_empty(), |this| {
+        this.w_full()
+            .h(px(36.0))
+            .mt_auto()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(8.0))
+            .border_t_1()
+            .border_color(theme.border)
+            .children(providers.iter().map(|provider| {
+                crate::provider_usage::provider_chip(provider, theme).into_any_element()
+            }))
+    })
 }
 
 fn away_sidebar_row(
@@ -1013,15 +1037,7 @@ fn loading_main(
                                     .items_center()
                                     .justify_between()
                                     .gap(px(spacing::MD))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(PAGE_TITLE_SIZE))
-                                            .line_height(px(PAGE_TITLE_LINE))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(project_name.to_owned()),
-                                    )
+                                    .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
                                         h_flex()
                                             .items_center()

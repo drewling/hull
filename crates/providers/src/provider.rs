@@ -255,13 +255,44 @@ pub struct ProviderProtocolDiagnostic {
     pub open_tool_blocks: usize,
     pub stop_reason: Option<&'static str>,
     pub stop_seen: bool,
+    pub anthropic_tool_use_start: Option<AnthropicToolUseStartDiagnostic>,
+}
+
+/// Redacted structural flags for an Anthropic tool-use start event.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AnthropicToolUseStartDiagnostic {
+    pub index: AnthropicToolIndexShape,
+    pub id: AnthropicToolIdShape,
+    pub name: AnthropicToolNameMatch,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnthropicToolIndexShape {
+    Valid,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnthropicToolIdShape {
+    Missing,
+    NotString,
+    Empty,
+    NonEmpty,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnthropicToolNameMatch {
+    Missing,
+    NotString,
+    NotRequested,
+    Requested,
 }
 
 impl fmt::Display for ProviderProtocolDiagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "provider response protocol error at http_status={:?}, error_type={:?}, event={}, block={:?}, delta={:?}, events={:?}, open_tool_blocks={}, stop_reason={:?}, stop_seen={}",
+            "provider response protocol error at http_status={:?}, error_type={:?}, event={}, block={:?}, delta={:?}, events={:?}, open_tool_blocks={}, stop_reason={:?}, stop_seen={}, anthropic_tool_use_start={:?}",
             self.http_status,
             self.error_type,
             self.event_type,
@@ -270,7 +301,8 @@ impl fmt::Display for ProviderProtocolDiagnostic {
             self.event_types,
             self.open_tool_blocks,
             self.stop_reason,
-            self.stop_seen
+            self.stop_seen,
+            self.anthropic_tool_use_start
         )
     }
 }
@@ -288,6 +320,7 @@ impl fmt::Debug for ProviderProtocolDiagnostic {
             .field("open_tool_blocks", &self.open_tool_blocks)
             .field("stop_reason", &self.stop_reason)
             .field("stop_seen", &self.stop_seen)
+            .field("anthropic_tool_use_start", &self.anthropic_tool_use_start)
             .finish()
     }
 }
@@ -438,6 +471,7 @@ impl PartialEq for ProviderError {
                     && diagnostic.open_tool_blocks == other.open_tool_blocks
                     && diagnostic.stop_reason == other.stop_reason
                     && diagnostic.stop_seen == other.stop_seen
+                    && diagnostic.anthropic_tool_use_start == other.anthropic_tool_use_start
             }
             (
                 Self::HttpResponse {
@@ -489,6 +523,10 @@ impl fmt::Debug for ProviderError {
                 .field("open_tool_blocks", &diagnostic.open_tool_blocks)
                 .field("stop_reason", &diagnostic.stop_reason)
                 .field("stop_seen", &diagnostic.stop_seen)
+                .field(
+                    "anthropic_tool_use_start",
+                    &diagnostic.anthropic_tool_use_start,
+                )
                 .field("source", source)
                 .finish(),
             Self::HttpResponse {
@@ -729,17 +767,18 @@ mod tests {
                 open_tool_blocks: 1,
                 stop_reason: Some("tool_use"),
                 stop_seen: true,
+                anthropic_tool_use_start: None,
             }),
             source: None,
         };
 
         assert_eq!(
             error.to_string(),
-            "provider response protocol error at http_status=Some(200), error_type=None, event=message_stop, block=Some(\"tool_use\"), delta=None, events=[\"message_start\", \"message_stop\"], open_tool_blocks=1, stop_reason=Some(\"tool_use\"), stop_seen=true"
+            "provider response protocol error at http_status=Some(200), error_type=None, event=message_stop, block=Some(\"tool_use\"), delta=None, events=[\"message_start\", \"message_stop\"], open_tool_blocks=1, stop_reason=Some(\"tool_use\"), stop_seen=true, anthropic_tool_use_start=None"
         );
         assert_eq!(
             format!("{error:?}"),
-            "ProtocolDiagnostic { http_status: Some(200), error_type: None, event_type: \"message_stop\", block_type: Some(\"tool_use\"), delta_type: None, event_types: [\"message_start\", \"message_stop\"], open_tool_blocks: 1, stop_reason: Some(\"tool_use\"), stop_seen: true, source: None }"
+            "ProtocolDiagnostic { http_status: Some(200), error_type: None, event_type: \"message_stop\", block_type: Some(\"tool_use\"), delta_type: None, event_types: [\"message_start\", \"message_stop\"], open_tool_blocks: 1, stop_reason: Some(\"tool_use\"), stop_seen: true, anthropic_tool_use_start: None, source: None }"
         );
     }
 

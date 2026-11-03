@@ -5,9 +5,11 @@ use super::{
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
+    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
+    AnthropicToolUseStartDiagnostic, Capability, CapabilityAvailability, Provider, ProviderError,
+    ProviderErrorClass, ProviderEvent, ProviderFuture, ProviderId, ProviderProtocolDiagnostic,
+    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
+    RateLimitWindowKind, Route,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
@@ -245,6 +247,20 @@ impl AnthropicAdapter {
             url
         }
     }
+
+    fn count_tokens_url(base_url: &str, oauth: bool) -> String {
+        let base_url = base_url.trim_end_matches('/');
+        let url = if base_url.ends_with("/v1") {
+            format!("{base_url}/messages/count_tokens")
+        } else {
+            format!("{base_url}/v1/messages/count_tokens")
+        };
+        if oauth {
+            format!("{url}?beta=true")
+        } else {
+            url
+        }
+    }
 }
 
 impl Provider for AnthropicAdapter {
@@ -405,6 +421,102 @@ impl Provider for AnthropicAdapter {
                 .await
                 .map_err(map_anthropic_session_expiry_error)
         }))
+    }
+
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        let client = self.client.clone();
+        let provider_id = self.provider_id.clone();
+        let base_url = self.base_url.clone();
+        let credentials = self.credentials.clone();
+
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let route = request.route();
+            if route.provider != provider_id || route.endpoint().trim_end_matches('/') != base_url {
+                return Err(ProviderError::UnsupportedCapability);
+            }
+            let credential_ref = route
+                .credential
+                .as_ref()
+                .ok_or(ProviderError::Authentication)?;
+            let (secret, oauth) = match credentials {
+                AnthropicCredentials::ApiKey(source) => (
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
+                    false,
+                ),
+                AnthropicCredentials::Subscription(sessions) => (
+                    sessions
+                        .valid_access_token(credential_ref)
+                        .await
+                        .map_err(|source| {
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::KeychainAccessDenied
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
+                        })?,
+                    true,
+                ),
+            };
+            let mut body = request_body(&request)?;
+            {
+                let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
+                body.remove("max_tokens");
+                body.remove("stream");
+                if oauth {
+                    body.entry("system")
+                        .and_modify(|system| {
+                            if let Some(system) = system.as_array_mut() {
+                                system.insert(
+                                    0,
+                                    json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}),
+                                );
+                            }
+                        })
+                        .or_insert_with(
+                            || json!([{"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]),
+                        );
+                }
+            }
+
+            let request = client
+                .post(Self::count_tokens_url(&base_url, oauth))
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json");
+            let request = if oauth {
+                request
+                    .header("authorization", format!("Bearer {}", secret.expose()))
+                    .header("anthropic-beta", OAUTH_BETA_HEADERS)
+            } else {
+                request.header("x-api-key", secret.expose())
+            };
+            let response =
+                super::shared::send_cancellable(request.json(&body), &cancellation).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, |status, source, body| {
+                    ProviderError::HttpResponse {
+                        status,
+                        error_type: anthropic_error_type(body),
+                        source: Box::new(source),
+                    }
+                })
+                .await?;
+            let value = super::shared::response_json_bounded(response, &cancellation).await?;
+            let tokens = value
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .ok_or(ProviderError::Protocol)?;
+            u32::try_from(tokens).map_err(|_| ProviderError::Protocol)
+        })
     }
 
     fn stream(
@@ -731,6 +843,7 @@ struct AnthropicStreamState {
     error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
+    anthropic_tool_use_start: Option<AnthropicToolUseStartDiagnostic>,
 }
 
 impl AnthropicStreamState {
@@ -759,6 +872,7 @@ impl AnthropicStreamState {
             error_type: None,
             usage: TokenUsage::default(),
             done: false,
+            anthropic_tool_use_start: None,
         }
     }
 
@@ -801,6 +915,7 @@ impl AnthropicStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
+        self.anthropic_tool_use_start = None;
         let event: Value = if let Ok(event) = serde_json::from_str(data) {
             event
         } else {
@@ -823,6 +938,37 @@ impl AnthropicStreamState {
             && let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
         {
             self.stop_reason = Some(safe_stop_reason(stop_reason));
+        }
+        if event_type == "content_block_start"
+            && event.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use")
+        {
+            let id = event.pointer("/content_block/id");
+            let name = event.pointer("/content_block/name");
+            self.anthropic_tool_use_start = Some(AnthropicToolUseStartDiagnostic {
+                index: if event_index(&event).is_ok() {
+                    AnthropicToolIndexShape::Valid
+                } else {
+                    AnthropicToolIndexShape::Invalid
+                },
+                id: match id {
+                    None => AnthropicToolIdShape::Missing,
+                    Some(value) => match value.as_str() {
+                        None => AnthropicToolIdShape::NotString,
+                        Some("") => AnthropicToolIdShape::Empty,
+                        Some(_) => AnthropicToolIdShape::NonEmpty,
+                    },
+                },
+                name: match name {
+                    None => AnthropicToolNameMatch::Missing,
+                    Some(value) => match value.as_str() {
+                        None => AnthropicToolNameMatch::NotString,
+                        Some(name) if self.tool_names.contains_key(name) => {
+                            AnthropicToolNameMatch::Requested
+                        }
+                        Some(_) => AnthropicToolNameMatch::NotRequested,
+                    },
+                },
+            });
         }
         let result = self.consume_typed_event(event_type, &event);
         result.map_err(|error| match error {
@@ -881,6 +1027,7 @@ impl AnthropicStreamState {
                 open_tool_blocks: self.tools.len(),
                 stop_reason: self.stop_reason,
                 stop_seen: self.stop_seen,
+                anthropic_tool_use_start: self.anthropic_tool_use_start,
             }),
             source: None,
         }
