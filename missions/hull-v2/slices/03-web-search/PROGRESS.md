@@ -15,3 +15,5 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 - No complete real-model acceptance through both App and CLI has been shown. A source-backed CLI run and direct local failed-fetch behavior are recorded above; the running-App path, configured Exa/Tavily providers, missing-key outcomes, and live 429 cooldown remain unshown.
 - Optional extraction and native citations are not exposed and must not be claimed without end-to-end proof.
 - All SPEC proof boxes remain open. Existing fake-provider/loopback tests and one unprovenance-captured direct network smoke do not close slice acceptance.
+
+Running App run (3 Nov 2026, staging `3166add37`, `hull-app` 16:48 CST, Haiku low, scratch store): with a prompt requiring `web_search` then `web_fetch`, the Lead made no web calls and said both tools were not available. The CLI on the same build and route called both (effects settled). The App path to a source-backed answer is not shown and a defect is filed. The App also shows tool names to the model in a `hull_<hex>` form.
