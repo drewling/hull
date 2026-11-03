@@ -806,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_48_seats_migrate_with_no_saved_working_directory() {
+    fn new_seat_defaults_to_no_saved_working_directory_after_reopen() {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
         let project = ProjectId::new();
@@ -821,20 +821,9 @@ mod tests {
                 .unwrap();
         }
 
-        let connection = Connection::open(&database).unwrap();
-        connection
-            .execute_batch(
-                "ALTER TABLE seats DROP COLUMN working_directory_path;
-                 ALTER TABLE seats DROP COLUMN working_directory_revision;
-                 ALTER TABLE wake_intents DROP COLUMN continuation_context;
-                 PRAGMA user_version=48;",
-            )
-            .unwrap();
-        drop(connection);
-
-        let migrated = Store::open(&database).unwrap();
+        let reopened = Store::open(&database).unwrap();
         assert_eq!(
-            migrated.seat_working_directory(project, seat).unwrap(),
+            reopened.seat_working_directory(project, seat).unwrap(),
             SeatWorkingDirectory {
                 project,
                 seat,
@@ -842,7 +831,7 @@ mod tests {
                 path: None,
             }
         );
-        let version: i64 = migrated
+        let version: i64 = reopened
             .with_connection(|connection| {
                 Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
             })

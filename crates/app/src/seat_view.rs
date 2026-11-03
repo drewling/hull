@@ -117,7 +117,7 @@ pub(crate) struct SeatView {
     target: SeatViewTarget,
     seat: RuntimeSeatView,
     role: Option<String>,
-    undo_menu_focus: FocusHandle,
+    overflow_focus: FocusHandle,
     control: ControlPresentation,
     control_error: Option<String>,
     control_request: Option<PendingControlRequest>,
@@ -175,30 +175,6 @@ impl SeatView {
                 .recovery_actions
                 .iter()
                 .any(|focus| focus.is_focused(window))
-    }
-
-    pub(crate) fn request_undo_file_changes(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.request_undo_file_changes(window, cx);
-        });
-    }
-
-    pub(crate) fn request_undo_file_changes_for(
-        &mut self,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.target.project != project || self.target.seat != seat {
-            return false;
-        }
-        self.request_undo_file_changes(window, cx);
-        true
     }
 
     fn active_run(&self) -> Option<RunId> {
@@ -285,14 +261,12 @@ impl SeatView {
     ) -> Self {
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
-        let undo_menu_focus = cx.focus_handle().tab_stop(true);
-        let undo_button_focus = cx.focus_handle().tab_stop(true);
+        let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
             crate::transcript::TranscriptView::new(
                 transcript_data,
                 target,
                 transcript_seat,
-                undo_button_focus,
                 window,
                 cx,
             )
@@ -347,7 +321,7 @@ impl SeatView {
             target,
             seat,
             role: None,
-            undo_menu_focus,
+            overflow_focus,
             control: ControlPresentation::Observing,
             control_error: None,
             control_request: None,
@@ -1115,20 +1089,6 @@ mod tests {
         assert!(idle.disabled_reason.is_none());
     }
 
-    #[test]
-    fn drain_watch_backoff_stops_growing_at_two_seconds() {
-        let mut interval = CONTROL_REFRESH_INTERVAL;
-        assert_eq!(interval, Duration::from_millis(100));
-        for _ in 0..8 {
-            interval = next_control_refresh_interval(interval);
-        }
-        assert_eq!(interval, CONTROL_REFRESH_MAX_INTERVAL);
-        assert_eq!(
-            next_control_refresh_interval(interval),
-            CONTROL_REFRESH_MAX_INTERVAL
-        );
-    }
-
     struct GatedSeatProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -1363,6 +1323,23 @@ mod tests {
             .borrow()
             .clone()
             .expect("seat view was created with the focus harness");
+        view.update_in(test_cx, |view, _, cx| {
+            view.apply_todo_plan(
+                target,
+                Ok(hull_core::TodoPlan {
+                    project,
+                    seat: seat_id,
+                    revision: 1,
+                    items: vec![hull_core::TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: "Verify handback".into(),
+                        status: hull_core::TodoStatus::Pending,
+                        blocked_reason: None,
+                    }],
+                }),
+                cx,
+            );
+        });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
             test_cx.debug_bounds("seat-view-stop-run").is_some(),

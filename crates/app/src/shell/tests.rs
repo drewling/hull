@@ -1488,7 +1488,7 @@ fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
+fn opening_settings_does_not_focus_filter_until_commanded(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
@@ -1509,6 +1509,7 @@ fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui:
     });
 
     window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         let shell = shell.read(cx);
@@ -1517,6 +1518,18 @@ fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui:
             .shortcuts_view
             .as_ref()
             .expect("Settings creates the Shortcuts view")
+            .clone();
+        assert!(!shortcuts.update(cx, |view, cx| view.filter_has_focus(window, cx)));
+    });
+
+    window.simulate_keystrokes("cmd-f");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings keeps the Shortcuts view mounted")
             .clone();
         assert!(shortcuts.update(cx, |view, cx| view.filter_has_focus(window, cx)));
     });
