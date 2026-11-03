@@ -222,12 +222,10 @@ fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -
         Some("string") => string_length_matches(value, schema),
         Some("object") => tool_arguments_match(schema, value),
         Some("array") => array_items_match(value, schema),
-        _ if schema
-            .get("type")
-            .and_then(serde_json::Value::as_array)
-            .is_some() =>
-        {
-            let kinds = schema["type"].as_array().expect("guarded above");
+        _ => {
+            let Some(kinds) = schema.get("type").and_then(serde_json::Value::as_array) else {
+                return true;
+            };
             if value.is_string() && kinds.iter().any(|kind| kind == "string") {
                 string_length_matches(value, schema)
             } else if value.is_object() && kinds.iter().any(|kind| kind == "object") {
@@ -238,7 +236,6 @@ fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -
                 true
             }
         }
-        _ => true,
     }
 }
 
