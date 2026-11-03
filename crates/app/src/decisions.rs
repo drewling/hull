@@ -526,17 +526,14 @@ impl InboxState {
         if !self.can_answer() || self.selected != Some(input.answer.decision) {
             return false;
         }
-        if self
-            .selected()
-            .is_none_or(|r| r.request.revision != input.answer.expected_revision)
-        {
+        let Some(snapshot) = self.selected() else {
+            return false;
+        };
+        if snapshot.request.revision != input.answer.expected_revision {
             self.answer_status =
                 Some("This question changed while you were answering. Your draft is kept.".into());
             return false;
         }
-        let Some(snapshot) = self.selected() else {
-            return false;
-        };
         if input.answer.actor != Actor::User
             || input.answer.origin != hull_core::AnswerOrigin::Manual
             || input
@@ -548,22 +545,17 @@ impl InboxState {
                 Some("This answer no longer matches the question. Your draft is kept.".into());
             return false;
         }
-        self.pending_answer_receipt = Some(
-            self.selected()
-                .and_then(|row| {
-                    row.request
-                        .response_options
-                        .iter()
-                        .find(|option| option.id == input.answer.selected_option)
-                        .and_then(|option| {
-                            answer_receipt_option_label(option, &input.answer.payload)
-                        })
-                })
-                .map_or_else(
-                    || "Answer recorded".to_owned(),
-                    |(action, label)| format!("{action}: {label}"),
-                ),
-        );
+        let receipt = snapshot
+            .request
+            .response_options
+            .iter()
+            .find(|option| option.id == input.answer.selected_option)
+            .and_then(|option| answer_receipt_option_label(option, &input.answer.payload))
+            .map_or_else(
+                || "Answer recorded".to_owned(),
+                |(action, label)| format!("{action}: {label}"),
+            );
+        self.pending_answer_receipt = Some(receipt);
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
         self.answer_retry_in_flight = false;
