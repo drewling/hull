@@ -27,7 +27,7 @@ The About window shows the installed version only. The release check was removed
 
 ## Next and acceptance gaps
 
-- **Learned:** the Model/Update row is hidden only for a loaded Learn-off page with no active revision. Learn and Suggest remain visible, and Tab skips the hidden stop. Focused tests and strict Clippy pass. Shared-release visual proof for the empty and preserved states is pending. Also verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
+- **Learned:** the Model/Update row is hidden only for a loaded Learn-off page with no active revision. Learn and Suggest remain visible, and Tab skips the hidden stop. Focused tests and strict Clippy pass. Shared signed-release captures verify the empty state in light and dark; the preserved active-revision state is not yet visually captured. Also verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
 - **Inbox:** verify Answered, empty, loading, error, narrow and larger-text states, and keyboard access to Refresh.
 - **Sidebar:** The Needs-you title-row sizing fix is in PR #1008. This successor centers compact-rail controls and moves the divider below the macOS titlebar. QA and the designer must recheck narrow states on a matching artifact; native acceptance remains open until then.
 - **Decision notifications:** run the focused event tests and verify native delivery while Hull is inactive, plus dismissal on answer, cancellation and route change.
