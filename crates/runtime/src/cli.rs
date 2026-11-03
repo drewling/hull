@@ -892,7 +892,7 @@ fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimeCommand, ShutdownMode};
+    use crate::{CompactContextInput, RuntimeCommand, ShutdownMode};
     use hull_core::{DomainEvent, EventCursor};
 
     #[tokio::test]
@@ -927,6 +927,71 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
         );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_compact_releases_its_acquired_owner_for_the_next_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = crate::tests::test_runtime(directory.path());
+        let project = ProjectId::new();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "failed-compact-owner-release".into(),
+                root: Some(directory.path().to_path_buf()),
+            })
+            .await
+            .unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+
+        let command = CommandId::new();
+        let (owner, holder) =
+            seat_send::acquire_compact_owner(&runtime, project, seat, command, Timestamp::now())
+                .await
+                .unwrap();
+        let _error = compact::start(
+            &runtime,
+            CompactContextInput {
+                command_id: command,
+                project,
+                seat,
+                owner,
+                route: hull_providers::RouteId::from("scripted-route"),
+                what_to_keep: None,
+                effort: None,
+                max_output_tokens: None,
+                cancellation: CancellationToken::new(),
+            },
+            Some(holder),
+        )
+        .await
+        .expect_err("an empty completed history should fail compact without provider dispatch");
+
+        let (next_owner, next_holder) = seat_send::acquire_compact_owner(
+            &runtime,
+            project,
+            seat,
+            CommandId::new(),
+            Timestamp::now(),
+        )
+        .await
+        .expect("a failed compact must not block the seat's next send");
+        runtime
+            .release_owner(project, next_owner, next_holder)
+            .await
+            .unwrap();
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
