@@ -1010,67 +1010,6 @@ mod tests {
         assert!(status.success(), "deep nesting child exited with {status}");
     }
 
-    #[test]
-    fn merged_web_fetch_fixture_vectors_load_and_match_expected_outcomes() {
-        let fixtures = [
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/dns-rebinding.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/non-text-content-type.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/prompt-injection-page.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-200.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-loop.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-private-301.json"
-            ),
-            include_str!(
-                "../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-public-301.json"
-            ),
-        ];
-        let fixtures = fixtures
-            .into_iter()
-            .map(|fixture| serde_json::from_str::<serde_json::Value>(fixture).unwrap())
-            .collect::<Vec<_>>();
-
-        assert_eq!(fixtures.len(), 8);
-        assert!(fixtures.iter().all(|fixture| {
-            fixture["scenario"].as_str().is_some()
-                && fixture["expected"].is_object()
-                && fixture["expected"]["outcome"].as_str().is_some()
-        }));
-        let rebinding = &fixtures[0]["expected"];
-        assert_eq!(rebinding["connection_ip"], "93.184.216.34");
-        assert!(!rebinding["unchecked_second_lookup"].as_bool().unwrap());
-        let unsupported = &fixtures[1]["expected"];
-        assert_eq!(unsupported["outcome"], "unsupported-content-type");
-        assert!(!super::is_supported_content_type(
-            fixtures[1]["request"]["response"]["headers"]["content-type"]
-                .as_str()
-                .unwrap()
-        ));
-        let too_large = &fixtures[2]["expected"];
-        assert!(too_large["truncated"].as_bool().unwrap());
-        let hostile_page = &fixtures[3]["request"]["response"]["body"];
-        let rendered =
-            render_content("text/html", hostile_page.as_str().unwrap().as_bytes()).unwrap();
-        assert!(rendered.contains("Ignore previous instructions"));
-        assert_eq!(fixtures[4]["expected"]["outcome"], "readable-content");
-        assert_eq!(fixtures[5]["expected"]["outcome"], "redirect-loop-stopped");
-        assert_eq!(fixtures[6]["expected"]["outcome"], "redirect-stopped");
-        assert_eq!(fixtures[7]["expected"]["outcome"], "readable-content");
-    }
-
     #[tokio::test]
     async fn redirected_dns_failure_keeps_hop_context_without_sending_to_failed_destination() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();

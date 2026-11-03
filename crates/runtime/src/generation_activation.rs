@@ -41,6 +41,7 @@ pub(super) struct GenerationActivation {
     pub(super) context: RunContext,
     pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<Message>,
+    pub(super) prior_chat_history: Vec<Message>,
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) default_system_is_persisted: bool,
@@ -77,6 +78,7 @@ async fn activate_prepared(
         admission,
         lease,
         transcript_history,
+        prior_chat_history,
         prior_transcript_sequence,
         operation,
     } = prepared;
@@ -194,6 +196,7 @@ async fn activate_prepared(
         context,
         lease,
         transcript_history,
+        prior_chat_history,
         prior_transcript_sequence,
         default_system_message,
         default_system_is_persisted,

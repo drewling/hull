@@ -47,7 +47,6 @@ mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
 mod project_operation;
-mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
@@ -130,7 +129,6 @@ pub use project_definition::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
-pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
@@ -196,10 +194,9 @@ pub use hull_store::{
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord,
-    ProjectRoster, ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput,
-    RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
+    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
     SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
     WakeIntent, WorkCancellationRecord, WorkSnapshot,
@@ -1058,6 +1055,7 @@ impl Runtime {
             context,
             lease,
             mut transcript_history,
+            prior_chat_history,
             mut prior_transcript_sequence,
             default_system_message,
             default_system_is_persisted,
@@ -1236,6 +1234,7 @@ impl Runtime {
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = prompt_messages.clone();
+            conversation.extend(prior_chat_history.iter().cloned());
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
@@ -1276,10 +1275,11 @@ impl Runtime {
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
-                let transcript_ids = projected_transcript
+                let mut transcript_ids = projected_transcript
                     .iter()
                     .map(Message::id)
                     .collect::<Vec<_>>();
+                transcript_ids.extend(prior_chat_history.iter().map(Message::id));
                 let mut protected_context = conversation
                     .iter()
                     .filter(|message| !transcript_ids.contains(&message.id()))
@@ -1291,11 +1291,13 @@ impl Runtime {
                         .filter(|message| message.role() == Role::System)
                         .cloned(),
                 );
-                let mut compaction_history = projected_transcript
-                    .iter()
-                    .filter(|message| message.role() != Role::System)
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let mut compaction_history = prior_chat_history.clone();
+                compaction_history.extend(
+                    projected_transcript
+                        .iter()
+                        .filter(|message| message.role() != Role::System)
+                        .cloned(),
+                );
                 let mut todo_nudge = None;
                 let mut compaction_applied = false;
                 if let Some(reason) = &prompt_veto {

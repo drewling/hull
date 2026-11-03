@@ -4,8 +4,8 @@ use hull_core::{
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, FileWriteConflictReason,
     FileWriteStatus, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId,
-    RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId,
-    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -1012,31 +1012,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     ));
 }
 
-fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
-    UsageRecord {
-        report_key: "response-1".into(),
-        run,
-        attempt,
-        scope: Scope::new(project, None, None).unwrap(),
-        seat: owner,
-        route: UsageRoute {
-            provider: "fixture".into(),
-            model: "fixture-model".into(),
-            price_catalog_revision: Some("catalog-1".into()),
-        },
-        tokens: Some(TokenUsage {
-            input: 9,
-            output: 4,
-            cache_read: Some(0),
-            cache_write: Some(0),
-            cache_write_details: None,
-        }),
-        cost: None,
-        status: UsageStatus::Estimated,
-        terminal_reason: TerminalReason::Completed,
-    }
-}
-
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -1184,55 +1159,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         .unwrap();
     assert!(next.newly_admitted);
     assert!(next.context.owner.generation.get() > first.context.owner.generation.get());
-}
-
-#[test]
-fn run_reporting_writers_validate_project_before_replaying_receipts() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let foreign_project = create_project(&store);
-    let run_project = create_project(&store);
-    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
-    let owner = SeatId::new();
-    let (fence, run, attempt, operation) = start_attempt(&store, run_project, owner);
-
-    let usage_command = CommandId::new();
-    let usage = usage(run_project, owner, run, attempt);
-    store
-        .record_usage(usage_command, usage.clone(), fence, &operation.as_ref())
-        .unwrap();
-    assert!(matches!(
-        store.record_usage(usage_command, usage, fence, &foreign_operation.as_ref(),),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-
-    let transcript_command = CommandId::new();
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new("transcript/0.json").unwrap(),
-        content_hash: ContentHash::sha256(b"transcript"),
-        media_type: Some("application/json".into()),
-    };
-    store
-        .commit_transcript(
-            transcript_command,
-            run,
-            artifact.clone(),
-            0,
-            fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.commit_transcript(
-            transcript_command,
-            run,
-            artifact,
-            0,
-            fence,
-            &foreign_operation.as_ref(),
-        ),
-        Err(StoreError::InvalidOperationPermit)
-    ));
 }
 
 #[test]

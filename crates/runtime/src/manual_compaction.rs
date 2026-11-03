@@ -194,9 +194,27 @@ impl Runtime {
         }
         let (route, adapter) = self.compaction_route(&input.route)?;
         let source = self.capture_compaction_source(input, operation).await?;
-        let history = self
-            .load_transcript_records(source.transcript_records().to_vec())
-            .await?;
+        let mut history = Vec::new();
+        for chat_source in source.chat_history_sources() {
+            let artifact_root = self.inner.artifact_root.clone();
+            let project = input.project;
+            let artifact = chat_source.input().clone();
+            let task_input = self
+                .blocking_call(move || {
+                    crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
+                })
+                .await?;
+            history.extend(task_input.messages);
+            history.extend(
+                self.load_transcript_records(chat_source.transcripts().to_vec())
+                    .await?,
+            );
+        }
+        if history.is_empty() {
+            history = self
+                .load_transcript_records(source.transcript_records().to_vec())
+                .await?;
+        }
         let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
         let history = history
             .into_iter()

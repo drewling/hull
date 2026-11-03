@@ -1010,8 +1010,6 @@ mod away;
 mod briefing_authorization;
 #[path = "decisions.rs"]
 mod decisions;
-#[path = "project_recently_done.rs"]
-mod project_recently_done;
 #[path = "project_roster.rs"]
 mod project_roster;
 #[path = "project_tree.rs"]
