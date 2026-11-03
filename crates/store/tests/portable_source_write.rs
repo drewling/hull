@@ -316,6 +316,52 @@ fn changed_portable_reference_conflicts_without_retargeting_or_overwriting() {
 }
 
 #[test]
+fn newer_lead_instruction_contents_survive_a_staged_write_conflict() {
+    let fixture = fixture();
+    let command_id = CommandId::new();
+    fixture
+        .store
+        .prepare_lead_seat_instruction_write(
+            command(
+                &fixture,
+                command_id,
+                fixture.expected.clone(),
+                b"stale lead instructions",
+            ),
+            &fixture.operation.as_ref(),
+        )
+        .expect("prepare stale instruction write");
+
+    let newer_instructions = b"newer authored instructions";
+    fs::write(fixture.root.join("roles/lead.md"), newer_instructions)
+        .expect("author newer lead instructions after staging");
+
+    let record = fixture
+        .store
+        .install_staged_write(
+            &fixture.root,
+            command_id,
+            fixture.fence,
+            &fixture.operation.as_ref(),
+        )
+        .expect("settle stale instruction conflict");
+    assert_eq!(record.status, FileWriteStatus::Conflict);
+    assert_eq!(
+        record.conflict_reason,
+        Some(FileWriteConflictReason::TargetChanged)
+    );
+    assert_eq!(
+        record.observed_hash,
+        Some(ContentHash::sha256(newer_instructions))
+    );
+    assert_eq!(
+        fs::read(fixture.root.join("roles/lead.md")).expect("read preserved instructions"),
+        newer_instructions
+    );
+    assert_eq!(current_reference(&fixture).source, fixture.expected.source);
+}
+
+#[test]
 fn v47_staged_write_data_survives_forward_schema_migration() {
     let fixture = fixture();
     let command_id = CommandId::new();
