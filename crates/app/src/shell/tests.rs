@@ -2350,7 +2350,7 @@ fn right_clicking_a_project_sidebar_row_opens_its_action_menu(test_cx: &mut gpui
     use hull_core::ProjectId;
 
     test_cx.update(gpui_kit::init);
-    let project_id = ProjectId::from_uuid(Default::default());
+    let project_id = ProjectId::from_uuid(uuid::Uuid::default());
     let (_harness, window) = test_cx.add_window_view(move |window, cx| {
         let shell = new_shortcuts_shell(window, cx);
         shell.update(cx, |shell, _| {
