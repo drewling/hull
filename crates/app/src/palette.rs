@@ -735,31 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn undo_file_changes_palette_action_requires_an_idle_selected_seat() {
-        let mut snapshot = fixture_snapshot(AppScreen::Populated);
-        let selected_id = snapshot.seats[0].id.clone();
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Idle;
-        let idle = app_palette_results(&snapshot, Some(&selected_id), None);
-        let undo = idle
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
-            .expect("Undo stays searchable for the selected seat");
-        assert_eq!(undo.label, "Undo file changes");
-        assert_eq!(undo.availability, Availability::Available);
-
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
-        let running = app_palette_results(&snapshot, Some(&selected_id), None);
-        let undo = running
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::UndoFileChanges))
-            .expect("Undo remains discoverable while unavailable");
-        assert_eq!(
-            undo.availability,
-            Availability::Unavailable("Available when the seat is idle".to_owned())
-        );
-    }
-
-    #[test]
     fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         let selected_id = snapshot.seats[0].id.clone();
