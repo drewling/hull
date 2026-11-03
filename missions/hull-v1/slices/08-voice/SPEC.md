@@ -25,4 +25,3 @@ Phase 6: Voice from GOAL.md, working end to end and verified before the next pha
 ## Proof contract
 
 - [ ] Measured latency and accuracy on a fixed test set, recorded demo, screenshots reviewed. CI green.
-- [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.

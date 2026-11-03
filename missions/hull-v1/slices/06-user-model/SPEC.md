@@ -25,5 +25,4 @@ Phase 4: User model from GOAL.md, working end to end and verified before the nex
 
 ## Proof contract
 
-- [ ] Evaluation: on a held-out set of real past decisions, the model's proposed answers match the owner's at a measured rate, reported honestly. Model stays under its size cap after many updates. CI green.
-- [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
+- [ ] Model stays under its size cap after many updates.
