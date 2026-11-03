@@ -364,7 +364,6 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
     operation.bind_generation(run, blocked_attempt).unwrap();
     operation.complete_generation(&runtime).await.unwrap();
     drop(operation);
-    drop(operation_ref);
     runtime.release_owner(project, fence, holder).await.unwrap();
     runtime.reconcile_startup(project, 100).await.unwrap();
     assert!(
