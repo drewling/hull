@@ -666,7 +666,6 @@ impl Runtime {
         let name = call.name().to_owned();
         let effect_id = invocation.effect_id;
         let call_id = invocation.call_id;
-        let operation_for_intent = operation.clone();
         self.store_call(move |store| {
             store.record_effect_intent(
                 CommandId::new(),
@@ -677,13 +676,12 @@ impl Runtime {
                 &name,
                 arguments_hash,
                 fence,
-                &operation_for_intent,
             )
         })
         .await?;
         self.store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-            store.mark_effect_dispatched(CommandId::new(), effect_id, fence, &operation)
+            store.mark_effect_dispatched(CommandId::new(), effect_id, fence)
         })
         .await?;
         Ok(())

@@ -103,7 +103,6 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                     terminal_reason: TerminalReason::Completed,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
     }

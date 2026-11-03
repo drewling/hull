@@ -1,6 +1,6 @@
 //! Bounded, scope-filtered discovery of explicit compact recovery identities.
 
-use crate::{ProjectOperationRef, Store, StoreError, validate_project_seat};
+use crate::{Store, StoreError, validate_project_seat};
 use hull_core::{CommandId, ProjectId, SeatId};
 use rusqlite::{TransactionBehavior, params};
 
@@ -18,15 +18,13 @@ impl Store {
     /// Lists a stable keyset page of saved request identities for one project and seat.
     ///
     /// # Errors
-    /// Rejects invalid project/seat scope, operation permits or malformed persisted IDs.
+    /// Rejects invalid project/seat scope or malformed persisted IDs.
     pub fn compact_caller_request_page(
         &self,
         project: ProjectId,
         seat: SeatId,
         after: Option<CommandId>,
-        operation: &ProjectOperationRef,
     ) -> Result<CompactCallerRequestPage, StoreError> {
-        let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;

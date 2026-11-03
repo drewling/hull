@@ -3,7 +3,7 @@
 //! The index contains no prompt text. Runtime verifies the private request artifact before
 //! dispatch and before exposing a recovered request to an authorized caller.
 
-use crate::{ProjectOperationRef, Store, StoreError, validate_project_seat};
+use crate::{Store, StoreError, validate_project_seat};
 use hull_core::{ArtifactRef, CommandId, ContentHash, ProjectId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -30,13 +30,11 @@ impl Store {
     /// source and existing uncertain-effect fences before invoking compaction.
     ///
     /// # Errors
-    /// Returns an operation/scope error, a payload conflict, or a persistence error.
+    /// Returns a project/seat error, a payload conflict, or a persistence error.
     pub fn register_manual_compact_caller_request(
         &self,
         request: &ManualCompactCallerRequest,
-        operation: &ProjectOperationRef,
     ) -> Result<(), StoreError> {
-        let _operation_use = operation.enter(self, request.project)?;
         let encoded = serde_json::to_string(request)?;
         if encoded.len() > MAX_BINDING_BYTES {
             return Err(StoreError::MalformedRecord);
@@ -79,19 +77,17 @@ impl Store {
 
     /// Reads one explicitly selected recovery identity within an authorized project and seat.
     ///
-    /// The permit validates the project operation scope, not user identity. Runtime must
-    /// authorize the local caller before lookup. Do not select by prompt text or recency.
+    /// Runtime must authorize the local caller before lookup. Do not select by prompt text or
+    /// recency.
     ///
     /// # Errors
-    /// Returns an operation/scope error or an error for malformed persisted bindings.
+    /// Returns a project/seat error or an error for malformed persisted bindings.
     pub fn manual_compact_caller_request(
         &self,
         project: ProjectId,
         seat: SeatId,
         command_id: CommandId,
-        operation: &ProjectOperationRef,
     ) -> Result<Option<ManualCompactCallerRequest>, StoreError> {
-        let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;

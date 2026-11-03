@@ -336,9 +336,8 @@ async fn recovery_rejects_portable_source_mutation(
                 transcript_records,
                 transcript_snapshot,
             };
-            let operation_for_block = operation_ref.clone();
             runtime
-                .store_call(move |store| store.block_interrupted_run(&input, &operation_for_block))
+                .store_call(move |store| store.block_interrupted_run(&input))
                 .await
                 .unwrap();
             operation.bind_generation(run, attempt).unwrap();
@@ -634,36 +633,26 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
         .store_call({
             let root = project_root.clone();
             let expected_source = portable_source.clone();
-            let operation = update_operation_ref.clone();
             move |store| {
-                store.prepare_lead_seat_instruction_write(
-                    PrepareLeadSeatInstructionWrite {
-                        command_id: CommandId::new(),
-                        project,
-                        run: update_run,
-                        project_root: root,
-                        expected_source,
-                        bytes: updated_bytes,
-                        fence: update_fence,
-                        tool_round: None,
-                    },
-                    &operation,
-                )
+                store.prepare_lead_seat_instruction_write(PrepareLeadSeatInstructionWrite {
+                    command_id: CommandId::new(),
+                    project,
+                    run: update_run,
+                    project_root: root,
+                    expected_source,
+                    bytes: updated_bytes,
+                    fence: update_fence,
+                    tool_round: None,
+                })
             }
         })
         .await
         .unwrap();
     let install_root = project_root.clone();
-    let install_operation = update_operation_ref.clone();
     let update_fence = update_admission.context.owner;
     let installed = runtime
         .store_call(move |store| {
-            store.install_staged_write(
-                install_root,
-                write.command_id,
-                update_fence,
-                &install_operation,
-            )
+            store.install_staged_write(install_root, write.command_id, update_fence)
         })
         .await
         .unwrap();

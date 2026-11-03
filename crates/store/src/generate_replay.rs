@@ -1,8 +1,8 @@
 use super::{
     AttemptAdmission, AttemptId, AttemptRouteSnapshot, CommitReceipt, GenerateAdmission,
-    GeneratePayloadHashV1, InterruptedRunDecisionLink, OwnerFence, ProjectOperationRef, RunId,
-    Store, StoreError, TransactionBehavior, load_run_context, parse_id, payload_hash,
-    replay_receipt, start_attempt_in_transaction, validate_run_owner_fence_for_attempt_start,
+    GeneratePayloadHashV1, InterruptedRunDecisionLink, OwnerFence, RunId, Store, StoreError,
+    TransactionBehavior, load_run_context, parse_id, payload_hash, replay_receipt,
+    start_attempt_in_transaction, validate_run_owner_fence_for_attempt_start,
 };
 use hull_core::CommandId;
 use rusqlite::params;
@@ -44,7 +44,6 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -53,7 +52,6 @@ impl Store {
             attempt,
             route,
             fence,
-            operation,
             None,
             false,
         )
@@ -77,7 +75,6 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -86,7 +83,6 @@ impl Store {
             attempt,
             route,
             fence,
-            operation,
             None,
             true,
         )
@@ -109,7 +105,6 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -118,7 +113,6 @@ impl Store {
             attempt,
             route,
             fence,
-            operation,
             Some(pin),
             false,
         )
@@ -138,7 +132,6 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -147,7 +140,6 @@ impl Store {
             attempt,
             route,
             fence,
-            operation,
             Some(pin),
             true,
         )
@@ -162,16 +154,15 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
         pin: Option<&InterruptedRunDecisionLink>,
         dispatch_tracking: bool,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, run)?;
         let receipt_hash = retry_receipt_hash(external_payload_hash, pin, dispatch_tracking)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, run, operation.project())?;
+            let project = load_run_context(&transaction, run)?.scope.project;
+            super::execution::validate_run_project(&transaction, run, project)?;
             if let Some(receipt) =
                 replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
             {
@@ -190,12 +181,8 @@ impl Store {
             }
 
             if let Some(expected) = pin
-                && crate::decision::load_current_link(
-                    &transaction,
-                    operation.project(),
-                    expected.decision,
-                )?
-                .as_ref()
+                && crate::decision::load_current_link(&transaction, project, expected.decision)?
+                    .as_ref()
                     != Some(expected)
             {
                 return Err(StoreError::InvalidTransition);

@@ -30,9 +30,7 @@ impl Store {
     pub fn stop_run_with_decision(
         &self,
         input: super::StopRunWithDecisionInput,
-        operation: &crate::ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
         let hash = crate::payload_hash(
             "stop_run_with_decision",
             &(
@@ -46,11 +44,9 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::execution::validate_operation_run(
-                &transaction,
-                input.run,
-                operation.project(),
-            )?;
+            let context = crate::load_run_context(&transaction, input.run)?;
+            let project = context.scope.project();
+            crate::execution::validate_run_project(&transaction, input.run, project)?;
             if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
             }
@@ -73,7 +69,7 @@ impl Store {
                 || request.origin.obligation.is_some()
                 || request.origin.requester != input.fence.seat
                 || request.origin.requester_generation != input.fence.generation
-                || request.scope.project() != operation.project()
+                || request.scope.project() != project
                 || request.blocked.count != 0
                 || !request.blocked.items.is_empty()
                 || request
@@ -96,7 +92,7 @@ impl Store {
                 .map_err(|_| StoreError::InvalidDecision)?;
             crate::validate_seat_membership(
                 &transaction,
-                operation.project(),
+                project,
                 input.fence.seat,
             )?;
             crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
@@ -133,7 +129,6 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            let context = crate::load_run_context(&transaction, input.run)?;
             if request.scope != context.scope {
                 return Err(StoreError::InvalidDecisionState);
             }
@@ -267,9 +262,8 @@ impl Store {
     pub fn create_decision_for_run(
         &self,
         input: super::CreateDecisionForRunInput,
-        operation: &crate::ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        super::create::create_decision_for_run(self, input, operation)
+        super::create::create_decision_for_run(self, input)
     }
 
     /// Records one explicit manual-review suggestion and its replay key atomically.

@@ -289,8 +289,13 @@ pub(super) async fn prepare(
     let state = match state_result {
         Ok(state) => state,
         Err(error) => {
-            operation
-                .complete_rejected_run_admission(runtime, input.run, input.attempt)
+            let project = input.scope.project();
+            let run = input.run;
+            let attempt = input.attempt;
+            runtime
+                .store_call(move |store| {
+                    store.validate_rejected_run_admission(project, run, attempt)
+                })
                 .await?;
             return Err(error);
         }
@@ -380,9 +385,8 @@ async fn prepare_blocked_resume_admission(
         transcript_records,
         transcript_snapshot,
     };
-    let operation_ref = operation.clone();
     let admission = match runtime
-        .store_call(move |store| store.admit_blocked_generate(&resume_input, &operation_ref))
+        .store_call(move |store| store.admit_blocked_generate(&resume_input))
         .await
     {
         Ok(admission) => admission,
@@ -513,13 +517,7 @@ async fn prepare_seat_model_selection(
             Ok(route) => route,
             Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
                 let failed = runtime
-                    .fail_unavailable_pending_selection(
-                        project,
-                        owner,
-                        selection.revision,
-                        &target,
-                        input.operation.as_ref(),
-                    )
+                    .fail_unavailable_pending_selection(project, owner, selection.revision, &target)
                     .await?;
                 if failed || retry == MAX_STALE_SELECTION_RETRIES {
                     return Err(error);

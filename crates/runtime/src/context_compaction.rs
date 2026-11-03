@@ -537,7 +537,6 @@ impl Runtime {
             fence,
             finalization,
             cancellation,
-            operation,
         } = request;
         ensure_not_cancelled(&cancellation)?;
         let bytes =
@@ -610,7 +609,7 @@ impl Runtime {
                 hook();
             }
             store
-                .admit_context_checkpoint(admission_input, &operation)
+                .admit_context_checkpoint(admission_input)
                 .map_err(RuntimeError::Store)
         })
         .await?;
@@ -633,7 +632,6 @@ impl Runtime {
             history,
             finalization,
             cancellation,
-            operation,
         } = request;
         let mut repairs = 0;
         loop {
@@ -698,11 +696,8 @@ impl Runtime {
                         reason,
                         now: Timestamp::from_utc(chrono::Utc::now()),
                     };
-                    let operation_for_invalidation = operation.clone();
                     match self
-                        .store_call(move |store| {
-                            store.invalidate_context_checkpoint(&input, &operation_for_invalidation)
-                        })
+                        .store_call(move |store| store.invalidate_context_checkpoint(&input))
                         .await
                     {
                         Ok(_) | Err(RuntimeError::Store(StoreError::RevisionConflict)) => {
@@ -1165,7 +1160,6 @@ pub(super) struct SaveSummaryCandidateRequest<'a> {
     pub fence: OwnerFence,
     pub finalization: &'a tokio::sync::Mutex<()>,
     pub cancellation: CancellationToken,
-    pub operation: hull_store::ProjectOperationRef,
 }
 
 pub(super) struct LoadSummaryCandidateRequest {
@@ -1177,7 +1171,6 @@ pub(super) struct LoadSummaryCandidateRequest {
     pub history: Vec<Message>,
     pub finalization: Arc<tokio::sync::Mutex<()>>,
     pub cancellation: CancellationToken,
-    pub operation: hull_store::ProjectOperationRef,
 }
 
 pub(super) struct SummaryFailure {

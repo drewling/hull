@@ -189,7 +189,6 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
         project,
         seat,
         fence: lease.fence,
-        operation: operation.reference(),
         certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
     };
     crate::blocked_run_continuity::prepare_dispatch(
@@ -229,15 +228,9 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
     assert_eq!(summary_calls.load(Ordering::SeqCst), 1);
 
     operation.bind_generation(run, attempt).unwrap();
-    crate::blocked_run_continuity::block_interrupted_run(
-        &runtime,
-        run,
-        attempt,
-        lease.fence,
-        &operation.reference(),
-    )
-    .await
-    .unwrap();
+    crate::blocked_run_continuity::block_interrupted_run(&runtime, run, attempt, lease.fence)
+        .await
+        .unwrap();
     let status = runtime
         .blocked_run_resume_status(run)
         .await
@@ -356,9 +349,8 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
         transcript_records,
         transcript_snapshot,
     };
-    let block_operation = operation_ref.clone();
     runtime
-        .store_call(move |store| store.block_interrupted_run(&block_input, &block_operation))
+        .store_call(move |store| store.block_interrupted_run(&block_input))
         .await
         .unwrap();
     operation.bind_generation(run, blocked_attempt).unwrap();

@@ -5,7 +5,7 @@ use hull_core::{
     OwnerFence, ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome,
     ToolSchema,
 };
-use hull_store::{CreateDecisionForRunInput, ProjectOperationRef, Store, StoreError};
+use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
@@ -162,24 +162,9 @@ impl RuntimeTool for AskUserTool {
 
     fn invoke(
         &self,
-        _context: ToolExecutionContext,
-        _call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async {
-            Ok(tool_error(
-                "trusted_context_required",
-                "This action requires an authorized project operation.",
-            ))
-        })
-    }
-
-    fn invoke_with_project_operation(
-        &self,
         context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
     ) -> ToolFuture<'_> {
         let store = match self.store.lock() {
             Ok(store) if store.is_some() => Some(self.store.clone()),
@@ -213,7 +198,6 @@ impl RuntimeTool for AskUserTool {
             let Ok(run_artifacts) = load_run_artifacts_for_run(
                 store_workers.clone(),
                 store.clone(),
-                operation.clone(),
                 run,
                 artifact_root,
             )
@@ -241,15 +225,12 @@ impl RuntimeTool for AskUserTool {
             };
             let run = context.run.run;
             let attempt = context.attempt;
-            let operation_for_store = operation.clone();
             let result = tokio::select! {
                 () = cancellation.cancelled() => {
                     return Ok(unknown_outcome());
                 },
-                result = store_workers.call_for_run(
+                result = store_workers.call(
                     store,
-                    operation.clone(),
-                    run,
                     move |store: Store| {
                         let source_obligation = store
                             .run_source_obligation(run, attempt, input.fence)
@@ -257,7 +238,7 @@ impl RuntimeTool for AskUserTool {
                         let mut input = input;
                         input.request.origin.obligation = source_obligation;
                         store
-                            .create_decision_for_run(input, &operation_for_store)
+                            .create_decision_for_run(input)
                             .map_err(RuntimeError::Store)
                     },
                 ) => result,
@@ -433,12 +414,11 @@ async fn load_run_artifacts(
 async fn load_run_artifacts_for_run(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
-    operation: ProjectOperationRef,
     run: hull_core::RunId,
     artifact_root: PathBuf,
 ) -> Result<Vec<ArtifactRef>, ()> {
     let records = store_workers
-        .call_for_run(store, operation, run, move |store| {
+        .call(store, move |store| {
             store.transcripts_for_run(run).map_err(RuntimeError::Store)
         })
         .await
@@ -449,7 +429,6 @@ async fn load_run_artifacts_for_run(
 fn store_error(error: &StoreError) -> ToolOutcome {
     if error.is_kind(&StoreError::StaleFence)
         || error.is_kind(&StoreError::WrongOwner)
-        || error.is_kind(&StoreError::InvalidOperationPermit)
         || error.is_kind(&StoreError::InvalidTransition)
         || error.is_kind(&StoreError::DecisionNotAuthorized)
     {
@@ -971,7 +950,6 @@ mod tests {
                 },
                 0,
                 run.owner,
-                &operation.as_ref(),
             )
             .unwrap();
 

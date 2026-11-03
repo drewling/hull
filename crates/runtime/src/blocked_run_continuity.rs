@@ -1,9 +1,6 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, SeatId, TaskId};
-use hull_store::{
-    BlockInterruptedRunInput, BlockedRunResumeStatus, CompletedOutcomeLandingInput,
-    ProjectOperationRef,
-};
+use hull_store::{BlockInterruptedRunInput, BlockedRunResumeStatus, CompletedOutcomeLandingInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum DispatchCertainty {
@@ -21,7 +18,6 @@ pub(super) enum ProviderDispatchContext {
         project: ProjectId,
         seat: SeatId,
         fence: OwnerFence,
-        operation: ProjectOperationRef,
         certainty: DispatchCertainty,
     },
     #[cfg(test)]
@@ -58,14 +54,13 @@ pub(super) async fn prepare_dispatch(
     context: &ProviderDispatchContext,
     include_plan: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let (project, seat, fence, operation, certainty) = match context {
+    let (project, seat, fence, certainty) = match context {
         ProviderDispatchContext::Store {
             project,
             seat,
             fence,
-            operation,
             certainty,
-        } => (project, seat, fence, operation, certainty),
+        } => (project, seat, fence, certainty),
         #[cfg(test)]
         ProviderDispatchContext::TestBypass => return Ok(messages),
     };
@@ -91,10 +86,9 @@ pub(super) async fn prepare_dispatch(
     if matches!(certainty, DispatchCertainty::Track) {
         let command_id = CommandId::new();
         let fence = *fence;
-        let operation = operation.clone();
         runtime
             .store_call(move |store| {
-                store.mark_provider_dispatch_possible(command_id, run, attempt, fence, &operation)
+                store.mark_provider_dispatch_possible(command_id, run, attempt, fence)
             })
             .await
             .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
@@ -111,9 +105,8 @@ pub(super) async fn prepare_dispatch(
             completion_command_id: *completion_command_id,
             outcome_revision: *outcome_revision,
         };
-        let operation = operation.clone();
         let admission = runtime
-            .store_call(move |store| store.admit_completed_outcome_landing(&input, &operation))
+            .store_call(move |store| store.admit_completed_outcome_landing(&input))
             .await?;
         if !admission.newly_admitted {
             return Err(RuntimeError::Store(hull_store::StoreError::WrongOwner));
@@ -135,7 +128,6 @@ pub(super) async fn block_interrupted_run(
     run: RunId,
     attempt: hull_core::AttemptId,
     fence: OwnerFence,
-    operation: &ProjectOperationRef,
 ) -> Result<(), RuntimeError> {
     let (transcript_records, transcript_snapshot) = runtime
         .store_call(move |store| store.context_transcripts_with_snapshot(run))
@@ -152,9 +144,8 @@ pub(super) async fn block_interrupted_run(
         transcript_records,
         transcript_snapshot,
     };
-    let operation = operation.clone();
     runtime
-        .store_call(move |store| store.block_interrupted_run(&input, &operation))
+        .store_call(move |store| store.block_interrupted_run(&input))
         .await?;
     Ok(())
 }

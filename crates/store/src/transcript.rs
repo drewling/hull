@@ -1,4 +1,3 @@
-use super::recovery_gate::ProjectOperationRef;
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, OwnerFence, RunContext,
     RunId, Store, StoreError, TranscriptRecord, append_event, load_run_context,
@@ -25,15 +24,12 @@ impl Store {
         artifact: ArtifactRef,
         sequence: u64,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash("commit_transcript", &(run, &artifact, sequence, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, run)?;
-            super::execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }

@@ -84,21 +84,4 @@ impl ProjectOperationOwner {
             .store_call(move |store| permit.complete_without_generation(&store))
             .await
     }
-
-    pub(super) async fn complete_rejected_run_admission(
-        &self,
-        runtime: &Runtime,
-        run: hull_core::RunId,
-        attempt: hull_core::AttemptId,
-    ) -> Result<(), RuntimeError> {
-        let permit = self
-            .permit
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .take()
-            .ok_or(RuntimeError::StoreWorkerFailed)?;
-        runtime
-            .store_call(move |store| permit.complete_rejected_run_admission(&store, run, attempt))
-            .await
-    }
 }

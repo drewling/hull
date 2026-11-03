@@ -93,9 +93,7 @@ fn report_provider_tokens(
         status: UsageStatus::ProviderReported,
         terminal_reason: TerminalReason::Completed,
     };
-    store
-        .record_usage(CommandId::new(), record, fence, &operation.as_ref())
-        .unwrap();
+    store.record_usage(CommandId::new(), record, fence).unwrap();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,11 +128,9 @@ fn report(
         terminal_reason: TerminalReason::Completed,
     };
     store
-        .record_usage(CommandId::new(), record.clone(), fence, &operation.as_ref())
+        .record_usage(CommandId::new(), record.clone(), fence)
         .unwrap();
-    store
-        .record_usage(CommandId::new(), record, fence, &operation.as_ref())
-        .unwrap();
+    store.record_usage(CommandId::new(), record, fence).unwrap();
 }
 
 #[test]

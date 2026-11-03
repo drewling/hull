@@ -1326,7 +1326,6 @@ impl Runtime {
                             history: compaction_history.clone(),
                             finalization: finalization.clone(),
                             cancellation: cancellation.clone(),
-                            operation: operation_ref.clone(),
                         },
                     )
                     .await?;
@@ -1474,7 +1473,6 @@ impl Runtime {
                                     history: compaction_history.clone(),
                                     finalization: finalization.clone(),
                                     cancellation: cancellation.clone(),
-                                    operation: operation_ref.clone(),
                                 },
                             )
                             .await?;
@@ -1566,7 +1564,6 @@ impl Runtime {
                                         project,
                                         seat: owner,
                                         fence: lease.fence,
-                                        operation: operation_ref.clone(),
                                         certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
                                     },
                                 })
@@ -1674,7 +1671,6 @@ impl Runtime {
                                         fence: lease.fence,
                                         finalization: &finalization,
                                         cancellation: cancellation.clone(),
-                                        operation: operation_ref.clone(),
                                     },
                                 )
                                 .await
@@ -1744,7 +1740,6 @@ impl Runtime {
                                 project,
                                 seat: owner,
                                 fence: lease.fence,
-                                operation: operation_ref.clone(),
                                 certainty: dispatch_certainty,
                             },
                             call_kind != turn_loop::CallKind::Landing,
@@ -1981,7 +1976,6 @@ impl Runtime {
                                 &call,
                                 completion_command_id,
                                 outcome_revision,
-                                operation_ref.clone(),
                             )
                             .await?;
                             (
@@ -2003,7 +1997,6 @@ impl Runtime {
                                 attempt,
                                 &call,
                                 hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                                operation_ref.clone(),
                             )
                             .await?;
                             let message = if blocked_after_feedback {
@@ -2028,7 +2021,6 @@ impl Runtime {
                                 attempt,
                                 &call,
                                 hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                                operation_ref.clone(),
                             )
                             .await?;
                             (
@@ -2275,10 +2267,9 @@ impl Runtime {
                     },
                     terminal_reason: TerminalReason::Failed,
                 };
-                let operation = operation_ref.clone();
                 if let Err(error) = self
                     .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence, &operation)
+                        store.record_usage(CommandId::new(), usage, lease.fence)
                     })
                     .await
                 {
@@ -2449,10 +2440,9 @@ impl Runtime {
                     },
                     terminal_reason,
                 };
-                let operation = operation_ref.clone();
                 if let Err(error) = self
                     .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence, &operation)
+                        store.record_usage(CommandId::new(), usage, lease.fence)
                     })
                     .await
                 {
@@ -2469,9 +2459,8 @@ impl Runtime {
             {
                 let stop =
                     loop_stop::repeated_tool_failure(scope, run, attempt, owner, lease.fence);
-                let operation = operation_ref.clone();
                 match self
-                    .store_call(move |store| store.stop_run_with_decision(stop, &operation))
+                    .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
                 {
                     Ok(_) => active_run.terminal_persisted.store(true, Ordering::Release),
@@ -2480,13 +2469,11 @@ impl Runtime {
                     }
                 }
             } else if blocked_predispatch_failure {
-                let operation = operation_ref.clone();
                 if let Err(error) = crate::blocked_run_continuity::block_interrupted_run(
                     self,
                     run,
                     attempt,
                     lease.fence,
-                    &operation,
                 )
                 .await
                 {
@@ -2645,9 +2632,10 @@ impl Runtime {
         if attempt_was_persisted {
             operation.complete_generation(self).await?;
         } else {
-            operation
-                .complete_rejected_run_admission(self, run, attempt)
-                .await?;
+            self.store_call(move |store| {
+                store.validate_rejected_run_admission(project, run, attempt)
+            })
+            .await?;
         }
         Ok(())
     }

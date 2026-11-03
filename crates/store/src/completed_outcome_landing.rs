@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Generation, OwnerFence, ProjectId, ProjectOperationRef, QueueItemId, RunId,
-    SeatId, Store, StoreError, TaskId, append_event, next_aggregate_version, parse_id,
-    payload_hash, replay_receipt, save_receipt,
+    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store,
+    StoreError, TaskId, append_event, next_aggregate_version, parse_id, payload_hash,
+    replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -54,9 +54,7 @@ impl Store {
     pub fn admit_completed_outcome_landing(
         &self,
         input: &CompletedOutcomeLandingInput,
-        operation: &ProjectOperationRef,
     ) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
         let payload_hash = payload_hash(
             "completed_outcome_landing_v1",
             &(
@@ -70,12 +68,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let admission = admit_landing_in_transaction(
-                &transaction,
-                input,
-                operation.project(),
-                &payload_hash,
-            )?;
+            let admission = admit_landing_in_transaction(&transaction, input, &payload_hash)?;
             transaction.commit()?;
             Ok(admission)
         })
@@ -85,13 +78,10 @@ impl Store {
 fn admit_landing_in_transaction(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
-    project: ProjectId,
     payload_hash: &ContentHash,
 ) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
     let context = super::load_run_context(transaction, input.run)?;
-    if context.scope.project() != project {
-        return Err(StoreError::InvalidOperationPermit);
-    }
+    let project = context.scope.project();
     if let Some(stored) =
         replay_receipt::<LandingReceipt>(transaction, input.command_id, payload_hash)?
     {
@@ -367,7 +357,7 @@ fn load_event(
 #[cfg(test)]
 mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
-    use crate::{CreateWorkInput, ProjectOperationPermit, RecordToolCallNotDispatchedInput};
+    use crate::{CreateWorkInput, RecordToolCallNotDispatchedInput};
     use hull_core::{
         AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, Generation, OwnerFence, ProjectId,
         ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
@@ -378,7 +368,6 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
-        operation: ProjectOperationPermit,
         task: TaskId,
         seat: SeatId,
         run: RunId,
@@ -474,7 +463,6 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
-            operation,
             task,
             seat,
             run,
@@ -516,23 +504,22 @@ mod tests {
     #[test]
     fn landing_admission_is_durable_and_exact_replay_is_not_new() {
         let fixture = completed_fixture();
-        let operation = fixture.operation.as_ref();
         let command_id = CommandId::new();
         let first = fixture
             .store
-            .admit_completed_outcome_landing(&input(&fixture, command_id), &operation)
+            .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
         assert!(first.newly_admitted);
         let replay = fixture
             .store
-            .admit_completed_outcome_landing(&input(&fixture, command_id), &operation)
+            .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
         assert!(!replay.newly_admitted);
         assert_eq!(replay.receipt, first.receipt);
         assert!(
             fixture
                 .store
-                .admit_completed_outcome_landing(&input(&fixture, CommandId::new()), &operation,)
+                .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
                 .is_err()
         );
     }
@@ -540,11 +527,10 @@ mod tests {
     #[test]
     fn landing_admission_rejects_stale_revision_and_wrong_attempt_fence() {
         let fixture = completed_fixture();
-        let operation = fixture.operation.as_ref();
         let rejects = |input: &CompletedOutcomeLandingInput| {
             fixture
                 .store
-                .admit_completed_outcome_landing(input, &operation)
+                .admit_completed_outcome_landing(input)
                 .is_err()
         };
         let mut stale = input(&fixture, CommandId::new());
@@ -578,7 +564,6 @@ mod tests {
     #[test]
     fn completed_work_no_dispatch_is_receipt_bound_and_never_admits_an_effect() {
         let fixture = completed_fixture();
-        let operation = fixture.operation.as_ref();
         let call = ToolCallId::new();
         let command_id = CommandId::new();
         let record = |command_id| {
@@ -593,7 +578,6 @@ mod tests {
                     ),
                     fixture.completion_command_id,
                     fixture.outcome_revision,
-                    &operation,
                 )
         };
 
@@ -614,7 +598,6 @@ mod tests {
                 ),
                 fixture.completion_command_id,
                 fixture.outcome_revision,
-                &operation,
             );
         assert!(changed_call.is_err());
 
@@ -629,7 +612,6 @@ mod tests {
                 ),
                 fixture.completion_command_id,
                 fixture.outcome_revision,
-                &operation,
             );
         assert!(conflicting_outcome.is_err());
 
@@ -675,7 +657,6 @@ mod tests {
     #[test]
     fn completed_work_no_dispatch_rejects_stale_or_unrelated_receipts() {
         let fixture = completed_fixture();
-        let operation = fixture.operation.as_ref();
         let call = ToolCallId::new();
         let record = |command_id, fence| RecordToolCallNotDispatchedInput {
             fence,
@@ -695,7 +676,6 @@ mod tests {
                     stale,
                     fixture.completion_command_id,
                     fixture.outcome_revision - 1,
-                    &operation,
                 )
                 .is_err()
         );
@@ -708,7 +688,6 @@ mod tests {
                     unrelated,
                     CommandId::new(),
                     fixture.outcome_revision,
-                    &operation,
                 )
                 .is_err()
         );
@@ -725,7 +704,6 @@ mod tests {
                     wrong_owner,
                     fixture.completion_command_id,
                     fixture.outcome_revision,
-                    &operation,
                 )
                 .is_err()
         );

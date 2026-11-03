@@ -68,13 +68,10 @@ pub(super) async fn update(
     let command_id = write.command_id;
     let newly_captured = capture.newly_captured;
 
-    let install_operation = mutation.operation.clone();
     let install_root = root;
     let fence = run.owner;
     let installed = runtime
-        .store_call(move |store| {
-            store.install_staged_write(install_root, command_id, fence, &install_operation)
-        })
+        .store_call(move |store| store.install_staged_write(install_root, command_id, fence))
         .await;
     match installed {
         Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
@@ -273,7 +270,6 @@ async fn stage_update(
     )
     .await?;
     let expected_source_path = source_path.clone();
-    let operation = mutation.operation.clone();
     let write = match runtime
         .store_call({
             let root = root.to_path_buf();
@@ -283,19 +279,16 @@ async fn stage_update(
             let run_id = run.run;
             let tool_round = mutation.tool_round;
             move |store| {
-                store.prepare_lead_seat_instruction_write(
-                    PrepareLeadSeatInstructionWrite {
-                        command_id: hull_core::CommandId::new(),
-                        project,
-                        run: run_id,
-                        project_root: root,
-                        expected_source,
-                        bytes,
-                        fence,
-                        tool_round: Some(tool_round),
-                    },
-                    &operation,
-                )
+                store.prepare_lead_seat_instruction_write(PrepareLeadSeatInstructionWrite {
+                    command_id: hull_core::CommandId::new(),
+                    project,
+                    run: run_id,
+                    project_root: root,
+                    expected_source,
+                    bytes,
+                    fence,
+                    tool_round: Some(tool_round),
+                })
             }
         })
         .await

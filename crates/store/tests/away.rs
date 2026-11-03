@@ -1011,16 +1011,10 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(
-            CommandId::new(),
-            completion_effect,
-            fence,
-            &operation.as_ref(),
-        )
+        .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
         .unwrap();
     let receipt = store
         .declare_work_completed_with_permit(

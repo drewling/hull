@@ -142,7 +142,6 @@ impl Runtime {
                     project: input.project,
                     seat: input.seat,
                     fence: input.owner,
-                    operation: operation.clone(),
                     certainty:
                         crate::blocked_run_continuity::DispatchCertainty::CompletedManualCompaction,
                 },
@@ -197,7 +196,6 @@ impl Runtime {
         };
         let verify_root = self.inner.artifact_root.clone();
         let verify_relative = relative;
-        let admission_operation = operation.clone();
         let receipt = self
             .store_call_with_runtime_error(move |store| {
                 crate::verify_private_artifact_beneath(
@@ -207,22 +205,12 @@ impl Runtime {
                     identity,
                 )?;
                 store
-                    .admit_manual_context_checkpoint(admission, &admission_operation)
+                    .admit_manual_context_checkpoint(admission)
                     .map_err(RuntimeError::Store)
             })
             .await?;
-        self.store_call({
-            let operation = operation.clone();
-            move |store| {
-                store.record_usage(
-                    CommandId::new(),
-                    usage,
-                    prepared.source.source_attempt_owner(),
-                    &operation,
-                )
-            }
-        })
-        .await?;
+        self.store_call(move |store| store.record_usage(CommandId::new(), usage, input.owner))
+            .await?;
         Ok(receipt)
     }
 
@@ -266,8 +254,7 @@ impl Runtime {
         if let Some(receipt) = self
             .store_call({
                 let intent = intent.clone();
-                let operation = operation.clone();
-                move |store| store.lookup_manual_context_checkpoint_receipt(&intent, &operation)
+                move |store| store.lookup_manual_context_checkpoint_receipt(&intent)
             })
             .await?
         {
@@ -340,8 +327,7 @@ impl Runtime {
         if let Some(receipt) = self
             .store_call({
                 let request = request.clone();
-                let operation = operation.clone();
-                move |store| store.preflight_manual_context_checkpoint(&request, &operation)
+                move |store| store.preflight_manual_context_checkpoint(&request)
             })
             .await?
         {
@@ -368,9 +354,8 @@ impl Runtime {
         let seat = input.seat;
         let owner = input.owner;
         let now = Timestamp::from_utc(chrono::Utc::now());
-        let operation = operation.clone();
         self.store_call(move |store| {
-            store.manual_context_checkpoint_source(project, seat, owner, now, &operation)
+            store.manual_context_checkpoint_source(project, seat, owner, now)
         })
         .await
     }
