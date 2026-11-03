@@ -6,6 +6,16 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     if version == CURRENT_SCHEMA_VERSION {
         return Ok(());
     }
+    if version == CURRENT_SCHEMA_VERSION - 1 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "ALTER TABLE missions ADD COLUMN goal TEXT;
+             ALTER TABLE missions ADD COLUMN done_condition TEXT;",
+        )?;
+        transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        transaction.commit()?;
+        return Ok(());
+    }
     if version != 0 {
         return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
     }
@@ -83,7 +93,7 @@ mod tests {
     fn legacy_schema_version_is_rejected_without_mutation() {
         let mut connection = Connection::open_in_memory().unwrap();
         connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 2)
             .unwrap();
 
         assert!(migrate(&mut connection).is_err());
@@ -91,6 +101,35 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION - 2);
+    }
+
+    #[test]
+    fn schema_54_adds_optional_mission_fields_without_losing_rows() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE missions(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL);
+                 INSERT INTO missions(id,project_id,name) VALUES('mission-1','project-1','Existing mission');",
+            )
+            .unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let mission: (String, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT name,goal,done_condition FROM missions WHERE id='mission-1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mission, ("Existing mission".into(), None, None));
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
     }
 }

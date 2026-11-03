@@ -154,10 +154,24 @@ impl Store {
         input: CreateMissionInput,
         lead_run: Option<(RunId, OwnerFence)>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "create_mission",
-            &(input.project, input.mission, &input.name),
-        )?;
+        let payload_hash = if input.goal.is_none() && input.done_condition.is_none() {
+            // Keep retries from commands created before mission metadata existed compatible.
+            payload_hash(
+                "create_mission",
+                &(input.project, input.mission, &input.name),
+            )?
+        } else {
+            payload_hash(
+                "create_mission",
+                &(
+                    input.project,
+                    input.mission,
+                    &input.name,
+                    &input.goal,
+                    &input.done_condition,
+                ),
+            )?
+        };
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -178,11 +192,13 @@ impl Store {
             };
             validate_project_exists(&transaction, input.project)?;
             transaction.execute(
-                "INSERT INTO missions(id,project_id,name) VALUES(?1,?2,?3)",
+                "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     input.mission.to_string(),
                     input.project.to_string(),
-                    input.name
+                    input.name,
+                    input.goal,
+                    input.done_condition
                 ],
             )?;
             let scope = Scope::new(input.project, None, None)
@@ -197,6 +213,8 @@ impl Store {
                 DomainEvent::MissionCreated {
                     mission: input.mission,
                     name: input.name,
+                    goal: input.goal,
+                    done_condition: input.done_condition,
                 },
             )?;
             let receipt = CommitReceipt {
