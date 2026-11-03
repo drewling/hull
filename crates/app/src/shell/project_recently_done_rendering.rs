@@ -511,7 +511,7 @@ mod tests {
                         )),
                         capture_decision: None,
                         capture_answered: false,
-                        capture_retry_proposal: false,
+
                         provider_usage_fixture: None,
                     },
                 )
@@ -808,7 +808,7 @@ mod tests {
                         )),
                         capture_decision: None,
                         capture_answered: false,
-                        capture_retry_proposal: false,
+
                         provider_usage_fixture: None,
                     },
                 )
