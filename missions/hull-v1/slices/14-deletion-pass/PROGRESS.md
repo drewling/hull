@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines (merged PRs #1219, #1222, and #1223). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, and #1237). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -48,11 +48,17 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - #1223 deleted 811 lines from `crates/store/tests/away.rs`; the presence, briefing facts, and declared-outcome tests were trimmed, while Slice 06-protected briefing cursor/page and send/replay protections remain.
 - #1227 deleted 3,096 lines and added 23, for 3,073 net lines removed. Scheduled sends continue through ordinary admission/replay and receipts, and schema v54 removes legacy ledger tables from existing databases.
 - #1232 deleted 34 lines and added 12, for 22 net lines removed, by inlining usage checks and dropping the redundant boxed-snapshot serialization assertion. All 14 decision tests remain.
-- #1237 deleted the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`, net 100 lines. Current-schema replay and transaction behavior tests remain.
+- #1237 deleted 103 lines and added 3, for 100 net lines removed, by dropping the v52 pending-wake and v46 human-control revision upgrade tests from `crates/store/tests/transaction_replay.rs`. Current-schema replay and transaction behavior tests remain.
 - #1224 changed 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributed 1,477 deletions and 56 additions). It deleted Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final head `0edd13e` passed Rust CI.
 - #1225 deleted the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs`. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
+- #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
 
 ## Open PRs
 
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
-- #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
+- #1243 removes the schema 17, 37, and 42 migration-only tests from `crates/store/tests/user_model.rs`, net -197 lines; schema 43 cursor-preservation coverage remains.
+
+## Read-only store audit (2026-11-03)
+
+- No additional safe legacy-test deletion was identified. Retain schema-13 event-row and sequence conversion coverage, schema-49 work-obligation preservation, and schema-51 delivery-policy and cursor preservation. These protect persisted data and distinctions not shown to be covered by current-schema tests.
+- Next: continue with another candidate only when its migration assertions are redundant with retained current-schema protections.
