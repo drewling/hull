@@ -13,3 +13,10 @@ User/project hook configuration, recorded SessionStart and Runtime-owned command
 
 CLI real-model run (3 Nov 2026, staging `b59108dd0`, Haiku low, scratch store): a project `hooks.json` `UserPromptSubmit` hook exiting 2 vetoed the prompt with no model reply, and the transcript recorded the hook call, `process_exit_2` and `vetoed`. A `PreToolUse` hook matching `project.write_file` and exiting 2 denied the tool, the file was not created, and the model reported the block honestly. The matcher is an exact tool name, so `write_file` alone does not match. Not run: app path, timeout and failing-hook rerun, Stop, PreCompact. Boxes stay open.
 
+Second CLI run (3 Nov 2026, staging `ed4675167`, `hull` built 10:55 CST, Haiku low, scratch stores `smk32` and `smk33`, effects read from the store):
+- A `PostToolUse` hook exiting 1 on `project.write_file`: the file `b.txt` was written (effect settled success), the hook effect settled `error` with `process_failed` and its stderr, and the hook ran once.
+- A `PreToolUse` hook on `project.read_file` that sleeps with `timeout: 2` settled as `unknown`, "process timed out and its effect is not replayable". The model retried the read, so the hook ran 5 times (one per model attempt, never a rerun of one effect) until the repeat-block stop opened an Inbox decision. The read itself never ran.
+- A `Stop` hook exiting 2 ran once and settled `error` `process_exit_2` with its stderr. It did not continue the run. Whether exit 2 should request one bounded continuation here is unproven.
+- Manual `/compact` ran no `PreCompact` hook (no mark written) though a checkpoint was stored. This matches the open manual-PreCompact item above. Automatic PreCompact was not run.
+- Not run: app path, cancellation. Boxes stay open.
+

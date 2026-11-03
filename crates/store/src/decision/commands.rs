@@ -676,7 +676,9 @@ impl Store {
                 snapshot.model_proposal = Some(proposal);
             }
             let resolves_block = snapshot.blocker_pin.is_some();
-            if resolves_block != input.continuation_wake.is_some() {
+            let resumes_source_run = snapshot.source_run.is_some();
+            let needs_continuation_wake = resolves_block || resumes_source_run;
+            if needs_continuation_wake != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
             }
             if resolves_block {
@@ -714,7 +716,6 @@ impl Store {
             let mut last = decision_cursor;
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
-                let wake = input.continuation_wake.ok_or(StoreError::InvalidDecision)?;
                 let changed = transaction.execute(
                     "UPDATE queue_items SET blocked_reason=NULL,version=version+1
                      WHERE id=?1 AND task_id=?2 AND state='pending' AND blocked_reason IS NOT NULL AND version=?3 AND owner=?4",
@@ -741,24 +742,34 @@ impl Store {
                     answer.actor,
                     DomainEvent::ObligationUnblocked { task: pin.task, item: pin.item },
                 )?;
+            }
+            if let Some(wake) = input.continuation_wake {
+                let (task, owner) = if let Some(pin) = snapshot.blocker_pin {
+                    (pin.task, pin.owner)
+                } else {
+                    (
+                        snapshot.request.origin.task.ok_or(StoreError::InvalidDecision)?,
+                        snapshot.request.origin.requester,
+                    )
+                };
                 transaction.execute(
                     "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
                     params![
                         wake.to_string(),
                         scope.project().to_string(),
-                        pin.task.to_string(),
-                        pin.owner.to_string(),
+                        task.to_string(),
+                        owner.to_string(),
                         decision_answer_context(&snapshot, answer)?,
                     ],
                 )?;
                 last = crate::append_event(
                     &transaction,
                     &scope,
-                    AggregateId::Task(pin.task),
-                    crate::next_aggregate_version(&transaction, "task", &pin.task.to_string())?,
+                    AggregateId::Task(task),
+                    crate::next_aggregate_version(&transaction, "task", &task.to_string())?,
                     answer.command,
                     answer.actor,
-                    DomainEvent::WakeRequested { wake, task: pin.task },
+                    DomainEvent::WakeRequested { wake, task },
                 )?;
             }
             let receipt = CommitReceipt {
