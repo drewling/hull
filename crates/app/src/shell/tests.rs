@@ -417,6 +417,15 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
         });
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
+            shell.project_items = vec![hull_runtime::ProjectListItem {
+                id: project,
+                name: "Rootless project".to_owned(),
+                root: None,
+                created_at: None,
+                order: 0,
+                archived_at: None,
+            }];
+            shell.project_list_loading = false;
             let mut home = ProjectHomeModel::new(selection, "Rootless project");
             home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
             assert!(home.root_recovery_path.is_none());
@@ -432,6 +441,10 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
             .debug_bounds("project-root-missing-path-notice")
             .is_some(),
         "Project Home shows the missing-folder notice without a saved path"
+    );
+    assert!(
+        window.debug_bounds("project-root-sidebar-status").is_some(),
+        "the team sidebar exposes the missing project root"
     );
     assert!(
         window.debug_bounds("retry-project-root-recovery").is_none(),
