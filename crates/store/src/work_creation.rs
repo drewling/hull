@@ -1,8 +1,9 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
     CreateSliceInput, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, QueueItemId, RunId,
-    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt,
-    save_receipt, validate_project_exists, validate_scope_parents, validate_seat_membership,
+    Scope, SeatId, Store, StoreError, TaskId, append_event, is_queue_less_execution_task, parse_id,
+    payload_hash, replay_receipt, save_receipt, validate_project_exists, validate_scope_parents,
+    validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -577,7 +578,8 @@ impl Store {
         owner: SeatId,
     ) -> Result<ArtifactRef, StoreError> {
         self.with_connection(|connection| {
-            let eligibility: Option<(String, i64, i64, bool)> = connection
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let eligibility: Option<(String, i64, i64, bool)> = transaction
                 .query_row(
                     "SELECT t.project_id,
                             (SELECT COUNT(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending'),
@@ -595,20 +597,29 @@ impl Store {
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            if pending_count != 1 || owned_pending_count != 1 || has_run {
+            let queue_less = is_queue_less_execution_task(&transaction, task)?;
+            let owner_is_eligible = if queue_less {
+                validate_seat_membership(&transaction, project, owner)?;
+                pending_count == 0 && owned_pending_count == 0
+            } else {
+                pending_count == 1 && owned_pending_count == 1
+            };
+            if !owner_is_eligible || has_run {
                 return Err(StoreError::TaskInputNotRetryable);
             }
-            let artifact: Option<String> = connection
+            let artifact: Option<String> = transaction
                 .query_row(
                     "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
                     params![task.to_string(), project.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
-            artifact
+            let artifact = artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
                 .transpose()?
-                .ok_or(StoreError::WorkExecutionInputNotFound)
+                .ok_or(StoreError::WorkExecutionInputNotFound)?;
+            transaction.commit()?;
+            Ok(artifact)
         })
     }
 }
