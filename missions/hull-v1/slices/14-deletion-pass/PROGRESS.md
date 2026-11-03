@@ -13,7 +13,7 @@ Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged
 
 - [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; 811 lines removed in this PR)
-- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress)
+- [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
 - [ ] 5. Crash-recovery coordination, core-impl (5k estimate. B1 removes 13 net lines of stale identity and recovery-lease-token checks. Generation binding and the release transaction guard remain. Broader work remains open.)
 - [x] 6. Compaction checkpoint lineage, #1230, #1231, #1241 (-839 net; Store keeps expected_parent and CAS)
