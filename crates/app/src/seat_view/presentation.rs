@@ -183,12 +183,8 @@ impl SeatView {
         }
     }
 
-    fn render_seat_overflow(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_seat_overflow(&self, window: &Window) -> impl IntoElement {
         let seat_id = self.target.seat.to_string();
-        let undo_enabled = self.transcript.read(cx).undo_menu_item_enabled();
-        let undo = Rc::new(cx.listener(|this, _, window, cx| {
-            this.request_undo_file_changes(window, cx);
-        }));
         let overflow = Button::new("seat-overflow")
             .accessibility_id("seat-overflow")
             .accessibility_label("Seat actions")
@@ -197,15 +193,7 @@ impl SeatView {
             .ghost()
             .tooltip("Seat actions")
             .dropdown_menu(move |menu, _, _| {
-                menu.item(
-                    PopupMenuItem::new("Undo file changes")
-                        .disabled(!undo_enabled)
-                        .on_click({
-                            let undo = Rc::clone(&undo);
-                            move |event, window, app| undo(event, window, app)
-                        }),
-                )
-                .item(PopupMenuItem::new("Copy seat ID").on_click({
+                menu.item(PopupMenuItem::new("Copy seat ID").on_click({
                     let seat_id = seat_id.clone();
                     move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
@@ -214,7 +202,7 @@ impl SeatView {
             });
         crate::theme::focus_ring(
             div().child(overflow),
-            &self.undo_menu_focus,
+            &self.overflow_focus,
             window,
             &self.theme,
         )
@@ -251,7 +239,7 @@ impl SeatView {
         };
         let stop_action = self.stop_action(cx);
         let action = self.control_action(cx);
-        let overflow = self.render_seat_overflow(window, cx);
+        let overflow = self.render_seat_overflow(window);
 
         div()
             .w_full()
