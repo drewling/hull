@@ -25,9 +25,9 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 
 ## Proof contract
 
-- [ ] Screenshots of every screen and state reviewed against references, issues fixed.
+- [ ] KEEP: one pass on the final build. Screenshots of every screen and state reviewed against references, issues fixed.
 - [x] Deterministic seat takeover and handback proven: a request during an active run settles after the run drains, explicit confirmation acquires control, handback succeeds, and held delivery replays once.
-- [ ] Production composer typing guard proven in a release-app flow.
-- [ ] Performance budgets measured on the release build.
-- [ ] CI green for the acceptance changes.
-- [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.
+- [ ] SIMPLIFY: one release-app check that typing takes control. Production composer typing guard proven in a release-app flow.
+- [ ] CUT: budget measurement ritual, launch speed is judged by Tayo on the app. Performance budgets measured on the release build.
+- [ ] CUT: duplicate of the PR check rule. CI green for the acceptance changes.
+- [ ] CUT: review and merge follow the PR policy in AGENTS.md. Independent review approved, PRs merged to main, DECISIONS.md updated.
