@@ -1428,7 +1428,6 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .bind_generation(source_run, source_attempt)
         .unwrap();
     operation.complete_generation(&runtime).await.unwrap();
-    drop(operation_ref);
     drop(operation);
 
     let manual = runtime
@@ -1458,7 +1457,6 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .complete_without_generation(&runtime)
         .await
         .unwrap();
-    drop(release_operation_ref);
     drop(release_operation);
 
     let automatic_task = TaskId::new();
@@ -1609,7 +1607,6 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .complete_generation(&runtime)
         .await
         .unwrap();
-    drop(automatic_operation_ref);
     drop(automatic_operation);
 
     let references = runtime
