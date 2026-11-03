@@ -726,6 +726,8 @@ fn insert_definition_mission(
         DomainEvent::MissionCreated {
             mission: mission.id,
             name: mission.name.clone(),
+            goal: None,
+            done_condition: None,
         },
     )?;
     for slice in &mission.slices {

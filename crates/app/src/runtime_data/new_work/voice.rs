@@ -608,7 +608,6 @@ mod tests {
                         provider_usage_fixture: None,
                         capture_decision: None,
                         capture_answered: false,
-                        capture_retry_proposal: false,
                     },
                 )
             });

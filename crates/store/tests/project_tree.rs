@@ -79,6 +79,8 @@ fn create_tree(
                 project,
                 mission,
                 name: name.to_owned(),
+                goal: None,
+                done_condition: None,
             })
             .unwrap();
     }

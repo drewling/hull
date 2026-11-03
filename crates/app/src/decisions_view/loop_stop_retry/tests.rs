@@ -28,7 +28,6 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
         DecisionsView::new(
             data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
             window,
             cx,
         )
