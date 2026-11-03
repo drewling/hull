@@ -69,7 +69,7 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 | 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
 | 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
 | 21 | Proof scaffolding in production code: `web_search/acceptance.rs` 926, app `fixtures.rs` 512, acceptance branches in `project_work`, `work_validation` | ~1.6k | 1.2k | core-lint-and-panics |
-| 22 | Settings Shortcuts editor and provider profiles views (`shortcuts_view` 1361, `provider_profiles` 788). Keep `keymap.rs` | ~2.1k | 1.2k | ui-impl |
+| 22 | Cancelled by Tayo: Settings keeps the editable shortcuts panel and provider profiles. About (version), usage, provider sign in/out/reconnect, voice settings and Copy seat ID also stay. Only dead UI is cut. | 0 | 0 | none |
 | 23 | Workflows and terminal modules (`workflows` 593, `terminal` 1257). V2 names each once, check | ~1.9k | 1k | core-impl-3 |
 
 Batches 1 to 3 total about 82k est. The remaining 18k comes from a measured pass after batch 1 lands and real ratios are known.

@@ -60,8 +60,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let body = "Before\n```rust\nlet value = 42;\n```\nAfter";
     let clock = test_cx.executor();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let focus = cx.focus_handle().tab_stop(true);
-        let mut view = TranscriptView::new(data, target, seat, focus, window, cx);
+        let mut view = TranscriptView::new(data, target, seat, window, cx);
         view.error = None;
         view.run = Some(RunId::new());
         view.page_load_state = TranscriptPageLoadState::Loaded;

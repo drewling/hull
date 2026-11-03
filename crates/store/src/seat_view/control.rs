@@ -337,9 +337,6 @@ impl Store {
             return Err(StoreError::InvalidOperationPermit);
         }
         let payload_hash = payload_hash("release_seat_control", &input)?;
-        if !std::sync::Arc::ptr_eq(&self.inner, &operation.inner) {
-            return Err(StoreError::InvalidOperationPermit);
-        }
         let mut gate = self.lock_recovery_gate()?;
         let state = gate
             .projects

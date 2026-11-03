@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_store::{
-    ProjectMutationAfterImage, ProjectMutationCapture, ProjectOperationRef, StoreError,
+    ProjectMutationAfterImage, ProjectMutationCapture, ProjectOperationRef, Store, StoreError,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -186,6 +186,39 @@ fn tool_outcome_message(outcome: ToolOutcome) -> String {
 }
 
 impl Runtime {
+    fn require_patch_recovery(
+        &self,
+        operation: &ProjectOperationRef,
+        outcome: ToolOutcome,
+    ) -> ToolOutcome {
+        let ToolOutcome::Error { code, message } = outcome else {
+            return outcome;
+        };
+        if code != "patch_rollback" {
+            return ToolOutcome::Error { code, message };
+        }
+        let store = match self.inner.store.lock() {
+            Ok(slot) => slot.as_ref().cloned(),
+            Err(error) => {
+                return patch_error(
+                    "patch_rollback",
+                    &format!(
+                        "{message}; could not close project admission: Store mutex is poisoned: {error}"
+                    ),
+                );
+            }
+        };
+        let Some(store) = store else {
+            return patch_error(
+                "patch_rollback",
+                &format!(
+                    "{message}; could not close project admission: Store is no longer available"
+                ),
+            );
+        };
+        require_patch_recovery(&store, operation, ToolOutcome::Error { code, message })
+    }
+
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,
@@ -229,7 +262,7 @@ impl Runtime {
                     self.discard_patch_captures(project, context, &captures)
                         .await;
                 }
-                return require_patch_recovery(&context.operation, error);
+                return self.require_patch_recovery(&context.operation, error);
             }
         };
         if cancellation.is_cancelled() {
@@ -238,7 +271,7 @@ impl Runtime {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return require_patch_recovery(&context.operation, outcome);
+            return self.require_patch_recovery(&context.operation, outcome);
         }
         if let Err(error) = self
             .complete_patch_snapshots(project, context, &staged)
@@ -263,7 +296,7 @@ impl Runtime {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return require_patch_recovery(&context.operation, outcome);
+            return self.require_patch_recovery(&context.operation, outcome);
         }
 
         ToolOutcome::Success {
@@ -518,10 +551,14 @@ fn is_unverified_patch_rollback(outcome: &ToolOutcome) -> bool {
     matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
 }
 
-fn require_patch_recovery(operation: &ProjectOperationRef, outcome: ToolOutcome) -> ToolOutcome {
+fn require_patch_recovery(
+    store: &Store,
+    operation: &ProjectOperationRef,
+    outcome: ToolOutcome,
+) -> ToolOutcome {
     match outcome {
         ToolOutcome::Error { code, message } if code == "patch_rollback" => {
-            match operation.require_recovery() {
+            match operation.require_recovery(store) {
                 Ok(()) => patch_error("patch_rollback", &message),
                 Err(error) => patch_error(
                     "patch_rollback",
@@ -1177,7 +1214,7 @@ mod tests {
             failed_path: path("failed.txt"),
             rollback_failed_paths: vec![path("not-restored.txt")],
         });
-        let outcome = require_patch_recovery(&operation, outcome);
+        let outcome = require_patch_recovery(&store, &operation, outcome);
 
         assert!(matches!(
             outcome,

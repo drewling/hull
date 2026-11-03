@@ -30,5 +30,5 @@ The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can st
 
 ## Proof contract
 
-- [ ] KEEP: end to end through the CLI. Resume after kill -9 SIMPLIFY to one check. `hull run`, `hull seats --json`, `hull seat <id> send` work end to end headless, including resume after kill -9. fmt, clippy, test green.
+- [x] KEEP: end to end through the CLI. Resume after kill -9 SIMPLIFY to one check. Run 3 Nov 2026 on staging 592b0483b release, scratch store: `hull run` started, `kill -9` stopped it, `hull seats --json` still listed the seat, and `hull seat <id> send --route haiku --effort low "hi"` (real Haiku) returned a reply and the transcript held it. `send` while `hull run` is up fails with "could not open the Hull Store" (one process owns the Store, by design). `hull run`, `hull seats --json`, `hull seat <id> send` work end to end headless, including resume after kill -9. fmt, clippy, test green.
 - [ ] CUT: review and merge follow the PR policy in AGENTS.md. Review approved, merged to main.
