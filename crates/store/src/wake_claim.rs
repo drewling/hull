@@ -75,14 +75,28 @@ fn eligible_target(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((assigned_owner, blocked_reason)) = assigned_owner else {
-        return Err(StoreError::WakeNotEligible);
-    };
-    if assigned_owner != seat.to_string() {
-        return Err(StoreError::WakeNotEligible);
-    }
-    if blocked_reason.is_some() {
-        return Err(StoreError::WorkBlocked);
+    if let Some((assigned_owner, blocked_reason)) = assigned_owner {
+        if assigned_owner != seat.to_string() {
+            return Err(StoreError::WakeNotEligible);
+        }
+        if blocked_reason.is_some() {
+            return Err(StoreError::WorkBlocked);
+        }
+    } else {
+        let queue_less = super::run_state::is_queue_less_execution_task(transaction, task)?;
+        let source_run_owner: Option<String> = transaction
+            .query_row(
+                "SELECT owner_seat FROM runs
+                 WHERE task_id=?1 AND source_queue_item_id IS NULL
+                 ORDER BY rowid DESC LIMIT 1",
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let seat_text = seat.to_string();
+        if !queue_less || source_run_owner.as_deref() != Some(seat_text.as_str()) {
+            return Err(StoreError::WakeNotEligible);
+        }
     }
     Ok((task, seat))
 }
