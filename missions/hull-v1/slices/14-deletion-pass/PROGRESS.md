@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 1,704 (PR #1219: 226, PR #1224: 1,478 deletions). Record lines removed per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -41,3 +41,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Reco
 ## Open PRs
 
 - #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1224 removes 1,478 lines and adds 57 while deleting Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. `cargo fmt --all -- --check`, `cargo test -p hull-runtime --all-targets`, the focused App regression test, and workspace strict Clippy (`-D warnings`) passed.
