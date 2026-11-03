@@ -1210,6 +1210,7 @@ impl AppShell {
         let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
+            let queued_work = composer.update(cx, |composer, _| composer.take_queued_work());
             let queued_routine = composer.update(cx, |composer, _| composer.take_queued_routine());
             let routine_notice = composer.update(cx, |composer, _| composer.take_routine_notice());
             if let Some(notice) = routine_notice {
@@ -1263,35 +1264,58 @@ impl AppShell {
                 })
                 .detach();
                 cx.notify();
+            } else if let Some(queued) = queued_work {
+                shell.new_work_notice =
+                    Some(format!("Work queued for a seat in {}", queued.project_name));
+                shell.navigate_to_queued_seat(
+                    queued.project,
+                    queued.project_name,
+                    queued.owner,
+                    cx,
+                );
             } else if let Some(queued) = queued_routine {
                 shell.new_work_notice = Some(format!(
                     "Routine request queued for the lead in {}",
                     queued.project_name
                 ));
-                if shell
-                    .runtime_data
-                    .as_ref()
-                    .is_none_or(|data| data.project() != queued.project)
-                {
-                    shell.reset_project_event_consumer();
-                    if let Some(host) = shell.runtime_host.as_ref() {
-                        shell.runtime_data =
-                            Some(host.data().for_project(queued.project, queued.project_name));
-                        shell.request_project_entry_load(cx);
-                    }
-                }
-                shell.set_destination(AppDestination::Seats, cx);
-                shell.pending_run_stream = None;
-                shell.started_seat_to_select = Some(queued.owner.to_string());
-                shell.selected_index = shell
-                    .snapshot
-                    .seats
-                    .iter()
-                    .position(|seat| seat.id == queued.owner.to_string());
-                cx.notify();
+                shell.navigate_to_queued_seat(
+                    queued.project,
+                    queued.project_name,
+                    queued.owner,
+                    cx,
+                );
             }
         }));
         self.new_work = Some(composer);
+    }
+
+    fn navigate_to_queued_seat(
+        &mut self,
+        project: hull_core::ProjectId,
+        project_name: String,
+        owner: hull_core::SeatId,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .runtime_data
+            .as_ref()
+            .is_none_or(|data| data.project() != project)
+        {
+            self.reset_project_event_consumer();
+            if let Some(host) = self.runtime_host.as_ref() {
+                self.runtime_data = Some(host.data().for_project(project, project_name));
+                self.request_project_entry_load(cx);
+            }
+        }
+        self.set_destination(AppDestination::Seats, cx);
+        self.pending_run_stream = None;
+        self.started_seat_to_select = Some(owner.to_string());
+        self.selected_index = self
+            .snapshot
+            .seats
+            .iter()
+            .position(|seat| seat.id == owner.to_string());
+        cx.notify();
     }
 
     fn open_new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {

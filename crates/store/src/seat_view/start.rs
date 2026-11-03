@@ -3,7 +3,7 @@ use super::{
     RunId, SeatAttention, SeatId, Store, StoreError, StoredNativeSeatReceipt, Timestamp,
     Transaction, TransactionBehavior, ViewAvailability, create_native_assistant,
     ensure_project_active, params, parse_id, parse_policy, parse_seat_lifecycle_state,
-    payload_hash, replay_receipt, run_projection, save_receipt, timestamp_text,
+    payload_hash, replay_receipt, run_projection, save_receipt,
 };
 use hull_core::SeatLifecycleState;
 use rusqlite::OptionalExtension;
@@ -51,13 +51,14 @@ impl Store {
                 });
             }
             ensure_project_active(&transaction, input.project)?;
+            crate::ensure_no_project_human_control(&transaction, input.project, Timestamp::now())?;
 
             let roster = start_roster_in_transaction(&transaction, input.project)?;
             let selected = select_seat_for_start(&roster.seats, input.explicitly_selected)?;
             let (seat, created, cursor) = if let Some(seat) = selected {
                 (seat, false, None)
             } else {
-                if !can_provision_native_seat(&transaction, input.project, &roster.seats)? {
+                if !can_provision_native_seat(&roster.seats) {
                     return Err(StoreError::LifecycleBlocked);
                 }
                 create_native_assistant(
@@ -163,20 +164,33 @@ fn select_seat_for_start(
         .iter()
         .filter(|seat| seat_is_start_eligible(seat))
         .min_by_key(|seat| {
+            let policy_rank = match seat.desired_policy {
+                Some(DeliveryPolicy::Automatic) => 0,
+                Some(DeliveryPolicy::Paused) => 1,
+                None => 2,
+            };
             let lifecycle_rank = match seat.lifecycle {
                 Some(SeatLifecycleState::Awake | SeatLifecycleState::IdlePending) => 0,
                 Some(SeatLifecycleState::Dormant) => 1,
                 None => 2,
             };
-            (lifecycle_rank, seat.seat)
+            (policy_rank, lifecycle_rank, seat.seat)
         })
         .map(|seat| seat.seat))
 }
 
 fn seat_is_start_eligible(seat: &StartSeat) -> bool {
-    seat.attention == SeatAttention::None
-        && matches!(&seat.current_run, ViewAvailability::Available(None))
-        && seat.desired_policy == Some(DeliveryPolicy::Automatic)
+    matches!(
+        seat.attention,
+        SeatAttention::None
+            | SeatAttention::NeedsAttention {
+                reason: hull_core::AttentionReason::Failed
+            }
+    ) && matches!(&seat.current_run, ViewAvailability::Available(None))
+        && matches!(
+            seat.desired_policy,
+            Some(DeliveryPolicy::Automatic | DeliveryPolicy::Paused)
+        )
         && matches!(
             seat.lifecycle,
             Some(
@@ -187,34 +201,15 @@ fn seat_is_start_eligible(seat: &StartSeat) -> bool {
         )
 }
 
-fn can_provision_native_seat(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seats: &[StartSeat],
-) -> Result<bool, StoreError> {
+fn can_provision_native_seat(seats: &[StartSeat]) -> bool {
     if seats.is_empty() {
-        return Ok(!project_has_active_human_control(transaction, project)?);
+        return true;
     }
-    let all_known_busy = seats.iter().all(|seat| {
+    seats.iter().all(|seat| {
         seat.attention == SeatAttention::None
             && matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
             && seat.desired_policy == Some(DeliveryPolicy::Automatic)
-    });
-    Ok(all_known_busy && !project_has_active_human_control(transaction, project)?)
-}
-
-fn project_has_active_human_control(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-) -> Result<bool, StoreError> {
-    let now = timestamp_text(Timestamp::now());
-    transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM human_control_leases WHERE project_id=?1 AND expires_at>?2)",
-            params![project.to_string(), now],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)
+    })
 }
 
 #[cfg(test)]
@@ -356,5 +351,77 @@ mod tests {
             1
         );
         *BUSY_GATE.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn active_human_control_blocks_start_before_selecting_a_seat() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Human control blocks start")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Controlled", "assistant")
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
+                     VALUES(?1,?2,1,1,?3)",
+                    params![
+                        project.to_string(),
+                        seat.to_string(),
+                        (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project,
+            candidate: SeatId::new(),
+            explicitly_selected: Some(seat),
+        });
+
+        assert!(matches!(result, Err(StoreError::HumanControlActive)));
+    }
+
+    #[test]
+    fn paused_idle_seat_can_be_selected_for_new_work() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Paused seat accepts queued work")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Paused", "assistant")
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE seat_delivery_controls SET desired_policy='paused' WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let receipt = store
+            .ensure_native_seat_for_start(EnsureNativeSeatInput {
+                command_id: CommandId::new(),
+                project,
+                candidate: SeatId::new(),
+                explicitly_selected: None,
+            })
+            .unwrap();
+
+        assert_eq!(receipt.seat, seat);
+        assert!(!receipt.created);
     }
 }
