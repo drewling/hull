@@ -601,13 +601,22 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         .write_task_execution_input_artifact(
             project,
             task,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Authored compact intent".into(),
-                }],
-            )],
+            vec![
+                Message::new(
+                    MessageId::new(),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: "System context from authored input".into(),
+                    }],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Authored compact intent".into(),
+                    }],
+                ),
+            ],
         )
         .await
         .unwrap();
