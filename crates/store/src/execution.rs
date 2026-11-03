@@ -1,40 +1,43 @@
-use super::run_state::project_blocked_run_state;
+use super::run_state::{execution_source_queue_item_id, project_blocked_run_state};
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
     ProjectOperationRef, QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState,
     Store, StoreError, Timestamp, append_event, current_cursor, load_run_context,
     load_unsettled_effects, next_aggregate_version, parse_attempt_state, parse_id, parse_run_state,
-    payload_hash, pending_queue_item_id, replay_receipt, run_state_text, save_receipt,
-    start_attempt_in_transaction, validate_completed_outcome_attempt_fence, validate_fence,
-    validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
-    validate_unblocked_pending_obligation,
+    payload_hash, replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
+    validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
+    validate_run_recovery_fence, validate_run_terminal_fence,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
-    /// Returns the current attempt's persisted source obligation for a run.
+    /// Returns the current attempt's persisted source obligation, if the run has one.
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the run/attempt/fence is not current, the run has no source
-    /// obligation, or persisted data cannot be read safely.
+    /// Returns a typed store error if the run/attempt/fence is not current or persisted data
+    /// cannot be read safely.
     pub fn run_source_obligation(
         &self,
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
-    ) -> Result<QueueItemId, StoreError> {
+    ) -> Result<Option<QueueItemId>, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_run_attempt_fence(&transaction, run, attempt, fence)?;
-            let source_item: Option<String> = transaction.query_row(
-                "SELECT source_queue_item_id FROM runs WHERE id=?1",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            let source_item = source_item.ok_or(StoreError::InvalidTransition)?;
-            let source_item = parse_id(&source_item)?;
+            let source_item: Option<Option<String>> = transaction
+                .query_row(
+                    "SELECT source_queue_item_id FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let source_item = source_item
+                .ok_or(StoreError::InvalidTransition)?
+                .map(|item| parse_id(&item))
+                .transpose()?;
             transaction.commit()?;
             Ok(source_item)
         })
@@ -91,9 +94,11 @@ impl Store {
                 context.scope.project(),
                 context.owner.seat,
             )?;
-            validate_unblocked_pending_obligation(&transaction, context.task, context.owner.seat)?;
-            let source_queue_item =
-                pending_queue_item_id(&transaction, context.task, context.owner.seat)?;
+            let source_queue_item = execution_source_queue_item_id(
+                &transaction,
+                context.task,
+                context.owner.seat,
+            )?;
             let existing: Option<String> = transaction
                 .query_row(
                     "SELECT context_json FROM runs WHERE id=?1",
@@ -113,7 +118,7 @@ impl Store {
                     serde_json::to_string(&context)?,
                     context.owner.seat.to_string(),
                     i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    source_queue_item.to_string(),
+                    source_queue_item.map(|item| item.to_string()),
                     i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;

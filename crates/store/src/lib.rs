@@ -156,8 +156,8 @@ pub use recovery_gate::{
     RecoveryStart, RecoveryUse,
 };
 pub(crate) use run_state::{
-    attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text,
+    attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
+    parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
     validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
     validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
     validate_run_recovery_fence, validate_run_terminal_fence,
@@ -770,7 +770,9 @@ fn start_attempt_in_transaction(
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
     let context = load_run_context(transaction, run)?;
-    validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+    if !is_queue_less_execution_task(transaction, context.task)? {
+        validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+    }
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
