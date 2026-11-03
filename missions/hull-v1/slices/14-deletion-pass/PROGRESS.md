@@ -28,7 +28,7 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 - [ ] 12. User model, core-app-split (4k)
 - [ ] 13. Briefing, away, startup snapshot, core-impl-2 (4k)
 - [ ] 14. Project home and events, ui-impl (2k)
-- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 lines net)
+- [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net)
 - [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
 
 ## Batch 3 (est. lines)
