@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged refactor/test/perf PRs since 00:00Z on 2026-11-03, +2,144 −20,583, net −18,439. Rust lines on staging: 273,023 (`git show` sum, 10:00Z), from about 289k at start. Biggest: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Measured 14:00Z from `gh`: since 10:00Z another 28 merged refactor/test/perf PRs, +484 −7,801, net −7,317, on top of −18,439 by 10:00Z (41 PRs). Total about −25.7k net. Rust lines on staging: 263,923 (`git ls-files 'crates/*.rs' | xargs cat | wc -l`, 14:00Z), from about 289k at start. Queued and unmerged: recovery gate (Area 5 B, about −2.4k), item 20 (−2.5k), CLI cuts (−1.9k), dead-fn sweep (−0.9k), capture_seed fixtures (−0.7k), Learned, routine editor, host_config tests. Biggest so far: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -12,8 +12,6 @@ Status: active. Target: 50k+ lines removed. Measured 10:00Z from `gh`: 41 merged
 ## Runtime API audit (2026-11-03)
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
-- Retain `Runtime::host_provider_route_settings` despite no workspace callers: it reads and parses persisted route configuration without refreshing the active registry, unlike `active_host_provider_route_settings`, which returns the in-memory snapshot currently used for new admissions. This is a separate read contract, not a compatibility-only hold.
-- Retain `Runtime::latest_project_undo_file_count` despite no workspace callers: it reports the number of retained undo snapshots before performing an undo; `undo_latest_project_turn` reports restored paths only after performing the action, so it is not an equivalent replacement.
 
 ## Batch 1 (est. lines)
 
