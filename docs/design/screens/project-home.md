@@ -20,6 +20,10 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
 
+## Mobbin reference
+
+[Asana Web Screen](https://mobbin.com/screens/408774eb-3721-4758-8ae6-43add0febad9) shows a project overview with persistent project navigation, a title and status, project tabs, resource and milestone areas, and a separate activity timeline. Study how project identity and supporting context are grouped. Hull should keep its one-scroll, 880 px layout centered on active work and what is stuck. Do not copy Asana's portfolio and resource density or its activity-feed emphasis.
+
 ## States
 
 - **Loading.** Real header name, skeleton rows per section with skeleton counts.
