@@ -73,11 +73,7 @@ pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), Store
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
     transaction.execute_batch(
-        "CREATE TABLE IF NOT EXISTS project_mutation_history(
-             seat_id TEXT PRIMARY KEY,
-             has_evicted_history INTEGER NOT NULL CHECK(has_evicted_history IN (0,1))
-         );
-         CREATE TABLE IF NOT EXISTS project_mutation_rounds(
+        "CREATE TABLE IF NOT EXISTS project_mutation_rounds(
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
              seat_id TEXT NOT NULL,
@@ -297,34 +293,6 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(snapshots)
-        })
-    }
-
-    /// Reports whether this seat has lost any older snapshot to the bounded retention policy.
-    /// This marker is per seat across all projects and remains bounded to one row.
-    ///
-    /// # Errors
-    /// Returns an error if the supplied owner fence is stale or the database cannot be read.
-    pub fn project_mutation_history_evicted(
-        &self,
-        seat: SeatId,
-        fence: OwnerFence,
-    ) -> Result<bool, StoreError> {
-        validate_seat(seat, fence)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            crate::validate_fence(&transaction, fence)?;
-            let evicted = transaction
-                .query_row(
-                    "SELECT has_evicted_history FROM project_mutation_history WHERE seat_id=?1",
-                    [seat.to_string()],
-                    |row| row.get::<_, bool>(0),
-                )
-                .optional()?
-                .unwrap_or(false);
-            transaction.commit()?;
-            Ok(evicted)
         })
     }
 
@@ -701,7 +669,6 @@ fn prune_old_mutation_snapshots(
             .optional()?;
         if let Some(oldest) = oldest {
             transaction.execute("DELETE FROM project_mutation_rounds WHERE id=?1", [oldest])?;
-            mark_history_evicted(transaction, seat)?;
             continue;
         }
 
@@ -715,7 +682,6 @@ fn prune_old_mutation_snapshots(
             "UPDATE project_mutation_rounds SET state='unavailable' WHERE id=?1",
             [current_round_id],
         )?;
-        mark_history_evicted(transaction, seat)?;
         return Ok(());
     }
 }
@@ -794,17 +760,6 @@ fn read_project_mutation_snapshots(
     Ok(snapshots)
 }
 
-fn mark_history_evicted(
-    transaction: &rusqlite::Transaction<'_>,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "INSERT INTO project_mutation_history(seat_id,has_evicted_history) VALUES(?1,1)
-         ON CONFLICT(seat_id) DO UPDATE SET has_evicted_history=1",
-        [seat.to_string()],
-    )?;
-    Ok(())
-}
 
 fn checked_round(tool_round: u64) -> Result<i64, StoreError> {
     if tool_round == 0 {
