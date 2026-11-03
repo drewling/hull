@@ -4,9 +4,8 @@ use super::{
     SeatId, SeatMessageAdmissionInput, SourceRevision, Store, StoreError, TaskId, Timestamp,
     TransactionBehavior, WakeId, append_event, current_control_revision,
     current_human_control_revision, execution, is_unexpired, load_run_context, params, parse_id,
-    payload_hash, pending_queue_item_id, replay_receipt, routine, save_receipt,
-    seat_message_hold_reason, seat_view, timestamp_text, validate_expected_generation,
-    validate_fence, validate_project_seat, validate_unblocked_pending_obligation,
+    payload_hash, replay_receipt, routine, save_receipt, seat_message_hold_reason, seat_view,
+    timestamp_text, validate_expected_generation, validate_fence, validate_project_seat,
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -519,8 +518,11 @@ impl Store {
             owner,
             Timestamp::now(),
         )?;
-        validate_unblocked_pending_obligation(&transaction, task, owner)?;
-        let source_queue_item = pending_queue_item_id(&transaction, task, owner)?;
+        let source_queue_item = super::run_state::execution_source_queue_item_id(
+            &transaction,
+            task,
+            owner,
+        )?;
         let human_control_revision =
             current_human_control_revision(&transaction, scope.project(), owner)?;
         if let Some(wake) = wake {
@@ -540,7 +542,7 @@ impl Store {
                 || parse_id::<SeatId>(&target)? != owner
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                     != wake.wake_revision
-                || source_queue_item != wake.expected_source_queue_item
+                || source_queue_item != Some(wake.expected_source_queue_item)
             {
                 return Err(StoreError::WakeNotEligible);
             }
@@ -673,7 +675,7 @@ impl Store {
                 serde_json::to_string(&context)?,
                 owner.to_string(),
                 i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                source_queue_item.to_string(),
+                source_queue_item.map(|item| item.to_string()),
                 i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             ],
         )?;

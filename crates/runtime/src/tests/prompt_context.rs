@@ -46,7 +46,7 @@ async fn create_prompt_task_with_input(
             project,
             task,
             title: "bounded instructions".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: Some(QueueItemId::new()),
             owner: seat,
             input,
         })
