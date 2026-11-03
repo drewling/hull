@@ -112,7 +112,7 @@ pub async fn run_pipe_prompt(
             .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
         "run",
     )?;
-    let (answer, assistant_messages) =
+    let (answer, assistant_messages, _) =
         transcript::pipe_assistant_transcript(runtime, project, run).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
