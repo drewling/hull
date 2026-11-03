@@ -87,7 +87,6 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
             data,
             DecisionInboxFilter::InProgressElsewhere,
             Some(project),
-            false,
             window,
             cx,
         )
@@ -679,7 +678,6 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
         DecisionsView::new(
             data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
             window,
             cx,
         )
@@ -1028,7 +1026,6 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         DecisionsView::new(
             data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
             window,
             cx,
         )
@@ -1179,7 +1176,6 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         DecisionsView::new(
             data,
             hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
             window,
             cx,
         )
@@ -1643,7 +1639,6 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             DecisionsView::new(
                 data,
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
-                false,
                 window,
                 cx,
             )
@@ -1858,13 +1853,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .expect("prepare an answered direct decision");
 
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            data,
-            DecisionInboxFilter::InProgressElsewhere,
-            false,
-            window,
-            cx,
-        )
+        DecisionsView::new(data, DecisionInboxFilter::InProgressElsewhere, window, cx)
     });
 
     macro_rules! wait_until {
