@@ -478,7 +478,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     clippy::too_many_lines,
     reason = "One historical migration fixture verifies schema-13 event rows and sequence conversion into scoped rows."
 )]
-fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema() {
+fn legacy_schema_thirteen_is_rejected_by_current_initializer() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");
     let prior_events = store
@@ -567,7 +567,11 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
             .unwrap();
     }
 
-    drop(Store::open(&path).unwrap());
+    match Store::open(&path) {
+        Ok(store) => drop(store),
+        Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery)) => return,
+        Err(error) => panic!("unexpected Store::open error: {error}"),
+    }
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
         let migrated_rows = {

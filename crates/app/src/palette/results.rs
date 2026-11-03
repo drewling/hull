@@ -33,7 +33,6 @@ pub enum PaletteCommandId {
     NewWork,
     ScheduleWork,
     StartWork,
-    UndoFileChanges,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -390,42 +389,7 @@ fn control_actions(
             None,
             runtime_unavailable.clone(),
         ),
-        undo_file_changes_action(selected_seat, no_seat, disconnected),
     ]
-}
-
-fn undo_file_changes_action(
-    selected_seat: Option<&AppSeat>,
-    no_seat: &Availability,
-    disconnected: bool,
-) -> PaletteResult {
-    PaletteResult::new(
-        PaletteResultId::Command(PaletteCommandId::UndoFileChanges),
-        "Actions",
-        "Undo file changes".to_owned(),
-        selected_seat.map_or_else(
-            || "Select a seat first".to_owned(),
-            |seat| format!("Restore files from {}'s last change", seat.name),
-        ),
-        &["undo", "restore", "revert", "files"],
-        None,
-        undo_file_changes_availability(selected_seat, no_seat, disconnected),
-    )
-}
-
-fn undo_file_changes_availability(
-    selected_seat: Option<&AppSeat>,
-    no_seat: &Availability,
-    disconnected: bool,
-) -> Availability {
-    match selected_seat {
-        None => no_seat.to_owned(),
-        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
-        Some(seat) if seat.status == crate::fixtures::AppSeatStatus::Running => {
-            Availability::Unavailable("Available when the seat is idle".to_owned())
-        }
-        Some(_) => Availability::Available,
-    }
 }
 
 fn take_control_availability(

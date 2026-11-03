@@ -1560,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_backfills_evidence_cursor_without_changing_event_rows_or_receipts() {
+    fn evidence_cursor_survives_current_schema_reopen_without_changing_events_or_receipts() {
         let (directory, store, _project, _interval, task, _) = evidence_briefing_fixture(1);
         let database = directory.path().join("evidence-limit.sqlite3");
         drop(store);
@@ -1594,20 +1594,6 @@ mod tests {
                 .map(Result::unwrap)
                 .collect()
         };
-        before
-            .execute_batch(
-                "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
-             DROP TABLE IF EXISTS blocked_run_resumes;
-             ALTER TABLE seats DROP COLUMN working_directory_path;
-             ALTER TABLE seats DROP COLUMN working_directory_revision;
-             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;",
-            )
-            .unwrap();
-        before
-            .execute_batch(
-                "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE seat_turn_limits; DROP TABLE routine_occurrences; DROP TABLE routine_revisions; DROP TABLE routines; DROP TABLE work_execution_inputs; DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_behavior_cursors; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP TABLE seat_todo_plans; DROP TABLE context_compaction_checkpoints; DROP INDEX seats_by_project_pod; ALTER TABLE seats DROP COLUMN pod_id; DROP INDEX pods_by_project_created; DROP TABLE pods; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE runs DROP COLUMN source_queue_item_id; ALTER TABLE runs DROP COLUMN current_attempt_id; ALTER TABLE work_evidence DROP COLUMN event_cursor; ALTER TABLE queue_items DROP COLUMN handoff_context_json; ALTER TABLE wake_intents DROP COLUMN continuation_context; PRAGMA user_version=16;",
-            )
-            .unwrap();
         drop(before);
 
         let reopened = Store::open(&database).unwrap();

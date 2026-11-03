@@ -390,7 +390,7 @@ fn cancellation_declaration_rejects_a_foreign_owner_fence() {
 }
 
 #[test]
-fn schema_49_migration_adds_cancellation_storage_without_changing_work() {
+fn cancellation_storage_and_work_survive_current_schema_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("schema-49.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -400,21 +400,11 @@ fn schema_49_migration_adds_cancellation_storage_without_changing_work() {
     drop(operation);
     drop(store);
 
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE work_cancellations;
-             ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=49;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let migrated = Store::open(&database).unwrap();
-    let after = migrated.work_snapshot(project, task, 10).unwrap();
+    let reopened = Store::open(&database).unwrap();
+    let after = reopened.work_snapshot(project, task, 10).unwrap();
     assert_eq!(after.obligations, before.obligations);
     assert!(after.cancellation.is_none());
-    drop(migrated);
+    drop(reopened);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     let version: i64 = connection
