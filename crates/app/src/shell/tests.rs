@@ -2242,7 +2242,7 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     let seat = AppSeat {
         id: "builder".to_owned(),
         name: "Builder".to_owned(),
-        current_task: Some("Wire the terminal tab to the PTY".to_owned()),
+        current_task: Some("Resume the interrupted project task".to_owned()),
         pod: None,
         status: AppSeatStatus::Running,
         age: "7h".to_owned(),
@@ -2255,7 +2255,7 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     assert_eq!(unconfirmed[0].age, "");
     assert_eq!(
         unconfirmed[0].current_task.as_deref(),
-        Some("Recorded task: Wire the terminal tab to the PTY")
+        Some("Recorded task: Resume the interrupted project task")
     );
     assert_eq!(unconfirmed[0].activity_detail, "Live status unconfirmed");
 
