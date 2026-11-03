@@ -14,3 +14,5 @@ Real-model proof of the portable instruction updater (3 Nov 2026, candidate `4a5
 - Add visible recovery for route/credential failures. Missing and unavailable project roots now surface in the team tree and direct users to Project Home recovery (code commit `637184f0`; `cargo test -p hull-app pathless_missing_root_renders_notice_without_retry`: 1 passed).
 - Complete block/resume, ask-lead, atomic handoff and exact-retry behavior without a duplicate successor.
 - Complete live sidebar/tree and briefing updates, receipt-backed undo, and real lead/worker app acceptance. All SPEC proof boxes remain open. Operator staffing belongs to slice 05.
+
+- 2026-11-03, candidate 4a5f7982, debug build, offscreen App plus Haiku low: New Work Cmd+Enter with the Routine toggle sent a routine request to the lead. The lead asked for the time zone, then saved a weekdays 09:00 Europe/London routine for the seat, confirmed by `hull routine list`. Gaps: the Routine toggle shows no result on click alone, each send appears as a separate Active work row with "Scope unavailable", and the App Routines list screen was not captured.
