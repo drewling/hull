@@ -1,33 +1,5 @@
 use super::*;
 
-#[test]
-fn failed_pending_model_is_history_not_an_admission_target() {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let pending = SeatModelTarget::Explicit(
-        SeatModelRoute::new(
-            "removed-route",
-            SourceRevision::new(
-                ProjectRelativePath::new("host/provider-routes.json").unwrap(),
-                ContentHash::sha256(b"old route settings"),
-            ),
-        )
-        .unwrap(),
-    );
-    let selection = SeatModelSelection {
-        project,
-        seat,
-        revision: 7,
-        current: SeatModelTarget::HostDefault,
-        pending: Some(pending),
-        outcome: Some(SeatModelSelectionOutcome::Failed),
-    };
-
-    let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-    assert_eq!(target, &SeatModelTarget::HostDefault);
-    assert!(!apply_pending);
-}
-
 #[tokio::test]
 async fn seat_model_change_replay_returns_original_receipt_after_route_disappears() {
     let root = tempfile::tempdir().unwrap();

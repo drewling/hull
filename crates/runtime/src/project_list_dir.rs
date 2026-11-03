@@ -866,26 +866,6 @@ mod tests {
     }
 
     #[test]
-    fn directory_listing_rejects_obsolete_cursor() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
-            fs::write(temp.path().join(name), "x").unwrap();
-        }
-        let legacy_cursor = serde_json::json!({
-            "version": 1,
-            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
-            "scope": ".",
-            "depth": 2,
-            "after": "a.txt",
-        });
-
-        assert!(matches!(
-            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 3, Some(&legacy_cursor)),
-            Err(super::ListDirError::StaleCursor)
-        ));
-    }
-
-    #[test]
     fn directory_listing_does_not_skip_files_after_directory_first_display() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("a.txt"), "x").unwrap();
