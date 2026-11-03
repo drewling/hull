@@ -251,9 +251,9 @@ pub enum StoreError {
     RecoveryBlocked,
     #[error("another Runtime currently owns project recovery")]
     RecoveryInProgress,
-    #[error("operation permit does not authorize this Store, project, or operation")]
+    #[error("operation permit does not authorize this project or operation")]
     InvalidOperationPermit,
-    #[error("recovery lease does not authorize this Store or project")]
+    #[error("no live recovery is registered for this project")]
     InvalidRecoveryLease,
     #[error("operation or worker has not reached quiescence")]
     OperationNotQuiescent,

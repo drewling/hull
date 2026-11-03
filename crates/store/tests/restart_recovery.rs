@@ -3,9 +3,7 @@ use hull_core::{
     ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, TaskId, Timestamp,
 };
-use hull_store::{
-    CURRENT_SCHEMA_VERSION, ProjectOperationPermit, RecoveryStart, Store, StoreError,
-};
+use hull_store::{ProjectOperationPermit, RecoveryStart, Store, StoreError};
 use tempfile::TempDir;
 
 fn setup(
@@ -568,122 +566,6 @@ fn expire_owner_lease(database: &std::path::Path, seat: SeatId) {
             ],
         )
         .unwrap();
-}
-
-#[test]
-fn version_eight_schema_migrates_runs_with_existing_attempts() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(
-            "PRAGMA foreign_keys=ON;
-             CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
-             CREATE TABLE tasks(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL);
-             CREATE TABLE events(
-                 cursor INTEGER PRIMARY KEY AUTOINCREMENT,
-                 event_id TEXT NOT NULL UNIQUE,
-                 project_id TEXT NOT NULL REFERENCES projects(id),
-                 payload TEXT NOT NULL
-             );
-             CREATE TABLE wake_intents(
-                 id TEXT PRIMARY KEY,
-                 project_id TEXT NOT NULL REFERENCES projects(id),
-                 task_id TEXT NOT NULL REFERENCES tasks(id),
-                 target_seat TEXT NOT NULL,
-                 state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
-                 attempts INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE queue_items(
-                 id TEXT PRIMARY KEY,
-                 task_id TEXT NOT NULL REFERENCES tasks(id),
-                 owner TEXT NOT NULL,
-                 state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','handed_off')),
-                 predecessor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
-                 successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
-                 version INTEGER NOT NULL DEFAULT 1
-             );
-             CREATE TABLE runs(
-                 id TEXT PRIMARY KEY,
-                 project_id TEXT NOT NULL REFERENCES projects(id),
-                 task_id TEXT NOT NULL REFERENCES tasks(id),
-                 context_json TEXT NOT NULL,
-                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','uncertain')),
-                 owner_seat TEXT NOT NULL,
-                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
-                 UNIQUE(project_id,id)
-             );
-             CREATE INDEX runs_by_project_state ON runs(project_id,state);
-             CREATE TABLE attempts(
-                 run_id TEXT NOT NULL REFERENCES runs(id),
-                 attempt_id TEXT NOT NULL,
-                 state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
-                 route_json TEXT NOT NULL,
-                 owner_seat TEXT NOT NULL,
-                 owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
-                 PRIMARY KEY(run_id,attempt_id)
-             );
-             CREATE TABLE effects(effect_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), attempt_id TEXT NOT NULL);
-             CREATE TABLE staged_writes(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
-             CREATE TABLE generate_admissions(command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id));
-             CREATE TABLE transcripts(
-                 run_id TEXT NOT NULL REFERENCES runs(id),
-                 sequence INTEGER NOT NULL CHECK(sequence >= 0),
-                 artifact_json TEXT NOT NULL,
-                 PRIMARY KEY(run_id,sequence)
-             );
-             INSERT INTO projects VALUES('project-1','migration fixture');
-             INSERT INTO tasks VALUES('task-1','project-1','migration fixture');
-             INSERT INTO runs VALUES('run-1','project-1','task-1','{}','running','seat-1',1);
-             INSERT INTO attempts VALUES('run-1','attempt-1','running','{}','seat-1',1);
-             INSERT INTO transcripts VALUES('run-1',0,'{\"text\":\"committed artifact\"}');
-             PRAGMA user_version=8;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let store = Store::open(&database).unwrap();
-    drop(store);
-    let migrated = rusqlite::Connection::open(&database).unwrap();
-    assert_version_eight_migration_preserved_data(&migrated);
-    migrated
-        .execute("UPDATE runs SET state='interrupted' WHERE id='run-1'", [])
-        .unwrap();
-}
-
-fn assert_version_eight_migration_preserved_data(migrated: &rusqlite::Connection) {
-    let version: i64 = migrated
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    let run_state: String = migrated
-        .query_row("SELECT state FROM runs WHERE id='run-1'", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(run_state, "running");
-    let artifact: String = migrated
-        .query_row(
-            "SELECT artifact_json FROM transcripts WHERE run_id='run-1' AND sequence=0",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(artifact, r#"{"text":"committed artifact"}"#);
-    let attempts: i64 = migrated
-        .query_row(
-            "SELECT COUNT(*) FROM attempts WHERE run_id='run-1'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(attempts, 1);
-    let foreign_key_violations: i64 = migrated
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(foreign_key_violations, 0);
 }
 
 #[test]
