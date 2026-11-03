@@ -15,6 +15,27 @@ pub(super) struct ProjectMenuPresentation<'a> {
     pub(super) root: Option<&'a std::path::Path>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ProjectMenuActions {
+    project_id: ProjectId,
+    active: bool,
+    command_busy: bool,
+    reorder_position: ProjectPosition,
+    has_root: bool,
+}
+
+impl ProjectMenuPresentation<'_> {
+    pub(super) fn actions(self) -> ProjectMenuActions {
+        ProjectMenuActions {
+            project_id: self.project_id,
+            active: self.active,
+            command_busy: self.command_busy,
+            reorder_position: self.reorder_position,
+            has_root: self.root.is_some(),
+        }
+    }
+}
+
 pub(super) fn project_actions_button(
     presentation: ProjectMenuPresentation<'_>,
     shell: &gpui::WeakEntity<AppShell>,
@@ -29,7 +50,13 @@ pub(super) fn project_actions_button(
         reorder_position,
         root,
     } = presentation;
-    let has_root = root.is_some();
+    let actions = ProjectMenuActions {
+        project_id,
+        active,
+        command_busy,
+        reorder_position,
+        has_root: root.is_some(),
+    };
     let menu_is_open = open_menu == Some(project_id);
     let weak_menu_open = shell.clone();
     let weak_menu_action = shell.clone();
@@ -49,67 +76,7 @@ pub(super) fn project_actions_button(
         .focus(|style| style.opacity(1.))
         .opacity(if menu_is_open || selected { 1. } else { 0. })
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let weak = weak_menu_action.clone();
-            let open_in_finder = PopupMenuItem::new("Open in Finder")
-                .disabled(!has_root)
-                .on_click(move |_, _, cx| {
-                    let root = weak.update(cx, |shell, _| {
-                        shell
-                            .project_items
-                            .iter()
-                            .find(|item| item.id == project_id)
-                            .and_then(|item| item.root.clone())
-                    });
-                    if let Ok(Some(root)) = root {
-                        cx.open_with_system(&root);
-                    }
-                });
-            let weak = weak_menu_action.clone();
-            let rename = PopupMenuItem::new("Rename")
-                .disabled(command_busy)
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.rename_project(project_id, window, cx);
-                    });
-                });
-
-            let weak = weak_menu_action.clone();
-            let state_action = if active { "Archive" } else { "Restore" };
-            let archive = PopupMenuItem::new(state_action)
-                .disabled(command_busy)
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.submit_project_command(
-                            RuntimeCommand::ArchiveProject {
-                                command_id: CommandId::new(),
-                                project: project_id,
-                                archived: active,
-                            },
-                            None,
-                            cx,
-                        );
-                    });
-                });
-
-            menu.item(rename)
-                .item(open_in_finder)
-                .item(reorder_item(
-                    project_id,
-                    ProjectMove::Up,
-                    command_busy,
-                    reorder_position.can_move_up(),
-                    weak_menu_action.clone(),
-                ))
-                .item(reorder_item(
-                    project_id,
-                    ProjectMove::Down,
-                    command_busy,
-                    reorder_position.can_move_down(),
-                    weak_menu_action.clone(),
-                ))
-                .item(PopupMenuItem::separator())
-                .item(archive)
-                .min_w(px(160.))
+            project_actions_menu(menu, actions, weak_menu_action.clone())
         })
         .on_open_change(move |open, _, cx| {
             let open = *open;
@@ -118,6 +85,82 @@ pub(super) fn project_actions_button(
                 cx.notify();
             });
         })
+}
+
+pub(super) fn project_actions_menu(
+    menu: PopupMenu,
+    actions: ProjectMenuActions,
+    weak_menu_action: gpui::WeakEntity<AppShell>,
+) -> PopupMenu {
+    let ProjectMenuActions {
+        project_id,
+        active,
+        command_busy,
+        reorder_position,
+        has_root,
+    } = actions;
+
+    let weak = weak_menu_action.clone();
+    let open_in_finder = PopupMenuItem::new("Open in Finder")
+        .disabled(!has_root)
+        .on_click(move |_, _, cx| {
+            let root = weak.update(cx, |shell, _| {
+                shell
+                    .project_items
+                    .iter()
+                    .find(|item| item.id == project_id)
+                    .and_then(|item| item.root.clone())
+            });
+            if let Ok(Some(root)) = root {
+                cx.open_with_system(&root);
+            }
+        });
+    let weak = weak_menu_action.clone();
+    let rename = PopupMenuItem::new("Rename")
+        .disabled(command_busy)
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.rename_project(project_id, window, cx);
+            });
+        });
+
+    let weak = weak_menu_action.clone();
+    let state_action = if active { "Archive" } else { "Restore" };
+    let archive = PopupMenuItem::new(state_action)
+        .disabled(command_busy)
+        .on_click(move |_, _, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.submit_project_command(
+                    RuntimeCommand::ArchiveProject {
+                        command_id: CommandId::new(),
+                        project: project_id,
+                        archived: active,
+                    },
+                    None,
+                    cx,
+                );
+            });
+        });
+
+    menu.item(rename)
+        .item(open_in_finder)
+        .item(reorder_item(
+            project_id,
+            ProjectMove::Up,
+            command_busy,
+            reorder_position.can_move_up(),
+            weak_menu_action.clone(),
+        ))
+        .item(reorder_item(
+            project_id,
+            ProjectMove::Down,
+            command_busy,
+            reorder_position.can_move_down(),
+            weak_menu_action,
+        ))
+        .item(PopupMenuItem::separator())
+        .item(archive)
+        .min_w(px(160.))
 }
 
 fn reorder_item(
