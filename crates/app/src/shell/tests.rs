@@ -2358,6 +2358,44 @@ fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
     assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
 }
 
+#[gpui::test]
+fn right_clicking_a_project_sidebar_row_opens_its_action_menu(test_cx: &mut gpui::TestAppContext) {
+    use hull_core::ProjectId;
+
+    test_cx.update(gpui_kit::init);
+    let project_id = ProjectId::from_uuid(uuid::Uuid::default());
+    let (_harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, _| {
+            shell.project_items = vec![hull_runtime::ProjectListItem {
+                id: project_id,
+                name: "Context menu project".to_owned(),
+                root: None,
+                created_at: None,
+                order: 0,
+                archived_at: None,
+            }];
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let focus_before = window.update(|window, cx| window.focused(cx));
+    let row = gpui::point(gpui::px(100.), gpui::px(180.));
+    window.simulate_mouse_down(row, gpui::MouseButton::Right, gpui::Modifiers::default());
+    window.simulate_mouse_up(row, gpui::MouseButton::Right, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let focus_after = window.update(|window, cx| window.focused(cx));
+    assert_ne!(
+        focus_after, focus_before,
+        "right-click opens the same project action menu as the ellipsis button"
+    );
+}
+
 #[test]
 fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     let seat = AppSeat {
