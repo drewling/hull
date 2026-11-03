@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 6,582 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, #1237, #1243, and this Area 19 PR). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Measured 08:23Z from `gh`: 27 merged refactor/test/perf PRs since 00:00Z on 2026-11-03, +1,549 −12,415, net −10,866. Rust lines on staging: 279,083 (`git show` sum, 08:23Z), from about 289k at start. Biggest: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1226 −1,389, #1223 −795, #1266 −599. Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
