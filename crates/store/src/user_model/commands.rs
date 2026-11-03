@@ -1,16 +1,14 @@
 use super::{
-    AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, RecordEvidenceInput,
-    RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput, UserModelSnapshot,
-    advance, advance_n, authorize_actor, changed_receipt, controls_hash, correct_evidence_hash,
-    empty_receipt, ensure_model, imported_evidence_hash, journal_scope, load_snapshot, project_id,
-    purge_source_content, read_state_controls, record_evidence_hash, removal_hash,
-    replacement_hash, require_model, same_record_ignoring_timestamp, to_i64,
-    validate_evidence_provenance, validate_imported_batch, validate_revision_evidence,
+    CorrectUserModelEvidenceInput, RecordEvidenceInput, RemoveModelSourceInput,
+    ReplaceUserModelInput, SetLearningControlsInput, UserModelSnapshot, advance, authorize_actor,
+    changed_receipt, controls_hash, correct_evidence_hash, empty_receipt, ensure_model,
+    load_snapshot, project_id, purge_source_content, read_state_controls, record_evidence_hash,
+    removal_hash, replacement_hash, require_model, to_i64, validate_evidence_provenance,
+    validate_revision_evidence,
 };
 use hull_core::{
-    Actor, AggregateId, DomainEvent, EvidenceCursor, EvidenceEpisode, EvidenceTrust, ModelScope,
-    ModelSource, ModelStateRevision, SourceStatus, UserModelChange, UserModelEvent, UserModelId,
-    UserModelRevision,
+    Actor, EvidenceCursor, EvidenceEpisode, EvidenceTrust, ModelScope, ModelSource,
+    ModelStateRevision, SourceStatus, UserModelEvent, UserModelId, UserModelRevision,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -188,177 +186,6 @@ impl super::super::Store {
                     cursor: EvidenceCursor::new(next_evidence),
                 },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
-    /// Atomically registers imported sources and records their selected evidence episodes.
-    ///
-    /// # Errors
-    /// Returns an error for invalid provenance, stale state, disabled learning, conflicting
-    /// command replay, invalid bounds, or any source/episode mismatch. No partial batch commits.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
-    pub fn adopt_imported_evidence(
-        &self,
-        input: AdoptImportedEvidenceInput,
-    ) -> Result<super::CommitReceipt, super::StoreError> {
-        validate_imported_batch(&input)?;
-        let payload = imported_evidence_hash(&input)?;
-        self.with_connection(|connection| {
-            let transaction = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                super::replay_receipt(&transaction, input.command_id, &payload)?
-            {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
-            authorize_actor(&transaction, Actor::User, None, &input.scope)?;
-            require_model(&transaction, input.model, &input.scope)?;
-            let (state, evidence, source_set, controls, _) =
-                read_state_controls(&transaction, input.model)?;
-            if state != input.expected_state {
-                return Err(super::StoreError::RevisionConflict);
-            }
-            if !controls.learn_enabled() {
-                return Err(super::StoreError::ControlBlocked);
-            }
-
-            let mut sources_to_register = Vec::new();
-            let mut episodes_to_insert = Vec::new();
-            for source_batch in &input.sources {
-                let source = &source_batch.source;
-                let source_json = serde_json::to_string(source)?;
-                let existing_source: Option<String> = transaction
-                    .query_row(
-                        "SELECT source_json FROM user_model_sources WHERE model_id=?1 AND source_id=?2",
-                        params![input.model.to_string(), source.id().to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(existing_json) = existing_source {
-                    if !same_record_ignoring_timestamp(&existing_json, &source_json)? {
-                        return Err(super::StoreError::CommandPayloadConflict);
-                    }
-                } else {
-                    sources_to_register.push((source, source_json));
-                }
-                for episode in &source_batch.episodes {
-                    let episode_json = serde_json::to_string(episode)?;
-                    let existing: Option<(String, String)> = transaction
-                        .query_row(
-                            "SELECT episode_id,episode_json FROM user_model_episodes WHERE model_id=?1 AND source_id=?2 AND dedup_key=?3",
-                            params![input.model.to_string(), source.id().to_string(), episode.dedup_key()],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        )
-                        .optional()?;
-                    if let Some((episode_id, stored_json)) = existing {
-                        if episode_id != episode.id().to_string()
-                            || !same_record_ignoring_timestamp(&stored_json, &episode_json)?
-                        {
-                            return Err(super::StoreError::CommandPayloadConflict);
-                        }
-                    } else {
-                        let id_exists: bool = transaction.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM user_model_episodes WHERE model_id=?1 AND episode_id=?2)",
-                            params![input.model.to_string(), episode.id().to_string()],
-                            |row| row.get(0),
-                        )?;
-                        if id_exists {
-                            return Err(super::StoreError::CommandPayloadConflict);
-                        }
-                        episodes_to_insert.push((source, episode, episode_json));
-                    }
-                }
-            }
-
-            if episodes_to_insert.is_empty() {
-                let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
-                transaction.commit()?;
-                return Ok(receipt);
-            }
-
-            let next_source_set = advance_n(source_set, sources_to_register.len())?;
-            let next_evidence = advance_n(evidence.get(), episodes_to_insert.len())?;
-            let next_state = advance(state.get())?;
-            for (index, (source, source_json)) in sources_to_register.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO user_model_sources(model_id,source_id,registered_revision,source_json) VALUES(?1,?2,?3,?4)",
-                    params![
-                        input.model.to_string(),
-                        source.id().to_string(),
-                        to_i64(source_set + u64::try_from(index + 1).map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?)?,
-                        source_json,
-                    ],
-                )?;
-            }
-            let mut first_cursor = None;
-            let mut last_cursor = None;
-            for (index, (source, episode, episode_json)) in episodes_to_insert.iter().enumerate() {
-                let evidence_cursor = EvidenceCursor::new(
-                    evidence.get() + u64::try_from(index + 1).map_err(|source| super::StoreError::caused(super::StoreError::LimitExceeded, source))?,
-                );
-                transaction.execute(
-                    "INSERT INTO user_model_episodes(model_id,evidence_cursor,episode_id,source_id,dedup_key,episode_json) VALUES(?1,?2,?3,?4,?5,?6)",
-                    params![
-                        input.model.to_string(),
-                        to_i64(evidence_cursor.get())?,
-                        episode.id().to_string(),
-                        source.id().to_string(),
-                        episode.dedup_key(),
-                        episode_json,
-                    ],
-                )?;
-                let version = super::next_aggregate_version(
-                    &transaction,
-                    "user_model",
-                    &input.model.to_string(),
-                )?;
-                let event_cursor = super::append_event_with_scope(
-                    &transaction,
-                    journal_scope(&input.scope)?,
-                    AggregateId::UserModel(input.model),
-                    version,
-                    input.command_id,
-                    Actor::User,
-                    DomainEvent::UserModelChanged {
-                        change: UserModelChange {
-                            command: input.command_id,
-                            actor: Actor::User,
-                            scope: input.scope.clone(),
-                            state_revision: ModelStateRevision::new(next_state),
-                            occurred_at: hull_core::Timestamp::now(),
-                            event: UserModelEvent::EvidenceRecorded {
-                                episode: episode.id(),
-                                source: source.id(),
-                                cursor: evidence_cursor,
-                            },
-                        },
-                    },
-                )?;
-                first_cursor.get_or_insert(event_cursor);
-                last_cursor = Some(event_cursor);
-            }
-            transaction.execute(
-                "UPDATE user_model_aggregates SET state_revision=?2,evidence_cursor=?3,source_set_revision=?4,last_actor_json=?5 WHERE model_id=?1",
-                params![
-                    input.model.to_string(),
-                    to_i64(next_state)?,
-                    to_i64(next_evidence)?,
-                    to_i64(next_source_set)?,
-                    serde_json::to_string(&Actor::User)?,
-                ],
-            )?;
-            let receipt = super::CommitReceipt {
-                command_id: input.command_id,
-                first_cursor,
-                last_cursor,
-                task: None,
-                queue_item: None,
-            };
             super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
