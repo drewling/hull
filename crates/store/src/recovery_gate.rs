@@ -605,8 +605,8 @@ impl ProjectOperationRef {
     ///
     /// Returns [`StoreError::InvalidOperationPermit`] for a stale reference or
     /// [`StoreError::Poisoned`] if the gate lock is poisoned.
-    pub fn require_recovery(&self) -> Result<(), StoreError> {
-        let mut gate = lock_inner_gate(&self.inner)?;
+    pub fn require_recovery(&self, store: &Store) -> Result<(), StoreError> {
+        let mut gate = store.lock_recovery_gate()?;
         let removable = {
             let state = gate
                 .projects
@@ -645,10 +645,11 @@ impl ProjectOperationRef {
     /// stale, or it is already bound to another run.
     pub(crate) fn bind_generation(
         &self,
+        store: &Store,
         run: hull_core::RunId,
         attempt: hull_core::AttemptId,
     ) -> Result<(), StoreError> {
-        let mut gate = lock_inner_gate(&self.inner)?;
+        let mut gate = store.lock_recovery_gate()?;
         let operation = gate
             .projects
             .get_mut(&self.project)
@@ -993,7 +994,7 @@ mod tests {
             .expect("concurrent Store call enters before cutoff");
 
         reference
-            .require_recovery()
+            .require_recovery(&store)
             .expect("uncertain operation closes admission");
         assert!(matches!(
             reference.enter(&store, project),
@@ -1038,7 +1039,7 @@ mod tests {
         drop(permit);
 
         assert!(matches!(
-            reference.bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new()),
+            reference.bind_generation(&store, hull_core::RunId::new(), hull_core::AttemptId::new()),
             Err(StoreError::InvalidOperationPermit)
         ));
         assert!(matches!(
