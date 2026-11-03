@@ -409,10 +409,17 @@ impl Runtime {
             .commit_patch_recovery(project, context, &worker_ref, journal_changes)
             .await
         {
+            let cutoff = worker_ref.require_recovery();
+            let detail = match cutoff {
+                Ok(()) => format!("{error}; project admission is closed until recovery"),
+                Err(cutoff_error) => format!(
+                    "{error}; project admission could not be closed for recovery: {cutoff_error}"
+                ),
+            };
             return patch_error(
                 "patch_rollback",
                 &format!(
-                    "patch files were installed, but Undo history could not be confirmed; the recovery journal was retained: {error}"
+                    "patch files were installed, but Undo history could not be confirmed; the recovery journal was retained: {detail}"
                 ),
             );
         }
@@ -442,10 +449,17 @@ impl Runtime {
         let rollback_worker = match context.operation.fork_worker() {
             Ok(worker) => worker,
             Err(error) => {
+                let cutoff = worker.as_ref().require_recovery();
+                let detail = match cutoff {
+                    Ok(()) => format!("{error}; project admission is closed until recovery"),
+                    Err(cutoff_error) => format!(
+                        "{error}; project admission could not be closed for recovery: {cutoff_error}"
+                    ),
+                };
                 return patch_error(
                     "patch_rollback",
                     &format!(
-                        "patch was installed, but rollback could not be scheduled safely: {error}"
+                        "patch was installed, but rollback could not be scheduled safely: {detail}"
                     ),
                 );
             }
@@ -469,7 +483,7 @@ impl Runtime {
         outcome: ToolOutcome,
     ) -> ToolOutcome {
         if is_unverified_patch_rollback(&outcome) {
-            return outcome;
+            return close_patch_admission_for_recovery(worker, outcome);
         }
         let message = tool_outcome_message(&outcome);
         let worker_ref = worker.as_ref();
@@ -477,9 +491,15 @@ impl Runtime {
             .settle_rolled_back_patch(project, context, &worker_ref)
             .await
         {
+            let detail = match worker_ref.require_recovery() {
+                Ok(()) => format!("{error}; project admission is closed until recovery"),
+                Err(cutoff_error) => format!(
+                    "{error}; project admission could not be closed for recovery: {cutoff_error}"
+                ),
+            };
             return patch_error(
                 "patch_rollback",
-                &format!("patch failed: {message}; journal settlement failed: {error}"),
+                &format!("patch failed: {message}; journal settlement failed: {detail}"),
             );
         }
         if let Err(error) = worker.complete_after_quiescence() {
@@ -897,6 +917,22 @@ fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
 
 fn is_unverified_patch_rollback(outcome: &ToolOutcome) -> bool {
     matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
+}
+
+fn close_patch_admission_for_recovery(
+    worker: ProjectWorkerPermit,
+    outcome: ToolOutcome,
+) -> ToolOutcome {
+    match worker.as_ref().require_recovery() {
+        Ok(()) => outcome,
+        Err(error) => patch_error(
+            "patch_rollback",
+            &format!(
+                "{}; project admission could not be closed for recovery: {error}",
+                tool_outcome_message(&outcome)
+            ),
+        ),
+    }
 }
 
 fn display_paths(paths: &[ProjectRelativePath]) -> String {
@@ -1622,14 +1658,44 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
-        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange,
+        close_patch_admission_for_recovery, create_private_temp_file, install_one,
+        install_staged_patch, patch_error, read_project_file, restore_project_mutation_snapshots,
         stage_patch, validate_patch, write_temporary,
     };
-    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
-    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
+    use hull_core::{
+        CommandId, ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, ToolOutcome,
+    };
+    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState, Store, StoreError};
     use std::collections::BTreeMap;
     use tempfile::TempDir;
+
+    #[test]
+    fn unsettled_patch_recovery_closes_parent_operation_admission() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "patch recovery")
+            .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
+        let worker = operation.fork_worker().unwrap();
+
+        let outcome = close_patch_admission_for_recovery(
+            worker,
+            patch_error("patch_rollback", "recovery journal retained"),
+        );
+        assert!(matches!(outcome, ToolOutcome::Error { .. }));
+        assert!(matches!(
+            operation_ref.enter(&store, project),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+    }
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
