@@ -28,7 +28,7 @@ After 03b. Seats are system prompts over the same harness, not fixed agent types
 
 ## Proof contract
 
-- [ ] Workspace definitions and used revisions survive conflicts/interrupted writes without overwriting newer intent.
+- [ ] A write that finds a newer file refuses and keeps the newer one.
   - First cut: extend the existing revision-checked lead-instruction edit to preserve newer file contents on a conflicting write; keep the broader workspace and restart proof open. Verified by `cargo test -p hull-store --test portable_source_write newer_lead_instruction_contents_survive_a_staged_write_conflict` (1 passed).
 - [ ] A real lead authors a seat prompt, manages team structure and delegates; a worker cannot gain authority by changing its prompt or arguments.
   - First cut: expose the existing mission-create command through a trusted-lead Runtime tool and deny the same operation to a worker.
