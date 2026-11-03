@@ -103,8 +103,6 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -296,8 +294,6 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -409,8 +405,6 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -465,8 +459,6 @@ fn new_shortcuts_shell(
                 fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                 capture_decision: None,
                 capture_answered: false,
-
-                provider_usage_fixture: None,
             },
         )
     })
@@ -511,8 +503,6 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -548,8 +538,6 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -687,8 +675,6 @@ fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -835,8 +821,6 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -916,8 +900,6 @@ fn add_project_picker_cancellation_leaves_project_state_unchanged(
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -961,8 +943,6 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -1068,8 +1048,6 @@ fn opening_portable_folder_selects_and_lists_imported_project(test_cx: &mut gpui
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -1184,8 +1162,6 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -1343,8 +1319,6 @@ fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpu
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -1375,8 +1349,6 @@ fn command_palette_control_n_and_control_p_move_between_results(
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -1435,7 +1407,6 @@ fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAp
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    provider_usage_fixture: None,
                     capture_decision: None,
                     capture_answered: false,
                 },
@@ -1497,8 +1468,6 @@ fn opening_settings_does_not_focus_filter_until_commanded(test_cx: &mut gpui::Te
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -1860,8 +1829,6 @@ fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestA
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -2179,8 +2146,6 @@ fn project_home_question_actions_are_keyboard_reachable(test_cx: &mut gpui::Test
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
