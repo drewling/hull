@@ -59,6 +59,10 @@ name = "cli_acceptance"
 path = "tests/cli_acceptance.rs"
 
 [[test]]
+name = "work_routing_acceptance"
+path = "tests/work_routing_acceptance.rs"
+
+[[test]]
 name = "hooks_cli_acceptance"
 path = "tests/hooks_cli_acceptance.rs"
 

@@ -18,8 +18,6 @@ async fn switch_project_works_after_new_work_closes(test_cx: &mut gpui::TestAppC
                     fixture: Some(fixture),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         });
@@ -91,8 +89,6 @@ fn switch_project_works_from_command_palette(test_cx: &mut gpui::TestAppContext)
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
@@ -127,8 +123,6 @@ fn open_hull_palette_command_navigates_without_runtime(test_cx: &mut gpui::TestA
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
-
-                    provider_usage_fixture: None,
                 },
             )
         }),
