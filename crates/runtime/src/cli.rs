@@ -590,6 +590,8 @@ async fn mission_create(
                 project,
                 mission,
                 name: name.to_owned(),
+                goal: None,
+                done_condition: None,
             },
         })
         .await?;
