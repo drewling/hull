@@ -5,22 +5,20 @@
 //! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
 //! the Store through the Runtime, the same path a real workspace uses.
 
-#[path = "capture_seed/loop_stop_retry.rs"]
-mod loop_stop_retry;
 #[path = "capture_seed/root_preflight.rs"]
 mod root_preflight;
 
 use futures_util::stream;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
-    ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, Generation, LearningControls, Message, MessageId, MissionId,
-    ModelProposalReplayKey, ModelScope, ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId,
-    ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId, Scope, SeatId, SliceId,
-    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
+    Actor, AnswerOrigin, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
+    LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
+    ModelSource, ModelSourceId, PodId, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink,
+    Role, RunContext, RunId, Scope, SeatId, SliceId, SourcePermissions, SourceRevision,
+    SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -30,10 +28,9 @@ use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionReadContext,
     GenerateDecisionProposalInput, ProjectLeadState, ProviderRegistration, RewriteUserModelInput,
     Runtime, RuntimeCommand, SetSeatPodInput, ShutdownMode, TransitionDecisionProposalInput,
-    WorkExecutionInputV1,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput,
     ProposalTerminalTransition, ReplaceSeatTodoPlanInput, Store,
 };
 use std::{
@@ -58,15 +55,10 @@ const ABSTAIN_OUTPUT: &str =
 enum CaptureFixture {
     Standard,
     Proposal { single_option: bool },
-    Todo { stress: bool },
-    Approve,
-    ResolveBlock,
     Sidebar,
     RootlessProject,
     RevokedLead,
     ReviewLinks,
-    PortableProject,
-    LoopStopRetry,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -204,7 +196,7 @@ fn main() -> ExitCode {
         print_usage();
         return ExitCode::from(2);
     };
-    if let Err(error) = root_preflight::validate(&root, fixture == CaptureFixture::LoopStopRetry) {
+    if let Err(error) = root_preflight::validate(&root) {
         eprintln!("{error}");
         return ExitCode::from(2);
     }
@@ -238,22 +230,6 @@ fn parse_args(
             },
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--todo-fixture") => (
-            CaptureFixture::Todo { stress: false },
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--todo-stress-fixture") => (
-            CaptureFixture::Todo { stress: true },
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--approve-fixture") => (
-            CaptureFixture::Approve,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--resolve-block-fixture") => (
-            CaptureFixture::ResolveBlock,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some("--sidebar-fixture") => (
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -270,14 +246,6 @@ fn parse_args(
             CaptureFixture::ReviewLinks,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--portable-project-fixture") => (
-            CaptureFixture::PortableProject,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--loop-stop-retry-fixture") => (
-            CaptureFixture::LoopStopRetry,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -289,7 +257,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -298,28 +266,19 @@ async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    if fixture == CaptureFixture::LoopStopRetry {
-        return loop_stop_retry::seed(root).await;
-    }
-    if fixture == CaptureFixture::PortableProject {
-        return seed_portable_project(root).await;
-    }
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
     let sidebar_fixture = matches!(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
-    let todo_fixture = matches!(fixture, CaptureFixture::Todo { .. }) || sidebar_fixture;
-    let todo_stress_fixture = matches!(fixture, CaptureFixture::Todo { stress: true });
+    let todo_fixture = sidebar_fixture;
     let single_option_fixture = matches!(
         fixture,
         CaptureFixture::Proposal {
             single_option: true
         }
     );
-    let approve_fixture = matches!(fixture, CaptureFixture::Approve);
-    let resolve_block_fixture = matches!(fixture, CaptureFixture::ResolveBlock);
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
@@ -345,30 +304,17 @@ async fn seed(
     if sidebar_fixture {
         seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
     }
-    if !proposal_fixture && !resolve_block_fixture && !review_links_fixture {
+    if !proposal_fixture && !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, &artifacts, project, seat, task, todo_stress_fixture)?;
+        seed_transcript(&store, &artifacts, project, seat, task)?;
     }
     let questions = if todo_fixture {
         Vec::new()
     } else if review_links_fixture {
         seed_review_links_question(&store, root, &artifacts, project, &seat_ids)?
     } else {
-        seed_questions(
-            &store,
-            project,
-            &seat_ids,
-            single_option_fixture,
-            approve_fixture,
-        )?
+        seed_questions(&store, project, &seat_ids, single_option_fixture)?
     };
-    if resolve_block_fixture {
-        let seat = seat_ids
-            .iter()
-            .find_map(|(name, id)| (*name == "Builder").then_some(*id))
-            .ok_or("ResolveBlock fixture needs a Builder seat")?;
-        seed_resolve_block_fixture(&runtime, &artifacts, project, seat).await?;
-    }
     if proposal_fixture {
         Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
     }
@@ -388,59 +334,6 @@ async fn seed(
     }
 }
 
-async fn seed_portable_project(
-    root: &std::path::Path,
-) -> Result<String, Box<dyn std::error::Error>> {
-    fs::create_dir_all(root)?;
-    let project = ProjectId::new();
-    let lead = SeatId::new();
-    let workspace = root.join("example-project");
-    let manifest_dir = workspace.join(".hull");
-    let instructions_dir = workspace.join("roles");
-    fs::create_dir_all(&manifest_dir)?;
-    fs::create_dir_all(&instructions_dir)?;
-    fs::write(root.join("project-id"), project.as_uuid().to_string())?;
-    let manifest = serde_json::json!({
-        "version": 1,
-        "project": {"id": project.to_string(), "name": "Example Project"},
-        "project_lead_seat_id": lead.to_string(),
-        "seats": [{
-            "id": lead.to_string(),
-            "name": "Builder",
-            "role": "implementer",
-            "instructions": "roles/builder.md"
-        }],
-        "pods": [],
-        "missions": []
-    });
-    fs::write(
-        manifest_dir.join("project.json"),
-        serde_json::to_vec(&manifest)?,
-    )?;
-    fs::write(
-        instructions_dir.join("builder.md"),
-        "Implement the project carefully and verify the result.",
-    )?;
-
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite"))?,
-        root.join("artifacts"),
-        vec![],
-        vec![],
-    )?;
-    let imported = runtime
-        .import_project_folder(workspace)
-        .await?
-        .ok_or("portable fixture folder was not imported")?;
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(format!(
-        "imported portable project {} ({}) into {}",
-        imported.name,
-        imported.project,
-        root.display()
-    ))
-}
-
 fn format_seed_summary(
     root: &std::path::Path,
     project: ProjectId,
@@ -448,12 +341,11 @@ fn format_seed_summary(
     question_count: usize,
 ) -> String {
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
-    let resolve_block_fixture = matches!(fixture, CaptureFixture::ResolveBlock);
     format!(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
-        if proposal_fixture || resolve_block_fixture {
+        if proposal_fixture {
             0
         } else {
             TRANSCRIPT.len()
@@ -488,167 +380,6 @@ async fn seed_revoked_lead_fixture(
         .ok_or("revoked-lead fixture needs an active default lead")?;
     runtime.revoke_project_lead(project, seat).await?;
     Ok(())
-}
-
-async fn seed_resolve_block_fixture(
-    runtime: &Runtime,
-    artifacts: &std::path::Path,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let task = TaskId::new();
-    let obligation = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None)?,
-                title: "Resume the interrupted Builder task".into(),
-                outcome: "Continue implementation after seat recovery".into(),
-                done_condition: "The Builder completes the resumed task".into(),
-                first_obligation: obligation,
-                owner: seat,
-                source_revision: None,
-            },
-        })
-        .await?;
-    let input = WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Review the interrupted task and continue implementation safely.".into(),
-            }],
-        )],
-    };
-    let input_bytes = serde_json::to_vec(&input)?;
-    let input_ref = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/work/resolve-block-input.json"))?,
-        content_hash: ContentHash::sha256(&input_bytes),
-        media_type: Some("application/json".into()),
-    };
-    let full_path = artifacts.join(input_ref.path.as_str());
-    fs::create_dir_all(
-        full_path
-            .parent()
-            .ok_or("input artifact path has no parent")?,
-    )?;
-    fs::write(full_path, &input_bytes)?;
-    runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: input_ref,
-        })
-        .await?;
-    let owner_name = "capture-seed-resolve-block".to_owned();
-    let owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            owner_name.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await?;
-    runtime
-        .submit(RuntimeCommand::SetObligationBlocked {
-            command_id: CommandId::new(),
-            task,
-            item: obligation,
-            expected_queue_version: 1,
-            fence: owner.fence,
-            reason: Some("Waiting for the seat to become available".into()),
-        })
-        .await?;
-    let request = resolve_block_request(project, task, obligation, seat, owner.fence.generation)?;
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(seat),
-            fence: owner.fence,
-            request: request.clone(),
-        }))
-        .await?;
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: request.id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                fence: Some(owner.fence),
-                user_override_reason: None,
-            },
-        ))
-        .await?;
-    runtime
-        .release_owner(project, owner.fence, owner_name)
-        .await?;
-    Ok(())
-}
-
-fn resolve_block_request(
-    project: ProjectId,
-    task: TaskId,
-    obligation: QueueItemId,
-    seat: SeatId,
-    requester_generation: Generation,
-) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
-    let created_at = Timestamp::now();
-    Ok(DecisionRequest {
-        id: DecisionId::new(),
-        revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None)?,
-        created_at,
-        origin: DecisionOrigin {
-            task: Some(task),
-            obligation: Some(obligation),
-            requester: seat,
-            requester_generation,
-        },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: created_at,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: created_at,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            count: 1,
-            items: vec![BlockedWorkItem {
-                task: Some(task),
-                obligation: Some(obligation),
-                scope: Scope::new(project, None, None)?,
-                summary: "Waiting for the seat to become available".into(),
-            }],
-            summary: "One blocked obligation".into(),
-        },
-        question_kind: DecisionQuestionKind::ResolveBlock,
-        question: "Resume the Builder when the seat is available?".into(),
-        response_options: vec![DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::ResolveBlock,
-            label: "Resume work".into(),
-            constraints: Vec::new(),
-            action: None,
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    })
 }
 
 fn capture_route_source() -> Result<SourceRevision, Box<dyn std::error::Error>> {
@@ -825,7 +556,6 @@ fn seed_transcript(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    stress_fixture: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = store.begin_project_operation(project)?;
     let fence = store
@@ -878,7 +608,7 @@ fn seed_transcript(
             &operation.as_ref(),
         )?;
     }
-    let items = capture_seed_todo_items(stress_fixture);
+    let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
         command_id: CommandId::new(),
         project,
@@ -892,57 +622,33 @@ fn seed_transcript(
     Ok(())
 }
 
-fn capture_seed_todo_items(stress_fixture: bool) -> Vec<TodoItem> {
-    if stress_fixture {
-        (0..12)
-            .map(|index| TodoItem {
-                id: TodoItemId::new(),
-                title: match index {
-                    0 => "Review the interrupted task".to_owned(),
-                    1 => "Resume work after seat recovery".to_owned(),
-                    2 => "Reconcile workspace changes".to_owned(),
-                    3 => "Confirm generated files are intact".to_owned(),
-                    4 => "Review the task outcome".to_owned(),
-                    5 => "Verify that the interrupted task can resume safely without repeating a completed operation".to_owned(),
-                    _ => format!("Review recovery edge case {}", index + 1),
-                },
-                status: match index {
-                    0 => TodoStatus::Completed,
-                    1 => TodoStatus::InProgress,
-                    _ => TodoStatus::Pending,
-                },
-                blocked_reason: (index == 1)
-                    .then(|| "Waiting for the seat to become available".to_owned()),
-            })
-            .collect()
-    } else {
-        vec![
-            TodoItem {
-                id: TodoItemId::new(),
-                title: "Review the interrupted task".into(),
-                status: TodoStatus::Completed,
-                blocked_reason: None,
-            },
-            TodoItem {
-                id: TodoItemId::new(),
-                title: "Resume work after seat recovery".into(),
-                status: TodoStatus::InProgress,
-                blocked_reason: Some("Waiting for the seat to become available".into()),
-            },
-            TodoItem {
-                id: TodoItemId::new(),
-                title: "Reconcile workspace changes".into(),
-                status: TodoStatus::Pending,
-                blocked_reason: None,
-            },
-            TodoItem {
-                id: TodoItemId::new(),
-                title: "Confirm generated files are intact".into(),
-                status: TodoStatus::Pending,
-                blocked_reason: None,
-            },
-        ]
-    }
+fn capture_seed_todo_items() -> Vec<TodoItem> {
+    vec![
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Review the interrupted task".into(),
+            status: TodoStatus::Completed,
+            blocked_reason: None,
+        },
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Resume work after seat recovery".into(),
+            status: TodoStatus::InProgress,
+            blocked_reason: Some("Waiting for the seat to become available".into()),
+        },
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Reconcile workspace changes".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: None,
+        },
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "Confirm generated files are intact".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: None,
+        },
+    ]
 }
 
 /// Builds a visibly labelled capture dataset using the same Runtime generation and Store
@@ -1003,6 +709,12 @@ async fn prepare_proposal_fixture(
             LearningControls::new(true, true),
         )
         .await?;
+    // Register early so answer-time preparation is idempotent and does not stale
+    // the proposal's model/source pins.
+    runtime
+        .prepare_manual_answer_learning(project, CommandId::new())
+        .await?
+        .ok_or("capture proposal fixture needs manual-answer learning enabled")?;
     let snapshot = runtime.user_model_snapshot(model, scope.clone()).await?;
     let source = ModelSource::new(
         ModelSourceId::new(),
@@ -1240,6 +952,18 @@ async fn finish_proposal_fixture(
     runtime: &Runtime,
     proposals: &[(DecisionRequest, hull_core::UserModelProposal)],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Accepting a manual answer drains learning and advances model state, so reject first.
+    let (rejected_request, rejected) = &proposals[5];
+    runtime
+        .transition_decision_proposal(TransitionDecisionProposalInput {
+            command_id: CommandId::new(),
+            decision: rejected_request.id,
+            expected_request_revision: DecisionRevision::new(2)?,
+            expected_proposal: rejected.pin(),
+            at: Timestamp::now(),
+            transition: ProposalTerminalTransition::Reject,
+        })
+        .await?;
     let (accepted_request, accepted) = &proposals[4];
     let hull_core::ModelProposalContent::Suggested(suggestion) = &accepted.content else {
         return Err("capture fake did not produce the accepted suggestion".into());
@@ -1262,17 +986,6 @@ async fn finish_proposal_fixture(
             continuation_wake: None,
         }))
         .await?;
-    let (rejected_request, rejected) = &proposals[5];
-    runtime
-        .transition_decision_proposal(TransitionDecisionProposalInput {
-            command_id: CommandId::new(),
-            decision: rejected_request.id,
-            expected_request_revision: DecisionRevision::new(2)?,
-            expected_proposal: rejected.pin(),
-            at: Timestamp::now(),
-            transition: ProposalTerminalTransition::Reject,
-        })
-        .await?;
     Ok(())
 }
 
@@ -1282,7 +995,6 @@ fn seed_questions(
     project: ProjectId,
     seat_ids: &[(&str, SeatId)],
     single_option_fixture: bool,
-    approve_fixture: bool,
 ) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
     let mut requests = Vec::new();
     for (asker, question, options) in QUESTIONS {
@@ -1306,44 +1018,6 @@ fn seed_questions(
                     asker,
                     question,
                     options,
-                    question_kind: DecisionQuestionKind::Choose,
-                    response_kind: DecisionResponseKind::Choose,
-                    action: None,
-                    evidence: &[],
-                    review_links: &[],
-                },
-            )?,
-            seat,
-        ));
-    }
-    if approve_fixture {
-        let (asker, seat) = seat_ids
-            .iter()
-            .find(|(name, _)| *name == "Reviewer")
-            .copied()
-            .ok_or("approval fixture needs a Reviewer seat")?;
-        let path = ProjectRelativePath::new("src/worker.rs")?;
-        let hash = ContentHash::sha256(b"capture-only exact action fixture");
-        let action = PinnedAction {
-            artifact: ArtifactRef {
-                path: path.clone(),
-                content_hash: hash.clone(),
-                media_type: Some("text/plain".into()),
-            },
-            source_revision: SourceRevision::new(path, hash),
-        };
-        requests.push((
-            seed_question(
-                store,
-                project,
-                seat,
-                QuestionFixture {
-                    asker,
-                    question: "Apply the edit to src/worker.rs?",
-                    options: &["Apply this edit"],
-                    question_kind: DecisionQuestionKind::ApproveAction,
-                    response_kind: DecisionResponseKind::Approve,
-                    action: Some(&action),
                     evidence: &[],
                     review_links: &[],
                 },
@@ -1359,9 +1033,6 @@ struct QuestionFixture<'a> {
     asker: &'a str,
     question: &'a str,
     options: &'a [&'a str],
-    question_kind: DecisionQuestionKind,
-    response_kind: DecisionResponseKind,
-    action: Option<&'a PinnedAction>,
     evidence: &'a [ArtifactRef],
     review_links: &'a [ReviewLink],
 }
@@ -1422,9 +1093,6 @@ fn seed_review_links_question(
             asker: "Reviewer",
             question: "Review these links before choosing a rollout.",
             options: &["Proceed", "Wait"],
-            question_kind: DecisionQuestionKind::Choose,
-            response_kind: DecisionResponseKind::Choose,
-            action: None,
             evidence: &evidence,
             review_links: &review_links,
         },
@@ -1443,9 +1111,6 @@ fn seed_question(
         asker,
         question,
         options,
-        question_kind,
-        response_kind,
-        action,
         evidence,
         review_links,
     } = fixture;
@@ -1491,16 +1156,16 @@ fn seed_question(
             items: Vec::new(),
             summary: String::new(),
         },
-        question_kind,
+        question_kind: DecisionQuestionKind::Choose,
         question: question.into(),
         response_options: options
             .iter()
             .map(|label| DecisionOption {
                 id: DecisionOptionId::new(),
-                response: response_kind,
+                response: DecisionResponseKind::Choose,
                 label: (*label).into(),
                 constraints: Vec::new(),
-                action: action.cloned(),
+                action: None,
             })
             .collect(),
         evidence: evidence.to_vec(),

@@ -23,7 +23,6 @@ mod offscreen_capture;
 mod palette;
 mod panic_log;
 mod project_home;
-pub mod provider_usage;
 mod quit_warning;
 mod routines_view;
 mod seat_todo_view;
