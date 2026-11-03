@@ -277,7 +277,7 @@ fn auto_start_provisions_separate_seats_for_separate_projects() {
 }
 
 #[test]
-fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
+fn automatic_start_prefers_automatic_and_explicit_paused_selection_can_queue_work() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -319,16 +319,16 @@ fn automatic_start_skips_paused_seats_and_explicit_selection_rejects_them() {
     assert_eq!(selected.seat, automatic);
     assert!(!selected.created);
 
-    let explicit = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-        command_id: CommandId::new(),
-        project,
-        candidate: SeatId::new(),
-        explicitly_selected: Some(paused),
-    });
-    assert!(matches!(
-        explicit,
-        Err(hull_store::StoreError::LifecycleBlocked)
-    ));
+    let explicit = store
+        .ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project,
+            candidate: SeatId::new(),
+            explicitly_selected: Some(paused),
+        })
+        .unwrap();
+    assert_eq!(explicit.seat, paused);
+    assert!(!explicit.created);
 }
 
 #[test]

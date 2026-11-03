@@ -1,8 +1,11 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
-use super::{NewWorkComposer, QueuedRoutineIntent, RosterAuthority, StartedWork, WorkDraft};
-use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult, StartedRun};
+use super::{
+    NewWorkComposer, QueuedRoutineIntent, QueuedWork, RosterAuthority, StartedWork, WorkDraft,
+    WorkStartOutcome,
+};
+use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
 
 pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
     hull_runtime::eligible_seat_ids(&hull_core::SeatViewSnapshot {
@@ -446,7 +449,7 @@ impl NewWorkComposer {
         let (seat_ready_tx, seat_ready_rx) = tokio::sync::oneshot::channel();
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
-            let mut start = Box::pin(data.start_work_with_progress(plan, Some(seat_ready_tx)));
+            let mut start = Box::pin(data.start_work_with_outcome(plan, Some(seat_ready_tx)));
             let result_before_progress = tokio::select! {
                 result = &mut start => Some(result),
                 ready = seat_ready_rx => {
@@ -476,7 +479,7 @@ impl NewWorkComposer {
 
     pub(super) fn complete_start(
         &mut self,
-        result: Result<StartedRun, super::super::WorkStartError>,
+        result: Result<WorkStartOutcome, super::super::WorkStartError>,
         project: ProjectId,
         task: TaskId,
         project_name: String,
@@ -486,19 +489,32 @@ impl NewWorkComposer {
         self.status.submitting = false;
         self.status.progress = None;
         match result {
-            Ok(run) if run.task == task => {
+            Ok(WorkStartOutcome::Started(run)) if run.task == task => {
                 self.status.pending = None;
                 self.status.seat_ready_for_pending = false;
                 self.status.started_work = Some(StartedWork { project_name, run });
+                self.close(window, cx);
+            }
+            Ok(WorkStartOutcome::Queued {
+                project: queued_project,
+                owner,
+            }) if queued_project == project => {
+                self.status.pending = None;
+                self.status.seat_ready_for_pending = false;
+                self.status.queued_work = Some(QueuedWork {
+                    project,
+                    owner,
+                    project_name,
+                });
                 self.close(window, cx);
             }
             Err(error) => {
                 error.report(project);
                 self.status.error = Some(error.to_string());
             }
-            Ok(_) => {
+            Ok(WorkStartOutcome::Started(_) | WorkStartOutcome::Queued { .. }) => {
                 self.status.error = Some(
-                    "The run started for a different work item. Reload the project.".to_owned(),
+                    "The work result did not match this request. Reload the project.".to_owned(),
                 );
             }
         }
