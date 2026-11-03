@@ -1636,7 +1636,7 @@ fn render_message_row(
         .map_or_else(|| message_text(message), ResearchTranscript::copy_text);
     let expanded = expanded_research_results.contains(&key);
     let rendered_message = research_result.as_ref().map_or_else(
-        || render_message_content(key, &body, role, render_context),
+        || render_message_content(key, display_sequence, &body, role, render_context),
         |result| render_research_result_details(result, expanded, theme),
     );
     let message_target = TranscriptCopyTarget::Message(key);
@@ -2092,6 +2092,7 @@ fn render_research_result_details(
 
 fn render_message_content(
     key: TranscriptMessageKey,
+    sequence: u64,
     body: &str,
     role: &str,
     context: &TranscriptRenderContext<'_>,
