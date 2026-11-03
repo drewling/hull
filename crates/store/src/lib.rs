@@ -49,7 +49,6 @@ mod project_lead_work;
 mod project_list_events;
 mod project_mutation;
 mod project_reads;
-mod project_recently_done;
 mod project_tree;
 mod project_work;
 mod receipts;
@@ -118,7 +117,7 @@ pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
-    AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
+    AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
 };
@@ -138,10 +137,6 @@ pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChan
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
-};
-pub use project_recently_done::{
-    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
-    ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,

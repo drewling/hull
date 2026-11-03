@@ -377,13 +377,14 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
     };
     let progress = fixture
         .runtime
-        .ingest_user_behavior_from_cursor(
+        .ingest_user_behavior_from_cursor_through(
             CommandId::new(),
             fixture.model,
             ModelScope::Project(project),
             fixture.source.clone(),
             expected_state,
             100,
+            None,
         )
         .await
         .unwrap();

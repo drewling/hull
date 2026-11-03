@@ -47,21 +47,6 @@ Use `--capture-fixture` only for an intentional visual fixture. The data directo
 
 `--capture-usage-fixture 80|95` is capture-only and requires `--capture-fixture`. It renders a clearly named `Fixture` provider at the warning or error threshold to verify the ring treatment. These illustrative values are not Runtime data, are never enabled in ordinary launches, and are not stored in the app's data directory.
 
-For a Runtime-backed Recently done capture, seed a fresh scratch project with accepted work and capture the page in both themes plus a narrow scroll pass. The fixture creates six accepted items so the bounded section honestly displays `Latest 5`; its outcomes are authored descriptions, not generated result text:
-
-```sh
-SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
-mkdir -p "$SCRATCH_ROOT"
-RECENTLY_DONE_DATA=$(mktemp -d "$SCRATCH_ROOT/project-home-recently-done.XXXXXX")
-cargo run -p hull-runtime --example capture_seed -- --recently-done-fixture "$RECENTLY_DONE_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
-HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-light" light 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
-HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-dark" dark 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
-HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-narrow" light 760x480 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
-```
-
-Use the top and scrolled frames to show both normal page context and the complete accepted-work list. Seed into an empty scratch directory only.
-
 For a real Runtime proposal-review capture, seed an isolated scratch database with the labelled deterministic fake provider, then launch the app against that directory. The proposal rows are real Store-admitted decisions, not UI mocks. `--single-option-proposal-fixture` makes the long rollout question contain one choice for narrow-layout proof:
 
 ```sh

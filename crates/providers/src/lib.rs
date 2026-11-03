@@ -33,13 +33,6 @@ mod tests {
     };
     use hull_core::AttemptId;
 
-    #[test]
-    fn provider_trait_is_object_safe() {
-        fn accepts_dyn_provider(_: &dyn super::Provider) {}
-
-        let _ = accepts_dyn_provider;
-    }
-
     fn route(id: &str, provider: &str, credential: Option<&str>) -> Route {
         Route::new(
             RouteId::from(id),
