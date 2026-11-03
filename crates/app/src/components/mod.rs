@@ -1,4 +1,5 @@
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
+use gpui_component::h_flex;
 
 mod copy_button;
 mod list_state;
@@ -18,4 +19,25 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .line_height(px(crate::theme::PAGE_TITLE_LINE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
+}
+
+pub(crate) fn section_heading(
+    label: impl IntoElement,
+    trailing: Option<gpui::AnyElement>,
+    theme: &crate::theme::Theme,
+) -> gpui::Div {
+    let label = div()
+        .flex_1()
+        .min_w_0()
+        .text_size(px(crate::theme::META_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.text_muted)
+        .child(label);
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(crate::theme::spacing::XS))
+        .child(label)
+        .when_some(trailing, gpui::ParentElement::child)
 }

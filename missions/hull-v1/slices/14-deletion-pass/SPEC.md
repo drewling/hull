@@ -36,14 +36,14 @@ Estimates are measured size times a judgment ratio. Owners report real removed l
 | 2 | Mirror-the-code tests, store (`store/tests/transactions.rs` 2587, `away.rs` 2027, `user_model.rs` 1773, `transaction_replay.rs` 1754, inline modules) | ~30k | 9k | core-impl-2 |
 | 3 | Mirror-the-code tests, app (`shell/tests.rs` 2914, `decisions_view/tests.rs` 2051, `recovery_focus_tests.rs` 1435, inline modules) | ~25k | 8k | ui-impl |
 | 4 | Command receipts and payload hashes on non-send commands (`replay_receipt`, `save_receipt`, `payload_hash` in 58 files) | 2051 + 488 refs | 6k with tests | core-store-split |
-| 5 | Crash-recovery coordination (`recovery_gate` 1894, `startup_snapshot` 1488, `blocked_run` 1342, `generation_admission` store 1167 and runtime 1017, `staged_write` 1448, `completed_outcome_landing` 765, quiesce, lease, fence) | ~9.1k | 5k | core-impl |
+| 5 | Crash-recovery coordination (reviewed; no safe deletion candidate that preserves the current GOAL proof contract) | ~9.1k | 0 | core-impl |
 | 6 | Compaction checkpoint lineage (`context_compaction` store 2379 and runtime 2025, `manual_context_compaction` 1168, runtime tests 2300) | ~7.9k | 4.5k | core-runtime-split |
 | 7 | Routine send stages and routine editor (`routine_send` 2476, `routine` 1225 and tests 1459, runtime `routines` 1156, app `routines_view` 2418 and `presentation` 1473) | ~10.2k | 4.5k | core-store-split then core-lint-and-panics |
 | 8 | Capture, proof and footprint scaffolding (`examples/capture_seed` 1662, `f6_footprint` 1067, `user_model_capture_seed` 678, `launch_perf_fixture_seed` 135, app `fixtures` 512 and `bootstrap/fixtures` 242, `footprint_proof` 456, `away_capture` 181, routines capture fixtures ~400) | ~5.3k | 4k | core-lint-and-panics |
 | 9 | Seat state, start eligibility, `WorkStartError` (see [deletion plan](../../../../docs/design/deletion-plan.md)) | ~3.5k | 3k | core-store-split |
 | 10 | Runtime tool modules and config (`todo` 2071, `host_config` 2055, `ask_user` 1155, `web_fetch` 1587, `transcript_artifacts` 1134) | ~8k | 3k | core-impl |
 
-Batch 1 total about 59k. Do production items 4, 5, 6, 7 and 9 first, because they remove the code the mirror tests (1 to 3) cover.
+Batch 1 total about 54k. Do production items 4, 6, 7 and 9 first, because they remove the code the mirror tests (1 to 3) cover.
 
 ## Ranked areas, batch 2
 
@@ -56,7 +56,7 @@ Batch 1 total about 59k. Do production items 4, 5, 6, 7 and 9 first, because the
 | 15 | Store project and team plumbing (`project_definition` 1131, `team_composition` 1105, `seat_working_directory` 852, `project_mutation` 822) | ~3.9k | 1.5k | core-impl-3 |
 | 16 | Provider auth adapters and tests (`openai_siwc` 1073 + tests 1401, `anthropic_oauth` 817 + tests 860, `adapters/tests` 1866) | ~6k | 2k | core-impl-3 |
 
-Batches 1 and 2 total about 71k est. Findings not worth a slice line: only one `pub fn` in store and runtime is never referenced (`host_provider_route_settings`), and 49 error enums total a few hundred lines, so an unused-pub or error-taxonomy sweep yields little. The weight is tests (~123k lines), recovery and receipt machinery, and capture scaffolding. V2 skills, hooks, web search and commands (~5.3k) serve GOAL-V2 and stay, except mirror tests.
+Batches 1 and 2 total about 66k est. Findings not worth a slice line: only one `pub fn` in store and runtime is never referenced (`host_provider_route_settings`), and 49 error enums total a few hundred lines, so an unused-pub or error-taxonomy sweep yields little. The weight is tests (~123k lines), recovery and receipt machinery, and capture scaffolding. V2 skills, hooks, web search and commands (~5.3k) serve GOAL-V2 and stay, except mirror tests.
 
 ## Ranked areas, batch 3 (no GOAL line)
 
@@ -64,7 +64,7 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 
 | # | Area | Measured | Est. removed | Owner |
 |---|------|----------|--------------|-------|
-| 17 | Recently done (store `project_recently_done`, app `project_recently_done_*` rendering and detail) | ~2.2k | 1.8k | ui-impl-2 |
+| 17 | Recently Done (restored by #1370; retain current list and detail, not a cut candidate) | ~2.2k | 0 | none |
 | 18 | Schema migrations (`schema_migration` 892, `migration` 53, `work_outcome/migration` 26). Alpha, no user data to protect: keep one current schema | ~1k | 0.9k | core-impl-2 |
 | 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
 | 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
@@ -72,7 +72,7 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 | 22 | Cancelled by Tayo: Settings keeps the editable shortcuts panel and provider profiles. About (version), usage, provider sign in/out/reconnect, voice settings and Copy seat ID also stay. Only dead UI is cut. | 0 | 0 | none |
 | 23 | Workflows and terminal modules (`workflows` 593, `terminal` 1257). V2 names each once, check | ~1.9k | 1k | core-impl-3 |
 
-Batches 1 to 3 total about 82k est. The remaining 18k comes from a measured pass after batch 1 lands and real ratios are known.
+Batches 1 to 3 total about 75k est. The remaining 25k comes from a measured pass after batch 1 lands and real ratios are known.
 
 ## Test-cut guard (items 1 to 3 and any test removal)
 

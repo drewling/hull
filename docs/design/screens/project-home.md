@@ -16,10 +16,6 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 - Seat names in line 2 are de-duplicated by seat. One chip per seat, never "Builder, Builder". Two seats with the same role show the task or a number: "Builder 1, Builder 2".
 - A row with no meta segments is a single-line row. No empty line 2.
 
-## Seats strip
-
-Wrapping chips, 28 px high, `CONTROL_RADIUS`. Chip anatomy left to right: 8 px status dot, current task truncating to 200 px, role in `text_muted`. Chips share one fixed grid: equal width (minimum 180 px, grow to fill the row evenly), so columns line up across wrapped rows instead of ragged edges. Same seat appears once. Click opens the seat, hover and focus ring as other rows. "No current task" when unknown.
-
 ## Header, sections, rest
 
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
@@ -34,7 +30,7 @@ As in ia.md. Section headers are small-caps muted with a count, 32 px between se
 
 ## Keyboard
 
-J and K move through every row in page order, Enter opens, Cmd-N New work, Esc returns to the sidebar. Chips are in the same order, Tab reaches the first chip, arrows move across them.
+J and K move through every row in page order, Enter opens, Cmd-N New work, Esc returns to the sidebar.
 
 ## Evidence
 
