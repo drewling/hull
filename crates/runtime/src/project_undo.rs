@@ -25,31 +25,6 @@ pub struct ProjectUndoResult {
 }
 
 impl Runtime {
-    /// Returns the number of installed file snapshots in the newest retained undo round.
-    ///
-    /// This is metadata-only and does not load file before-images into memory.
-    ///
-    /// # Errors
-    /// Returns an error if the project, Store, or retained round cannot be read.
-    pub async fn latest_project_undo_file_count(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Option<usize>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let rounds = self
-            .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
-            .await?;
-        let Some(round) = rounds.first() else {
-            return Ok(None);
-        };
-        let lookup = round.clone();
-        let count = self
-            .store_call(move |store| store.project_mutation_snapshot_count_for_undo(&lookup))
-            .await?;
-        Ok(Some(count))
-    }
-
     /// Restores unchanged files from the newest retained project mutation round for a seat.
     ///
     /// Paths changed since their recorded after-image are reported individually and left alone;
