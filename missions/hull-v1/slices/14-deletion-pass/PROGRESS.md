@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Record lines removed per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (merged PR #1219). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -33,14 +33,21 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 (PR #1219). Reco
 - [ ] 15. Store project and team plumbing, core-impl-3 (1.5k)
 - [ ] 16. Provider auth adapters and tests, core-impl-3 (2k)
 
-## Batch 3 (scope after batch 1 lands and real removal ratios are known)
+## Batch 3 (est. lines)
 
-- [ ] Conversation view recovery and find, app
-- [ ] Remaining inline test modules not covered above
-- [ ] Never-called `pub` items and one-impl traits, all crates
-- [ ] Error taxonomies and wrappers, all crates
+- [ ] 17. Recently done, ui-impl-2 (1.8k)
+- [ ] 18. Schema migrations, core-impl-2 (0.9k)
+- [ ] 19. Generation admission and activation, core-runtime-split (2k)
+- [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
+- [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
+- [ ] 22. Shortcuts editor and provider profiles views, ui-impl (1.2k)
+- [ ] 23. Workflows and terminal modules, core-impl-3 (1k)
+
+## Merged PRs
+
+- #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. Merged into `staging` at 2026-11-03 05:25 UTC; GitHub records no independent review.
 
 ## Recent PRs
 
-- #1219 removes 226 lines from the red seat-detail focus-order mirror test and its private helpers. This is a partial Area 3 cut; the broader app mirror-test batch remains open. Merged into `staging` at 2026-11-03 04:17 UTC.
 - #1221 removed redundant manifest declarations and a direct feature request. Merged into `staging` at 2026-11-03 04:45 UTC. GitHub records no independent review for this PR, and its reviewer queue item remains in progress.
