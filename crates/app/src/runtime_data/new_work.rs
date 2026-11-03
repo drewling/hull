@@ -1346,7 +1346,6 @@ mod tests {
         ));
     }
 
-    #[test]
     #[gpui::test]
     fn default_start_work_binding_submits_while_plain_enter_inserts_a_newline(
         test_cx: &mut gpui::TestAppContext,
