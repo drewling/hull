@@ -955,6 +955,22 @@ mod tests {
         ));
     }
 
+    fn assert_generic_retry_is_rejected(running: &RunningRun, payload: &GeneratePayloadHashV1) {
+        let operation = running.operation.as_ref();
+        assert!(matches!(
+            running.store.admit_interrupted_generate(
+                CommandId::new(),
+                payload,
+                running.run,
+                AttemptId::new(),
+                &running.route,
+                running.fence,
+                &operation,
+            ),
+            Err(StoreError::InvalidTransition)
+        ));
+    }
+
     #[test]
     fn generic_attempt_stays_unknown_and_blocked_marker_rejects_legacy_insert() {
         let running = running_run(false);
@@ -1106,48 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn generic_admission_cannot_supersede_running_safe_continuation() {
-        let running = running_run(true);
-        block(&running);
-        let operation = running.operation.as_ref();
-        let (transcript_records, transcript_snapshot) = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap();
-        let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"generate"));
-        running
-            .store
-            .admit_blocked_generate(
-                &ResumeBlockedGenerateInput {
-                    command_id: CommandId::new(),
-                    external_payload_hash: payload_hash.clone(),
-                    run: running.run,
-                    attempt: AttemptId::new(),
-                    route: running.route.clone(),
-                    fence: running.fence,
-                    transcript_records,
-                    transcript_snapshot,
-                },
-                &operation,
-            )
-            .unwrap();
-
-        assert!(matches!(
-            running.store.admit_interrupted_generate(
-                CommandId::new(),
-                &payload_hash,
-                running.run,
-                AttemptId::new(),
-                &running.route,
-                running.fence,
-                &operation,
-            ),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-
-    #[test]
-    fn tracked_continuation_replay_preserves_marker_and_authorized_admission_removes_it() {
+    fn safe_continuation_rejects_generic_retry_and_replays_once() {
         let running = running_run(true);
         block(&running);
         let operation = running.operation.as_ref();
@@ -1166,16 +1141,7 @@ mod tests {
             transcript_records,
             transcript_snapshot,
         };
-        let generic_retry = running.store.admit_interrupted_generate(
-            CommandId::new(),
-            &input.external_payload_hash,
-            input.run,
-            input.attempt,
-            &input.route,
-            input.fence,
-            &operation,
-        );
-        assert!(generic_retry.is_err());
+        assert_generic_retry_is_rejected(&running, &input.external_payload_hash);
 
         let mut invalid_input = input.clone();
         invalid_input.transcript_snapshot.fingerprint = ContentHash::sha256(b"changed");
@@ -1200,6 +1166,7 @@ mod tests {
             .admit_blocked_generate(&input, &operation)
             .unwrap();
         assert!(admitted.newly_admitted);
+        assert_generic_retry_is_rejected(&running, &input.external_payload_hash);
         assert!(
             running
                 .store

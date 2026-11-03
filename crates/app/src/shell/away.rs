@@ -11,10 +11,9 @@ use hull_runtime::DecisionReadContext;
 
 use crate::{
     away_footer::AwayFooterStatus,
-    components::{empty_state, error_state, loading_state},
+    components::{empty_state, error_state, loading_state, page_title},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE,
-        PAGE_TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, Theme, spacing,
     },
 };
 
@@ -925,13 +924,7 @@ impl AppShell {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(PAGE_TITLE_SIZE))
-                        .line_height(px(PAGE_TITLE_LINE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("While you were away"),
-                )
+                .child(page_title("While you were away"))
                 .child(
                     Button::new("away-briefing-dismiss")
                         .label("Done")
