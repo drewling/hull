@@ -57,3 +57,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines 
 
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
 - #1243 removes the schema 17, 37, and 42 migration-only tests from `crates/store/tests/user_model.rs`, net -197 lines; schema 43 cursor-preservation coverage remains.
+
+## Read-only store audit (2026-11-03)
+
+- No additional safe legacy-test deletion was identified. Retain schema-13 event-row and sequence conversion coverage, schema-49 work-obligation preservation, and schema-51 delivery-policy and cursor preservation. These protect persisted data and distinctions not shown to be covered by current-schema tests.
+- Next: continue with another candidate only when its migration assertions are redundant with retained current-schema protections.
