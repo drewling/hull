@@ -35,7 +35,7 @@ Status: active. Target: 50k+ lines removed. Measured 09:25Z from `gh`: 37 merged
 ## Batch 3 (est. lines)
 
 - [ ] 17. Recently done, ui-impl-2 (1.8k)
-- [ ] 18. Schema migrations, core-impl-2 (0.9k)
+- [x] 18. Schema migrations: #1266 (-599) initializes fresh databases from the current schema; `schema_migration.rs` is now 119 lines
 - [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
 - [ ] 21. Proof scaffolding in production code, core-lint-and-panics (1.2k)
