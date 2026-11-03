@@ -457,8 +457,6 @@ mod tests {
                         fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                         capture_decision: None,
                         capture_answered: false,
-
-                        provider_usage_fixture: None,
                     },
                 )
             });
@@ -540,8 +538,6 @@ mod tests {
                         fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
                         capture_decision: None,
                         capture_answered: false,
-
-                        provider_usage_fixture: None,
                     },
                 )
             });
