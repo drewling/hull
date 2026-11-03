@@ -17,8 +17,8 @@ use std::{
 };
 
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, Focusable, FollowMode, ListAlignment, ListState,
-    Render, Subscription, Task, Window, div, list, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, FollowMode, ListAlignment, ListState, Render,
+    Subscription, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
     Disableable, IconName, Sizable,
@@ -41,8 +41,7 @@ use crate::{
     shell::runtime_data::HullConversationController,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
-        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS, TITLE_SIZE,
-        Theme, spacing,
+        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -1394,7 +1393,7 @@ impl Render for HullConversationView {
             .pt(px(spacing::XL))
             .child(
                 div()
-                    .text_size(px(PAGE_TITLE_SIZE))
+                    .text_size(px(TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Hull"),
             );
@@ -1722,30 +1721,38 @@ fn render_response(
                 } else {
                     theme.text
                 })
-                .child(find::render_text(text.clone(), assistant_highlights)),
+                .child(if assistant_highlights.is_empty() {
+                    crate::components::markdown_text(
+                        format!("hull-reply-{command}"),
+                        text.clone(),
+                        theme,
+                        unconfirmed,
+                    )
+                    .into_any_element()
+                } else {
+                    find::render_text(text.clone(), assistant_highlights)
+                }),
         )
         .when(
             !unconfirmed && turn.state == HostConversationTurnState::Completed,
             |this| {
-                this.child(
-                    div().w_full().flex().justify_end().child(
-                        Button::new(format!("hull-copy-{command}"))
-                            .debug_selector(|| format!("hull-copy-{command}"))
-                            .label(if copied { "Copied" } else { "Copy" })
-                            .small()
-                            .ghost()
-                            .when(!copied, |button| button.tooltip("Copy"))
-                            .on_click({
-                                let weak = weak.clone();
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.show_copied(command, cx);
-                                    });
-                                }
-                            }),
+                this.child(div().w_full().flex().justify_end().child(
+                    crate::components::copy_button(
+                        format!("hull-copy-{command}"),
+                        "Copy reply".to_owned(),
+                        text.clone(),
+                        copied,
+                        theme,
+                        {
+                            let weak = weak.clone();
+                            move |_, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.show_copied(command, cx);
+                                });
+                            }
+                        },
                     ),
-                )
+                ))
             },
         )
 }

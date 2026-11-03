@@ -39,8 +39,6 @@ scripts/ui-capture/capture.sh target/shots/light light 1280x800 scripts/ui-captu
 scripts/ui-capture/capture.sh target/shots/dark dark 1280x800 scripts/ui-capture/workbench.scn -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
 scripts/ui-capture/capture.sh target/shots/rail light 760x480 scripts/ui-capture/workbench.scn -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
 scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 scripts/ui-capture/states.scn -- --capture-fixture no-project --data-dir "$CAPTURE_DATA"
-scripts/ui-capture/capture.sh target/shots/usage-80 light 1280x800 scripts/ui-capture/workbench.scn -- --capture-fixture populated --capture-usage-fixture 80 --data-dir "$CAPTURE_DATA"
-scripts/ui-capture/capture.sh target/shots/usage-95 dark 1280x800 scripts/ui-capture/workbench.scn -- --capture-fixture populated --capture-usage-fixture 95 --data-dir "$CAPTURE_DATA"
 ```
 
 Use `--capture-fixture` only for an intentional visual fixture. The data directory is required, must already exist, and must be scratch space outside `~/Library/Application Support/Hull`. Fixture mode starts no Runtime and writes nothing. For real Runtime capture against scratch storage, omit `--capture-fixture` and pass `--data-dir "$CAPTURE_DATA"` after `--`.
