@@ -205,8 +205,6 @@ pub struct AppShell {
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
-    provider_usage: Vec<crate::provider_usage::ProviderUsage>,
-    provider_usage_task: Option<Task<()>>,
     project_items: Vec<hull_runtime::ProjectListItem>,
     project_list_next_offset: Option<usize>,
     project_list_loading: bool,
@@ -372,13 +370,6 @@ impl AppShell {
             None,
             Some("Open New work first"),
         ));
-        #[cfg(any(test, feature = "offscreen-capture"))]
-        let provider_usage = launch
-            .provider_usage_fixture
-            .map(crate::launch::ProviderUsageFixture::providers)
-            .unwrap_or_default();
-        #[cfg(not(any(test, feature = "offscreen-capture")))]
-        let provider_usage = Vec::new();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -410,8 +401,6 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
-            provider_usage,
-            provider_usage_task: None,
             project_items: Vec::new(),
             project_list_next_offset: None,
             project_list_loading: false,
@@ -517,7 +506,6 @@ impl AppShell {
                         }
                         shell.request_project_list(cx);
                         shell.request_project_entry_load(cx);
-                        shell.request_provider_usage_snapshot(cx);
                     }
                     Err(error) => {
                         shell.runtime_startup_error = Some(error);
@@ -536,25 +524,6 @@ impl AppShell {
             return;
         }
         self.start_runtime_host(cx);
-    }
-
-    fn request_provider_usage_snapshot(&mut self, cx: &mut Context<Self>) {
-        if self.provider_usage_task.is_some() {
-            return;
-        }
-        let Some(data) = self.host_runtime_data() else {
-            return;
-        };
-        self.provider_usage_task = Some(cx.spawn(async move |this, cx| {
-            let snapshot = data.provider_usage_snapshot().await;
-            let _ = this.update(cx, |shell, cx| {
-                shell.provider_usage_task = None;
-                if let Ok(snapshot) = snapshot {
-                    shell.provider_usage = crate::provider_usage::from_snapshots(&snapshot);
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     fn request_project_list(&mut self, cx: &mut Context<Self>) {

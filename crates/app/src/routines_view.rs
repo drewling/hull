@@ -1299,7 +1299,6 @@ mod tests {
                         fixture: Some(crate::fixtures::AppSnapshot::loading(
                             "Routine conflict test".to_owned(),
                         )),
-                        provider_usage_fixture: None,
                         capture_decision: None,
                         capture_answered: false,
                     },

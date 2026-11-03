@@ -17,8 +17,6 @@ fn new_rostered_shortcuts_shell(
                 )),
                 capture_decision: None,
                 capture_answered: false,
-
-                provider_usage_fixture: None,
             },
         )
     })
