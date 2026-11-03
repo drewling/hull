@@ -416,28 +416,6 @@ impl RoutinesView {
             );
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
-            if self.state.error {
-                content = content.child(error_state(
-                    "routines-retry-page",
-                    "Couldn't load more routines.",
-                    self.state.loading,
-                    cx.listener(|this, _, _, cx| this.load_more(cx)),
-                    theme,
-                ));
-            }
-            if self.state.next_offset.is_some() && !self.state.error {
-                content = content.child(
-                    Button::new("routines-load-more")
-                        .label(if self.state.loading {
-                            "Loading…"
-                        } else {
-                            "Load more routines"
-                        })
-                        .small()
-                        .disabled(self.state.loading)
-                        .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
-                );
-            }
         }
         if let Some(notice) = self.revision_conflict {
             content = content.child(Self::render_revision_conflict_notice(notice, theme, cx));
