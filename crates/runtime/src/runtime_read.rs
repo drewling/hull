@@ -277,36 +277,6 @@ impl Runtime {
         }
     }
 
-    /// Revalidates a selected HTTP(S) review link for callers that only handle external URLs.
-    /// Local links intentionally return `Ok(None)`; use [`Self::authorized_review_link_activation`]
-    /// to receive their descriptor-read preview content.
-    ///
-    /// # Errors
-    /// Returns a Runtime or Store error if the current decision cannot be read.
-    pub async fn authorized_review_link_url(
-        &self,
-        context: &DecisionReadContext,
-        project: ProjectId,
-        decision: DecisionId,
-        selected: &hull_core::ReviewLink,
-    ) -> Result<Option<url::Url>, RuntimeError> {
-        let Some(url) = safe_review_link_url(selected) else {
-            return Ok(None);
-        };
-        let Some(snapshot) = self.get_decision(context, project, decision).await? else {
-            return Ok(None);
-        };
-        if !snapshot
-            .request
-            .review_links
-            .iter()
-            .any(|current| current == selected)
-        {
-            return Ok(None);
-        }
-        Ok(Some(url))
-    }
-
     /// Reads one bounded, project-scoped decision event history page.
     ///
     /// # Errors

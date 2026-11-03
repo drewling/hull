@@ -12,7 +12,6 @@ use super::{
 #[derive(Clone, Copy)]
 pub(crate) struct LoaderCapture {
     state: State,
-    pub(crate) reduced_motion: bool,
 }
 
 impl Global for LoaderCapture {}
@@ -41,11 +40,7 @@ impl LoaderCapture {
                         .to_owned(),
                 ),
             };
-        Ok(Some(Self {
-            state,
-            reduced_motion: std::env::var("HULL_CAPTURE_LOADER_REDUCED_MOTION")
-                .is_ok_and(|value| value == "1"),
-        }))
+        Ok(Some(Self { state }))
     }
 }
 
