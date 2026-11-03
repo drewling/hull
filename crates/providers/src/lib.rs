@@ -17,7 +17,7 @@ pub use fallback::{
 };
 pub use input_estimate::{InputRequestCoverage, InputTokenProvenance, ProviderInputEstimate};
 pub use model_capabilities::{ModelCapabilities, model_capabilities};
-pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
+pub use pricing::{PRICE_CATALOG_REVISION, calculate_cache_read_savings, calculate_usage_cost};
 pub use provider::{
     AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
     AnthropicToolUseStartDiagnostic, Provider, ProviderEffort, ProviderError, ProviderErrorClass,
