@@ -826,38 +826,6 @@ fn timestamp_text(timestamp: Timestamp) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
-pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > super::CURRENT_SCHEMA_VERSION {
-        return Err(StoreError::MalformedRecord);
-    }
-    if version >= 33 {
-        return Ok(());
-    }
-    if version != 32 {
-        return Err(StoreError::MalformedRecord);
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE IF NOT EXISTS portable_project_definitions(
-             project_id TEXT PRIMARY KEY REFERENCES projects(id),
-             source_hash TEXT NOT NULL,
-             manifest_version INTEGER NOT NULL CHECK(manifest_version=1)
-         );
-         CREATE TABLE IF NOT EXISTS portable_definition_sources(
-             project_id TEXT NOT NULL REFERENCES projects(id),
-             entity_kind TEXT NOT NULL CHECK(entity_kind IN ('seat','mission','slice')),
-             entity_id TEXT NOT NULL,
-             path TEXT NOT NULL,
-             content_hash TEXT NOT NULL,
-             PRIMARY KEY(project_id,entity_kind,entity_id)
-         );
-         PRAGMA user_version=33;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
