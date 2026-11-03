@@ -6,7 +6,7 @@ use gpui_component::{
     popover::Popover,
 };
 
-use super::{CHIP_MAX_WIDTH, ComposerPill, model_menu, truncate_chip_label};
+use super::{CHIP_LABEL_MAX_CHARS, CHIP_MAX_WIDTH, ComposerPill, model_menu};
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, Theme, spacing};
 
 fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
@@ -16,7 +16,7 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .accessibility_label(format!("Model: {label}"))
         .tooltip("Choose the model for this seat")
         .icon(IconName::Cpu)
-        .label(truncate_chip_label(label))
+        .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
         .rounded(px(CONTROL_RADIUS))
