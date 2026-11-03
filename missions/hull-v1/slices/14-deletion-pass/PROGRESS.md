@@ -53,3 +53,4 @@ Status: active. Target: 50k+ lines removed. Removed so far: 1,448 deleted lines 
 
 - #1224 changes 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributes 1,477 deletions and 56 additions). It deletes Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final-head validation is being rerun after staging reconciliation.
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. Recalculate exact totals against staging after #1224 lands.
+- #1240 removes 81 lines and adds 3 from Store project-mutation eviction-history tracking. Snapshot retention, undo, persistence, and path-safety behavior remain.
