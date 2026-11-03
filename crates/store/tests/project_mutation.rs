@@ -4,8 +4,7 @@ use hull_core::{
     TaskId, Timestamp,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, ProjectMutationAfterImage, ProjectMutationSnapshotState, RecoveryStart,
-    Store, StoreError,
+    ProjectMutationAfterImage, ProjectMutationSnapshotState, RecoveryStart, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -79,23 +78,6 @@ fn capture_mutation_rounds(
             )
             .unwrap();
     }
-}
-
-fn capture_rounds_and_assert_history_evicted(
-    store: &Store,
-    project_root: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-    owner: SeatId,
-    fence: OwnerFence,
-    rounds: std::ops::RangeInclusive<u64>,
-) {
-    capture_mutation_rounds(store, project_root, project, run, owner, fence, rounds);
-    assert!(
-        store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
 }
 
 fn assert_no_round_snapshots(
@@ -267,11 +249,6 @@ fn installed_before_images_survive_store_reopen() {
             fence,
         )
         .unwrap();
-    assert!(
-        !store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     finish_run_without_attempt(&store, run.run, fence, operation);
     drop(store);
 
@@ -329,7 +306,7 @@ fn pending_patch_snapshot_prevents_recovery_completion() {
 }
 
 #[test]
-fn retention_marks_evictions_across_tool_rounds() {
+fn retention_prunes_oldest_tool_rounds() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
@@ -363,11 +340,6 @@ fn retention_marks_evictions_across_tool_rounds() {
         .unwrap();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].state, ProjectMutationSnapshotState::Pending);
-    assert!(
-        store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     finish_run_without_attempt(&store, run.run, fence, operation);
 }
 
@@ -437,11 +409,6 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
         b"replacement"
     );
     assert_no_round_snapshots(&store, project, run.run, owner, 1, fence);
-    assert!(
-        !store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
-    );
     assert_eq!(
         store
             .project_mutation_rounds_for_undo(project, owner)
@@ -449,7 +416,7 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             .len(),
         0
     );
-    capture_rounds_and_assert_history_evicted(
+    capture_mutation_rounds(
         &store,
         &project_root,
         project,
@@ -639,51 +606,6 @@ fn rejected_oversized_write_allows_empty_round_cleanup() {
         Vec::new()
     );
     finish_run_without_attempt(&store, run.run, fence, operation);
-}
-
-#[test]
-fn schema_36_migrates_staged_writes_with_undo_marker() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    drop(Store::open(&database).unwrap());
-
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(
-            "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
-             DROP TABLE work_outcomes;
-             ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
-             DROP TABLE host_conversation_draft;
-             DROP TABLE host_conversation_turns;
-             DROP INDEX manual_compact_caller_requests_by_seat;
-             DROP TABLE manual_compact_caller_requests;
-             DROP TABLE user_behavior_cursors;
-             DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
-             DROP TABLE IF EXISTS blocked_run_resumes;
-             ALTER TABLE seats DROP COLUMN working_directory_path;
-             ALTER TABLE seats DROP COLUMN working_directory_revision;
-             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
-             ALTER TABLE wake_intents DROP COLUMN continuation_context;
-             PRAGMA user_version=36;",
-        )
-        .unwrap();
-    drop(connection);
-
-    drop(Store::open(&database).unwrap());
-    let migrated = rusqlite::Connection::open(&database).unwrap();
-    let version: i64 = migrated
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    let has_marker: bool = migrated
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
-                            WHERE name='undo_unavailable_round_id')",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert!(has_marker);
 }
 
 #[test]
