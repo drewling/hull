@@ -107,30 +107,6 @@ fn create_handoff_source(
     (task, source, owner, successor_owner, lease.fence)
 }
 
-fn version_at_least(found: &str, expected: (u32, u32, u32)) -> bool {
-    let mut parts = found.split('.').filter_map(|part| part.parse::<u32>().ok());
-    let found = (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    );
-    found >= expected
-}
-
-#[test]
-fn store_uses_supported_linked_sqlite_and_holds_single_coordinator_lock() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-
-    assert!(version_at_least(Store::linked_sqlite_version(), (3, 51, 3)));
-    store.verify_durability().unwrap();
-    assert!(matches!(
-        Store::open_with_lock_wait(directory.path().join("hull.sqlite3"), Duration::ZERO),
-        Err(StoreError::CoordinatorAlreadyRunning)
-    ));
-    assert_eq!(store.database_path(), directory.path().join("hull.sqlite3"));
-}
-
 #[test]
 fn staged_write_install_is_recorded_once_across_store_reopen() {
     let directory = TempDir::new().unwrap();

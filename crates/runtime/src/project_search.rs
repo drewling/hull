@@ -365,7 +365,7 @@ fn bounded_limit(value: Option<&serde_json::Value>, maximum: usize) -> usize {
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
     let root = fs::canonicalize(root).map_err(|_| ())?;
     let mut base = root.clone();
-    if let Some(path) = path {
+    if let Some(path) = path.filter(|path| !path.is_empty() && *path != ".") {
         let relative = ProjectRelativePath::new(path.to_owned()).map_err(|_| ())?;
         for component in relative.as_str().split('/') {
             base.push(component);
@@ -458,6 +458,34 @@ mod tests {
             "visible.rs"
         );
         assert_eq!(
+            grep_sync(
+                temp.path(),
+                Some("."),
+                "needle",
+                None,
+                false,
+                0,
+                "files_with_matches",
+                250,
+            )
+            .unwrap(),
+            "visible.rs"
+        );
+        assert_eq!(
+            grep_sync(
+                temp.path(),
+                Some(""),
+                "needle",
+                None,
+                false,
+                0,
+                "files_with_matches",
+                250,
+            )
+            .unwrap(),
+            "visible.rs"
+        );
+        assert_eq!(
             grep_sync(temp.path(), None, "needle", None, false, 1, "content", 250).unwrap(),
             "visible.rs-1-first\nvisible.rs:2:needle here\nvisible.rs-3-last"
         );
@@ -500,6 +528,14 @@ mod tests {
         fs::write(temp.path().join("src/a.rs"), "a").unwrap();
         fs::write(temp.path().join("src/b.rs"), "b").unwrap();
         let output = glob_sync(temp.path(), None, "*.rs", 250).unwrap();
+        assert_eq!(
+            glob_sync(temp.path(), Some("."), "*.rs", 250).unwrap(),
+            output
+        );
+        assert_eq!(
+            glob_sync(temp.path(), Some(""), "*.rs", 250).unwrap(),
+            output
+        );
         assert!(output.lines().all(|line| line.starts_with("src/")));
         assert_eq!(output.lines().count(), 2);
     }
