@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, and #1237). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 6,545 deleted lines (merged PRs #1219, #1222, #1223, #1224, #1225, #1227, #1229, #1232, #1237, and #1243). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -52,11 +52,11 @@ Status: active. Target: 50k+ lines removed. Removed so far: 6,348 deleted lines 
 - #1224 changed 25 files against staging `2ee3e735`: 1,482 deletions and 63 additions (net 1,419 fewer lines; PTY removal contributed 1,477 deletions and 56 additions). It deleted Runtime's unused PTY/session subsystem, its public facade and input gate, the dependency, and its architecture contract. Run terminal-state settlement and shell-task behavior remain. Final head `0edd13e` passed Rust CI.
 - #1225 deleted the 87-line `inbox_shortcut_mapping_preserves_native_tab_handling` mirror test from `crates/app/src/decisions_view/tests.rs`. The mounted inbox Tab-order test remains and preserves the user-facing keyboard path.
 - #1229 removes 94 lines and adds 20 in Area 21: production capture sizing and its 1,000-seat-only fixture scaffolding are gone, and the web-search proof suite now lives under tests. Item 21 remains unchecked. Store acceptance guards were kept because they back persisted `AcceptWork` state and its readers; removing them alone would leave live acceptance behavior inconsistent.
+- #1243 deleted 197 lines from `crates/store/tests/user_model.rs` by removing schema 17, 37, and 42 migration-only tests. Schema 43 cursor-preservation coverage remains.
 
 ## Open PRs
 
 - #1226 removes the fixed-corpus voice benchmark harness, corpus, runner, and test while retaining production capture and transcription. The refreshed diff changes 10 files with 1,392 deletions and 3 additions (net 1,389 fewer lines; all 1,389 benchmark-cleanup deletions are in code).
-- #1243 removes the schema 17, 37, and 42 migration-only tests from `crates/store/tests/user_model.rs`, net -197 lines; schema 43 cursor-preservation coverage remains.
 
 ## Read-only store audit (2026-11-03)
 
