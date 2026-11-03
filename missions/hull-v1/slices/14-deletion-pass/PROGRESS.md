@@ -12,6 +12,7 @@ Status: active. Target: 50k+ lines removed. Measured 22:30Z from `gh`: refactor/
 ## Runtime API audit (2026-11-03)
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
+- Providers audit (2026-11-03): removed the unreferenced `ProviderInputEstimate`, `InputTokenProvenance`, and `InputRequestCoverage` types and exports (88 lines). Repository search found no call sites; exact input counting remains available through `Provider::count_input_tokens`. `cargo test -p hull-providers` passed (158 tests), as did workspace formatting and strict Providers Clippy. Runtime-owned `ProviderRequest` constructor edits in `host_config` and `context_compaction` remain deferred at the owner’s request.
 
 ## Batch 1 (est. lines)
 
