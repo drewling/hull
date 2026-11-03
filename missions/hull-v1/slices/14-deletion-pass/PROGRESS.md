@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (merged PR #1219). Record deleted lines per PR below.
+Status: active. Target: 50k+ lines removed. Removed so far: 637 deleted lines (merged PRs #1219 and #1222). Record deleted lines per PR below.
 
 ## Dependency audit (2026-11-03)
 
@@ -44,7 +44,8 @@ Status: active. Target: 50k+ lines removed. Removed so far: 226 deleted lines (m
 ## Merged PRs
 
 - #1219 deleted 226 lines from the red seat-detail focus-order mirror test and its private helpers. This was a partial Area 3 cut; the broader app mirror-test batch remains open.
+- #1222 deleted 411 lines and added 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
 
 ## Open PRs
 
-- #1222 deletes 411 lines and adds 135 while removing worker-permit plumbing and inlining four single-caller gate checks. This is a partial Area 5 cut; the broader recovery-coordination item remains open.
+- #1224 deletes 1,478 lines and adds 57, removing Runtime PTY support and its related tests.
