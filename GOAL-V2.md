@@ -63,7 +63,7 @@ Seats are system prompts, and the lead decides what new seats say. Lead-only too
 
 ## 05: The operator
 
-One operator IS the staffing agent and helper, not two agents. It decides when another seat is useful, sets it up from the lead's definition, fixes team problems and can restart the app; on next start running tasks are marked interrupted. Reuse the same harness, command/event paths and tools. Its default prompt starts work without repeated permission requests for ordinary staffing or repair. One host runs at a time in alpha. See [slice 05](missions/hull-v2/slices/05-operator/SPEC.md).
+One operator IS the staffing agent and helper, not two agents. It decides when another seat is useful, sets it up from the lead's definition, fixes team problems and can restart the app, remaining alive in a second headless `hull` process on the same SQLite store. On the next start, running tasks are marked interrupted. Reuse the same harness, command/event paths and tools. Its default prompt starts work without repeated permission requests for ordinary staffing or repair. One host runs at a time in alpha, so no fencing or duplicate-launch machinery (cut 3 Nov 2026). See [slice 05](missions/hull-v2/slices/05-operator/SPEC.md).
 
 Build 03b, 04 and 05 in that order after 03. Each reuses existing Runtime commands/events; any concrete need for a new table or crate comes to main-lead first. After 04 and 05 are built, design-architect reviews the merged diff against architecture docs and reports, not as a gate.
 
