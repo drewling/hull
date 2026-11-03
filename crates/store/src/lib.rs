@@ -19,7 +19,6 @@ pub use hull_core::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use thiserror::Error;
@@ -509,7 +508,6 @@ struct StoreInner {
     connection: Mutex<Connection>,
     recovery_gate: Mutex<recovery_gate::RecoveryGate>,
     _coordinator_lock: File,
-    path: PathBuf,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -912,16 +910,6 @@ fn insert_running_attempt(
 }
 
 impl Store {
-    #[must_use]
-    pub fn database_path(&self) -> &Path {
-        &self.inner.path
-    }
-
-    #[must_use]
-    pub fn linked_sqlite_version() -> &'static str {
-        rusqlite::version()
-    }
-
     /// Rechecks the durability settings on the live writer connection.
     ///
     /// # Errors
