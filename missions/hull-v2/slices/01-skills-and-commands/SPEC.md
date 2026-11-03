@@ -23,6 +23,6 @@ First in V2. [GOAL-V2](../../../../GOAL-V2.md#01-skills-and-slash-commands) is t
 
 ## Proof contract
 
-- [ ] KEEP: this is the feature. A real seat loads a skill on demand and runs a custom command with arguments and file context through app and CLI. Source, original message and expansion are visible.
-- [ ] SIMPLIFY: prove project isolation, precedence and one malformed entry in one run; the rest is unit-test territory. Project isolation, precedence, malformed/duplicate entries, long-name parsing, disabled invocation, refresh/restart and missing resources behave as specified. Built-ins remain distinct operations.
+- [ ] OPEN: this is the feature. A real seat loads a skill on demand and runs a custom command with arguments and file context through app and CLI. Source, original message and expansion are visible.
+- [ ] OPEN: prove project isolation, precedence and one malformed entry in one run; the rest is unit-test territory. Project isolation, precedence, malformed/duplicate entries, long-name parsing, disabled invocation, refresh/restart and missing resources behave as specified. Built-ins remain distinct operations.
 - [x] Running-app evidence covers keyboard discovery and empty/error states. Use normal local checks, review and existing design review. No new gate or mandatory test suite.
