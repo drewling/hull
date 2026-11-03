@@ -286,6 +286,7 @@ impl DecisionsView {
             .min_w_0()
             .overflow_y_scroll()
             .p_6()
+            .pb(px(spacing::XL))
             .flex()
             .flex_col()
             .items_start()
