@@ -1,0 +1,75 @@
+# Deletion-first plan (2026-11-03)
+
+Basis: staging `ab00819e`, line counts from `wc -l` and the first `#[cfg(test)]` line. Net lines are estimates. Deletion PRs have no size cap (#1209). Keep every send, persistence, data-loss and secret-redaction test. Cut only tests that cover code being deleted.
+
+## Ranking
+
+| # | Area | Lines (prod / test) | User needs (GOAL) | Owner |
+|---|------|---------------------|-------------------|-------|
+| 1 | Seat start eligibility | store `seat_view/start.rs` 215/212, runtime `auto_seat.rs` ~150/50, `cli/work.rs` copy ~25, app `work_start_error.rs` 167/103, app eligibility checks ~40 | Starting work uses a free seat or makes one (6) | core-store-split |
+| 2 | Context compaction checkpoints | store 1175/1204, runtime 421/1604 | Long chats keep working after compaction, manual and automatic (14) | core-runtime-split, then core-store-split |
+| 3 | Routine send stages | store `routine_send.rs` 1076/1400 | A due routine sends once, wakes a dormant seat, survives restart (7, 11) | core-store-split |
+| 4 | Routines view capture fixtures and conflict UI | app `routines_view.rs` ~1650/~770 | Create, edit, pause, run now, see last result (7) | core-lint-and-panics |
+| 5 | Conversation stream reconcile and recovery | app `hull_conversation.rs` 1875/1025 | Send, see the stream, never lose a draft (14) | core-app-split |
+
+Not ranked: `runtime/src/lib.rs` `generate_inner` is one 1519-line function. That is a split, not a deletion, and is already core-runtime-split's lane.
+
+## 1. Seat start (do first)
+
+Rule: start the first seat with no active run, else create one. A human-control hold still blocks start (send safety).
+
+Evidence: eligibility is written four times. `start.rs` (`seat_is_start_eligible`, `can_provision_native_seat`, policy and lifecycle ranking), `auto_seat.rs` `eligible_priority` (same ranking over `ViewAvailability`), `cli/work.rs` (own paused-seat filter), and `new_work/command.rs` plus `bootstrap.rs:1474` (call `eligible_seat_ids`).
+
+Delete:
+- `StartRoster`, `StartSeat`, `project_start_seat`, the policy and lifecycle rank, the attention filter, `can_provision_native_seat`.
+- `auto_seat.rs` and `eligible_seat_ids`. Callers use the store result.
+- The `cli/work.rs` filter.
+- `WorkStartError` cause classes (`Cause`, `cause_class`, `classify`, `source` chain). Keep one error type with a redacted message, so secrets stay out of Display and Debug.
+- Tests that assert the ranking and attention filter: `paused_idle_seat_can_be_selected_for_new_work`, `eligible_seats_prioritize_active_then_dormant_then_unknown_and_exclude_busy_seats`, and matching cases in `store/tests/seat_start.rs`.
+
+Keep: the Immediate transaction, receipt replay, `ensure_no_project_human_control`, the roster-committed-while-waiting test, the human-control block test, and the redaction tests that still apply.
+
+Query becomes: `SELECT seat WHERE project AND no running run ORDER BY created_at LIMIT 1`.
+
+Change in behavior: a seat with a failed or waiting attention flag but no run can now be picked. Accepted, since a waiting seat has no run to disturb.
+
+PR sequence (no cap):
+1. Store start becomes one query. Delete `start.rs` ranking and its tests, `auto_seat.rs`, the CLI filter, and app callers. Estimate -450 prod, -250 test.
+2. Collapse `WorkStartError` to one redacted error. Estimate -150 prod, -70 test.
+3. Optional after measuring: collapse `ViewAvailability` (583 refs, 45 files; `Unsupported` and `Unavailable` are rarely told apart by the UI) to `Option` where the UI shows the same text. Estimate -300. Only if step 1 leaves it cheap.
+
+Total about -850 to -1150.
+
+## 2. Context compaction
+
+Evidence: store and runtime model a checkpoint lineage (parent, descendants, dominance, divergent children, tombstones, authority fences) plus three schema migrations (25 to 28).
+
+Needed: summarize the old prefix, save it, load it on the next turn, show a divider, survive restart, honor PreCompact hooks and `/compact`.
+
+Delete: lineage dominance and divergent-child rejection, descendant tombstones, invalidation authority checks, and their tests. Keep migrations (data) and the admit/replay tests.
+
+Risk: high. A bad cut loses context after restart. Do runtime selection first, then store rows. Estimate -1000 prod, -900 test.
+
+## 3. Routine send stages
+
+Evidence: `RoutineSendStage` with transition table, per-stage binding hashes, held-resolution reconcile, and retirement fixtures.
+
+Needed: one intent per due fire (idempotent), held while a human drives the seat, retried after restart.
+
+Delete: stage transition guard, per-stage binding validation, reconcile and retirement paths, fixtures for them. Keep exact-retry and project-scope tests. Risk: high (send path). Estimate -450 prod, -500 test.
+
+## 4. Routines view
+
+Evidence: about 400 lines of capture fixtures (`routines_capture_fixture`, `load_*_capture`) live in the production file, against the rule that capture is capture, look, attach. A revision-conflict draft flow (`ConflictDraft`, `RevisionConflictNotice`, `EditBaseState`) carries a 320-line test.
+
+Delete: all capture fixtures. Replace the conflict flow with "reload and show the newer version". Keep the stale-edit test only if it protects an unsaved draft. Risk: low. Estimate -550 prod, -250 test.
+
+## 5. Conversation view
+
+Evidence: stream reconcile (`reconcile_stream`, `mark_stream_reconciling`) and unadmitted recovery sit beside draft-clear logic guarded by about 12 send tests.
+
+Delete only after checking each against `ia.md`: chat find (about 250 lines) if no screen job needs it, and duplicate recovery text paths. Keep every draft and send test. Risk: medium. Estimate -300 prod.
+
+## Order and handoff
+
+1 now (Tayo's pain, lowest risk, no new machinery). 4 in parallel (different crate). 3, then 2, then 5.
