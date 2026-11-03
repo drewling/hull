@@ -1055,6 +1055,7 @@ impl Runtime {
             context,
             lease,
             mut transcript_history,
+            prior_chat_history,
             mut prior_transcript_sequence,
             default_system_message,
             default_system_is_persisted,
@@ -1233,6 +1234,7 @@ impl Runtime {
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = prompt_messages.clone();
+            conversation.extend(prior_chat_history.iter().cloned());
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
@@ -1273,10 +1275,11 @@ impl Runtime {
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
-                let transcript_ids = projected_transcript
+                let mut transcript_ids = projected_transcript
                     .iter()
                     .map(Message::id)
                     .collect::<Vec<_>>();
+                transcript_ids.extend(prior_chat_history.iter().map(Message::id));
                 let mut protected_context = conversation
                     .iter()
                     .filter(|message| !transcript_ids.contains(&message.id()))
@@ -1288,11 +1291,13 @@ impl Runtime {
                         .filter(|message| message.role() == Role::System)
                         .cloned(),
                 );
-                let mut compaction_history = projected_transcript
-                    .iter()
-                    .filter(|message| message.role() != Role::System)
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let mut compaction_history = prior_chat_history.clone();
+                compaction_history.extend(
+                    projected_transcript
+                        .iter()
+                        .filter(|message| message.role() != Role::System)
+                        .cloned(),
+                );
                 let mut todo_nudge = None;
                 let mut compaction_applied = false;
                 if let Some(reason) = &prompt_veto {

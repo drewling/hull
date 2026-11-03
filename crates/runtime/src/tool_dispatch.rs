@@ -1224,6 +1224,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectCreateSlice { project }
     | ToolBackend::ProjectReadSeatPlan { project }
     | ToolBackend::ProjectCreateRoutine { project }
+    | ToolBackend::ProjectCreateOwnRoutine { project }
     | ToolBackend::ProjectListOwnRoutines { project }
     | ToolBackend::ProjectCancelOwnRoutine { project } = backend
     {
@@ -1328,4 +1329,40 @@ fn validate_tool_backend(
         return Err(RuntimeError::InvalidToolArguments);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+    use hull_core::{Generation, OwnerFence, RunId, Scope, SeatId, TaskId, ToolCallId};
+    use serde_json::json;
+
+    #[test]
+    fn own_routine_backend_is_scoped_to_its_project() {
+        let project = ProjectId::new();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).expect("valid project scope"),
+            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            Vec::new(),
+        );
+        let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
+            .expect("valid own-routine tool call");
+        let backend = ToolBackend::ProjectCreateOwnRoutine { project };
+
+        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
+
+        let foreign_context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(ProjectId::new(), None, None).expect("valid foreign project scope"),
+            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            Vec::new(),
+        );
+        assert!(matches!(
+            validate_tool_backend(&backend, &foreign_context, &call),
+            Err(RuntimeError::InvalidToolArguments)
+        ));
+    }
 }

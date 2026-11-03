@@ -73,6 +73,11 @@ pub(super) async fn send(
         None
     };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    if compact.is_some() {
+        runtime
+            .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
+    }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let seat = snapshot
         .seats
@@ -291,12 +296,9 @@ pub(super) async fn send(
         let (owner, acquired_holder) = if let Some(generation) = generation {
             (hull_core::OwnerFence::new(seat_id, generation), None)
         } else {
-            let holder = super::compact::owner_holder(command);
-            let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
-            let lease = runtime
-                .acquire_owner(project, seat_id, holder.clone(), expires_at)
-                .await?;
-            (lease.fence, Some(holder))
+            let (owner, holder) =
+                acquire_compact_owner(runtime, project, seat_id, command, now).await?;
+            (owner, Some(holder))
         };
         return super::compact::start(
             runtime,
@@ -404,6 +406,24 @@ pub(super) async fn send(
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     }
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+pub(super) async fn acquire_compact_owner(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    command: CommandId,
+    now: Timestamp,
+) -> Result<(hull_core::OwnerFence, String), CliError> {
+    runtime
+        .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+        .await?;
+    let holder = super::compact::owner_holder(command);
+    let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
+    let lease = runtime
+        .acquire_owner(project, seat, holder.clone(), expires_at)
+        .await?;
+    Ok((lease.fence, holder))
 }
 
 pub(super) async fn retry(

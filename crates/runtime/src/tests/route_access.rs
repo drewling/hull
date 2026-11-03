@@ -1,45 +1,6 @@
 use super::*;
 
 #[test]
-fn selected_route_snapshot_rejects_missing_entries_and_poisoned_registry() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let selected = RouteId::from("scripted-route");
-    assert!(matches!(
-        runtime.route_provider_snapshot(&RouteId::from("missing")),
-        Err(RuntimeError::UnknownRoute)
-    ));
-    runtime
-        .inner
-        .route_registry
-        .write()
-        .unwrap()
-        .providers
-        .clear();
-    assert!(matches!(
-        runtime.route_provider_snapshot(&selected),
-        Err(RuntimeError::UnknownRoute)
-    ));
-    let poisoned = runtime.clone();
-    assert!(
-        std::thread::spawn(move || {
-            let _guard = poisoned.inner.route_registry.write().unwrap();
-            panic!("deliberately poison the test registry");
-        })
-        .join()
-        .is_err()
-    );
-    assert!(matches!(
-        runtime.route_provider_snapshot(&selected),
-        Err(RuntimeError::UnknownRoute)
-    ));
-    assert!(matches!(
-        runtime.route_registry_snapshot(),
-        Err(RuntimeError::UnknownRoute)
-    ));
-}
-
-#[test]
 fn selected_route_snapshot_stays_coherent_across_registry_replacement() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

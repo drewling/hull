@@ -1441,6 +1441,8 @@ impl Render for HullConversationView {
             .when(!empty_ready, |view| {
                 view.child(
                     div()
+                        .w_full()
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                             if event.keystroke.key == "escape" && this.sending {
                                 this.stop(cx);
