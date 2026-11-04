@@ -21,6 +21,7 @@ pub use provider::{
     AnthropicToolUseStartDiagnostic, Provider, ProviderEffort, ProviderError, ProviderErrorClass,
     ProviderEvent, ProviderFuture, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
     ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind,
+    SafeProviderHttpErrorMessage,
 };
 pub use sse::{SseDecoder, SseError};
 
