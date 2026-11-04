@@ -165,7 +165,7 @@ Set `HULL_DATA_DIR` to point the CLI at another data directory. Commands:
 
 - `hull run` starts the headless runtime. `hull -p [-v] PROMPT [--output-format stream-json]` runs one prompt.
 - `hull status`, `hull seats` and `hull projects` list state. Add `--json` for machine output.
-- `hull seat SEAT_ID transcript`, `send` and `undo` read, message and roll back a seat. `send` takes `--route`, `--source`, `--effort` and `--max-output-tokens`.
+- `hull seat SEAT_ID transcript` reads seat history; `hull seat SEAT_ID send` messages a seat. `send` takes `--route`, `--source`, `--effort` and `--max-output-tokens`. Use `hull seat SEAT_ID send /undo` to roll back the seat's latest retained project-file changes.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list` and `hull work status TASK_ID` manage work.
 - `hull inbox` lists decisions. `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
 - `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0).

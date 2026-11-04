@@ -2,7 +2,6 @@ mod bootstrap;
 mod hull_conversation;
 mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
-pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::TodoPlanLoadState;
 pub(crate) use bootstrap::VoiceTaskError;
 pub(crate) use bootstrap::model_picker;

@@ -256,9 +256,11 @@ impl KeymapState {
                     .into_iter()
                     .filter(|(key, chord)| {
                         ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
-                            && chord
-                                .as_ref()
-                                .is_none_or(|chord| chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS)
+                            && chord.as_ref().is_none_or(|chord| {
+                                chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS
+                                    && !Keystroke::parse(chord)
+                                        .is_ok_and(|parsed| text_edit_chord(&parsed))
+                            })
                     })
                     .collect();
             }
@@ -572,6 +574,26 @@ mod tests {
         assert_eq!(state.chord(ActionId::OpenSettings), Some("secondary-,"));
         assert_eq!(state.chord(ActionId::ToggleSidebar), Some("secondary-b"));
         assert_eq!(state.chord(ActionId::OpenProjectFolder), None);
+    }
+
+    #[test]
+    fn loading_ignores_persisted_text_edit_shortcuts() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        std::fs::write(
+            &path,
+            r#"{"open_project_folder":"secondary-a","toggle_sidebar":"secondary-b"}"#,
+        )
+        .expect("write keymap overrides");
+
+        let state = KeymapState::load_from_path(path);
+
+        assert_eq!(
+            state.chord(ActionId::OpenProjectFolder),
+            Some("secondary-o")
+        );
+        assert_eq!(state.chord(ActionId::ToggleSidebar), Some("secondary-b"));
+        assert!(!state.is_customized(ActionId::OpenProjectFolder));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::{
-    AnthropicOAuthSessionManager, AuthError, CredentialSource, EnvCredentialSource,
+    AnthropicOAuthSessionManager, AuthError, CredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
@@ -55,32 +55,12 @@ impl AnthropicAdapter {
         base_url: impl Into<String>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Self {
-        Self::with_timeouts(
-            provider_id,
-            base_url,
-            credentials,
-            DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_IDLE_TIMEOUT,
-        )
-    }
-
-    /// Creates an adapter with an optional per-read idle timeout.
-    ///
-    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
-    /// remain active.
-    #[must_use]
-    pub fn new_with_idle_timeout(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: Arc<dyn CredentialSource>,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
         Self::with_optional_oauth_timeouts(
             provider_id,
             base_url,
             AnthropicCredentials::ApiKey(credentials),
             DEFAULT_CONNECT_TIMEOUT,
-            idle_timeout,
+            Some(DEFAULT_IDLE_TIMEOUT),
         )
     }
 
@@ -99,22 +79,6 @@ impl AnthropicAdapter {
             AnthropicCredentials::ApiKey(credentials),
             connect_timeout,
             idle_timeout,
-        )
-    }
-
-    pub(super) fn with_timeouts(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: Arc<dyn CredentialSource>,
-        connect_timeout: Duration,
-        idle_timeout: Duration,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            base_url,
-            AnthropicCredentials::ApiKey(credentials),
-            connect_timeout,
-            Some(idle_timeout),
         )
     }
 
@@ -173,16 +137,6 @@ impl AnthropicAdapter {
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
             Some(DEFAULT_IDLE_TIMEOUT),
-        )
-    }
-
-    /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
-    #[must_use]
-    pub fn from_env(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
-        Self::new(
-            provider_id,
-            base_url,
-            Arc::new(EnvCredentialSource::anthropic()),
         )
     }
 

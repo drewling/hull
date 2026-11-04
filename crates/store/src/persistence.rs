@@ -200,7 +200,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "This store is from a different Hull version, start a fresh data dir"
+            "This data folder was created by a different Hull version. Use a matching version or choose another data folder."
         );
         assert!(matches!(error, StoreError::SchemaVersionMismatch));
 
