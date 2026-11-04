@@ -100,14 +100,16 @@ impl RuntimeProjectData {
                 scope: work.scope,
                 route: route.route,
                 route_source: route.route_source,
-                max_output_tokens: route.defaults.max_output_tokens,
+                max_output_tokens: None,
             },
         };
         let delivery = self
             .executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.deliver_seat_message(input).await
+                runtime
+                    .deliver_seat_message_with_seat_model_selection(input)
+                    .await
             })
             .await
             .map_err(|_| "The Runtime stopped before the message was submitted.".to_owned())?

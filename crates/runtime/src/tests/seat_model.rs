@@ -1,6 +1,95 @@
 use super::*;
 
 #[tokio::test]
+async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let default_route = RouteId::from("scripted-route");
+    let selected_route = RouteId::from("route-b");
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v1"),
+    );
+    let mut route_b = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&default_route)
+        .unwrap()
+        .clone();
+    route_b.id = selected_route.clone();
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(selected_route.clone(), route_b);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(default_route.clone()),
+            route_source: Some(source.clone()),
+            configured_routes: vec![default_route.clone(), selected_route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatModelTarget::Explicit(SeatModelRoute::new("route-b", source.clone()).unwrap()),
+        )
+        .await
+        .unwrap();
+
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    runtime
+        .deliver_seat_message_with_seat_model_selection(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            delivery: HeldDeliveryId::new(),
+            project,
+            seat,
+            expected_generation: None,
+            expected_control_revision: 0,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Use the selected seat model".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                attempt,
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                route: default_route,
+                route_source: source,
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    let snapshot = runtime
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+        .await
+        .unwrap();
+    let admitted_attempt = snapshot.latest_attempt.unwrap();
+    assert_eq!(admitted_attempt.route.route, "route-b");
+}
+
+#[tokio::test]
 async fn seat_model_change_replay_returns_original_receipt_after_route_disappears() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
