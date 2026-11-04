@@ -1169,6 +1169,7 @@ impl Runtime {
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
         let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
         let mut loop_stop_requested = false;
+        let mut max_turns_stop_requested = false;
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
             let route = route.clone();
@@ -1809,6 +1810,9 @@ impl Runtime {
                             .await?;
                         }
                         final_text = turn.text;
+                        if !completed_work_landing_turn {
+                            max_turns_stop_requested = true;
+                        }
                         if !turn.tool_calls.is_empty() {
                             provider_error = Some(if completed_work_landing_turn {
                                 RuntimeError::TextOnlyToolCall
@@ -2449,6 +2453,22 @@ impl Runtime {
             {
                 let stop =
                     loop_stop::repeated_tool_failure(scope, run, attempt, owner, lease.fence);
+                match self
+                    .store_call(move |store| store.stop_run_with_decision(stop))
+                    .await
+                {
+                    Ok(_) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                }
+            } else if max_turns_stop_requested
+                && !awaiting_user_answer
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+            {
+                let stop = loop_stop::max_turns(scope, run, attempt, owner, lease.fence);
                 match self
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
