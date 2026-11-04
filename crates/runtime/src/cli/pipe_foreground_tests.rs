@@ -300,8 +300,9 @@ async fn routine_wakes_dormant_seat() {
         .lifecycle;
     assert!(matches!(
         lifecycle,
-        hull_core::ViewAvailability::Available(SeatLifecycleState::Awake)
-            | hull_core::ViewAvailability::Available(SeatLifecycleState::IdlePending)
+        hull_core::ViewAvailability::Available(
+            SeatLifecycleState::Awake | SeatLifecycleState::IdlePending,
+        )
     ));
     assert_eq!(
         fixture
