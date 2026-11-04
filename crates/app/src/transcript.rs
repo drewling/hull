@@ -1288,11 +1288,10 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_color(theme.text_muted)
-                .child("Loading transcript history…");
+            return div().flex_1().p_4().child(crate::components::loading_state(
+                "Loading transcript history…",
+                theme,
+            ));
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -2598,7 +2597,7 @@ pub(crate) mod tests {
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
         apply_activity_attempt_change, inbox_question_result_for_message, message_text,
-        research_result_for_message, research_result_from_json, role_label, safe_result_origin,
+        research_result_for_message, research_result_from_json, safe_result_origin,
         should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
         transcript_truncation_notice,
@@ -2708,12 +2707,6 @@ pub(crate) mod tests {
             message_text(&message),
             "first line\nsecond line\nImage attachment"
         );
-    }
-
-    #[test]
-    fn transcript_role_labels_are_plain_and_user_facing() {
-        assert_eq!(role_label(Role::User), "You");
-        assert_eq!(role_label(Role::Assistant), "Assistant");
     }
 
     #[test]

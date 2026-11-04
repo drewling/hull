@@ -395,7 +395,13 @@ pub(crate) fn project_has_recovery_blockers(
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))
+            "SELECT EXISTS(SELECT 1 FROM runs r WHERE project_id=?1 AND (
+                 state='running'
+                 OR (state='uncertain' AND NOT EXISTS(
+                     SELECT 1 FROM effects e WHERE e.run_id=r.id AND e.state='settled'
+                       AND json_extract(e.outcome_json,'$.status')='unknown'
+                 ))
+             ))
              OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
              OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
              OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')
@@ -681,8 +687,14 @@ fn load_recovery_runs(
     project_text: &str,
 ) -> Result<Vec<RunRecord>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT context_json,state FROM runs
-         WHERE project_id=?1 AND state IN ('running','uncertain') ORDER BY rowid",
+        "SELECT context_json,state FROM runs r
+         WHERE project_id=?1 AND (
+             state='running'
+             OR (state='uncertain' AND NOT EXISTS(
+                 SELECT 1 FROM effects e WHERE e.run_id=r.id AND e.state='settled'
+                   AND json_extract(e.outcome_json,'$.status')='unknown'
+             ))
+         ) ORDER BY rowid",
     )?;
     let rows = statement.query_map([project_text], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

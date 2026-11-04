@@ -345,7 +345,6 @@ fn render_evidence(
             let label = match episode.trust() {
                 EvidenceTrust::ObservedUserChoice => "Prior choice",
                 EvidenceTrust::ExplicitUser => "Prior answer",
-                EvidenceTrust::ImportedAttributed => "Imported choice",
                 EvidenceTrust::AgentInference => "Observed pattern",
             };
             let when = episode
