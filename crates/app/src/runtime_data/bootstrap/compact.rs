@@ -41,10 +41,10 @@ impl RuntimeProjectData {
             })
             .await
             .map_err(|_| {
-                format!("Hull stopped before returning a checkpoint receipt for {command}.")
+                format!("Hull stopped before returning the compaction result for {command}. Check the conversation before retrying.")
             })?
             .map_err(|error| {
-                format!("Compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying.")
+                format!("Compaction failed for {command}: {error}. The summary may already be saved. Check the conversation before retrying.")
             })?;
         Ok(())
     }

@@ -274,7 +274,6 @@ impl Runtime {
                 #[cfg(target_os = "macos")]
                 voice: super::voice::VoiceRuntime::new(&artifact_root),
                 #[cfg(test)]
-                checkpoint_after_write_hook: Mutex::new(None),
                 #[cfg(test)]
                 #[cfg(test)]
                 wake_after_claim_hook: Mutex::new(None),
