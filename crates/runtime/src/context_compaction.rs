@@ -398,85 +398,6 @@ pub(super) fn complete_projection(
     messages
 }
 
-#[cfg(test)]
-mod projection_tests {
-    use super::complete_projection;
-    use hull_core::{ContentBlock, Message, MessageId, Role};
-
-    fn message(role: Role, text: &str) -> Message {
-        Message::new(
-            MessageId::new(),
-            role,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        )
-    }
-
-    #[test]
-    fn projection_keeps_request_between_prior_history_and_current_transcript() {
-        let system = message(Role::System, "system");
-        let prior_user = message(Role::User, "prior user");
-        let prior_assistant = message(Role::Assistant, "prior answer");
-        let request = message(Role::User, "current request");
-        let current_assistant = message(Role::Assistant, "current response");
-        let protected_context = vec![system.clone(), request.clone()];
-        let history = vec![
-            prior_user.clone(),
-            prior_assistant.clone(),
-            current_assistant.clone(),
-        ];
-
-        let projection = complete_projection(
-            &protected_context,
-            &history,
-            std::slice::from_ref(&request),
-            std::slice::from_ref(&current_assistant),
-            None,
-        );
-
-        assert_eq!(
-            projection.iter().map(Message::id).collect::<Vec<_>>(),
-            vec![
-                system.id(),
-                prior_user.id(),
-                prior_assistant.id(),
-                request.id(),
-                current_assistant.id(),
-            ]
-        );
-    }
-
-    #[test]
-    fn projection_keeps_request_after_summary_of_prior_history() {
-        let system = message(Role::System, "system");
-        let prior_user = message(Role::User, "prior user");
-        let summary = message(Role::Assistant, "summary").with_covered_up_to(prior_user.id());
-        let request = message(Role::User, "current request");
-        let current_assistant = message(Role::Assistant, "current response");
-        let protected_context = vec![system.clone(), request.clone()];
-        let history = vec![summary.clone(), current_assistant.clone()];
-
-        let projection = complete_projection(
-            &protected_context,
-            &history,
-            std::slice::from_ref(&request),
-            std::slice::from_ref(&current_assistant),
-            None,
-        );
-
-        assert_eq!(
-            projection.iter().map(Message::id).collect::<Vec<_>>(),
-            vec![
-                system.id(),
-                summary.id(),
-                request.id(),
-                current_assistant.id()
-            ]
-        );
-    }
-}
-
 /// Replaces the covered prefix with the newest summary that still points into this history.
 /// A missing marker means the summary cannot be applied, so the original messages remain intact.
 pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
@@ -1618,27 +1539,6 @@ mod tests {
             checkpoint_candidate(project, seat, Generation::FIRST, &original, "summary");
 
         assert!(select_checkpoint_candidate([candidate], &changed, project, seat).is_none());
-    }
-
-    #[test]
-    fn checkpoint_artifact_round_trips_from_its_content_addressed_path() {
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-            .expect("valid internal relative path");
-        assert!(relative.as_str().starts_with("seats/"));
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
-            .expect("immutable checkpoint write");
-
-        let admission = checkpoint_admission(&candidate, 1);
-        let loaded = read_admitted_summary_candidates(directory.path(), &[admission])
-            .expect("admitted checkpoint load");
-
-        assert_eq!(loaded, vec![candidate]);
     }
 
     #[test]

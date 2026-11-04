@@ -21,11 +21,28 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         parse_pipe_args(&args[1..])?
     } else {
         match args.as_slice() {
+            [] => {
+                return Err(CliError(
+                    "missing command. Run 'hull --help' for usage.".into(),
+                ));
+            }
             ["run"] => CliCommand::Run {
                 idle_after_seconds: None,
             },
+            ["run", "--idle-after-seconds"] => {
+                return Err(CliError(
+                    "missing value for '--idle-after-seconds'. Run 'hull --help' for usage."
+                        .into(),
+                ));
+            }
             ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
-                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds")?),
+                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds").map_err(
+                    |_| {
+                        CliError(format!(
+                            "invalid value '{seconds}' for '--idle-after-seconds'; expected a non-negative integer. Run 'hull --help' for usage."
+                        ))
+                    },
+                )?),
             },
             ["status"] => CliCommand::Status,
             ["seats"] => CliCommand::Seats,
@@ -45,14 +62,59 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 option: (*option).to_owned(),
                 response: Some((*response).to_owned()),
             },
+            ["seat"] => {
+                return Err(CliError(
+                    "missing seat ID and command. Run 'hull --help' for usage.".into(),
+                ));
+            }
+            ["seat", seat] => {
+                return Err(CliError(format!(
+                    "missing command for seat '{seat}'. Run 'hull --help' for usage."
+                )));
+            }
             ["seat", seat, rest @ ..] => parse_seat_command(seat, rest)?,
-            _ => return Err(CliError(usage().to_owned())),
+            _ if is_short_command(&args) => return Err(short_command_usage_error(&args)),
+            _ if args.first().is_some_and(|command| {
+                matches!(
+                    *command,
+                    "projects" | "work" | "inbox" | "voice"
+                )
+            }) =>
+            {
+                return Err(CliError(usage().to_owned()));
+            }
+            [command, ..] => {
+                return Err(CliError(format!(
+                    "unknown command '{command}'. Run 'hull --help' for usage."
+                )));
+            }
         }
     };
     Ok(CliRequest {
         json: json_output,
         command,
     })
+}
+
+fn is_short_command(args: &[&str]) -> bool {
+    args.first()
+        .is_some_and(|command| matches!(*command, "run" | "status" | "seats"))
+}
+
+fn short_command_usage_error(args: &[&str]) -> CliError {
+    let Some(command) = args.first().copied() else {
+        return CliError(usage().into());
+    };
+    let unexpected = if command == "run" && args.get(1) == Some(&"--idle-after-seconds") {
+        args.get(3).or(args.get(1))
+    } else {
+        args.get(1)
+    }
+    .copied()
+    .unwrap_or("argument");
+    CliError(format!(
+        "unexpected argument '{unexpected}' for 'hull {command}'. Run 'hull --help' for usage."
+    ))
 }
 
 fn parse_seat_command(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
@@ -244,7 +306,23 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID undo | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
+    "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (active run or latest run only, not full seat history, one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID undo | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status | voice install\nUsage errors exit 2; invalid data and runtime errors exit 1."
+}
+
+/// Reports whether a CLI diagnostic describes command usage rather than invalid data or runtime
+/// failure.
+#[must_use]
+pub fn is_usage_error(message: &str) -> bool {
+    message == usage()
+        || message.starts_with("unknown command '")
+        || message.starts_with("missing command.")
+        || message.starts_with("missing seat ID")
+        || message.starts_with("missing command for seat '")
+        || message.starts_with("unexpected argument '")
+        || message.starts_with("missing value for '--idle-after-seconds'")
+        || message.starts_with("invalid value '") && message.contains("for '--idle-after-seconds'")
+        || message.starts_with("Usage: hull auth ")
+        || message.starts_with("missing provider for `hull auth ")
 }
 
 #[cfg(test)]

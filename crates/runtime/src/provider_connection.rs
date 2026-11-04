@@ -120,7 +120,7 @@ pub enum ProviderConnectionError {
     ProfileUnavailable,
     #[error("Provider route settings could not be updated safely. Refresh and try again.")]
     SafeUpdateUnavailable,
-    #[error("The Runtime is unavailable. Reopen the project and try again.")]
+    #[error("Hull is unavailable. Reopen the project and try again.")]
     RuntimeUnavailable,
 }
 
@@ -323,7 +323,7 @@ impl Runtime {
         let Ok(settings) = self.refresh_host_provider_routes(data_dir) else {
             return Ok(ProviderConnectOutcome::ConnectedButRefreshFailed {
                 connected_route: route_id,
-                reason: "Provider sign-in completed, but the active Runtime could not refresh. Refresh settings and retry.",
+                reason: "Provider sign-in completed, but Hull could not refresh. Refresh settings and retry.",
             });
         };
         if settings.default_route.as_ref() == Some(&route_id) {
@@ -466,7 +466,7 @@ impl Runtime {
             }),
             Err(_) => Ok(ProviderRouteSelectionOutcome::SavedButRefreshFailed {
                 route_id,
-                reason: "The route was saved, but the active Runtime could not refresh. Refresh settings and try again.",
+                reason: "The route was saved, but Hull could not refresh. Refresh settings and try again.",
             }),
         }
     }

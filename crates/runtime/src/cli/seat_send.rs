@@ -158,6 +158,7 @@ pub(super) async fn send(
         );
     }
     let explicit_route_override = route_id.is_some() || source_path.is_some();
+    let operation_name = if compact.is_some() { "compact" } else { "send" };
     let route_config = if explicit_route_override || compact.is_some() {
         let data_dir = artifact_root
             .parent()
@@ -183,7 +184,9 @@ pub(super) async fn send(
             (compact.is_none() && !explicit_route_override).then_some("seat-model-selection".into())
         })
         .ok_or_else(|| {
-            CliError("send needs a default route in provider-routes.json or --route ID".into())
+            CliError(format!(
+                "{operation_name} needs a default route in provider-routes.json or --route ID"
+            ))
         })?;
     let route = hull_providers::RouteId::from(route_id.as_str());
     let defaults = route_config
@@ -223,10 +226,9 @@ pub(super) async fn send(
             )
         } else {
             config.route_source.clone().ok_or_else(|| {
-                CliError(
-                    "send needs a default route source in provider-routes.json or --source FILE"
-                        .into(),
-                )
+                CliError(format!(
+                    "{operation_name} needs a default route source in provider-routes.json or --source FILE"
+                ))
             })?
         })
     } else {
