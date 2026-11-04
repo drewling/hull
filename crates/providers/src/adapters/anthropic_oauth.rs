@@ -1,5 +1,5 @@
 use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
-use super::{Secret, oauth_callback::wait_for_callback};
+use super::{Secret, oauth_callback::wait_for_callback, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keyring_core::{Entry, api::CredentialStore};
@@ -12,7 +12,7 @@ use std::{
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use thiserror::Error;
 use tokio::{
@@ -658,13 +658,6 @@ fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     let mut value = vec![0_u8; bytes];
     getrandom::fill(&mut value).map_err(AnthropicOAuthError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(value))
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 fn parse_scopes(scopes: &str) -> Vec<String> {

@@ -908,7 +908,31 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
     drop(store_observer);
 
     let reopened_store = Store::open(&store_path).unwrap();
-    let reopened = Runtime::new(reopened_store, artifacts, vec![], vec![]).unwrap();
+    let reopened_store_observer = reopened_store.clone();
+    let fresh_provider = Arc::new(McpProvider {
+        requests: AtomicUsize::new(0),
+        observation: Arc::new(Mutex::new(None)),
+        observed_schemas: Arc::new(Mutex::new(Vec::new())),
+        call_text: "no call".into(),
+        propose_call: false,
+    });
+    let (fresh_route, fresh_registration, _) = route_and_provider(fresh_provider.clone());
+    let reopened = Runtime::new(
+        reopened_store,
+        artifacts,
+        vec![fresh_route],
+        vec![fresh_registration],
+    )
+    .unwrap();
+    let recovery = reopened_store_observer
+        .startup_recovery_snapshot(project, 100)
+        .unwrap();
+    assert!(
+        !reopened_store_observer
+            .project_has_recovery_blockers(project)
+            .unwrap(),
+        "terminal unknown outcome should not block the reopened project: {recovery:?}"
+    );
     let replay = reopened.submit(command()).await;
     assert!(
         matches!(replay, Err(RuntimeError::PreviousRunUncertain)),
@@ -923,6 +947,21 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
         call_log_lines(&call_log),
         1,
         "replay must not invoke server again"
+    );
+    let (fresh_task, fresh_owner) = create_task_for_project(&reopened, project).await;
+    reopened
+        .submit(generate_command(project, fresh_task, fresh_owner))
+        .await
+        .expect("new work should start while the prior MCP outcome remains unknown");
+    assert_eq!(
+        fresh_provider.requests.load(Ordering::SeqCst),
+        1,
+        "fresh work should reach its provider"
+    );
+    assert_eq!(
+        call_log_lines(&call_log),
+        1,
+        "fresh work must not replay the original MCP effect"
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }

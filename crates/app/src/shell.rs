@@ -484,6 +484,9 @@ impl AppShell {
         {
             return;
         }
+        if let Some(view) = &self.shortcuts_view {
+            view.update(cx, |view, cx| view.set_runtime_state(None, true, cx));
+        }
         let data_dir = self.runtime_data_dir.clone();
         let bootstrap = cx.background_spawn(async move {
             data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at)
@@ -496,7 +499,13 @@ impl AppShell {
                     Ok(host) => {
                         shell.runtime_startup_error = None;
                         shell.runtime_data = host.selected_project_data();
+                        let provider_data = host.data();
                         shell.runtime_host = Some(host);
+                        if let Some(view) = &shell.shortcuts_view {
+                            view.update(cx, |view, cx| {
+                                view.set_runtime_state(Some(provider_data), false, cx);
+                            });
+                        }
                         shell.initialize_away(cx);
                         if shell.runtime_data.is_none() {
                             shell.snapshot = AppSnapshot {
@@ -512,6 +521,9 @@ impl AppShell {
                     }
                     Err(error) => {
                         shell.runtime_startup_error = Some(error);
+                        if let Some(view) = &shell.shortcuts_view {
+                            view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
+                        }
                         shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
                         shell.set_destination(AppDestination::Inbox, cx);
                         cx.notify();
@@ -522,7 +534,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
         if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
             return;
         }

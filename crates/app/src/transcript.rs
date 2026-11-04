@@ -2597,7 +2597,7 @@ pub(crate) mod tests {
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
         apply_activity_attempt_change, inbox_question_result_for_message, message_text,
-        research_result_for_message, research_result_from_json, role_label, safe_result_origin,
+        research_result_for_message, research_result_from_json, safe_result_origin,
         should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
         transcript_truncation_notice,
@@ -2707,12 +2707,6 @@ pub(crate) mod tests {
             message_text(&message),
             "first line\nsecond line\nImage attachment"
         );
-    }
-
-    #[test]
-    fn transcript_role_labels_are_plain_and_user_facing() {
-        assert_eq!(role_label(Role::User), "You");
-        assert_eq!(role_label(Role::Assistant), "Assistant");
     }
 
     #[test]

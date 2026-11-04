@@ -404,7 +404,6 @@ fn encode_proposal_evidence(episodes: &[EvidenceEpisode]) -> Result<String, Runt
             trust: match episode.trust() {
                 hull_core::EvidenceTrust::ExplicitUser => "explicit_user",
                 hull_core::EvidenceTrust::ObservedUserChoice => "observed_user_choice",
-                hull_core::EvidenceTrust::ImportedAttributed => "imported_attributed",
                 hull_core::EvidenceTrust::AgentInference => "agent_inference",
             },
             situation: episode.situation(),

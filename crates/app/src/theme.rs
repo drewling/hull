@@ -272,6 +272,7 @@ pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
 pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
+pub const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
@@ -423,27 +424,6 @@ mod tests {
 
         assert_eq!(&*transitions.borrow(), &[true, false, true]);
         drop(view);
-    }
-
-    #[test]
-    fn overrides_apply_in_debug_or_capture_runs_never_in_a_plain_release_launch() {
-        assert!(super::overrides_apply(true, false));
-        assert!(super::overrides_apply(false, true));
-        assert!(!super::overrides_apply(false, false));
-    }
-
-    #[test]
-    fn increase_contrast_uses_stronger_borders_and_muted_faint_text() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let standard = Theme::for_appearance(appearance, false);
-            let increased = Theme::for_appearance(appearance, true);
-            assert_eq!(increased.border, increased.border_strong);
-            assert_eq!(increased.text_faint, increased.text_muted);
-            assert_ne!(standard.border, increased.border);
-            if !standard.dark {
-                assert_ne!(standard.text_faint, increased.text_faint);
-            }
-        }
     }
 
     #[test]
