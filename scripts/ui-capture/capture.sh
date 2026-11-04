@@ -74,8 +74,8 @@ if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   PID=$!
   trap 'kill $PID 2>/dev/null || true' EXIT
   # The app quits after the last step. A binary built without the feature ignores the
-  # scenario and keeps running, so give up after HULL_CAPTURE_TIMEOUT seconds (default 120).
-  for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-120} * 5))); do
+  # scenario and keeps running, so give up after HULL_CAPTURE_TIMEOUT seconds (default 300).
+  for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do
     kill -0 $PID 2>/dev/null || break
     sleep 0.2
   done

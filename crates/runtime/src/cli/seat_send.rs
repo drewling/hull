@@ -28,34 +28,6 @@ pub(super) async fn send(
             "seat message must not be empty; no task was created".into(),
         ));
     }
-    if let Some(query) = crate::commands::parse_saved_compact_query(text)
-        .map_err(|error| CliError(error.to_string()))?
-    {
-        if route_id.is_some()
-            || source_path.is_some()
-            || effort_override.is_some()
-            || max_output_tokens_override.is_some()
-        {
-            return Err(CliError(
-                "Saved compaction discovery is read-only; omit generation overrides.".into(),
-            ));
-        }
-        let seat = parse_id::<SeatId>(seat_id, "seat")?;
-        return super::compact::saved(runtime, project, seat, query.after).await;
-    }
-    if let Some(command) = crate::commands::parse_compact_retry_command(text)
-        .map_err(|error| CliError(error.to_string()))?
-    {
-        if route_id.is_some()
-            || source_path.is_some()
-            || effort_override.is_some()
-            || max_output_tokens_override.is_some()
-        {
-            return Err(CliError("A compact retry uses its saved payload; omit route, source and generation overrides.".into()));
-        }
-        let seat = parse_id::<SeatId>(seat_id, "seat")?;
-        return super::compact::retry(runtime, project, seat, command).await;
-    }
     if super::is_init_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::init::dispatch(runtime, project, Some(seat), text).await;

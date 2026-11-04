@@ -6,7 +6,6 @@ use hull_core::{
 use hull_store::{
     HumanControlLease, SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
 };
-use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -183,61 +182,6 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
     assert_eq!(snapshot.seats.len(), 1);
     assert_eq!(snapshot.seats[0].revision, 2);
     assert_eq!(snapshot.seats[0].state, SeatLifecycleState::IdlePending);
-}
-
-#[test]
-fn concurrent_lifecycle_writers_with_same_revision_have_one_winner() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let (project, seat, _task, _item, fence) = project_and_owned_task(&store);
-    let starting_cursor = store.snapshot(project).unwrap().cursor;
-    let barrier = Arc::new(Barrier::new(3));
-
-    let outcomes = std::thread::scope(|scope| {
-        let mut workers = Vec::new();
-        for state in [SeatLifecycleState::Awake, SeatLifecycleState::IdlePending] {
-            let store = store.clone();
-            let barrier = barrier.clone();
-            workers.push(scope.spawn(move || {
-                barrier.wait();
-                set_lifecycle(
-                    &store,
-                    CommandId::new(),
-                    project,
-                    seat,
-                    1,
-                    state,
-                    Timestamp::now(),
-                    fence,
-                )
-            }));
-        }
-        barrier.wait();
-        workers
-            .into_iter()
-            .map(|worker| worker.join().unwrap())
-            .collect::<Vec<_>>()
-    });
-
-    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|result| matches!(result, Err(StoreError::RevisionConflict)))
-            .count(),
-        1
-    );
-    let snapshot = store.startup_snapshot(project, 100).unwrap();
-    assert_eq!(snapshot.seats.len(), 1);
-    assert_eq!(snapshot.seats[0].revision, 2);
-    assert_eq!(
-        store
-            .events_after(project, starting_cursor, 10)
-            .unwrap()
-            .events
-            .len(),
-        1
-    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, SeatId, TaskId};
-use hull_store::{BlockInterruptedRunInput, BlockedRunResumeStatus, CompletedOutcomeLandingInput};
+use hull_store::CompletedOutcomeLandingInput;
 
 #[derive(Clone, Copy)]
 pub(super) enum DispatchCertainty {
@@ -121,47 +121,4 @@ pub(super) fn is_pre_dispatch_failure(error: &RuntimeError) -> bool {
         error,
         RuntimeError::SavedPlanRefreshFailed(_) | RuntimeError::DispatchCertaintyPersistFailed(_)
     )
-}
-
-pub(super) async fn block_interrupted_run(
-    runtime: &Runtime,
-    run: RunId,
-    attempt: hull_core::AttemptId,
-    fence: OwnerFence,
-) -> Result<(), RuntimeError> {
-    let (transcript_records, transcript_snapshot) = runtime
-        .store_call(move |store| store.context_transcripts_with_snapshot(run))
-        .await?;
-    runtime
-        .load_transcript_records(transcript_records.clone())
-        .await?;
-
-    let input = BlockInterruptedRunInput {
-        command_id: CommandId::new(),
-        run,
-        attempt,
-        fence,
-        transcript_records,
-        transcript_snapshot,
-    };
-    runtime
-        .store_call(move |store| store.block_interrupted_run(&input))
-        .await?;
-    Ok(())
-}
-
-impl Runtime {
-    /// Reads the advisory safe-continuation status for a durably blocked run.
-    /// Store rechecks eligibility atomically when an explicit continuation is admitted.
-    ///
-    /// # Errors
-    /// Returns an error if the runtime is shutting down or Store cannot read the run status.
-    pub async fn blocked_run_resume_status(
-        &self,
-        run: RunId,
-    ) -> Result<Option<BlockedRunResumeStatus>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.blocked_run_resume_status(run))
-            .await
-    }
 }

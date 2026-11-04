@@ -1153,7 +1153,6 @@ fn render_schedule_and_seat(
         .child(
             div()
                 .id(format!("routine-schedule-{routine_id}"))
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(META_SIZE))
@@ -1170,7 +1169,6 @@ fn render_schedule_and_seat(
         .child(
             div()
                 .id(format!("routine-seat-{routine_id}"))
-                .flex_1()
                 .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
                 .min_w_0()
                 .truncate()
@@ -1218,13 +1216,14 @@ fn wide_routine_row_content(
 
 fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
     match recurrence {
-        hull_core::Recurrence::OneOff { at } => format!(
-            "Once · {} {}",
-            at.as_utc()
-                .with_timezone(&chrono::Local)
-                .format("%a %-I:%M %p"),
-            local_zone_label()
-        ),
+        hull_core::Recurrence::OneOff { at } => {
+            let at_utc = at.as_utc();
+            format!(
+                "Once · {} {}",
+                at_utc.with_timezone(&chrono::Local).format("%a %-I:%M %p"),
+                local_zone_label_at(at_utc)
+            )
+        }
         hull_core::Recurrence::Daily { at_local, zone } => {
             let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
             append_zone_label(&schedule, zone.name())
@@ -1248,25 +1247,56 @@ pub(super) fn append_zone_label(schedule: &str, zone: &str) -> String {
     format!("{schedule} {}", short_zone_label(zone))
 }
 
-fn local_zone_label() -> String {
-    short_zone_label(
-        jiff::tz::TimeZone::system()
-            .iana_name()
-            .unwrap_or("Etc/UTC"),
-    )
+fn local_zone_label_at(at_utc: chrono::DateTime<chrono::Utc>) -> String {
+    let system_zone = jiff::tz::TimeZone::system();
+    let offset_seconds = at_utc
+        .with_timezone(&chrono::Local)
+        .offset()
+        .local_minus_utc();
+    local_zone_label(system_zone.iana_name(), offset_seconds)
+}
+
+pub(super) fn local_zone_label(zone_name: Option<&str>, offset_seconds: i32) -> String {
+    zone_name
+        .and_then(recognized_short_zone_label)
+        .map_or_else(|| utc_offset_label(offset_seconds), str::to_owned)
+}
+
+pub(super) fn utc_offset_label(offset_seconds: i32) -> String {
+    if offset_seconds == 0 {
+        return "UTC".to_owned();
+    }
+
+    let sign = if offset_seconds < 0 { "-" } else { "+" };
+    let magnitude = offset_seconds.unsigned_abs();
+    let hours = magnitude / 3_600;
+    let minutes = (magnitude % 3_600) / 60;
+    let seconds = magnitude % 60;
+
+    match (minutes, seconds) {
+        (0, 0) => format!("UTC{sign}{hours}"),
+        (_, 0) => format!("UTC{sign}{hours}:{minutes:02}"),
+        _ => format!("UTC{sign}{hours}:{minutes:02}:{seconds:02}"),
+    }
 }
 
 pub(super) fn short_zone_label(zone: &str) -> String {
-    let label = match zone {
+    recognized_short_zone_label(zone).map_or_else(
+        || zone.rsplit('/').next().unwrap_or(zone).replace('_', " "),
+        str::to_owned,
+    )
+}
+
+fn recognized_short_zone_label(zone: &str) -> Option<&'static str> {
+    Some(match zone {
         "America/Los_Angeles" | "America/Vancouver" | "America/Tijuana" => "PT",
         "America/Denver" | "America/Edmonton" | "America/Boise" => "MT",
         "America/Chicago" | "America/Winnipeg" | "America/Mexico_City" => "CT",
         "America/New_York" | "America/Toronto" | "America/Detroit" => "ET",
         "America/Phoenix" => "MST",
         "Etc/UTC" | "UTC" => "UTC",
-        _ => return zone.rsplit('/').next().unwrap_or(zone).replace('_', " "),
-    };
-    label.to_owned()
+        _ => return None,
+    })
 }
 
 fn next_run_label(
@@ -1295,13 +1325,11 @@ fn next_run_label(
             let Some(resolved_at) = due.resolved_at else {
                 return "No next run".to_owned();
             };
+            let at_utc = resolved_at.as_utc();
             format!(
                 "Next: {} {}",
-                resolved_at
-                    .as_utc()
-                    .with_timezone(&chrono::Local)
-                    .format("%a %-I:%M %p"),
-                local_zone_label()
+                at_utc.with_timezone(&chrono::Local).format("%a %-I:%M %p"),
+                local_zone_label_at(at_utc)
             )
         }
         NominalScheduledOccurrenceKey::Recurring {

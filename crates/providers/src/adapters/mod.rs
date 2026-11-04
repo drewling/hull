@@ -26,7 +26,7 @@ pub use anthropic_oauth::{
     KeychainAnthropicOAuthStore,
 };
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
-pub use keychain::{CredentialStoreError, KeychainCredentialStore};
+
 pub use openai::OpenAiAdapter;
 pub use openai_siwc::{
     KeychainOpenAiSiwcStore, OpenAiSiwcError, OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt,

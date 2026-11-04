@@ -1190,7 +1190,7 @@ pub(super) struct SummaryRequest {
     pub effort: Option<ProviderEffort>,
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
-    pub dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
+    pub dispatch_context: crate::dispatch_certainty::ProviderDispatchContext,
 }
 
 pub(super) struct LoadSummaryCandidateRequest {

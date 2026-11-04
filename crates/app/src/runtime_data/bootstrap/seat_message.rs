@@ -17,18 +17,6 @@ impl RuntimeProjectData {
         if text.is_empty() || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
-        if let Some(query) = hull_runtime::commands::parse_saved_compact_query(&text)
-            .map_err(|error| error.to_string())?
-        {
-            let notice = self.saved_compact_notice(seat, query.after).await?;
-            return Ok(SeatMessageResult::LocalNotice(notice));
-        }
-        if let Some(command) = hull_runtime::commands::parse_compact_retry_command(&text)
-            .map_err(|error| error.to_string())?
-        {
-            self.retry_compact_seat_context(seat, command).await?;
-            return Ok(SeatMessageResult::Compacted);
-        }
         if let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
             .map_err(|error| error.to_string())?
         {

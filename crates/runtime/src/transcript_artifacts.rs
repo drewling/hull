@@ -325,22 +325,6 @@ pub(crate) fn verify_private_artifact_beneath(
     }
 }
 
-pub(crate) fn read_bounded_private_artifact_beneath(
-    artifact_root: &Path,
-    relative_path: &hull_core::ProjectRelativePath,
-    max_bytes: u64,
-) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-    #[cfg(unix)]
-    {
-        checkpoint_artifact::read_bounded_beneath(artifact_root, relative_path, max_bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (artifact_root, relative_path, max_bytes);
-        Err(CheckpointArtifactReadError::Unsafe)
-    }
-}
-
 pub(crate) fn read_checkpoint_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -869,15 +853,7 @@ mod checkpoint_artifact {
         artifact_root: &Path,
         relative_path: &hull_core::ProjectRelativePath,
     ) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-        read::read_beneath_classified(artifact_root, relative_path, None)
-    }
-
-    pub(super) fn read_bounded_beneath(
-        artifact_root: &Path,
-        relative_path: &hull_core::ProjectRelativePath,
-        max_bytes: u64,
-    ) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-        read::read_beneath_classified(artifact_root, relative_path, Some(max_bytes))
+        read::read_beneath_classified(artifact_root, relative_path)
     }
 
     fn is_not_found(error: &RuntimeError) -> bool {

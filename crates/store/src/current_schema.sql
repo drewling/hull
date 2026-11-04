@@ -8,14 +8,6 @@ CREATE TABLE attempts(
     provider_dispatch_certainty TEXT CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN ('not_dispatched','may_have_dispatched')),
     PRIMARY KEY(run_id,attempt_id)
 );
-CREATE TABLE blocked_run_resumes(
-    run_id TEXT PRIMARY KEY REFERENCES runs(id),
-    attempt_id TEXT NOT NULL,
-    transcript_high_water INTEGER CHECK(transcript_high_water IS NULL OR transcript_high_water >= 0),
-    transcript_fingerprint TEXT NOT NULL,
-    block_command_id TEXT NOT NULL UNIQUE REFERENCES receipts(command_id),
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
-);
 CREATE TABLE context_compaction_checkpoint_invalidations(
     project_id TEXT NOT NULL,
     seat_id TEXT NOT NULL,
@@ -136,12 +128,6 @@ CREATE TABLE human_control_state(
     control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
     expires_at TEXT,
     PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE manual_compact_caller_requests(
-    command_id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
-    binding_json TEXT NOT NULL CHECK(length(CAST(binding_json AS BLOB)) <= 8192)
 );
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
@@ -518,7 +504,6 @@ CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_
 CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX held_deliveries_by_project_seat_sequence ON held_deliveries(project_id,seat_id,sequence);
-CREATE INDEX manual_compact_caller_requests_by_seat ON manual_compact_caller_requests(project_id,seat_id,command_id);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
@@ -534,9 +519,3 @@ CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
 CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
 CREATE INDEX user_model_sources_by_registration ON user_model_sources(model_id,registered_revision,source_id);
-CREATE TRIGGER blocked_run_resumes_reject_generic_attempts
-BEFORE INSERT ON attempts
-WHEN EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=NEW.run_id)
-BEGIN
-    SELECT RAISE(ABORT, 'blocked run requires explicit safe admission');
-END;

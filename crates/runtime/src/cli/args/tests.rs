@@ -131,7 +131,23 @@ fn parser_accepts_explicit_voice_model_install_command() {
 #[test]
 fn parser_rejects_unknown_commands_with_usage() {
     let error = parse_args(&["unknown".into()]).unwrap_err();
-    assert!(error.0.contains("Usage: hull"));
+    assert_eq!(
+        error.0,
+        "unknown command 'unknown'. Run 'hull --help' for usage."
+    );
+    assert!(is_usage_error(&error.0));
+    assert!(!error.0.contains("Usage: hull [--json]"));
+}
+
+#[test]
+fn parser_explains_bare_seat_command_without_dumping_full_usage() {
+    let error = parse_args(&["seat".into()]).unwrap_err();
+
+    assert_eq!(
+        error.0,
+        "missing seat ID and command. Run 'hull --help' for usage."
+    );
+    assert!(is_usage_error(&error.0));
 }
 
 #[test]

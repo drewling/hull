@@ -51,7 +51,12 @@ pub(crate) fn empty_state(
                 .size(px(ICON_SIZE))
                 .text_color(theme.text_faint),
         )
-        .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
+        .child(
+            div()
+                .mt(px(spacing::SM))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(title),
+        )
         .child(
             div()
                 .text_size(px(META_SIZE))

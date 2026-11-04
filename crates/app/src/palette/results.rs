@@ -145,8 +145,7 @@ pub(crate) fn app_palette_results_with_control(
         } else {
             "No seat selected".to_owned()
         });
-    let runtime_unavailable =
-        Availability::Unavailable("Runtime actions are not available yet".to_owned());
+    let runtime_unavailable = Availability::Unavailable("Actions are not available yet".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
@@ -284,7 +283,7 @@ pub(crate) fn append_prompt_command_diagnostics(
         PaletteResultId::PromptCommandDiagnostics,
         "Commands and skills",
         label,
-        "Press Enter to view paths and reasons".to_owned(),
+        "Check the command and skill definitions.".to_owned(),
         &["malformed", "invalid", "duplicate", "shadowed"],
         None,
         Availability::Unavailable(details),
@@ -418,14 +417,14 @@ fn take_control_availability(
     match selected_seat.map(|seat| seat.status) {
         None => no_seat.to_owned(),
         Some(crate::fixtures::AppSeatStatus::Stale) => Availability::Unavailable(if disconnected {
-            "Runtime disconnected".to_owned()
+            "Hull is disconnected".to_owned()
         } else {
             "Seat is offline".to_owned()
         }),
         Some(crate::fixtures::AppSeatStatus::Human) => {
             Availability::Unavailable("You already have control".to_owned())
         }
-        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
+        Some(_) if disconnected => Availability::Unavailable("Hull is disconnected".to_owned()),
         Some(_) => match control_state {
             Some(state) if state.can_take_control => Availability::Available,
             Some(state) if state.presentation == ControlPresentation::TakingControl => {
@@ -467,11 +466,6 @@ fn hand_back_control_availability(
 }
 
 fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
-    let recent_projects = if snapshot.recent_projects.is_empty() {
-        "Open a project from disk".to_owned()
-    } else {
-        format!("Recent projects: {}", snapshot.recent_projects.join(", "))
-    };
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::SwitchProject),
@@ -490,10 +484,10 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
             PaletteResultId::Command(PaletteCommandId::OpenProject),
             "Projects",
             "Open project…".to_owned(),
-            recent_projects,
+            "Choose a project folder".to_owned(),
             &["browse", "folder"],
             None,
-            Availability::Unavailable("Project opening is not available yet".to_owned()),
+            Availability::Available,
         ),
     ]
 }

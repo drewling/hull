@@ -49,7 +49,7 @@ async fn tokio_main() -> ExitCode {
     match Box::pin(run(args)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {
-            let usage_error = message == cli::usage();
+            let usage_error = cli::is_usage_error(&message);
             if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")
             {
                 println!(
@@ -82,26 +82,7 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "auth") {
-        let auth_args = args
-            .iter()
-            .filter(|arg| *arg != "--json")
-            .cloned()
-            .collect::<Vec<_>>();
-        let command =
-            auth::parse_args(&auth_args).map_err(|error| (error.to_string(), json_output))?;
-        let data_dir = env::var_os("HULL_DATA_DIR")
-            .map(PathBuf::from)
-            .map_or_else(cli::default_data_dir, Ok)
-            .map_err(|error| (error.to_string(), json_output))?;
-        let value = execute_auth(&data_dir, command)
-            .await
-            .map_err(|error| (error.clone(), json_output))?;
-        println!(
-            "{}",
-            cli::render_output(&value, json_output)
-                .map_err(|error| (error.to_string(), json_output))?
-        );
-        return Ok(());
+        return run_auth(&args, json_output).await;
     }
     let request = cli::parse_args(&args)
         .map_err(|error| (error.to_string(), args.iter().any(|arg| arg == "--json")))?;
@@ -178,6 +159,33 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     Ok(())
 }
 
+async fn run_auth(args: &[String], json_output: bool) -> Result<(), (String, bool)> {
+    let auth_args = args
+        .iter()
+        .filter(|arg| *arg != "--json")
+        .cloned()
+        .collect::<Vec<_>>();
+    let command = auth::parse_args(&auth_args).map_err(|error| (error.to_string(), json_output))?;
+    let human_auth_status = matches!(&command, AuthCommand::Status) && !json_output;
+    let data_dir = env::var_os("HULL_DATA_DIR")
+        .map(PathBuf::from)
+        .map_or_else(cli::default_data_dir, Ok)
+        .map_err(|error| (error.to_string(), json_output))?;
+    let value = execute_auth(&data_dir, command)
+        .await
+        .map_err(|error| (error.clone(), json_output))?;
+    if human_auth_status {
+        println!("{}", render_auth_status(&value));
+    } else {
+        println!(
+            "{}",
+            cli::render_output(&value, json_output)
+                .map_err(|error| (error.to_string(), json_output))?
+        );
+    }
+    Ok(())
+}
+
 fn print_voice_install_help(args: &[String]) -> bool {
     if !args
         .iter()
@@ -200,8 +208,7 @@ async fn open_command_runtime(
         CliCommand::SeatSend { text, .. }
             if cli::is_help_request(text)
                 || cli::is_init_request(text)
-                || cli::is_undo_request(text)
-                || hull_runtime::commands::is_saved_compact_request(text) =>
+                || cli::is_undo_request(text) =>
         {
             cli::open_help_runtime(data_dir).await
         }
@@ -356,5 +363,135 @@ fn provider_name(provider: AuthProvider) -> &'static str {
     match provider {
         AuthProvider::OpenAi => "openai",
         AuthProvider::Anthropic => "anthropic",
+    }
+}
+
+fn render_auth_status(value: &serde_json::Value) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    render_auth_status_at(value, now)
+}
+
+fn render_auth_status_at(value: &serde_json::Value, now: u64) -> String {
+    let Some(providers) = value.get("providers").and_then(serde_json::Value::as_array) else {
+        return "Provider status is unavailable.".to_owned();
+    };
+
+    let lines = providers
+        .iter()
+        .map(|status| {
+            let provider = status
+                .get("provider")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("provider");
+            let label = match status.get("route").and_then(serde_json::Value::as_str) {
+                Some(route) => format!("{provider} ({route})"),
+                None => provider.to_owned(),
+            };
+            let description = if status
+                .get("configured")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+            {
+                "not configured".to_owned()
+            } else if status.get("signed_in").and_then(serde_json::Value::as_bool) != Some(true) {
+                "not signed in".to_owned()
+            } else if let Some(expires_at) = status
+                .get("expires_at_unix_seconds")
+                .and_then(serde_json::Value::as_u64)
+            {
+                format!("signed in, {}", format_auth_expiry(expires_at, now))
+            } else {
+                "signed in, expiry unknown".to_owned()
+            };
+            format!("{label}: {description}")
+        })
+        .collect::<Vec<_>>();
+
+    if lines.is_empty() {
+        "No provider status is available.".to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn format_auth_expiry(expires_at: u64, now: u64) -> String {
+    let remaining = expires_at.saturating_sub(now);
+    if remaining == 0 {
+        return "expired".to_owned();
+    }
+    if remaining < 60 {
+        return format!("expires in {remaining}s");
+    }
+    if remaining < 3_600 {
+        return format!("expires in {}m", remaining.div_ceil(60));
+    }
+    if remaining < 86_400 {
+        let hours = remaining / 3_600;
+        let minutes = (remaining % 3_600) / 60;
+        return if minutes == 0 {
+            format!("expires in {hours}h")
+        } else {
+            format!("expires in {hours}h {minutes}m")
+        };
+    }
+    let days = remaining / 86_400;
+    let hours = (remaining % 86_400) / 3_600;
+    if hours == 0 {
+        format!("expires in {days}d")
+    } else {
+        format!("expires in {days}d {hours}h")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_auth_expiry, render_auth_status, render_auth_status_at};
+    use serde_json::json;
+
+    #[test]
+    fn auth_status_shows_expiry_as_a_relative_time_without_raw_timestamps() {
+        let value = json!({
+            "providers": [
+                {
+                    "provider": "openai",
+                    "route": "main",
+                    "configured": true,
+                    "signed_in": true,
+                    "expires_at_unix_seconds": 4_600
+                },
+                {
+                    "provider": "anthropic",
+                    "route": null,
+                    "configured": false,
+                    "signed_in": false,
+                    "expires_at_unix_seconds": null
+                }
+            ]
+        });
+
+        let rendered = render_auth_status_at(&value, 1_000);
+
+        assert_eq!(
+            rendered,
+            "openai (main): signed in, expires in 1h\nanthropic: not configured"
+        );
+        assert!(!rendered.contains("expires_at_unix_seconds"));
+    }
+
+    #[test]
+    fn auth_expiry_handles_expired_and_near_expiry_sessions() {
+        assert_eq!(format_auth_expiry(9, 10), "expired");
+        assert_eq!(format_auth_expiry(1_030, 1_000), "expires in 30s");
+    }
+
+    #[test]
+    fn malformed_auth_status_degrades_to_a_short_message() {
+        assert_eq!(
+            render_auth_status(&json!({})),
+            "Provider status is unavailable."
+        );
     }
 }

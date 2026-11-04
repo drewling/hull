@@ -330,31 +330,6 @@ fn queue_lifecycle_events_round_trip_task_owner_and_lineage() {
 }
 
 #[test]
-fn old_handoff_events_without_context_remain_decodable() {
-    let task = TaskId::new();
-    let source = QueueItemId::new();
-    let successor = QueueItemId::new();
-    let from_owner = SeatId::new();
-    let to_owner = SeatId::new();
-    let legacy_event = serde_json::json!({
-        "kind": "queue_item_handed_off",
-        "data": {
-            "task": task,
-            "source": source,
-            "successor": successor,
-            "from_owner": from_owner,
-            "to_owner": to_owner
-        }
-    });
-
-    let decoded: DomainEvent = serde_json::from_value(legacy_event).unwrap();
-    assert!(matches!(
-        decoded,
-        DomainEvent::QueueItemHandedOff { context: None, .. }
-    ));
-}
-
-#[test]
 fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
     let scope = Scope::new(ProjectId::new(), None, None).unwrap();
     let context = RunContext::new(

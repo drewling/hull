@@ -415,7 +415,7 @@ impl AppShell {
         let Some(data) = self.host_runtime_data() else {
             self.away.presence_work = PresenceWorkState::Idle;
             self.away.status_error =
-                Some("Away status is unavailable until Runtime connects.".to_owned());
+                Some("Away status is unavailable until Hull connects.".to_owned());
             cx.notify();
             return;
         };
@@ -433,7 +433,7 @@ impl AppShell {
         }
         let Some(policy) = self.away.policy.clone() else {
             self.away.status_error =
-                Some("Away status is unknown. Refresh Runtime before changing it.".to_owned());
+                Some("Away status is unknown. Refresh Hull before changing it.".to_owned());
             cx.notify();
             return;
         };
@@ -447,7 +447,7 @@ impl AppShell {
         }
         let Some(data) = self.host_runtime_data() else {
             self.away.status_error =
-                Some("Away status is unavailable until Runtime connects.".to_owned());
+                Some("Away status is unavailable until Hull connects.".to_owned());
             cx.notify();
             return;
         };
@@ -889,25 +889,12 @@ impl AppShell {
     ) -> Option<gpui::Div> {
         let incomplete = self.away.briefing_incomplete.as_ref()?;
         let mut message = format!(
-            "An event payload of {} bytes exceeds the {}-byte limit in project {} at cursor {}. Readable results from the scanned scope are shown. {} projects were fully scanned and {} were not fully scanned. No safe continuation is available.",
-            incomplete.payload_bytes,
-            incomplete.payload_limit_bytes,
-            incomplete.blocked_project,
-            incomplete.blocked_cursor.get(),
+            "One recorded event was too large to read, so some activity may be missing. {} projects were checked in full and {} were not.",
             incomplete.fully_scanned_projects.len(),
             incomplete.projects_not_fully_scanned.len(),
         );
-        let unscanned_projects = incomplete
-            .projects_not_fully_scanned
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        message.push_str(" Not fully scanned project IDs: ");
-        message.push_str(&unscanned_projects);
-        message.push('.');
         if incomplete.tool_activity_may_be_incomplete {
-            message.push_str(" Tool activity summaries may also be incomplete.");
+            message.push_str(" Tool activity may be incomplete too.");
         }
         let mut notice = div()
             .flex()
@@ -924,7 +911,7 @@ impl AppShell {
                     .label(if self.away.page_loading {
                         "Retrying…"
                     } else {
-                        "Retry from beginning"
+                        "Try again"
                     })
                     .small()
                     .ghost()
@@ -1159,8 +1146,27 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
             div()
                 .w_full()
                 .min_w_0()
+                .truncate()
                 .text_size(px(BODY_SIZE))
                 .child(summary.clone()),
+        );
+    }
+    if let Some(reason) = &item.reason {
+        facts = facts.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.text_faint)
+                        .child("Why"),
+                )
+                .child(div().min_w_0().line_clamp(2).child(reason.clone())),
         );
     }
     if let Some(detail) = &item.detail {
@@ -1170,10 +1176,11 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .min_w_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
+                .line_clamp(2)
                 .child(detail.clone()),
         );
     }
-    if item.summary.is_none() && item.detail.is_none() {
+    if item.summary.is_none() && item.detail.is_none() && item.reason.is_none() {
         facts = facts.child(
             empty_state_note("No details recorded.", theme)
                 .w_full()

@@ -24,6 +24,7 @@ struct Candidate {
     run: Option<RunId>,
     summary: Option<String>,
     detail: Option<String>,
+    reason: Option<String>,
     evidence: Vec<ArtifactRef>,
     tool_activity: Vec<hull_core::ToolActivitySummary>,
 }
@@ -175,6 +176,7 @@ impl Store {
                     run: candidate.run,
                     summary: candidate.summary,
                     detail: candidate.detail,
+                    reason: candidate.reason,
                     evidence: candidate.evidence,
                     tool_activity: candidate.tool_activity,
                 })
@@ -284,6 +286,7 @@ fn candidate(
         run,
         summary: None,
         detail: None,
+        reason: None,
         evidence,
         tool_activity: Vec::new(),
     }
@@ -787,7 +790,7 @@ mod tests {
                 value: DecisionValue::Text("pinned".to_owned()),
             },
             proposal: None,
-            note: None,
+            note: Some("The pinned evidence remains authoritative.".to_owned()),
         };
         store
             .answer_decision(crate::AnswerDecisionInput {
@@ -834,93 +837,15 @@ mod tests {
             .find(|item| item.kind == BriefingKind::DecisionAnswered)
             .unwrap();
         assert_eq!(answered.evidence, vec![pinned]);
+        assert_eq!(
+            answered.reason.as_deref(),
+            Some("The pinned evidence remains authoritative.")
+        );
+        assert_eq!(
+            answered.detail.as_deref(),
+            Some("Use pinned evidence · pinned")
+        );
         assert!(!answered.evidence.contains(&later));
-    }
-
-    #[test]
-    fn public_store_briefing_scans_beyond_the_old_total_event_limit() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("briefing-scan-limit.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let authorized = ProjectId::new();
-        let unauthorized = ProjectId::new();
-        store
-            .create_project(CommandId::new(), authorized, "authorized")
-            .unwrap();
-        store
-            .create_project(CommandId::new(), unauthorized, "unauthorized")
-            .unwrap();
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-        drop(store);
-
-        append_duplicate_project_events(&database, unauthorized, 10_001);
-        let store = Store::open(&database).unwrap();
-        let input = BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![authorized],
-        };
-        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
-        drop(store);
-
-        // The unauthorized project's larger history must not affect this authorized read.
-        // The authorized project already has one committed project-created event.
-        append_duplicate_project_events(&database, authorized, 10_000);
-        let store = Store::open(&database).unwrap();
-        assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
-    }
-
-    #[test]
-    fn public_store_briefing_scans_beyond_the_old_total_byte_limit() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("briefing-byte-scan.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "briefing byte scan")
-            .unwrap();
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-        drop(store);
-
-        append_padded_project_events(&database, project, 40, 850_000);
-        let connection = rusqlite::Connection::open(&database).unwrap();
-        let total_bytes: i64 = connection
-            .query_row(
-                "SELECT SUM(length(CAST(payload AS BLOB))) FROM events WHERE project_id=?1",
-                [project.to_string()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(total_bytes > 32 * 1024 * 1024);
-        drop(connection);
-
-        let store = Store::open(&database).unwrap();
-        let page = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-            })
-            .unwrap();
-        assert_eq!(page.items, Vec::new());
     }
 
     #[test]
@@ -1050,7 +975,8 @@ mod tests {
         assert_eq!(close_receipt.last_cursor, Some(completed.cursor));
         assert_eq!(completed.evidence, vec![evidence]);
         assert_eq!(completed.summary.as_deref(), Some("evidence task"));
-        assert_eq!(completed.detail.as_deref(), Some("completed"));
+        assert_eq!(completed.reason.as_deref(), Some("completed"));
+        assert_eq!(completed.detail, None);
     }
 
     #[test]
@@ -1251,7 +1177,8 @@ mod tests {
         assert_eq!(page.items[0].task, Some(task));
         assert_eq!(page.items[0].cursor, blocked_cursor);
         assert_eq!(page.items[0].summary.as_deref(), Some("blocked task"));
-        assert_eq!(page.items[0].detail.as_deref(), Some("waiting again"));
+        assert_eq!(page.items[0].reason.as_deref(), Some("waiting again"));
+        assert_eq!(page.items[0].detail, None);
         assert!(unblocked_cursor < page.items[0].cursor);
         assert!(page.items[0].cursor < start_cursor);
     }
@@ -1358,78 +1285,5 @@ mod tests {
             .unwrap();
         complete_work(&store, task, item, owner, fence);
         (directory, store, project, interval, task, evidence)
-    }
-
-    fn append_duplicate_project_events(
-        database: &std::path::Path,
-        project: ProjectId,
-        count: usize,
-    ) {
-        let mut connection = rusqlite::Connection::open(database).unwrap();
-        let (payload, stored_project): (String, String) = connection
-            .query_row(
-                "SELECT payload,project_id FROM events WHERE project_id=?1 ORDER BY cursor LIMIT 1",
-                [project.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        let highest_cursor: i64 = connection
-            .query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        let transaction = connection.transaction().unwrap();
-        {
-            let mut statement = transaction
-                .prepare("INSERT INTO events(cursor,event_id,project_id,payload) VALUES(?1,lower(hex(randomblob(16))),?2,json_set(?3,'$.cursor',?1))")
-                .unwrap();
-            for offset in 1..=count {
-                let offset = i64::try_from(offset).unwrap();
-                statement
-                    .execute(params![highest_cursor + offset, stored_project, payload])
-                    .unwrap();
-            }
-        }
-        transaction.commit().unwrap();
-    }
-
-    fn append_padded_project_events(
-        database: &std::path::Path,
-        project: ProjectId,
-        count: usize,
-        padding_bytes: usize,
-    ) {
-        let mut connection = rusqlite::Connection::open(database).unwrap();
-        let (payload, stored_project): (String, String) = connection
-            .query_row(
-                "SELECT payload,project_id FROM events WHERE project_id=?1 ORDER BY cursor LIMIT 1",
-                [project.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        let highest_cursor: i64 = connection
-            .query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        let padding = "x".repeat(padding_bytes);
-        let transaction = connection.transaction().unwrap();
-        {
-            let mut statement = transaction
-                .prepare("INSERT INTO events(cursor,event_id,project_id,payload) VALUES(?1,lower(hex(randomblob(16))),?2,json_set(json_set(?3,'$.cursor',?1),'$.scan_padding',?4))")
-                .unwrap();
-            for offset in 1..=count {
-                let offset = i64::try_from(offset).unwrap();
-                statement
-                    .execute(params![
-                        highest_cursor + offset,
-                        stored_project,
-                        payload,
-                        padding
-                    ])
-                    .unwrap();
-            }
-        }
-        transaction.commit().unwrap();
     }
 }

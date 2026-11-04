@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod away;
-mod blocked_run;
 mod briefing;
 mod completed_outcome_landing;
 mod context_compaction;
 mod decision;
+mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
@@ -37,7 +37,6 @@ mod generation_admission;
 mod host_conversation;
 mod human_control;
 mod lifecycle;
-mod manual_compact_caller;
 mod manual_context_compaction;
 mod mission_usage;
 mod persistence;
@@ -77,10 +76,6 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
-pub use blocked_run::{
-    BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeStatus,
-    BlockedRunResumeUnavailableReason, ProviderDispatchCertainty, ResumeBlockedGenerateInput,
-};
 pub use completed_outcome_landing::{
     CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
@@ -109,7 +104,6 @@ pub use host_conversation::{
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
@@ -709,21 +703,6 @@ pub enum WakeState {
     Stopped,
 }
 
-fn ensure_no_blocked_run_resume(
-    transaction: &rusqlite::Transaction<'_>,
-    run: RunId,
-) -> Result<(), StoreError> {
-    let is_blocked_resume: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=?1)",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if is_blocked_resume {
-        return Err(StoreError::InvalidTransition);
-    }
-    Ok(())
-}
-
 fn start_attempt_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     command_id: CommandId,
@@ -737,7 +716,6 @@ fn start_attempt_in_transaction(
         fence,
         initial_dispatch_certainty,
     } = admission;
-    ensure_no_blocked_run_resume(transaction, run)?;
     let (project, retrying_interrupted_run) =
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;

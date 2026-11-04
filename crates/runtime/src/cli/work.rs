@@ -474,7 +474,6 @@ fn run_state_name(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
         RunState::Interrupted => "interrupted",
-        RunState::Blocked => "blocked",
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
