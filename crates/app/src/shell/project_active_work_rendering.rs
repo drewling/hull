@@ -168,7 +168,7 @@ fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
     const EMPTY: [&str; 4] = [
         "Scope unknown",
         "Scope unavailable",
-        "No pending obligations",
+        "Nothing queued",
         "No recorded running seats",
     ];
     [scope, pending, running]
@@ -308,20 +308,20 @@ fn pending_obligations_label(
 ) -> String {
     match availability {
         hull_core::ViewAvailability::Available(pending) if pending.count == 0 => {
-            "No pending obligations".to_owned()
+            "Nothing queued".to_owned()
         }
         hull_core::ViewAvailability::Available(pending) => format!(
-            "{} pending {}",
+            "{} {}",
             pending.count,
             if pending.count == 1 {
-                "obligation"
+                "queued request"
             } else {
-                "obligations"
+                "queued requests"
             }
         ),
-        hull_core::ViewAvailability::Unknown => "Pending obligations unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Pending obligations unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Pending obligations not supported".to_owned(),
+        hull_core::ViewAvailability::Unknown => "Queue unknown".to_owned(),
+        hull_core::ViewAvailability::Unavailable => "Queue unavailable".to_owned(),
+        hull_core::ViewAvailability::Unsupported => "Queue not supported".to_owned(),
     }
 }
 
@@ -408,15 +408,15 @@ mod tests {
         assert_eq!(
             active_work_meta(
                 "Scope unavailable",
-                "1 pending obligation",
+                "1 queued request",
                 "No recorded running seats"
             ),
-            "1 pending obligation"
+            "1 queued request"
         );
         assert_eq!(
             active_work_meta(
                 "Scope unknown",
-                "No pending obligations",
+                "Nothing queued",
                 "No recorded running seats"
             ),
             ""
@@ -545,7 +545,7 @@ mod tests {
         );
         assert_eq!(
             pending_obligations_label(&item.pending_obligations),
-            "1 pending obligation"
+            "1 queued request"
         );
         assert_eq!(
             running_seats_label(
