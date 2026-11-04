@@ -283,7 +283,7 @@ pub(crate) fn append_prompt_command_diagnostics(
         PaletteResultId::PromptCommandDiagnostics,
         "Commands and skills",
         label,
-        "Press Enter to view paths and reasons".to_owned(),
+        "Check the command and skill definitions.".to_owned(),
         &["malformed", "invalid", "duplicate", "shadowed"],
         None,
         Availability::Unavailable(details),
