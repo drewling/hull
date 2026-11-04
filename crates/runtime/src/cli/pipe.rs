@@ -77,7 +77,9 @@ pub async fn run_pipe_prompt(
         .await?
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
-        CliError("No provider route is configured. Add one in Settings > Providers, then retry.".into())
+        CliError(
+            "No provider route is configured. Add one in Settings > Providers, then retry.".into(),
+        )
     })?;
     let summary = route_config
         .route_summaries
