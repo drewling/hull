@@ -1599,4 +1599,48 @@ mod tests {
             Err(StoreError::StaleFence)
         ));
     }
+
+    #[test]
+    fn compaction_transcript_commit_rejects_superseded_owner() {
+        let running = running_run();
+        {
+            let connection = running.store.inner.connection.lock().unwrap();
+            connection
+                .execute(
+                    "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
+                    rusqlite::params![chrono::Utc::now().to_rfc3339(), running.seat.to_string()],
+                )
+                .unwrap();
+        }
+        running
+            .store
+            .acquire_owner(
+                running.project,
+                running.seat,
+                "replacement-owner",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap();
+
+        let result = running.store.commit_transcript_for_current_owner(
+            CommandId::new(),
+            running.run,
+            ArtifactRef {
+                path: ProjectRelativePath::new("transcript/summary.json").unwrap(),
+                content_hash: ContentHash::sha256(b"summary"),
+                media_type: Some("application/json".to_owned()),
+            },
+            1,
+            running.fence,
+        );
+
+        assert!(matches!(result, Err(StoreError::StaleFence)));
+        assert!(
+            running
+                .store
+                .transcripts_for_run(running.run)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
