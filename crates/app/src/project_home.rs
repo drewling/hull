@@ -3,8 +3,8 @@
 mod root_recovery;
 
 use crate::shell::runtime_data::{
-    ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectRecoveryIssue,
-    ProjectRootRecoveryOutcome, ProjectSelection,
+    ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
+    ProjectSelection,
 };
 use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatUsage, SeatView, SeatViewSnapshot,
@@ -275,7 +275,6 @@ pub(crate) struct ProjectHomeModel {
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
-    pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
     pub mission_usage: ProjectHomeSection<SeatUsage>,
@@ -287,7 +286,6 @@ pub(crate) struct ProjectHomeModel {
     mission_tree_cursor: Option<hull_core::EventCursor>,
     active_work_cursor: Option<hull_core::EventCursor>,
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
-    todo_plans_cursor: Option<hull_core::EventCursor>,
     needs_you_cursor: Option<hull_core::EventCursor>,
 }
 
@@ -358,7 +356,6 @@ impl ProjectHomeModel {
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
-            todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
             mission_usage: ProjectHomeSection::Loading,
@@ -370,7 +367,6 @@ impl ProjectHomeModel {
             mission_tree_cursor: None,
             active_work_cursor: None,
             active_work_seat_freshness: None,
-            todo_plans_cursor: None,
             needs_you_cursor: None,
         }
     }
@@ -549,15 +545,12 @@ impl ProjectHomeModel {
             active_work,
             lead_designation,
             needs_you,
-            todo_plans,
             folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
             observed_at,
             ..
         } = outcome;
-        let apply_todo_plans =
-            home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
         let apply_lead_designation =
             home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
         let apply_mission_tree = match &mission_tree {
@@ -619,14 +612,6 @@ impl ProjectHomeModel {
                 }
                 Err(_) => {}
             }
-        }
-
-        if apply_todo_plans {
-            self.todo_plans = match todo_plans {
-                Ok(plans) => ProjectHomeSection::Ready(plans),
-                Err(error) => ProjectHomeSection::Failed(error),
-            };
-            self.todo_plans_cursor = snapshot_cursor;
         }
 
         self.apply_needs_you(
@@ -987,7 +972,6 @@ mod tests {
         let stale = home_outcome(
             earlier_project_home,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         let mut home = ProjectHomeModel::new(scoped, "Project");
 
@@ -1007,7 +991,6 @@ mod tests {
         let failed = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         assert!(home.apply_sections(failed, true));
         assert_eq!(
@@ -1026,7 +1009,6 @@ mod tests {
         let mut unknown = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         let mut roster = project_roster(project, "Project", 0);
         roster.project.root = Some(std::path::PathBuf::from("/original/project"));
@@ -1041,7 +1023,6 @@ mod tests {
         let mut confirmed = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         let mut roster = project_roster(project, "Project", 0);
         roster.project.root = Some(std::path::PathBuf::from("/original/project"));
@@ -1083,7 +1064,6 @@ mod tests {
         let mut outcome = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         let mut roster = project_roster(project, "Project", 1);
         roster.project.root = Some(std::path::PathBuf::from("/restored/project"));
@@ -1109,7 +1089,6 @@ mod tests {
         let mut outcome = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
-            Ok(Vec::new()),
         );
         let mut roster = project_roster(project, "Project", 1);
         roster.project.root = Some(std::path::PathBuf::from("/original/project"));
@@ -1423,10 +1402,7 @@ mod tests {
             snapshot_a.cursor,
             Some(snapshot_b_cursor),
         ));
-        assert!(home.apply_sections(
-            home_outcome(selection, snapshot_b, Err(ProjectLoadError::Busy)),
-            true,
-        ));
+        assert!(home.apply_sections(home_outcome(selection, snapshot_b,), true,));
         let newer_cost = home.cost.clone();
 
         // Event projection B has been applied, but the page ack may still be at A while the
@@ -1434,20 +1410,13 @@ mod tests {
         let may_apply_a =
             home_seat_snapshot_is_current(Some(snapshot_a.cursor), Some(snapshot_b_cursor));
         assert!(!may_apply_a);
-        assert!(home.apply_sections(
-            home_outcome(selection, snapshot_a, Ok(Vec::new())),
-            may_apply_a,
-        ));
+        assert!(home.apply_sections(home_outcome(selection, snapshot_a,), may_apply_a,));
 
         let ProjectHomeSection::Ready(seats) = &home.seats else {
             panic!("the newer event-projected seats remain available");
         };
         assert_eq!(seats.len(), 2);
         assert_eq!(home.cost, newer_cost);
-        assert!(matches!(
-            home.todo_plans,
-            ProjectHomeSection::Failed(ProjectLoadError::Busy)
-        ));
     }
 
     #[test]
@@ -1457,13 +1426,11 @@ mod tests {
         let mut newer = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
-            Ok(Vec::new()),
         );
         newer.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(12)));
         let mut older = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-            Ok(Vec::new()),
         );
         older.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(11)));
 
@@ -1490,7 +1457,6 @@ mod tests {
         let mut newest_work = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
-            Ok(Vec::new()),
         );
         newest_work.active_work = Ok(active_work_with_seats(
             project,
@@ -1507,7 +1473,6 @@ mod tests {
         let mut stale_seats = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
-            Ok(Vec::new()),
         );
         stale_seats.active_work = Ok(active_work_with_seats(
             project,
@@ -1524,7 +1489,6 @@ mod tests {
         let mut unavailable_seats = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(32), Vec::new()),
-            Ok(Vec::new()),
         );
         unavailable_seats.active_work = Ok(active_work_with_seats(
             project,
@@ -1538,7 +1502,6 @@ mod tests {
         let mut unknown_seats = home_outcome(
             selection,
             snapshot(project, hull_core::EventCursor::new(33), Vec::new()),
-            Ok(Vec::new()),
         );
         unknown_seats.active_work = Ok(active_work_with_seats(
             project,
@@ -1631,7 +1594,6 @@ mod tests {
     fn home_outcome(
         selection: ProjectSelection,
         seat_view: SeatViewSnapshot,
-        todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     ) -> ProjectHomeLoadOutcome {
         ProjectHomeLoadOutcome {
             selection,
@@ -1644,7 +1606,6 @@ mod tests {
             )),
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
-            todo_plans,
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
