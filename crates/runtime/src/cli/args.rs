@@ -157,9 +157,15 @@ fn parse_work_status(args: &[&str]) -> Result<CliCommand, CliError> {
 fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
     let mut prompt = None;
     let mut output_format = PipeOutputFormat::Text;
+    let mut verbose = false;
     let mut index = 0;
     while index < args.len() {
         match args[index] {
+            "-v" if !verbose => {
+                verbose = true;
+                index += 1;
+            }
+            "-v" => return Err(CliError(usage().to_owned())),
             "--output-format" if index + 1 < args.len() => {
                 if output_format != PipeOutputFormat::Text || args[index + 1] != "stream-json" {
                     return Err(CliError("output format must be stream-json".into()));
@@ -178,6 +184,7 @@ fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
     Ok(CliCommand::Pipe {
         prompt,
         output_format,
+        verbose,
     })
 }
 
@@ -240,7 +247,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
+    "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
 }
 
 #[cfg(test)]
