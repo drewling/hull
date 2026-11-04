@@ -114,25 +114,6 @@ pub struct BriefingPageInput {
     pub interval: crate::AwayIntervalId,
     pub actor: Actor,
     pub authorized_projects: Vec<ProjectId>,
-    pub cursor: Option<BriefingCursor>,
-    pub limit: usize,
-}
-
-/// Opaque continuation token. Store owns its encoding and validation.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct BriefingCursor(String);
-
-impl BriefingCursor {
-    #[must_use]
-    pub fn as_encoded(&self) -> &str {
-        &self.0
-    }
-
-    #[must_use]
-    pub fn from_encoded(value: String) -> Self {
-        Self(value)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -140,7 +121,6 @@ pub struct BriefingPage {
     pub interval: crate::AwayIntervalId,
     pub high_water: EventCursor,
     pub items: Vec<BriefingItem>,
-    pub next: Option<BriefingCursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incomplete: Option<BriefingIncomplete>,
 }
@@ -148,7 +128,7 @@ pub struct BriefingPage {
 /// Describes the exact scope boundary when a briefing scan stops at an unreadable event.
 ///
 /// `projects_not_fully_scanned` includes the blocking project's unscanned suffix and every
-/// authorized project that was not reached. Incomplete pages never include a continuation cursor.
+/// authorized project that was not reached.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BriefingIncomplete {
     pub blocked_project: crate::ProjectId,
@@ -159,8 +139,6 @@ pub struct BriefingIncomplete {
     pub fully_scanned_projects: Vec<crate::ProjectId>,
     pub projects_not_fully_scanned: Vec<crate::ProjectId>,
     pub tool_activity_may_be_incomplete: bool,
-    /// True when the visible page limit hid additional items from the folded prefix.
-    pub additional_items_omitted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

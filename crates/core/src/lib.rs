@@ -18,7 +18,7 @@ pub mod voice;
 pub mod workflows;
 
 pub use away::{
-    AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingCursor,
+    AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision,
     BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage, BriefingPageInput,
     InvalidAwayPolicyRevision, PresenceMode, SetPresenceInput,
 };
