@@ -895,11 +895,11 @@ fn assert_retry_requests(observed_requests: &Mutex<Vec<Vec<Message>>>) {
             matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
         })
     }));
-    assert!(requests[2].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
-        })
-    }));
+    assert!(
+        requests[2]
+            .iter()
+            .any(|message| message.covered_up_to().is_some())
+    );
 }
 
 fn assert_public_compaction_requests(
@@ -912,12 +912,11 @@ fn assert_public_compaction_requests(
             matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
         })
     }));
-    assert!(requests[2].iter().any(|message| {
-        message.role() == Role::User
-            && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
-            })
-    }));
+    assert!(
+        requests[2]
+            .iter()
+            .any(|message| message.covered_up_to().is_some())
+    );
     assert!(
         requests
             .last()
@@ -951,24 +950,6 @@ fn assert_large_tool_result_is_preserved(history: &[Message]) {
                 )
             })
     }), "prompt pruning must not rewrite the durable tool result");
-}
-
-fn assert_checkpoint_reference_path(
-    reference: &ContextCheckpointReference,
-    project: ProjectId,
-    seat: SeatId,
-) {
-    assert!(reference.path.is_file());
-    let expected_suffix = Path::new("seats")
-        .join(project.to_string())
-        .join(seat.to_string())
-        .join("continuity")
-        .join(format!("{}.json", reference.checkpoint_hash));
-    assert!(reference.path.ends_with(expected_suffix));
-    assert_eq!(
-        ContentHash::sha256(&fs::read(&reference.path).unwrap()),
-        reference.checkpoint_hash
-    );
 }
 
 #[tokio::test]
@@ -1190,6 +1171,7 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn public_generation_compacts_prompt_without_rewriting_durable_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1205,7 +1187,25 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "automatic-compaction-history".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "compaction-worker".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
     let source_message = Message::new(
         MessageId::new(),
         Role::User,
@@ -1213,6 +1213,22 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             text: "inspect the large output and finish".into(),
         }],
     );
+    let source_input = runtime
+        .write_task_execution_input_artifact(project, task, vec![source_message.clone()])
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTaskWithInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "inspect the large output and finish".into(),
+            queue_item: None,
+            owner: seat,
+            input: source_input,
+        })
+        .await
+        .unwrap();
     let source_id = source_message.id();
     let run = RunId::new();
     runtime
@@ -1248,23 +1264,99 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     assert!(!transcript.content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
     }));
-    let references = runtime
-        .context_checkpoint_references(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(references.len(), 1);
-    assert_checkpoint_reference_path(&references[0], project, seat);
+    assert!(durable_history.iter().any(|message| {
+        message.covered_up_to().is_some()
+            && message.role() == Role::User
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("Objective: continue the fixture"))
+            })
+    }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let reopened = test_runtime(root.path());
-    let reopened_references = reopened
-        .context_checkpoint_references(project, seat)
+    let (reopened, _, _) = compaction_runtime_with_tool(
+        root.path(),
+        calls,
+        observed_requests.clone(),
+        None,
+        None,
+        false,
+    );
+    let followup_task = TaskId::new();
+    let followup_input = reopened
+        .write_task_execution_input_artifact(
+            project,
+            followup_task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: "Continue the accepted source work.".into(),
+                }],
+            )],
+        )
         .await
         .unwrap();
-    assert_eq!(reopened_references, references);
-    let reopened_history = reopened.load_transcript_history(run).await.unwrap();
-    assert_eq!(reopened_history, durable_history);
-    assert_checkpoint_reference_path(&reopened_references[0], project, seat);
+    reopened
+        .submit(RuntimeCommand::CreateTaskWithInput {
+            command_id: CommandId::new(),
+            project,
+            task: followup_task,
+            title: "continue after summary restart".into(),
+            queue_item: None,
+            owner: seat,
+            input: followup_input,
+        })
+        .await
+        .unwrap();
+    reopened
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task: followup_task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "continue the same conversation".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(1024),
+        })
+        .await
+        .unwrap();
+    {
+        let requests = observed_requests.lock().unwrap();
+        let continuation = requests.last().unwrap();
+        assert!(
+            continuation
+                .iter()
+                .any(|message| message.covered_up_to().is_some())
+        );
+        assert!(!continuation.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::ToolResult(result)
+                        if matches!(
+                            result.outcome(),
+                            hull_core::ToolOutcome::Success { content }
+                                if content.iter().any(|part| {
+                                    matches!(part, ContentBlock::Text { text } if text.chars().count() > 50_000)
+                                })
+                        )
+                )
+            })
+        }));
+    }
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -1318,11 +1410,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         .await
         .unwrap();
     assert_eq!(plan_before_restart.items, items);
-    let references = runtime
-        .context_checkpoint_references(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(references.len(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let (reopened, _, _) = compaction_runtime_with_plan(
@@ -1344,14 +1431,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         .await
         .unwrap();
     assert_eq!(plan_after_restart.items, items);
-    assert_eq!(
-        reopened
-            .context_checkpoint_references(project, seat)
-            .await
-            .unwrap(),
-        references
-    );
-
     let verify_task = TaskId::new();
     reopened
         .submit(RuntimeCommand::CreateTask {
