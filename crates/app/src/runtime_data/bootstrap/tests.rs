@@ -72,7 +72,103 @@ fn available_seat_without_live_generation_keeps_followup_send_eligible() {
 }
 
 #[test]
-fn compact_message_reaches_local_compaction_handler() {
+fn app_accepts_followup_and_compacts_completed_new_work() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let authored_context = "Earlier grocery planning details. ".repeat(1_000);
+        let started = fixture
+            .data
+            .start_work(fixture.plan(&authored_context))
+            .await
+            .expect("New Work starts through the app facade");
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the New Work provider run starts");
+        fixture.provider_release.notify_one();
+        started
+            .completion
+            .await
+            .expect("the provider completion is observed")
+            .expect("New Work completes");
+
+        let mut snapshot = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .expect("the completed seat view loads");
+        let seat = snapshot
+            .seats
+            .drain(..)
+            .find(|seat| seat.seat == fixture.owner)
+            .expect("New Work created the seat");
+        assert_eq!(seat.generation, ViewAvailability::Available(None));
+
+        let followup = fixture
+            .data
+            .send_seat_message(seat, "Add a banana to the grocery list".into())
+            .await
+            .expect("an ordinary follow-up can start on the idle seat");
+        let super::super::SeatMessageResult::Started(followup) = followup else {
+            panic!("an ordinary follow-up on the completed task should start a run");
+        };
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the follow-up reaches the provider");
+        fixture.provider_release.notify_one();
+        followup
+            .completion
+            .await
+            .expect("the follow-up completion is observed")
+            .expect("the follow-up completes");
+
+        let mut snapshot = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .expect("the follow-up seat view loads");
+        let seat = snapshot
+            .seats
+            .drain(..)
+            .find(|seat| seat.seat == fixture.owner)
+            .expect("the followed-up seat remains available");
+        assert_eq!(seat.generation, ViewAvailability::Available(None));
+
+        let send = fixture.data.send_seat_message(seat, "/compact".into());
+        tokio::pin!(send);
+        let provider_started =
+            tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified());
+        tokio::pin!(provider_started);
+        let result = tokio::select! {
+            result = &mut send => result,
+            started = &mut provider_started => {
+                started.expect("app compaction reaches the provider after acquiring an idle owner");
+                fixture.provider_release.notify_one();
+                send.await
+            }
+        };
+        match result {
+            Ok(super::super::SeatMessageResult::Compacted) => {}
+            Ok(_) => panic!("idle-seat /compact did not return the Compacted result"),
+            Err(error) => panic!("idle-seat /compact failed: {error}"),
+        }
+
+        let after_compaction = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .expect("the seat view reloads after compaction");
+        let seat = after_compaction
+            .seats
+            .iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .expect("the New Work seat remains available");
+        assert_eq!(seat.generation, ViewAvailability::Available(None));
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
+#[test]
+fn compact_rejects_unavailable_generation_snapshot() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
