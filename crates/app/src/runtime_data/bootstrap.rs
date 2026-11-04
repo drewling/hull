@@ -613,6 +613,10 @@ impl RuntimeProjectData {
         &self.project_name
     }
 
+    pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
+        self.project_contexts.data_dir()
+    }
+
     pub(crate) fn subscribe_project_events(
         &self,
         cursor: EventCursor,

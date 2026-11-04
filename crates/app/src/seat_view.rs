@@ -283,6 +283,7 @@ impl SeatView {
     ) -> Self {
         let initial_draft = crate::voice_preferences::load_seat_composer_draft(
             &draft_preferences_path,
+            data.data_dir(),
             target.project,
             target.seat,
         )
@@ -331,6 +332,7 @@ impl SeatView {
                 }
                 if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
                     &view.draft_preferences_path,
+                    view.data.data_dir(),
                     view.target.project,
                     view.target.seat,
                     &raw_text,
@@ -464,6 +466,7 @@ impl SeatView {
             self.composer_notice = None;
             let draft = crate::voice_preferences::load_seat_composer_draft(
                 &self.draft_preferences_path,
+                data.data_dir(),
                 target.project,
                 target.seat,
             )
@@ -2234,7 +2237,7 @@ mod tests {
         test_cx.update(gpui_kit::init);
         let directory = TempDir::new().unwrap();
         let runtime = Runtime::new(
-            Store::open(directory.path().join("seat-draft.sqlite")).unwrap(),
+            Store::open(directory.path().join("hull.sqlite")).unwrap(),
             directory.path().join("artifacts"),
             vec![],
             vec![],
@@ -2251,11 +2254,12 @@ mod tests {
             seat: seat_id,
             epoch: 1,
         };
-        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
             runtime.clone(),
             tokio_runtime.handle().clone(),
             project,
             "Draft proof",
+            directory.path().to_path_buf(),
         );
         let mut seat = seat_view_with_route(ViewAvailability::Available(None));
         seat.project = project;
@@ -2295,6 +2299,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 project,
                 seat_id,
             )
@@ -2306,6 +2311,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 project,
                 hull_core::SeatId::new(),
             )
@@ -2317,6 +2323,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 hull_core::ProjectId::new(),
                 seat_id,
             )
@@ -2354,6 +2361,127 @@ mod tests {
             assert_eq!(view.editor.read(cx).value(), draft_text);
             assert_eq!(view.control, ControlPresentation::Observing);
         });
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This verifies that scratch stores with shared IDs do not share composer drafts."
+    )]
+    fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = TempDir::new().unwrap();
+        let first_data_dir = root.path().join("scratch-one");
+        let second_data_dir = root.path().join("scratch-two");
+        std::fs::create_dir_all(&first_data_dir).unwrap();
+        std::fs::create_dir_all(&second_data_dir).unwrap();
+        let first_runtime = Runtime::new(
+            Store::open(first_data_dir.join("hull.sqlite")).unwrap(),
+            first_data_dir.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let second_runtime = Runtime::new(
+            Store::open(second_data_dir.join("hull.sqlite")).unwrap(),
+            second_data_dir.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let first_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            first_runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Scratch one",
+            first_data_dir.clone(),
+        );
+        let second_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            second_runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Scratch two",
+            second_data_dir.clone(),
+        );
+        let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+        seat.project = project;
+        seat.seat = seat_id;
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let preferences_path = root.path().join("shared-preferences/preferences.json");
+        let draft_text = "only in scratch one";
+
+        let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                first_data.clone(),
+                None,
+                target,
+                seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        first_window.simulate_input(draft_text);
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                Some(&first_data_dir),
+                project,
+                seat_id,
+            )
+            .unwrap()
+            .as_deref(),
+            Some(draft_text)
+        );
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                Some(&second_data_dir),
+                project,
+                seat_id,
+            )
+            .unwrap(),
+            None,
+            "the same project and seat IDs in a separate data directory have no saved draft"
+        );
+
+        let (second_view, second_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                second_data.clone(),
+                None,
+                target,
+                seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        second_window.update(|_, cx| {
+            assert_eq!(second_view.read(cx).editor.read(cx).value(), "");
+        });
+
+        drop(first_view);
+        drop(second_view);
+        tokio_runtime
+            .block_on(first_runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        tokio_runtime
+            .block_on(second_runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
     }
 
     fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
