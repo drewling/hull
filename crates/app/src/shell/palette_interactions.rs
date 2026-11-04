@@ -219,6 +219,10 @@ impl AppShell {
                 self.palette_return_focus = None;
                 self.ui.switcher_open = true;
             }
+            PaletteResultId::Command(PaletteCommandId::OpenProject) => {
+                self.close_palette(window, cx);
+                self.create_project_from_picker(cx);
+            }
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                 self.open_selected_seat_from_palette(window, cx);
             }

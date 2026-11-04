@@ -467,11 +467,6 @@ fn hand_back_control_availability(
 }
 
 fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
-    let recent_projects = if snapshot.recent_projects.is_empty() {
-        "Open a project from disk".to_owned()
-    } else {
-        format!("Recent projects: {}", snapshot.recent_projects.join(", "))
-    };
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::SwitchProject),
@@ -490,10 +485,10 @@ fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
             PaletteResultId::Command(PaletteCommandId::OpenProject),
             "Projects",
             "Open project…".to_owned(),
-            recent_projects,
+            "Choose a project folder".to_owned(),
             &["browse", "folder"],
             None,
-            Availability::Unavailable("Project opening is not available yet".to_owned()),
+            Availability::Available,
         ),
     ]
 }
