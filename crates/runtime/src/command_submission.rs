@@ -373,7 +373,7 @@ impl Runtime {
                 self.store_call(move |store| store.cancel_decision(input))
                     .await
             }
-            _ => unreachable!("submit_store_command only receives direct Store commands"),
+            _ => Err(RuntimeError::InvalidCommandDispatch),
         }
     }
 
@@ -534,5 +534,25 @@ impl Runtime {
             None => store.create_project(command_id, project, &name),
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn store_dispatch_rejects_a_command_for_another_dispatcher() {
+        let root = tempfile::tempdir().expect("scratch directory is available");
+        let runtime = crate::tests::test_runtime(root.path());
+
+        let result = runtime
+            .submit_store_command(RuntimeCommand::Cancel {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+            })
+            .await;
+
+        assert!(matches!(result, Err(RuntimeError::InvalidCommandDispatch)));
     }
 }

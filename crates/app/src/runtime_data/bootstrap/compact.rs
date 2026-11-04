@@ -31,7 +31,7 @@ impl RuntimeProjectData {
         }
         let command = input.command_id;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "The Runtime is shutting down. Reopen the project to compact context.".to_owned()
+            "Hull is shutting down. Reopen the project to compact context.".to_owned()
         })?;
         let runtime = self.runtime.clone();
         self.executor
@@ -41,7 +41,7 @@ impl RuntimeProjectData {
             })
             .await
             .map_err(|_| {
-                format!("The Runtime stopped before returning a checkpoint receipt for {command}.")
+                format!("Hull stopped before returning a checkpoint receipt for {command}.")
             })?
             .map_err(|error| {
                 format!("Compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying.")

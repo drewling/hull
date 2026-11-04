@@ -1004,11 +1004,7 @@ impl ToolRegistration {
     /// Registers an explicit, read-only skill loader for the current project and user roots.
     #[must_use]
     pub fn skill(user_root: impl Into<PathBuf>) -> Self {
-        Self::skill_with_optional_user_root(Some(user_root.into()))
-    }
-
-    pub(crate) fn skill_with_optional_user_root(user_root: Option<PathBuf>) -> Self {
-        Self::skill_with_roots(None, user_root)
+        Self::skill_with_roots(None, Some(user_root.into()))
     }
 
     pub(crate) fn skill_for_project(
@@ -1163,7 +1159,7 @@ mod tests {
 
     #[test]
     fn skill_registration_accepts_default_list_and_optional_name() {
-        let registration = ToolRegistration::skill_with_optional_user_root(None);
+        let registration = ToolRegistration::skill_with_roots(None, None);
 
         assert_eq!(registration.schema().name, "skill");
         assert_eq!(

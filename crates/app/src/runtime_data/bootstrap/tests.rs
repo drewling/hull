@@ -6,7 +6,8 @@ use super::{
 };
 use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
-    ModelStateRevision, ProjectId, Scope, SeatId, TaskId, Timestamp, UserModelId, ViewAvailability,
+    ModelStateRevision, ProjectId, RunId, RunState, Scope, SeatId, TaskId, Timestamp, UserModelId,
+    ViewAvailability,
 };
 use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
 use std::{
@@ -63,6 +64,15 @@ fn built_in_slash_commands_and_path_like_text_skip_prompt_expansion() {
 }
 
 #[test]
+fn available_seat_without_live_generation_keeps_followup_send_eligible() {
+    assert_eq!(
+        super::seat_message::generation_precondition(&ViewAvailability::Available(None)),
+        Ok(None)
+    );
+    assert!(super::seat_message::generation_precondition(&ViewAvailability::Unavailable).is_err());
+}
+
+#[test]
 fn compact_message_reaches_local_compaction_handler() {
     let fixture = ComposerStartFixture::new();
     fixture
@@ -86,9 +96,11 @@ fn compact_message_reaches_local_compaction_handler() {
         .expect("the compact test seat is available");
     seat.generation = ViewAvailability::Unavailable;
 
-    let result = fixture
-        .executor
-        .block_on(fixture.data.send_seat_message(seat, "/compact".into()));
+    let result = fixture.executor.block_on(fixture.data.send_seat_message(
+        seat,
+        "/compact".into(),
+        hull_core::RunId::new(),
+    ));
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
@@ -214,6 +226,81 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
 
         fixture.provider_release.notify_one();
         started.completion.await.unwrap().unwrap();
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
+#[test]
+fn seat_message_run_id_matches_its_completed_runtime_event() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: fixture.project,
+                seat: fixture.owner,
+                name: "Builder".to_owned(),
+                role: "worker".to_owned(),
+            })
+            .await
+            .unwrap();
+        let seat = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .expect("the submitted seat is in the project snapshot");
+        let cursor = fixture
+            .runtime
+            .events_after(fixture.project, EventCursor::ZERO)
+            .await
+            .unwrap()
+            .next_cursor;
+        let submitted_run = RunId::new();
+        let result = fixture
+            .data
+            .send_seat_message(seat, "Say only: Started reply".to_owned(), submitted_run)
+            .await
+            .unwrap();
+        let super::super::SeatMessageResult::Started(started) = result else {
+            panic!("new seat work should start immediately");
+        };
+        assert_eq!(started.run, submitted_run);
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the provider started the submitted run");
+        fixture.provider_release.notify_one();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut cursor = cursor;
+            loop {
+                let page = fixture
+                    .runtime
+                    .events_after(fixture.project, cursor)
+                    .await
+                    .unwrap();
+                if page.events.iter().any(|envelope| {
+                    matches!(
+                        &envelope.event,
+                        hull_core::DomainEvent::RunTransitioned {
+                            run,
+                            state: RunState::Completed
+                        } if *run == submitted_run
+                    )
+                }) {
+                    break;
+                }
+                cursor = page.next_cursor;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the exact submitted run reaches Completed");
+
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }

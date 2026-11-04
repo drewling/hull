@@ -447,6 +447,10 @@ async fn undo(
     seat: &str,
 ) -> Result<Value, CliError> {
     let seat = parse_id::<SeatId>(seat, "seat")?;
+    runtime
+        .store_call(move |store| store.project_seat(project, seat))
+        .await
+        .map_err(project_seat_cli_error)?;
     let result = runtime
         .undo_latest_project_turn(project, seat, fallback_root.to_path_buf())
         .await?;
@@ -707,6 +711,59 @@ mod tests {
                 .events
                 .iter()
                 .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn undo_rejects_a_missing_seat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let missing_seat = SeatId::new().to_string();
+
+        let error = undo(&runtime, project, directory.path(), &missing_seat)
+            .await
+            .expect_err("undo for a missing seat must fail");
+
+        assert_eq!(error.to_string(), "seat was not found in this project");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn compact_without_a_default_route_reports_the_compact_requirement() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Compact target".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        let artifact_root = directory.path().join("artifacts");
+
+        let error = send(
+            &runtime,
+            project,
+            &artifact_root,
+            &seat.to_string(),
+            "/compact",
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect_err("compact without a route must fail before provider dispatch");
+
+        assert_eq!(
+            error.to_string(),
+            "compact needs a default route in provider-routes.json or --route ID"
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }

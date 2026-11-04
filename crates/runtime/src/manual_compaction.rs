@@ -9,14 +9,16 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath, RunId,
-    Scope, SeatId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    ArtifactRef, AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId,
+    ProjectRelativePath, RunId, Scope, SeatId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
+    UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
 use hull_store::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointIntent,
     ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
+    ManualContextCheckpointTranscriptSummary,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -123,6 +125,11 @@ impl Runtime {
                 summary_usage,
             )
             .await?;
+        let covered_through = prepared
+            .request
+            .covered_through
+            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        let summary = summary.with_covered_up_to(covered_through);
         let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
             project: input.project,
             seat: input.seat,
@@ -152,6 +159,9 @@ impl Runtime {
                 move || crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
             })
             .await?;
+        let transcript_summary = self
+            .write_manual_summary_transcript(input.project, &prepared.source, &checkpoint.summary)
+            .await?;
         ensure_not_cancelled(&input.cancellation)?;
 
         let admission = AdmitManualContextCheckpointInput {
@@ -169,7 +179,7 @@ impl Runtime {
                     identity,
                 )?;
                 store
-                    .admit_manual_context_checkpoint(admission)
+                    .admit_manual_context_checkpoint_with_summary(admission, transcript_summary)
                     .map_err(RuntimeError::Store)
             })
             .await?;
@@ -179,6 +189,43 @@ impl Runtime {
         })
         .await?;
         Ok(receipt)
+    }
+
+    async fn write_manual_summary_transcript(
+        &self,
+        project: ProjectId,
+        source: &hull_store::ManualContextCheckpointSourceSnapshot,
+        summary: &Message,
+    ) -> Result<ManualContextCheckpointTranscriptSummary, RuntimeError> {
+        let sequence = source
+            .transcript_snapshot()
+            .high_water
+            .map_or(Some(0), |high_water| high_water.checked_add(1))
+            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        let bytes =
+            serde_json::to_vec(summary).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let content_hash = ContentHash::sha256(&bytes);
+        let path = ProjectRelativePath::new(format!(
+            "{project}/transcripts/{}-{}-{sequence}-{content_hash}.json",
+            source.source_run(),
+            source.source_attempt()
+        ))
+        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let artifact = ArtifactRef {
+            path: path.clone(),
+            content_hash,
+            media_type: Some("application/json".to_owned()),
+        };
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            crate::write_artifact(&artifact_root.join(path.as_str()), &bytes)
+        })
+        .await?;
+        Ok(ManualContextCheckpointTranscriptSummary {
+            command_id: CommandId::new(),
+            artifact,
+            sequence,
+        })
     }
 
     async fn prepare_manual_compaction_usage(
