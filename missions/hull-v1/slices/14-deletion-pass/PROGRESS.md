@@ -30,6 +30,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 - `hull-runtime` is workspace version 0.1.0, unpublished on crates.io, with no release or documented API deprecation policy found. This permits narrow removal of wrappers whose behavior is fully represented by a canonical API; it does not justify deleting distinct semantics.
 - Providers audit (2026-11-03): removed the unreferenced `ProviderInputEstimate`, `InputTokenProvenance`, and `InputRequestCoverage` types and exports (88 lines). Repository search found no call sites; exact input counting remains available through `Provider::count_input_tokens`. `cargo test -p hull-providers` passed (158 tests), as did workspace formatting and strict Providers Clippy. Runtime-owned `ProviderRequest` constructor edits in `host_config` and `context_compaction` remain deferred at the owner’s request.
+- Provider adapter cleanup PR 1: removed the zero-caller `OpenAiAdapter::from_env` and `AnthropicAdapter::from_env` constructors and their `EnvCredentialSource` imports (22 lines deleted, 2 import updates). Explicit credential-source constructors and OAuth/SIWC auth and refresh behavior remain unchanged. Workspace caller search found no callers. Fresh staging-merged checks and test results are recorded in the PR description.
 
 ## Batch 1 (est. lines)
 
