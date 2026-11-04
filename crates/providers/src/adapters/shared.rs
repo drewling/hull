@@ -13,6 +13,7 @@ use futures_util::{
 };
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{ProviderError, ProviderErrorClass, SseDecoder};
@@ -25,23 +26,45 @@ tokio::task_local! {
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
+const TOOL_NAME_ALIAS_PREFIX: &str = "hull_";
 
 pub(super) fn wire_tool_name(name: &str) -> String {
-    if !name.starts_with("hull_")
+    if name.len() <= MAX_PROVIDER_TOOL_NAME_BYTES
+        && !name.starts_with(TOOL_NAME_ALIAS_PREFIX)
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
     {
         return name.to_owned();
     }
-    let mut encoded = String::with_capacity(5 + name.len() * 2);
-    encoded.push_str("hull_");
-    for byte in name.bytes() {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    let encoded_len = TOOL_NAME_ALIAS_PREFIX.len() + name.len().saturating_mul(2);
+    if encoded_len <= MAX_PROVIDER_TOOL_NAME_BYTES {
+        let mut encoded = String::with_capacity(encoded_len);
+        encoded.push_str(TOOL_NAME_ALIAS_PREFIX);
+        for byte in name.bytes() {
+            push_hex_byte(&mut encoded, byte);
+        }
+        return encoded;
     }
-    encoded
+
+    // Long aliases resolve through wire_tool_names, which rejects any per-request collision.
+    let digest = Sha256::digest(name.as_bytes());
+    let mut alias = String::with_capacity(MAX_PROVIDER_TOOL_NAME_BYTES);
+    alias.push_str(TOOL_NAME_ALIAS_PREFIX);
+    for byte in digest
+        .iter()
+        .take((MAX_PROVIDER_TOOL_NAME_BYTES - TOOL_NAME_ALIAS_PREFIX.len()) / 2)
+    {
+        push_hex_byte(&mut alias, *byte);
+    }
+    alias
+}
+
+fn push_hex_byte(output: &mut String, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    output.push(char::from(HEX[usize::from(byte >> 4)]));
+    output.push(char::from(HEX[usize::from(byte & 0x0f)]));
 }
 
 pub(super) fn wire_tool_names(

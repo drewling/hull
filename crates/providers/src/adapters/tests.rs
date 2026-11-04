@@ -463,9 +463,106 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
 }
 
 #[tokio::test]
+async fn anthropic_long_tool_alias_round_trips_history_schema_and_arguments() {
+    let canonical_name = "project.update_lead_seat_instructions";
+    let alias = super::shared::wire_tool_name(canonical_name);
+    assert!(alias.len() <= 64);
+    let schema = json!({
+        "type":"object",
+        "properties":{"seat_id":{"type":"string"},"instructions":{"type":"string"}},
+    });
+    let tool = ToolSchema {
+        name: canonical_name.to_owned(),
+        version: 1,
+        schema: schema.clone(),
+        schema_hash: ContentHash::sha256(canonical_name.as_bytes()),
+    };
+    let historical_call_id = ToolCallId::new();
+    let historical_call = ToolCall::new(
+        historical_call_id,
+        canonical_name,
+        json!({"seat_id":"seat-1","instructions":"previous"}),
+    )
+    .expect("valid historical tool call")
+    .with_provider_call_id(ProviderCallId::new("toolu_previous").expect("provider call ID"));
+    let historical_result = ToolResult::new(
+        historical_call_id,
+        Some(EffectId::new()),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "updated".to_owned(),
+            }],
+        },
+    );
+    let response_arguments = json!({"seat_id":"seat-2","instructions":"current"});
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_current","name":alias,"input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":response_arguments.to_string()}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let input = request(
+        endpoint,
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(historical_call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(historical_result)],
+            ),
+            text_message(Role::User, "continue"),
+        ],
+        vec![tool],
+    );
+
+    let stream = adapter
+        .stream(input, CancellationToken::new())
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    let captured = captured.recv().expect("captured Anthropic request");
+    server.join().expect("fixture server joined");
+    let body: Value = serde_json::from_str(
+        captured
+            .split("\r\n\r\n")
+            .nth(1)
+            .expect("HTTP request body"),
+    )
+    .expect("valid request JSON");
+
+    assert_eq!(body["tools"][0]["name"], alias);
+    assert_eq!(body["tools"][0]["input_schema"], schema);
+    assert_eq!(body["messages"][0]["content"][0]["name"], alias);
+    assert_eq!(
+        body["messages"][0]["content"][0]["input"],
+        json!({"seat_id":"seat-1","instructions":"previous"})
+    );
+    assert!(events.iter().all(Result::is_ok));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::ToolCallComplete { name, arguments, .. })
+            if name == canonical_name && arguments == &response_arguments
+    )));
+}
+
+#[tokio::test]
 async fn unrequested_anthropic_tool_start_emits_a_dispatch_marker() {
     let provider_call_id = "toolu-private-id";
-    let unrequested_name = "unregistered_tool";
+    let unrequested_name = "project.read_file";
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
         json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":provider_call_id,"name":unrequested_name,"input":{}}}),
@@ -476,17 +573,17 @@ async fn unrequested_anthropic_tool_start_emits_a_dispatch_marker() {
     .into_iter()
     .map(|data| event(&data))
     .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
     let adapter = AnthropicAdapter::new(
         ProviderId::from("anthropic"),
         endpoint.clone(),
         Arc::new(FixtureCredentials),
     );
     let tool = ToolSchema {
-        name: "lookup".to_owned(),
+        name: unrequested_name.to_owned(),
         version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(b"lookup"),
+        schema: json!({"type":"object","properties":{"path":{"type":"string"}}}),
+        schema_hash: ContentHash::sha256(unrequested_name.as_bytes()),
     };
 
     let stream = adapter
@@ -497,7 +594,16 @@ async fn unrequested_anthropic_tool_start_emits_a_dispatch_marker() {
         .await
         .expect("HTTP response accepted");
     let events = stream.collect::<Vec<_>>().await;
+    let captured = captured.recv().expect("captured Anthropic request");
     server.join().expect("fixture server joined");
+    let body: Value = serde_json::from_str(
+        captured
+            .split("\r\n\r\n")
+            .nth(1)
+            .expect("HTTP request body"),
+    )
+    .expect("valid request JSON");
+    assert_ne!(body["tools"][0]["name"], unrequested_name);
     assert!(events.iter().all(Result::is_ok));
     assert!(events.iter().any(|event| matches!(
         event,
