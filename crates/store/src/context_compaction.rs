@@ -357,21 +357,11 @@ impl Store {
     ///
     /// # Errors
     /// Returns a conflict when the observed tip or revision is stale, an invalid-transition error
-    /// for an invalid owner fence, `InvalidOperationPermit` when the capability does not belong to
-    /// the input project/Store or is bound to another run, or a database/record error on failed
-    /// persistence.
+    /// for an invalid owner fence, or a database/record error on failed persistence.
     pub fn invalidate_context_checkpoint(
         &self,
         input: &InvalidateContextCheckpointInput,
-        operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
-        let _operation_use = if operation.project() == input.project {
-            operation.enter_run(self, input.authority_run)?
-        } else {
-            return Err(StoreError::InvalidOperationPermit);
-        };
-        #[cfg(test)]
-        tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
             || input.expected_revision > i64::MAX as u64
             || input.observed_revision == 0
@@ -411,21 +401,11 @@ impl Store {
     ///
     /// # Errors
     /// Returns a conflict for a stale revision, source high-water, or fence, and an
-    /// invalid-transition error when the run or attempt is no longer active. Returns
-    /// `InvalidOperationPermit` when the capability does not belong to the input project/Store or
-    /// is bound to another run.
+    /// invalid-transition error when the run or attempt is no longer active.
     pub fn admit_context_checkpoint(
         &self,
         input: AdmitContextCheckpointInput,
-        operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointAdmission, StoreError> {
-        let _operation_use = if operation.project() == input.project {
-            operation.enter_run(self, input.authority_run)?
-        } else {
-            return Err(StoreError::InvalidOperationPermit);
-        };
-        #[cfg(test)]
-        tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
             || input.covered_message_count == 0
             || input.covered_message_count > i64::MAX as u64
@@ -507,7 +487,7 @@ fn invalidate_checkpoint_in_transaction(
     input: &InvalidateContextCheckpointInput,
     command_hash: &ContentHash,
 ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
-    super::execution::validate_operation_run(transaction, input.authority_run, input.project)?;
+    super::execution::validate_run_project(transaction, input.authority_run, input.project)?;
     let attempt_belongs_to_run: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
         params![
@@ -883,62 +863,7 @@ mod tests {
         ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
         SourceRevision, TaskId, Timestamp,
     };
-    use std::sync::mpsc;
-    use std::time::Duration;
     use tempfile::TempDir;
-
-    pub(super) mod checkpoint_operation_pause {
-        use super::ProjectId;
-        use std::sync::{Mutex, mpsc};
-
-        struct Pause {
-            project: ProjectId,
-            entered: mpsc::Sender<()>,
-            resume: mpsc::Receiver<()>,
-        }
-
-        static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
-
-        pub(super) struct Reset(ProjectId);
-
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                if let Ok(mut pause) = PAUSE.lock()
-                    && pause.as_ref().is_some_and(|pause| pause.project == self.0)
-                {
-                    *pause = None;
-                }
-            }
-        }
-
-        pub(super) fn arm(
-            project: ProjectId,
-            entered: mpsc::Sender<()>,
-            resume: mpsc::Receiver<()>,
-        ) -> Reset {
-            *PAUSE.lock().expect("checkpoint pause hook lock") = Some(Pause {
-                project,
-                entered,
-                resume,
-            });
-            Reset(project)
-        }
-
-        pub(in crate::context_compaction) fn wait(project: ProjectId) {
-            let pause = {
-                let mut slot = PAUSE.lock().expect("checkpoint pause hook lock");
-                if slot.as_ref().is_some_and(|pause| pause.project == project) {
-                    slot.take()
-                } else {
-                    None
-                }
-            };
-            if let Some(pause) = pause {
-                let _ = pause.entered.send(());
-                let _ = pause.resume.recv();
-            }
-        }
-    }
 
     struct RunningRun {
         _directory: TempDir,
@@ -1062,18 +987,14 @@ mod tests {
         running: &RunningRun,
         input: AdmitContextCheckpointInput,
     ) -> Result<super::ContextCheckpointAdmission, StoreError> {
-        running
-            .store
-            .admit_context_checkpoint(input, &running.operation.as_ref())
+        running.store.admit_context_checkpoint(input)
     }
 
     fn invalidate_checkpoint(
         running: &RunningRun,
         input: &InvalidateContextCheckpointInput,
     ) -> Result<super::ContextCheckpointInvalidationReceipt, StoreError> {
-        running
-            .store
-            .invalidate_context_checkpoint(input, &running.operation.as_ref())
+        running.store.invalidate_context_checkpoint(input)
     }
 
     #[test]
@@ -1326,7 +1247,6 @@ mod tests {
                 },
                 1,
                 running.fence,
-                &running.operation.as_ref(),
             )
             .unwrap();
 
@@ -1467,46 +1387,6 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(admitted_events.len(), 1);
         assert_eq!(admitted_events[0].cursor, event_cursor);
-    }
-
-    #[test]
-    fn abandoned_checkpoint_call_keeps_recovery_closed_until_its_store_use_drains() {
-        let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
-        let input = admission_input(&running, 0, &snapshot);
-        let operation = running.operation;
-        let operation_ref = operation.as_ref();
-        let store = running.store.clone();
-        let project = running.project;
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (resume_tx, resume_rx) = mpsc::channel();
-        let _reset = checkpoint_operation_pause::arm(project, entered_tx, resume_rx);
-        let worker_store = store.clone();
-        let worker = std::thread::spawn(move || {
-            worker_store.admit_context_checkpoint(input, &operation_ref)
-        });
-        entered_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("checkpoint call pauses after acquiring its counted use");
-        drop(operation);
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-        resume_tx.send(()).unwrap();
-        assert_eq!(worker.join().unwrap().unwrap().revision, 1);
-        let recovery = match store.begin_project_recovery(project).unwrap() {
-            crate::RecoveryStart::Lease(recovery) => recovery,
-            crate::RecoveryStart::AlreadyReady => panic!("abandoned operation must stay closed"),
-        };
-        drop(recovery);
-        assert!(matches!(
-            store.begin_project_operation(project),
-            Err(StoreError::RecoveryRequired)
-        ));
     }
 
     #[test]

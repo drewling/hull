@@ -396,12 +396,11 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             capture.observed_hash,
             b"replacement",
             fence,
-            &operation.as_ref(),
             1,
         )
         .unwrap();
     let record = store
-        .install_staged_write(&project_root, command, fence, &operation.as_ref())
+        .install_staged_write(&project_root, command, fence)
         .unwrap();
     assert_eq!(record.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(
@@ -484,16 +483,10 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
             Some(ContentHash::sha256(b"small before")),
             b"small after",
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     let small_record = store
-        .install_staged_write(
-            &project_root,
-            small_write.command_id,
-            fence,
-            &operation.as_ref(),
-        )
+        .install_staged_write(&project_root, small_write.command_id, fence)
         .unwrap();
     store
         .complete_project_mutation_snapshot(
@@ -537,18 +530,12 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
             large_capture.observed_hash,
             b"replacement",
             fence,
-            &operation.as_ref(),
             1,
         )
         .unwrap();
     std::fs::write(project_root.join("large.txt"), b"human edit").unwrap();
     let rejected = store
-        .install_staged_write(
-            &project_root,
-            large_write.command_id,
-            fence,
-            &operation.as_ref(),
-        )
+        .install_staged_write(&project_root, large_write.command_id, fence)
         .unwrap();
     assert_eq!(rejected.status, hull_core::FileWriteStatus::Conflict);
     let snapshots = store
@@ -586,13 +573,12 @@ fn rejected_oversized_write_allows_empty_round_cleanup() {
             capture.observed_hash,
             b"replacement",
             fence,
-            &operation.as_ref(),
             1,
         )
         .unwrap();
     std::fs::write(project_root.join("large.txt"), b"concurrent human edit").unwrap();
     let rejected = store
-        .install_staged_write(&project_root, write.command_id, fence, &operation.as_ref())
+        .install_staged_write(&project_root, write.command_id, fence)
         .unwrap();
     assert_eq!(rejected.status, hull_core::FileWriteStatus::Conflict);
 

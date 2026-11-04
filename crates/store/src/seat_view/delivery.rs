@@ -12,9 +12,7 @@ impl Store {
     /// Changes the persisted desired policy with occupant-generation and control-revision CAS.
     ///
     /// Exact retries remain idempotent after validating the project and seat. Reopening a paused
-    /// seat to automatic delivery is serialized with the project gate and only succeeds when the
-    /// shared coordinator is Ready and quiescent. Pausing remains available while recovery is
-    /// Closing.
+    /// seat to automatic delivery only succeeds when durable project recovery blockers are absent.
     ///
     /// # Errors
     /// Returns an error if the project/seat is missing, a precondition conflicts, an automatic
@@ -38,8 +36,7 @@ impl Store {
                 policy,
             ),
         )?;
-        self.with_project_gate_status(project, |gate_quiescent| {
-            self.with_connection(|connection| {
+        self.with_connection(|connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 validate_project_seat(&transaction, project, seat)?;
@@ -61,9 +58,9 @@ impl Store {
                     .optional()?;
                 if policy == DeliveryPolicy::Automatic
                     && current_policy.as_deref() != Some("automatic")
-                    && !gate_quiescent
+                    && crate::startup_snapshot::project_has_recovery_blockers(&transaction, project)?
                 {
-                    return Err(StoreError::RecoveryBlocked);
+                    return Err(StoreError::WorkBlocked);
                 }
                 let revision = current_control_revision(&transaction, project, seat)?;
                 if revision != expected_control_revision {
@@ -101,7 +98,6 @@ impl Store {
                 save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 Ok(receipt)
-            })
         })
     }
 

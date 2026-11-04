@@ -70,25 +70,14 @@ async fn create_running_attempt_fixture(
         source_revision: route_source,
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                owner,
-                &operation_ref,
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, owner)?;
             Ok(())
         })
         .await
         .unwrap();
-    drop(operation);
-
     RunningAttemptFixture {
         project,
         seat,

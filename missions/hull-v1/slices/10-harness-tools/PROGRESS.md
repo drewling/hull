@@ -17,6 +17,7 @@ State: in progress.
 - Core/Store persist an optional project-relative working-directory preference per project/seat (schema v49), with exact membership checks, CAS set/clear, command replay and reopen persistence. Store does not resolve or inspect the filesystem.
 - Runtime resolves a saved seat working-directory preference beneath the registered project root, loads project instruction files from each ancestor through the effective directory, and reports that directory in prompt preview and fresh generation context. `project_shell` re-resolves the owning seat's effective directory at dispatch and starts commands there, while rejecting stale or out-of-root preferences.
 - Runtime exposes `project.set_working_directory` to agents. It validates project-relative paths against the canonical project root, replays authorized run commands before mutable filesystem validation, persists through Store's owner-fenced API, and includes the current CWD revision in preview and provider prompts.
+- Path-only `project.read_file` keeps full reads and edit receipts for small files, while oversized files return a bounded first page with continuation metadata. Invalid continuation errors identify the required `version` field. Focused Runtime regressions, including a 3 MiB file, and strict Runtime Clippy pass.
 
 ## Acceptance gaps
 

@@ -493,107 +493,6 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
 }
 
 #[test]
-fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    create_roster(&store, project, &[seat]);
-    let task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Admitted seat message",
-            QueueItemId::new(),
-            seat,
-        )
-        .unwrap();
-    store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Automatic,
-        )
-        .unwrap();
-
-    let command = CommandId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let message = SeatMessageAdmissionInput {
-        delivery: HeldDeliveryId::new(),
-        expected_generation: None,
-        expected_control_revision: 1,
-        source: HeldDeliverySource {
-            actor: Actor::User,
-            command,
-        },
-        payload: payload(),
-    };
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.json").unwrap(),
-        ContentHash::sha256(b"route"),
-    );
-    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message"));
-    let operation = store.begin_project_operation(project).unwrap();
-    let result = store
-        .admit_seat_message(
-            command,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &Scope::new(project, None, None).unwrap(),
-            vec![source.clone()],
-            seat,
-            "seat-message-admission-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            &message,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
-    let replay = store
-        .admit_seat_message(
-            command,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &Scope::new(project, None, None).unwrap(),
-            vec![source],
-            seat,
-            "seat-message-admission-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            &message,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    assert!(matches!(replay, SeatMessageAdmission::Admitted(_)));
-
-    assert!(matches!(
-        operation.complete_without_generation(&store),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    let recovery = store.begin_project_recovery(project).unwrap();
-    let hull_store::RecoveryStart::Lease(recovery) = recovery else {
-        panic!("abandoned admitted operation must require recovery");
-    };
-    assert!(matches!(
-        recovery.finish(&store),
-        Err(StoreError::RecoveryBlocked)
-    ));
-    assert!(matches!(
-        store.begin_project_operation(project),
-        Err(StoreError::RecoveryRequired)
-    ));
-}
-
-#[test]
 fn held_delivery_pages_keep_the_initial_sequence_boundary() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -692,9 +591,7 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             status: UsageStatus::ProviderReported,
             terminal_reason: TerminalReason::Completed,
         };
-        store
-            .record_usage(CommandId::new(), usage, fence, &operation.as_ref())
-            .unwrap();
+        store.record_usage(CommandId::new(), usage, fence).unwrap();
         operations.push(operation);
     }
     let complete_usage = store
@@ -801,14 +698,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     };
     for sequence in 1..=2 {
         store
-            .commit_transcript(
-                CommandId::new(),
-                run,
-                artifact(sequence),
-                sequence,
-                fence,
-                &operation.as_ref(),
-            )
+            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
             .unwrap();
     }
 
@@ -827,14 +717,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .expect("second record remains in this snapshot");
 
     store
-        .commit_transcript(
-            CommandId::new(),
-            run,
-            artifact(3),
-            3,
-            fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
         .unwrap();
     drop(operation);
     drop(store);
@@ -919,17 +802,16 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
-    assert!(matches!(
-        reopened.set_seat_delivery_policy(
+    reopened
+        .set_seat_delivery_policy(
             CommandId::new(),
             project,
             seat,
             None,
             0,
-            DeliveryPolicy::Automatic
-        ),
-        Err(StoreError::RecoveryBlocked)
-    ));
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
 }
 
 #[test]

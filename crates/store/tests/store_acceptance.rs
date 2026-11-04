@@ -531,71 +531,8 @@ fn acquire_control(
 }
 
 #[test]
-fn takeover_pause_remains_available_while_project_is_closing() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-pause.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let abandoned = store.begin_project_operation(project).unwrap();
-    drop(abandoned);
-
-    let command = CommandId::new();
-    let input = RequestSeatControlInput {
-        project,
-        seat,
-        expected_generation: None,
-        expected_control_revision: 0,
-        actor: Actor::User,
-        holder: ControlHolderId::new(),
-        runtime_epoch: CommandId::new(),
-    };
-    let receipt = store.request_seat_control(command, input).unwrap();
-    assert_eq!(store.request_seat_control(command, input).unwrap(), receipt);
-
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("abandoned admission must leave a retryable recovery close");
-    };
-    recovery.finish(&store).unwrap();
-}
-
 #[test]
-fn automatic_delivery_cannot_reopen_during_recovery() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-policy-close.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let abandoned = store.begin_project_operation(project).unwrap();
-    drop(abandoned);
-
-    store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
-        .expect("pausing delivery remains available while Closing");
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert!(matches!(
-        store.set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            1,
-            DeliveryPolicy::Automatic,
-        ),
-        Err(StoreError::RecoveryBlocked)
-    ));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before,
-        "denied automatic handback must not append a policy event"
-    );
-}
-
-#[test]
-fn live_operation_records_blocked_control_without_granting_custody() {
+fn nonquiescent_control_request_is_replayed_without_granting_custody() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("control-live-block.sqlite3")).unwrap();
     let (project, seat) = create_control_seat(&store);
@@ -617,7 +554,6 @@ fn live_operation_records_blocked_control_without_granting_custody() {
         )
         .unwrap();
 
-    let operation = store.begin_project_operation(project).unwrap();
     let command = CommandId::new();
     let input = AcquireSeatControlInput {
         project,
@@ -652,179 +588,10 @@ fn live_operation_records_blocked_control_without_granting_custody() {
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
         events
     );
-
-    drop(operation);
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("abandoned operation must leave recovery available");
-    };
-    let closing_events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert!(matches!(
-        store.acquire_seat_control(CommandId::new(), input.clone()),
-        Err(StoreError::RecoveryRequired | StoreError::RecoveryInProgress)
-    ));
-    let closing_replay = store.acquire_seat_control(command, input).unwrap();
-    assert_eq!(closing_replay.status.receipt, blocked.status.receipt);
-    assert!(!closing_replay.lease_valid);
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        closing_events,
-        "Closing denial and historical replay must not mutate control state"
-    );
-    recovery.finish(&store).unwrap();
 }
 
 #[test]
-fn seat_control_acquisition_serializes_with_project_operation_admission() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-acquire.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let holder = ControlHolderId::new();
-    let runtime_epoch = CommandId::new();
-    let request = CommandId::new();
-    store
-        .request_seat_control(
-            request,
-            RequestSeatControlInput {
-                project,
-                seat,
-                expected_generation: None,
-                expected_control_revision: 0,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-            },
-        )
-        .unwrap();
-    let command = CommandId::new();
-    let input = AcquireSeatControlInput {
-        project,
-        seat,
-        request,
-        expected_generation: None,
-        expected_control_revision: 1,
-        actor: Actor::User,
-        holder,
-        runtime_epoch,
-        lease_hash: ContentHash::sha256(b"control-gate-test-lease"),
-        runtime_quiescent: true,
-    };
-
-    let operation = store.begin_project_operation(project).unwrap();
-    assert!(matches!(
-        store.acquire_seat_control(command, input.clone()),
-        Err(StoreError::RecoveryBlocked)
-    ));
-    operation.complete_without_generation(&store).unwrap();
-
-    let acquired = store.acquire_seat_control(command, input.clone()).unwrap();
-    assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
-    assert!(acquired.lease_valid);
-    let events_after_acquire = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-
-    let unrelated_operation = store.begin_project_operation(project).unwrap();
-    let replay = store.acquire_seat_control(command, input.clone()).unwrap();
-    assert_eq!(replay.status.receipt, acquired.status.receipt);
-    assert!(!replay.lease_valid);
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        events_after_acquire
-    );
-    unrelated_operation
-        .complete_without_generation(&store)
-        .unwrap();
-
-    let still_live = store.begin_project_operation(project).unwrap();
-    let abandoned = store.begin_project_operation(project).unwrap();
-    drop(abandoned);
-    let closing_replay = store.acquire_seat_control(command, input.clone()).unwrap();
-    assert_eq!(closing_replay.status.receipt, acquired.status.receipt);
-    assert!(!closing_replay.lease_valid);
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        events_after_acquire
-    );
-    still_live.complete_without_generation(&store).unwrap();
-
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("abandoned operation must leave the project closed for recovery");
-    };
-    recovery.finish(&store).unwrap();
-    let recovered_replay = store.acquire_seat_control(command, input).unwrap();
-    assert_eq!(recovered_replay.status.receipt, acquired.status.receipt);
-    assert!(recovered_replay.lease_valid);
-}
-
-#[test]
-fn quiescent_takeover_retry_stays_blocked_if_permit_drains_before_status_retry() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-drained-retry.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let holder = ControlHolderId::new();
-    let runtime_epoch = CommandId::new();
-    let request = CommandId::new();
-    store
-        .request_seat_control(
-            request,
-            RequestSeatControlInput {
-                project,
-                seat,
-                expected_generation: None,
-                expected_control_revision: 0,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-            },
-        )
-        .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
-    let command = CommandId::new();
-    let quiescent_input = AcquireSeatControlInput {
-        project,
-        seat,
-        request,
-        expected_generation: None,
-        expected_control_revision: 1,
-        actor: Actor::User,
-        holder,
-        runtime_epoch,
-        lease_hash: ContentHash::sha256(b"drained retry cannot issue a lease"),
-        runtime_quiescent: true,
-    };
-
-    assert!(matches!(
-        store.acquire_seat_control(command, quiescent_input.clone()),
-        Err(StoreError::RecoveryBlocked)
-    ));
-    operation.complete_without_generation(&store).unwrap();
-
-    let status_input = AcquireSeatControlInput {
-        runtime_quiescent: false,
-        ..quiescent_input.clone()
-    };
-    let blocked = store
-        .acquire_seat_control(command, status_input)
-        .expect("the status-only retry records conservative Blocked after drain");
-    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
-    assert_eq!(
-        blocked.status.reason,
-        Some(SeatControlReason::ExecutionInFlight)
-    );
-    assert!(!blocked.lease_valid);
-
-    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let replay = store
-        .acquire_seat_control(command, quiescent_input)
-        .expect("the retry receipt replays even when its original quiescent bit differs");
-    assert_eq!(replay.status, blocked.status);
-    assert!(!replay.lease_valid);
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        events
-    );
-}
-
-#[test]
-fn seat_control_handback_needs_a_live_ready_project_permit() {
+fn seat_control_handback_releases_durable_control_state() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("control-release.sqlite3")).unwrap();
     let (project, seat) = create_control_seat(&store);
@@ -842,21 +609,6 @@ fn seat_control_handback_needs_a_live_ready_project_permit() {
         runtime_epoch,
         lease_hash: lease_hash.clone(),
     };
-
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_reference = operation.as_ref();
-    let abandoned_sibling = store.begin_project_operation(project).unwrap();
-    drop(abandoned_sibling);
-    assert!(matches!(
-        store.release_seat_control(release_command, input.clone(), &operation_reference),
-        Err(StoreError::RecoveryRequired)
-    ));
-    operation.complete_without_generation(&store).unwrap();
-
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("closing admission must leave the project available for recovery");
-    };
-    recovery.finish(&store).unwrap();
 
     let replayed_acquire = store
         .acquire_seat_control(
@@ -877,15 +629,11 @@ fn seat_control_handback_needs_a_live_ready_project_permit() {
         .unwrap();
     assert!(
         replayed_acquire.lease_valid,
-        "denied handback did not revoke lease"
+        "replayed acquisition did not retain a valid lease"
     );
 
-    let operation = store.begin_project_operation(project).unwrap();
-    let released = store
-        .release_seat_control(release_command, input, &operation.as_ref())
-        .unwrap();
+    let released = store.release_seat_control(release_command, input).unwrap();
     assert_eq!(released.outcome, SeatControlOutcome::Released);
-    operation.complete_without_generation(&store).unwrap();
 }
 
 #[test]

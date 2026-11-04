@@ -312,7 +312,6 @@ impl Runtime {
                                 input.wake.target,
                                 selection.revision,
                                 &target,
-                                None,
                             )
                             .await?;
                         if failed
@@ -527,12 +526,11 @@ impl Runtime {
             }
         }
 
-        let operation = self.begin_project_operation(project).await?;
-        let operation_ref = operation.reference();
+        #[cfg(test)]
+        let operation_ref = project;
         let claim_result = self
             .store_call({
                 let input = input.clone();
-                let operation = operation_ref.clone();
                 move |store| {
                     store.claim_wake(
                         input.claim_command_id,
@@ -541,17 +539,13 @@ impl Runtime {
                         &input.holder,
                         input.now,
                         input.expires_at,
-                        &operation,
                     )
                 }
             })
             .await;
         let claim = match claim_result {
             Ok(claim) => claim,
-            Err(error) => {
-                let _ = operation.complete_without_generation(self).await;
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         };
         #[cfg(test)]
         let after_claim_hook = self
@@ -562,7 +556,7 @@ impl Runtime {
             .and_then(|mut hook| hook.take());
         #[cfg(test)]
         if let Some(hook) = after_claim_hook {
-            hook(operation_ref.clone(), claim.lease.fence).await;
+            hook(operation_ref, claim.lease.fence).await;
         }
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
@@ -592,7 +586,7 @@ impl Runtime {
                 Some(wake_admission),
                 ToolDispatchMode::Enabled,
                 None,
-                Some(operation),
+                Some(project),
                 Some(route_registry),
                 true,
                 Some(hull_store::SeatModelAdmission {
@@ -675,26 +669,10 @@ impl Runtime {
         expires_at: Timestamp,
     ) -> Result<WakeClaim, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let operation = self.begin_project_operation(project).await?;
-        let operation_ref = operation.reference();
-        let result = self
-            .store_call(move |store| {
-                store.claim_wake(
-                    command_id,
-                    project,
-                    wake,
-                    &holder,
-                    now,
-                    expires_at,
-                    &operation_ref,
-                )
-            })
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        match (result, completion) {
-            (Ok(claim), Ok(())) => Ok(claim),
-            (Err(error), _) | (_, Err(error)) => Err(error),
-        }
+        self.store_call(move |store| {
+            store.claim_wake(command_id, project, wake, &holder, now, expires_at)
+        })
+        .await
     }
 
     /// Marks a wake delivered after its external notification succeeds.
@@ -708,13 +686,8 @@ impl Runtime {
         wake: WakeId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let operation = self.begin_project_operation(project).await?;
-        let operation_ref = operation.reference();
-        let result = self
-            .store_call(move |store| store.mark_wake_delivered(wake, &operation_ref))
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        result.and(completion)
+        self.store_call(move |store| store.mark_wake_delivered(project, wake))
+            .await
     }
 
     /// Persists either a bounded exponential retry time or a durable stopped state for a failed wake.
@@ -737,8 +710,6 @@ impl Runtime {
         let decision =
             lifecycle::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable, policy);
         let _operation = self.begin_public_operation()?;
-        let operation = self.begin_project_operation(wake.project).await?;
-        let operation_ref = operation.reference();
         let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
                 self.store_call(move |store| {
@@ -749,13 +720,11 @@ impl Runtime {
                         wake.revision,
                         next_attempt_at,
                         failure,
-                        &operation_ref,
                     )
                 })
                 .await
             }
             WakeRetryDecision::Stop => {
-                let operation_ref = operation.reference();
                 self.store_call(move |store| {
                     store.stop_wake(
                         command_id,
@@ -763,15 +732,12 @@ impl Runtime {
                         wake.id,
                         wake.revision,
                         WakeStopReason::AttemptsExhausted,
-                        &operation_ref,
                     )
                 })
                 .await
             }
         };
-        let completion = operation.complete_without_generation(self).await;
         persistence?;
-        completion?;
         Ok(decision)
     }
 

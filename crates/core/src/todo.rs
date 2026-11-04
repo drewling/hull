@@ -54,8 +54,8 @@ pub enum TodoPlanError {
     InvalidBlockedReason,
     #[error("only the in-progress todo item may have a blocked reason")]
     UnexpectedBlockedReason,
-    #[error("an unfinished todo plan must have exactly one in-progress item")]
-    InvalidActiveItemCount,
+    #[error("an unfinished todo plan must have exactly one item in_progress, found {found}")]
+    InvalidActiveItemCount { found: usize },
 }
 
 impl TodoPlanContent {
@@ -132,7 +132,9 @@ impl TodoPlanContent {
         }
 
         if active_count != usize::from(unfinished) {
-            return Err(TodoPlanError::InvalidActiveItemCount);
+            return Err(TodoPlanError::InvalidActiveItemCount {
+                found: active_count,
+            });
         }
         Ok(())
     }
@@ -156,13 +158,16 @@ mod tests {
 
     #[test]
     fn unfinished_plan_requires_exactly_one_in_progress_item() {
-        for items in [
-            vec![item(TodoStatus::Pending)],
-            vec![item(TodoStatus::InProgress), item(TodoStatus::InProgress)],
+        for (items, found) in [
+            (vec![item(TodoStatus::Pending)], 0),
+            (
+                vec![item(TodoStatus::InProgress), item(TodoStatus::InProgress)],
+                2,
+            ),
         ] {
             assert_eq!(
                 TodoPlanContent { items }.validate(),
-                Err(TodoPlanError::InvalidActiveItemCount)
+                Err(TodoPlanError::InvalidActiveItemCount { found })
             );
         }
 

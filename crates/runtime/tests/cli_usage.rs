@@ -13,17 +13,12 @@ use std::path::Path;
 
 fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
     let store = Store::open(data.join("hull.sqlite")).unwrap();
-    if let hull_store::RecoveryStart::Lease(lease) = store.begin_project_recovery(project).unwrap()
-    {
-        store.finish_project_recovery(lease).unwrap();
-    }
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "usage-fixture",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -53,7 +48,6 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                 fence,
                 vec![source.clone()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -70,7 +64,6 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     for key in ["a", "b"] {
@@ -103,7 +96,6 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                     terminal_reason: TerminalReason::Completed,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
     }

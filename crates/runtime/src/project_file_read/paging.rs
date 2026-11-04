@@ -16,6 +16,14 @@ pub(super) struct Request {
 }
 
 impl Request {
+    pub(super) fn first_page() -> Self {
+        Self {
+            offset: 0,
+            max_bytes: MAX_PAGE_BYTES,
+            version: None,
+        }
+    }
+
     pub(super) fn parse(arguments: &serde_json::Value) -> Result<Self, PageError> {
         let offset = arguments
             .get("offset")
@@ -65,7 +73,7 @@ impl PageError {
         let (code, message) = match self {
             Self::InvalidPage => (
                 "invalid_file_page",
-                "Use a UTF-8 byte boundary offset, max_bytes from 4 to 65536, and the returned version for continuation.",
+                "Use a UTF-8 byte boundary offset and max_bytes from 4 to 65536. Continuation pages require the returned version token in the `version` field.",
             ),
             Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text."),
             Self::Changed => (

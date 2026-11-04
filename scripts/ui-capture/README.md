@@ -88,7 +88,7 @@ SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 SIDEBAR_DATA="$SCRATCH_ROOT/sidebar-runtime"
 mkdir -p "$SIDEBAR_DATA"
 cargo run -p hull-runtime --example capture_seed -- --sidebar-fixture "$SIDEBAR_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
+cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
 # This scenario clicks the second slice, re-focuses its sidebar row after the scope transition, presses Left to focus its parent mission, then Enter.
@@ -104,7 +104,7 @@ SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 LEAD_DATA="$SCRATCH_ROOT/revoked-lead-runtime"
 mkdir -p "$LEAD_DATA"
 cargo run -p hull-runtime --example capture_seed -- --revoked-lead-fixture "$LEAD_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
+cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
 ```
@@ -117,7 +117,7 @@ For a pathless Project Home, seed a real Runtime project with no saved root, the
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 ROOTLESS_DATA=$(mktemp -d "$SCRATCH_ROOT/rootless-project-home.XXXXXX")
 cargo run -p hull-runtime --example capture_seed -- --rootless-project-fixture "$ROOTLESS_DATA"
-CARGO_BUILD_RUSTC_WRAPPER= cargo build --release -p hull-app --features offscreen-capture
+cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-light" light 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-dark" dark 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
 ```

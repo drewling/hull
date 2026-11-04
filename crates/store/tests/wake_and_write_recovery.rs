@@ -97,7 +97,6 @@ fn prepare_staged_write(
             None,
             bytes,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     (run, command, operation)
@@ -434,7 +433,6 @@ fn startup_reconciles_pending_staged_writes_using_recorded_owner() {
                 None,
                 b"recovered bytes",
                 old_fence,
-                &operation.as_ref(),
             )
             .unwrap();
         let snapshot = store.startup_snapshot(project, 100).unwrap();

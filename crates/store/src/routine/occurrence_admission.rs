@@ -9,7 +9,6 @@ use super::{
     parse_id, replay_receipt, routine_project, routine_task_title, save_receipt, timestamp_text,
     validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
-use crate::ProjectOperationRef;
 use hull_core::OccurrenceDisposition;
 use rusqlite::{OptionalExtension, params};
 
@@ -27,9 +26,8 @@ impl Store {
     pub fn run_routine_now(
         &self,
         input: RunRoutineNowInput,
-        operation: &ProjectOperationRef,
+        project_scope: super::ProjectId,
     ) -> Result<RunRoutineNowOutcome, StoreError> {
-        let _operation_use = operation.enter(self, operation.project())?;
         let hash = run_now_payload_hash(&input)?;
         validate_run_now_occurrence(&input)?;
         if input.title.trim().is_empty() || input.title.chars().count() > 256 {
@@ -46,9 +44,9 @@ impl Store {
                 )
                 .optional()?;
             if let Some(project) = receipt_project
-                && parse_id::<super::ProjectId>(&project)? != operation.project()
+                && parse_id::<super::ProjectId>(&project)? != project_scope
             {
-                return Err(StoreError::InvalidOperationPermit);
+                return Err(StoreError::ProjectNotFound);
             }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 let occurrence_json: String = transaction.query_row(
@@ -67,8 +65,8 @@ impl Store {
             }
 
             let project = routine_project(&transaction, input.routine)?;
-            if project != operation.project() {
-                return Err(StoreError::InvalidOperationPermit);
+            if project != project_scope {
+                return Err(StoreError::ProjectNotFound);
             }
             let record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
@@ -251,9 +249,8 @@ impl Store {
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
-        operation: &ProjectOperationRef,
+        project_scope: super::ProjectId,
     ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
-        let _operation_use = operation.enter(self, operation.project())?;
         let hash = scheduled_occurrence_payload_hash(&input)?;
         validate_scheduled_occurrence_input(&input)?;
 
@@ -267,9 +264,9 @@ impl Store {
                 )
                 .optional()?;
             if let Some(project) = receipt_project
-                && parse_id::<super::ProjectId>(&project)? != operation.project()
+                && parse_id::<super::ProjectId>(&project)? != project_scope
             {
-                return Err(StoreError::InvalidOperationPermit);
+                return Err(StoreError::ProjectNotFound);
             }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 let occurrence_json: String = transaction.query_row(
@@ -288,8 +285,8 @@ impl Store {
             }
 
             let project = routine_project(&transaction, input.routine)?;
-            if project != operation.project() {
-                return Err(StoreError::InvalidOperationPermit);
+            if project != project_scope {
+                return Err(StoreError::ProjectNotFound);
             }
             let key_json = serde_json::to_string(&input.occurrence.key)?;
             let existing: Option<(String, String)> = transaction

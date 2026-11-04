@@ -128,8 +128,7 @@ impl Store {
             },
         )?;
         let created_at = Timestamp::now();
-        let mut gate = self.lock_recovery_gate()?;
-        let (outcome, created) = self.with_connection(|connection| {
+        let outcome = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) =
@@ -140,7 +139,7 @@ impl Store {
                 } else {
                     ProjectDefinitionImportOutcome::Unchanged
                 };
-                return Ok((outcome, false));
+                return Ok(outcome);
             }
             if project_row_exists(&transaction, input.project)? {
                 if project_matches(&transaction, &input, &normalized_name, root_text)? {
@@ -153,7 +152,7 @@ impl Store {
                     };
                     save_receipt(&transaction, &hash, &receipt)?;
                     transaction.commit()?;
-                    return Ok((ProjectDefinitionImportOutcome::Unchanged, false));
+                    return Ok(ProjectDefinitionImportOutcome::Unchanged);
                 }
                 return Err(StoreError::ProjectDefinitionConflict);
             }
@@ -181,11 +180,8 @@ impl Store {
             };
             save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok((ProjectDefinitionImportOutcome::Created(receipt), true))
+            Ok(ProjectDefinitionImportOutcome::Created(receipt))
         })?;
-        if created {
-            gate.mark_new_project_ready(input.project)?;
-        }
         Ok(outcome)
     }
 
