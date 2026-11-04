@@ -19,6 +19,7 @@ use crate::{
 };
 
 use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
+use crate::voice_capture::VoiceHost;
 
 impl SeatView {
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
@@ -408,11 +409,11 @@ impl SeatView {
             window.prevent_default();
             cx.stop_propagation();
         } else if !event.is_held
-            && (self.voice_state.is_active()
+            && (self.voice.state.is_active()
                 || self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending)
             && event.keystroke.key.eq_ignore_ascii_case("escape")
         {
-            if self.voice_state.is_active() {
+            if self.voice.state.is_active() {
                 self.composer_notice = Some("Dictation discarded".to_owned());
                 self.cancel_voice_capture(cx);
             } else {
