@@ -59,10 +59,10 @@ impl RuntimeProjectData {
             .executor
             .spawn(async move { runtime.work_snapshot(project, task_id, 100).await })
             .await
-            .map_err(|_| "The Runtime stopped before the message could be prepared.".to_owned())?
+            .map_err(|_| "Hull stopped before the message could be prepared.".to_owned())?
             .map_err(|_| "The seat task could not be loaded. Refresh and try again.".to_owned())?;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "The Runtime is shutting down. Reopen the project to send a message.".to_owned()
+            "Hull is shutting down. Reopen the project to send a message.".to_owned()
         })?;
         let run = RunId::new();
         let attempt = AttemptId::new();
@@ -100,7 +100,7 @@ impl RuntimeProjectData {
                     .await
             })
             .await
-            .map_err(|_| "The Runtime stopped before the message was submitted.".to_owned())?
+            .map_err(|_| "Hull stopped before the message was submitted.".to_owned())?
             .map_err(|error| format!("The message could not be sent: {error}"))?;
         let SeatMessageDelivery::Submitted { run, receipt, .. } = delivery else {
             return Ok(SeatMessageResult::Held);
