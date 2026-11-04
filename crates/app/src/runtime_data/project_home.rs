@@ -351,20 +351,18 @@ async fn load_todo_plans(
 ) -> Result<Vec<ProjectHomeTodo>, ProjectLoadError> {
     let context =
         DecisionReadContext::for_local_user(vec![project]).map_err(ProjectLoadError::from)?;
-    let seat_ids = seats.iter().map(|seat| seat.seat).collect::<Vec<_>>();
-    let plans = runtime
-        .seat_todo_plans_for_user(&context, project, &seat_ids)
-        .await
-        .map_err(ProjectLoadError::from)?;
-
-    Ok(seats
-        .iter()
-        .zip(plans)
-        .map(|(seat, plan)| ProjectHomeTodo {
+    let mut todos = Vec::with_capacity(seats.len());
+    for seat in seats {
+        let plan = runtime
+            .seat_todo_plan_for_user(&context, project, seat.seat)
+            .await
+            .map_err(ProjectLoadError::from);
+        todos.push(ProjectHomeTodo {
             seat: seat.seat,
-            plan: plan.map_err(ProjectLoadError::from),
-        })
-        .collect())
+            plan,
+        });
+    }
+    Ok(todos)
 }
 
 impl ProjectHomeLoadOutcome {
