@@ -1995,15 +1995,9 @@ fn research_search_result_summary(
 ) -> String {
     let summary = match status {
         "success" | "partial" if result_count > 0 => {
-            let partial = if status == "partial" {
-                " · some sources unavailable"
-            } else {
-                ""
-            };
             format!(
-                "Web search · {result_count} result{}{}",
-                if result_count == 1 { "" } else { "s" },
-                partial
+                "Web search · {result_count} result{}",
+                if result_count == 1 { "" } else { "s" }
             )
         }
         "empty" | "success" | "partial" => "Web search · no results".to_owned(),
@@ -3057,7 +3051,7 @@ pub(crate) mod tests {
         .expect("structured search result should be recognized");
 
         let copied = result.copy_text();
-        assert!(copied.contains("some sources unavailable"));
+        assert!(copied.contains("Some sources were unavailable"));
         assert!(copied.contains("Source: Example"));
         assert!(copied.contains("https://search.example"));
         assert!(copied.contains("[URL redacted]"));
