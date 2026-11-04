@@ -89,8 +89,8 @@ pub enum RuntimeError {
     UnknownTool,
     #[error("tool call arguments do not match the registered schema")]
     InvalidToolArguments,
-    #[error("configured pre-dispatch hook failed; the provider or tool was not dispatched")]
-    HookFailed,
+    #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
+    HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
     #[error("context cannot fit within the selected model's input budget after compaction")]
