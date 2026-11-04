@@ -505,10 +505,7 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
                 _ => panic!("foreground read slot should be available"),
             })
             .collect();
-        let cancellation = fixture
-            .data
-            .cancel_run(CommandId::new(), started.run)
-            .await;
+        let cancellation = fixture.data.cancel_run(CommandId::new(), started.run).await;
         drop(guards);
 
         assert!(
@@ -519,7 +516,10 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
             .await
             .expect("cancelled run should complete")
             .expect("cancelled run completion should be observed");
-        assert!(completion.is_err(), "cancellation should end the provider run");
+        assert!(
+            completion.is_err(),
+            "cancellation should end the provider run"
+        );
         fixture
             .runtime
             .shutdown(ShutdownMode::Drain)
