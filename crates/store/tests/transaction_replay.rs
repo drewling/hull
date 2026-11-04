@@ -28,24 +28,14 @@ fn create_project(store: &Store) -> ProjectId {
 }
 
 fn release_owner(store: &Store, project: ProjectId, fence: OwnerFence, holder: &str) {
-    let operation = store.begin_project_operation(project).unwrap();
-    store
-        .release_owner(fence, holder, &operation.as_ref())
-        .unwrap();
-    operation.complete_without_generation(store).unwrap();
+    store.release_owner(project, fence, holder).unwrap();
 }
 
 fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (
-    TaskId,
-    QueueItemId,
-    OwnerFence,
-    RunContext,
-    hull_store::ProjectOperationPermit,
-) {
+) -> (TaskId, QueueItemId, OwnerFence, RunContext) {
     let task = TaskId::new();
     let source_item = QueueItemId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
@@ -62,13 +52,12 @@ fn create_run(
             source_revision: None,
         })
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             owner,
             "replay-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -82,41 +71,27 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, source_item, fence, context, operation)
+    (task, source_item, fence, context)
 }
 
 fn start_attempt(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (
-    OwnerFence,
-    RunId,
-    AttemptId,
-    hull_store::ProjectOperationPermit,
-) {
-    let (fence, run, attempt, _, _, operation) = start_attempt_with_source(store, project, owner);
-    (fence, run, attempt, operation)
+) -> (OwnerFence, RunId, AttemptId) {
+    let (fence, run, attempt, _, _) = start_attempt_with_source(store, project, owner);
+    (fence, run, attempt)
 }
 
 fn start_attempt_with_source(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (
-    OwnerFence,
-    RunId,
-    AttemptId,
-    TaskId,
-    QueueItemId,
-    hull_store::ProjectOperationPermit,
-) {
-    let (task, source_item, fence, context, operation) = create_run(store, project, owner);
+) -> (OwnerFence, RunId, AttemptId, TaskId, QueueItemId) {
+    let (task, source_item, fence, context) = create_run(store, project, owner);
     let run = context.run;
     let revision = context.sources[0].clone();
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
+    store.begin_run(CommandId::new(), context).unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -131,10 +106,9 @@ fn start_attempt_with_source(
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    (fence, run, attempt, task, source_item, operation)
+    (fence, run, attempt, task, source_item)
 }
 
 fn run_decision_request(
@@ -189,13 +163,7 @@ fn start_attempt_with_existing_fence(
     project: ProjectId,
     owner: SeatId,
     fence: OwnerFence,
-) -> (
-    RunId,
-    AttemptId,
-    TaskId,
-    QueueItemId,
-    hull_store::ProjectOperationPermit,
-) {
+) -> (RunId, AttemptId, TaskId, QueueItemId) {
     let task = TaskId::new();
     let source_item = QueueItemId::new();
     store
@@ -211,7 +179,6 @@ fn start_attempt_with_existing_fence(
             source_revision: None,
         })
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let run = RunId::new();
     let context = RunContext::new(
         run,
@@ -223,9 +190,7 @@ fn start_attempt_with_existing_fence(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    store
-        .begin_run(CommandId::new(), context.clone(), &operation.as_ref())
-        .unwrap();
+    store.begin_run(CommandId::new(), context.clone()).unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -240,10 +205,9 @@ fn start_attempt_with_existing_fence(
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt, task, source_item, operation)
+    (run, attempt, task, source_item)
 }
 
 #[test]
@@ -427,23 +391,19 @@ fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let (fence, run, attempt) = start_attempt(&store, project, owner);
     let input = loop_stop_input(project, owner, fence, run, attempt);
     let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
     mismatched_scope.decision.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
     assert!(matches!(
-        store.stop_run_with_decision(mismatched_scope, &operation.as_ref()),
+        store.stop_run_with_decision(mismatched_scope),
         Err(StoreError::InvalidDecisionState)
     ));
 
-    let first = store
-        .stop_run_with_decision(input.clone(), &operation.as_ref())
-        .unwrap();
-    let replay = store
-        .stop_run_with_decision(input.clone(), &operation.as_ref())
-        .unwrap();
+    let first = store.stop_run_with_decision(input.clone()).unwrap();
+    let replay = store.stop_run_with_decision(input.clone()).unwrap();
     assert_eq!(replay, first);
 
     let link = store
@@ -507,11 +467,9 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, prior_attempt, operation) = start_attempt(&store, project, owner);
+    let (fence, run, prior_attempt) = start_attempt(&store, project, owner);
     let stop = loop_stop_input(project, owner, fence, run, prior_attempt);
-    store
-        .stop_run_with_decision(stop.clone(), &operation.as_ref())
-        .unwrap();
+    store.stop_run_with_decision(stop.clone()).unwrap();
     let pin = store
         .interrupted_run_for_decision(project, stop.decision.id)
         .unwrap()
@@ -525,10 +483,10 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     release_owner(&store, project, fence, "replay-test-owner");
     let fence = store
         .acquire_owner(
+            project,
             owner,
             "decision-retry",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -536,31 +494,15 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let attempt = AttemptId::new();
     let payload = GeneratePayloadHashV1(ContentHash::sha256(b"explicit decision retry"));
     let receipt = store
-        .admit_interrupted_generate_for_decision(
-            command,
-            &payload,
-            &pin,
-            attempt,
-            &route,
-            fence,
-            &operation.as_ref(),
-        )
+        .admit_interrupted_generate_for_decision(command, &payload, &pin, attempt, &route, fence)
         .unwrap();
     let next_stop = loop_stop_input(project, owner, fence, run, attempt);
-    store
-        .stop_run_with_decision(next_stop, &operation.as_ref())
-        .unwrap();
+    store.stop_run_with_decision(next_stop).unwrap();
 
     assert_eq!(
         store
             .admit_interrupted_generate_for_decision(
-                command,
-                &payload,
-                &pin,
-                attempt,
-                &route,
-                fence,
-                &operation.as_ref(),
+                command, &payload, &pin, attempt, &route, fence,
             )
             .unwrap(),
         receipt
@@ -573,7 +515,6 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
             AttemptId::new(),
             &route,
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -583,7 +524,6 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
         store.replay_generate_for_decision(command, &payload, &wrong_pin),
         Err(StoreError::CommandPayloadConflict)
     ));
-    drop(operation);
     drop(store);
     let reopened = open_store(&directory);
     let replay = reopened
@@ -601,11 +541,9 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, prior, operation) = start_attempt(&store, project, owner);
+    let (fence, run, prior) = start_attempt(&store, project, owner);
     let stop = loop_stop_input(project, owner, fence, run, prior);
-    store
-        .stop_run_with_decision(stop.clone(), &operation.as_ref())
-        .unwrap();
+    store.stop_run_with_decision(stop.clone()).unwrap();
     let pin = store
         .interrupted_run_for_decision(project, stop.decision.id)
         .unwrap()
@@ -619,10 +557,10 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
     release_owner(&store, project, fence, "replay-test-owner");
     let fence = store
         .acquire_owner(
+            project,
             owner,
             "concurrent-decision-retry",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -635,7 +573,6 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
                 let route = route.clone();
                 let barrier = barrier.clone();
                 scope.spawn(move || {
-                    let permit = store.begin_project_operation(project).unwrap();
                     barrier.wait();
                     store.admit_interrupted_generate_for_decision(
                         CommandId::new(),
@@ -644,7 +581,6 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
                         AttemptId::new(),
                         &route,
                         fence,
-                        &permit.as_ref(),
                     )
                 })
             })
@@ -670,7 +606,7 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item, operation) =
+    let (fence, run, attempt, task, source_item) =
         start_attempt_with_source(&store, project, owner);
     let command_id = CommandId::new();
     let input = CreateDecisionForRunInput {
@@ -682,18 +618,14 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
         request: run_decision_request(project, owner, fence, task, source_item),
     };
 
-    let first = store
-        .create_decision_for_run(input.clone(), &operation.as_ref())
-        .unwrap();
+    let first = store.create_decision_for_run(input.clone()).unwrap();
     assert_eq!(
-        store
-            .create_decision_for_run(input.clone(), &operation.as_ref())
-            .unwrap(),
+        store.create_decision_for_run(input.clone()).unwrap(),
         first,
         "an exact replay by the still-authorized attempt returns its receipt"
     );
 
-    let (second_run, second_attempt, second_task, second_source, second_operation) =
+    let (second_run, second_attempt, second_task, second_source) =
         start_attempt_with_existing_fence(&store, project, owner, fence);
     let mut reused_call = input.clone();
     reused_call.run = second_run;
@@ -701,21 +633,21 @@ fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
     reused_call.request.origin.task = Some(second_task);
     reused_call.request.origin.obligation = Some(second_source);
     assert!(matches!(
-        store.create_decision_for_run(reused_call, &second_operation.as_ref()),
+        store.create_decision_for_run(reused_call),
         Err(StoreError::CommandPayloadConflict)
     ));
 
     release_owner(&store, project, fence, "replay-test-owner");
     store
         .acquire_owner(
+            project,
             owner,
             "replacement-replay-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(matches!(
-        store.create_decision_for_run(input, &operation.as_ref()),
+        store.create_decision_for_run(input),
         Err(StoreError::StaleFence)
     ));
 }
@@ -726,22 +658,19 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item, operation) =
+    let (fence, run, attempt, task, source_item) =
         start_attempt_with_source(&store, project, owner);
     let request = run_decision_request(project, owner, fence, task, source_item);
     let decision = request.id;
     store
-        .create_decision_for_run(
-            CreateDecisionForRunInput {
-                command_id: CommandId::new(),
-                run,
-                attempt,
-                actor: Actor::Seat(owner),
-                fence,
-                request,
-            },
-            &operation.as_ref(),
-        )
+        .create_decision_for_run(CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            run,
+            attempt,
+            actor: Actor::Seat(owner),
+            fence,
+            request,
+        })
         .unwrap();
 
     let blocked = store.work_snapshot(project, task, 10).unwrap();
@@ -817,7 +746,7 @@ fn run_bound_decision_creation_serializes_with_owner_takeover() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item, operation) =
+    let (fence, run, attempt, task, source_item) =
         start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
@@ -830,24 +759,22 @@ fn run_bound_decision_creation_serializes_with_owner_takeover() {
     let barrier = Arc::new(Barrier::new(3));
 
     let create_store = store.clone();
-    let create_operation = operation.as_ref();
     let create_barrier = Arc::clone(&barrier);
     let create = std::thread::spawn(move || {
         create_barrier.wait();
-        create_store.create_decision_for_run(input, &create_operation)
+        create_store.create_decision_for_run(input)
     });
 
     let takeover_store = store.clone();
-    let takeover_operation = operation.as_ref();
     let takeover_barrier = Arc::clone(&barrier);
     let takeover = std::thread::spawn(move || {
         takeover_barrier.wait();
-        takeover_store.release_owner(fence, "replay-test-owner", &takeover_operation)?;
+        takeover_store.release_owner(project, fence, "replay-test-owner")?;
         takeover_store.acquire_owner(
+            project,
             owner,
             "racing-replacement-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &takeover_operation,
         )
     });
 
@@ -864,7 +791,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, _, _, operation) = start_attempt_with_source(&store, project, owner);
+    let (fence, run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
     let foreign_task = TaskId::new();
     let foreign_source = QueueItemId::new();
     store
@@ -890,7 +817,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     };
 
     assert!(matches!(
-        store.create_decision_for_run(input, &operation.as_ref()),
+        store.create_decision_for_run(input),
         Err(StoreError::InvalidDecisionState)
     ));
 }
@@ -901,7 +828,7 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item, operation) =
+    let (fence, run, attempt, task, source_item) =
         start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
@@ -925,34 +852,16 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
                 control_revision: 1,
                 expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             }),
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(matches!(
-        store.create_decision_for_run(input.clone(), &operation.as_ref()),
+        store.create_decision_for_run(input.clone()),
         Err(StoreError::RevisionConflict)
     ));
 
-    store
-        .set_human_control_lease(
-            CommandId::new(),
-            project,
-            owner,
-            1,
-            None,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    let mut new_command = input.clone();
-    new_command.command_id = CommandId::new();
-    new_command.request.id = DecisionId::new();
     assert!(matches!(
-        store.create_decision_for_run(new_command, &operation.as_ref()),
-        Err(StoreError::RevisionConflict)
-    ));
-    assert!(matches!(
-        store.create_decision_for_run(input, &operation.as_ref()),
-        Err(StoreError::RevisionConflict)
+        store.set_human_control_lease(CommandId::new(), project, owner, 1, None),
+        Err(StoreError::WorkBlocked)
     ));
 }
 
@@ -962,7 +871,7 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item, operation) =
+    let (fence, run, attempt, task, source_item) =
         start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
@@ -975,15 +884,13 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let barrier = Arc::new(Barrier::new(3));
 
     let create_store = store.clone();
-    let create_operation = operation.as_ref();
     let create_barrier = Arc::clone(&barrier);
     let create = std::thread::spawn(move || {
         create_barrier.wait();
-        create_store.create_decision_for_run(input, &create_operation)
+        create_store.create_decision_for_run(input)
     });
 
     let takeover_store = store.clone();
-    let takeover_operation = operation.as_ref();
     let takeover_barrier = Arc::clone(&barrier);
     let takeover = std::thread::spawn(move || {
         takeover_barrier.wait();
@@ -999,7 +906,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
                 control_revision: 1,
                 expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             }),
-            &takeover_operation,
         )
     });
 
@@ -1045,13 +951,10 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     );
     let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
     let barrier = Arc::new(Barrier::new(3));
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_ref = operation.as_ref();
 
     let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
         let source = source.clone();
         let payload = payload.clone();
-        let operation_ref = operation_ref.clone();
         std::thread::spawn(move || {
             barrier.wait();
             store.admit_generate(
@@ -1065,7 +968,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
                 owner,
                 "runtime-generate",
                 expires_at,
-                &operation_ref,
             )
         })
     };
@@ -1091,7 +993,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             owner,
             "runtime-generate",
             expires_at,
-            &operation_ref,
         )
         .unwrap();
     assert!(!duplicate.newly_admitted);
@@ -1102,7 +1003,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         cursor_after_admission
     );
 
-    operation.bind_generation(run, attempt).unwrap();
     store
         .start_attempt(
             CommandId::new(),
@@ -1116,7 +1016,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
                 credential_ref: None,
             },
             first.context.owner,
-            &operation_ref,
         )
         .unwrap();
     store
@@ -1126,22 +1025,13 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             attempt,
             AttemptState::Failed,
             first.context.owner,
-            &operation_ref,
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Failed,
-            first.context.owner,
-            &operation_ref,
-        )
+        .transition_run(CommandId::new(), run, RunState::Failed, first.context.owner)
         .unwrap();
-    operation.complete_generation(&store).unwrap();
     release_owner(&store, project, first.context.owner, "runtime-generate");
 
-    let next_operation = store.begin_project_operation(project).unwrap();
     let next = store
         .admit_generate(
             CommandId::new(),
@@ -1154,7 +1044,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             owner,
             "runtime-next",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &next_operation.as_ref(),
         )
         .unwrap();
     assert!(next.newly_admitted);
@@ -1172,12 +1061,9 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, _source_item, original_fence, context, operation) =
-        create_run(&store, project, owner);
+    let (task, _source_item, original_fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
+    store.begin_run(CommandId::new(), context).unwrap();
 
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("transcript.md").unwrap(),
@@ -1214,10 +1100,10 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
 
     let reacquired_fence = store
         .acquire_owner(
+            project,
             owner,
             "replacement-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -1238,10 +1124,10 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
         .unwrap();
     let successor_fence = store
         .acquire_owner(
+            project,
             successor_seat,
             "successor",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -1292,7 +1178,6 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
     ));
     assert_eq!(store.snapshot(project).unwrap().cursor, before_conflict);
     assert_eq!(store.transcripts_for_run(run).unwrap().len(), 3);
-    drop(operation);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
@@ -1334,11 +1219,9 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, _source_item, fence, context, operation) = create_run(&store, project, owner);
+    let (_, _source_item, fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
+    store.begin_run(CommandId::new(), context).unwrap();
     let command = CommandId::new();
     store
         .prepare_staged_write(
