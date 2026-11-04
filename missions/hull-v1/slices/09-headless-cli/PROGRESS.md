@@ -1,6 +1,6 @@
 # Progress: Headless CLI
 
-State: in progress.
+State: in progress. Mini-requirement 2 was corrected on 2026-11-04 to remove the CLI seat-stop command, which the parser rejects; its regression test remains.
 
 ## Acceptance gaps
 
