@@ -538,7 +538,7 @@ impl RoutinesView {
                     .tab_group()
                     .tab_stop(false)
                     .w_full()
-                    .max_w(px(520.))
+                    .max_w(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .mx(px(spacing::LG))
                     .p(px(spacing::LG))
                     .flex()
@@ -900,7 +900,8 @@ impl Render for RoutinesView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let content_max_width = (window.bounds().size.width - px(96.)).min(px(ROUTINES_MAX_WIDTH));
+        let content_max_width = (window.bounds().size.width - px(2. * ROUTINES_WINDOW_SIDE_GUTTER))
+            .min(px(ROUTINES_MAX_WIDTH));
         let header = self.render_page_header(&theme, cx);
         let compact = window.bounds().size.width < px(1_000.);
         let content = self.render_content(compact, &theme, cx);
