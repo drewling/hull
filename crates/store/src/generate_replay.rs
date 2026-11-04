@@ -161,7 +161,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = load_run_context(&transaction, run)?.scope.project;
+            let project = load_run_context(&transaction, run)?.scope.project();
             super::execution::validate_run_project(&transaction, run, project)?;
             if let Some(receipt) =
                 replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?

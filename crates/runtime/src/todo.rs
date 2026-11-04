@@ -214,17 +214,7 @@ impl RuntimeTool for TodoTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        self.invoke_inner(context, call, cancellation, None)
-    }
-
-    fn invoke_with_project_operation(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-        operation_ref: hull_store::ProjectOperationRef,
-    ) -> ToolFuture<'_> {
-        self.invoke_inner(context, call, cancellation, Some(operation_ref))
+        self.invoke_inner(context, call, cancellation)
     }
 }
 
@@ -234,7 +224,6 @@ impl TodoTool {
         context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
-        project_operation: Option<hull_store::ProjectOperationRef>,
     ) -> ToolFuture<'_> {
         let store = match self.store.lock() {
             Ok(store) if store.is_some() => Some(self.store.clone()),
@@ -268,16 +257,7 @@ impl TodoTool {
                     "Todo arguments are invalid.",
                 ));
             };
-            execute_todo_action(
-                store_workers,
-                store,
-                project_operation,
-                context,
-                call,
-                arguments,
-                cancellation,
-            )
-            .await
+            execute_todo_action(store_workers, store, context, call, arguments, cancellation).await
         })
     }
 }
@@ -299,7 +279,6 @@ fn has_invalid_todo_item_id(arguments: &Value) -> bool {
 async fn execute_todo_action(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
-    project_operation: Option<hull_store::ProjectOperationRef>,
     context: ToolExecutionContext,
     call: ToolCall,
     arguments: TodoArguments,
@@ -331,7 +310,6 @@ async fn execute_todo_action(
             run_todo_store_call(
                 store_workers,
                 store,
-                project_operation.clone(),
                 run,
                 cancellation,
                 move |store: Store| {
@@ -370,7 +348,6 @@ async fn execute_todo_action(
             run_todo_store_call(
                 store_workers,
                 store,
-                project_operation,
                 run,
                 cancellation,
                 move |store: Store| {
@@ -518,7 +495,6 @@ enum TodoStoreCall<T> {
 async fn run_todo_store_call<T, F>(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
-    project_operation: Option<hull_store::ProjectOperationRef>,
     run: hull_core::RunId,
     cancellation: CancellationToken,
     operation: F,
@@ -530,15 +506,8 @@ where
     tokio::select! {
         () = cancellation.cancelled() => TodoStoreCall::Cancelled,
         result = async {
-            match project_operation {
-                Some(project_operation) => store_workers.call_for_run(
-                    store,
-                    project_operation,
-                    run,
-                    operation,
-                ).await,
-                None => store_workers.call(store, operation).await,
-            }
+            let _ = run;
+            store_workers.call(store, operation).await
         } => TodoStoreCall::Completed(result),
     }
 }
@@ -846,7 +815,6 @@ mod tests {
             run_todo_store_call(
                 first_workers,
                 first_store,
-                None,
                 RunId::new(),
                 CancellationToken::new(),
                 move |_store| {
@@ -872,7 +840,6 @@ mod tests {
         let second = tokio::spawn(run_todo_store_call(
             workers.clone(),
             store,
-            None,
             RunId::new(),
             cancellation.clone(),
             move |_store| {
@@ -905,154 +872,6 @@ mod tests {
             TodoStoreCall::Completed(Ok(()))
         ));
         drain.await.unwrap();
-        assert_eq!(workers.in_flight(), 0);
-    }
-
-    #[tokio::test]
-    async fn cancelled_started_todo_store_call_stays_project_gated_until_drain() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "Todo cancellation")
-            .unwrap();
-        let operation_permit = store.begin_project_operation(project).unwrap();
-        let project_operation = operation_permit.as_ref();
-        let store = Arc::new(Mutex::new(Some(store)));
-        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let cancellation = CancellationToken::new();
-        let waiting_cancellation = cancellation.clone();
-        let run = RunId::new();
-        let first = tokio::spawn(run_todo_store_call(
-            workers.clone(),
-            store.clone(),
-            Some(project_operation),
-            run,
-            waiting_cancellation,
-            move |_store| {
-                started_tx
-                    .send(())
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                release_rx
-                    .recv()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                Ok(())
-            },
-        ));
-        tokio::task::spawn_blocking(move || started_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-
-        cancellation.cancel();
-        assert!(matches!(first.await.unwrap(), TodoStoreCall::Cancelled));
-        assert_eq!(workers.in_flight(), 1);
-
-        let permit_store = store.lock().unwrap().as_ref().unwrap().clone();
-        assert!(matches!(
-            operation_permit.complete_rejected_run_admission(&permit_store, run, AttemptId::new()),
-            Err(StoreError::OperationNotQuiescent)
-        ));
-        assert!(matches!(
-            permit_store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-
-        let drain_workers = workers.clone();
-        let drain = tokio::spawn(async move { drain_workers.wait_for_idle().await });
-        tokio::task::yield_now().await;
-        assert!(
-            !drain.is_finished(),
-            "drain must wait for the detached worker"
-        );
-        release_tx.send(()).unwrap();
-        drain.await.unwrap();
-        assert_eq!(workers.in_flight(), 0);
-        assert!(matches!(
-            permit_store.begin_project_recovery(project),
-            Ok(crate::RecoveryStart::Lease(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn queued_store_call_cannot_enter_after_project_recovery_closes_admission() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "Queued recovery")
-            .unwrap();
-        let operation_permit = store.begin_project_operation(project).unwrap();
-        let project_operation = operation_permit.as_ref();
-        let store_handle = Arc::new(Mutex::new(Some(store.clone())));
-        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let first_workers = workers.clone();
-        let first_store = store_handle.clone();
-        let first = tokio::spawn(async move {
-            first_workers
-                .call(first_store, move |_store| {
-                    started_tx
-                        .send(())
-                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                    release_rx
-                        .recv()
-                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                    Ok(())
-                })
-                .await
-        });
-        tokio::task::spawn_blocking(move || started_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-
-        let mutation_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mutation_started_in_worker = mutation_started.clone();
-        let queued_workers = workers.clone();
-        let queued_store = store_handle.clone();
-        let queued = tokio::spawn(async move {
-            queued_workers
-                .call_for_run(
-                    queued_store,
-                    project_operation,
-                    RunId::new(),
-                    move |_store| {
-                        mutation_started_in_worker.store(true, Ordering::Release);
-                        Ok(())
-                    },
-                )
-                .await
-        });
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while workers.in_flight() != 2 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-
-        drop(operation_permit);
-        let recovery = match store.begin_project_recovery(project).unwrap() {
-            crate::RecoveryStart::Lease(recovery) => recovery,
-            crate::RecoveryStart::AlreadyReady => {
-                panic!("abandoned operation must close admission")
-            }
-        };
-        release_tx.send(()).unwrap();
-        assert!(matches!(first.await.unwrap(), Ok(())));
-        assert!(matches!(
-            queued.await.unwrap(),
-            Err(RuntimeError::Store(StoreError::InvalidOperationPermit))
-        ));
-        assert!(
-            !mutation_started.load(Ordering::Acquire),
-            "a Store mutation must not run after recovery wins admission"
-        );
-        drop(recovery);
         assert_eq!(workers.in_flight(), 0);
     }
 

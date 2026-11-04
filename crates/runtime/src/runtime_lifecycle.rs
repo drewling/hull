@@ -296,13 +296,12 @@ impl Runtime {
     ) -> Result<CommandReceipt, RuntimeError> {
         let fence = active.fence;
         let attempt = active.attempt;
-        let operation = active.operation.reference();
         let receipt = self
             .store_call(move |store| {
                 if let Some(attempt) = attempt {
-                    store.cancel_run_attempt(command_id, run, attempt, fence, &operation)
+                    store.cancel_run_attempt(command_id, run, attempt, fence)
                 } else {
-                    store.transition_run(command_id, run, RunState::Cancelled, fence, &operation)
+                    store.transition_run(command_id, run, RunState::Cancelled, fence)
                 }
             })
             .await?;

@@ -5,9 +5,9 @@ pub use replay::WorkOutcomeReplayInput;
 
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence,
-    ProjectId, ProjectOperationRef, QueueItemId, RunId, Store, StoreError, TaskId, Timestamp,
-    append_event, increment_work_revision, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt, timestamp_text, validate_evidence_obligation, validate_fence,
+    ProjectId, QueueItemId, RunId, Store, StoreError, TaskId, Timestamp, append_event,
+    increment_work_revision, next_aggregate_version, parse_id, payload_hash, replay_receipt,
+    save_receipt, timestamp_text, validate_evidence_obligation, validate_fence,
     validate_run_attempt_fence, validate_work_not_cancelled, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -71,7 +71,7 @@ impl Store {
     /// Returns an error when the run, attempt, owner fence, revision, final obligation, evidence,
     /// or result is invalid, or when persistence fails.
     #[allow(clippy::too_many_arguments)]
-    pub fn declare_work_completed_with_permit(
+    pub fn declare_work_completed(
         &self,
         command_id: CommandId,
         task: TaskId,
@@ -82,7 +82,6 @@ impl Store {
         fence: OwnerFence,
         result: String,
         evidence: Vec<ArtifactRef>,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
@@ -109,15 +108,11 @@ impl Store {
                 evidence: &declaration.evidence,
             },
         )?;
-        let project = operation.project();
-        let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope = work_scope(&transaction, declaration.task)?;
-            if scope.project() != project {
-                return Err(StoreError::InvalidOperationPermit);
-            }
+            let project = scope.project();
             if let Some(receipt) =
                 replay_receipt(&transaction, declaration.command_id, &payload_hash)?
             {

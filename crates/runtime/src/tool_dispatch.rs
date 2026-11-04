@@ -18,7 +18,6 @@ use hull_core::{
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::ProviderError;
-use hull_store::ProjectOperationRef;
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -119,10 +118,27 @@ impl Runtime {
         tool_round: u64,
         transcript_sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
         native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
+        let pending_mutation_snapshots = self
+            .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
+            .await?;
+        if pending_mutation_snapshots {
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Error,
+                    ToolOutcome::Error {
+                        code: "recovery_required".into(),
+                        message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
+                    },
+                )
+                .await;
+        }
         let project_registration =
             self.inner
                 .project_host_contexts
@@ -237,7 +253,7 @@ impl Runtime {
                     call: call.clone(),
                     sequence: transcript_sequence,
                     cancellation: cancellation.clone(),
-                    operation: operation.clone(),
+                    operation,
                 })
                 .await;
             let hook_result = match hook_result {
@@ -484,7 +500,7 @@ impl Runtime {
             self.project_file_write(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -496,7 +512,7 @@ impl Runtime {
                 *project,
                 root.clone(),
                 context,
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -506,7 +522,7 @@ impl Runtime {
             self.apply_project_patch(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -605,7 +621,7 @@ impl Runtime {
                 self,
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -654,7 +670,6 @@ impl Runtime {
                 },
                 &call,
                 cancellation.clone(),
-                operation.clone(),
             )
             .await
         } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {
@@ -667,7 +682,6 @@ impl Runtime {
                 },
                 &call,
                 cancellation.clone(),
-                operation.clone(),
             )
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
@@ -807,7 +821,6 @@ impl Runtime {
                 catalog_revision,
                 session,
                 cancellation,
-                operation,
                 move || activity_registry.begin(activity_run, attempt, activity_call),
             )
             .await?
@@ -880,7 +893,6 @@ impl Runtime {
         catalog_revision: &ContentHash,
         session: &McpSession,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
         dispatch_started: impl FnOnce() -> Option<super::tool_activity::ToolActivityGuard> + Send,
     ) -> Result<ToolOutcome, RuntimeError> {
         const MCP_CALL_TIMEOUT: i64 = 30;

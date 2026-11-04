@@ -503,19 +503,15 @@ async fn seed_interrupted_compaction_run_with_history(
         source_revision: route_source,
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let setup_operation_ref = operation_ref.clone();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context, &setup_operation_ref)?;
+            store.begin_run(CommandId::new(), run_context)?;
             store.start_attempt(
                 CommandId::new(),
                 run,
                 seed_attempt,
                 route_snapshot,
                 lease.fence,
-                &setup_operation_ref,
             )?;
             Ok(())
         })
@@ -530,7 +526,7 @@ async fn seed_interrupted_compaction_run_with_history(
                 u64::try_from(index + 1).unwrap(),
                 message,
                 lease.fence,
-                operation_ref.clone(),
+                project,
             )
             .await
             .unwrap();
@@ -543,21 +539,13 @@ async fn seed_interrupted_compaction_run_with_history(
                 seed_attempt,
                 AttemptState::Interrupted,
                 lease.fence,
-                &operation_ref,
             )?;
-            store.transition_run(
-                CommandId::new(),
-                run,
-                RunState::Interrupted,
-                lease.fence,
-                &operation_ref,
-            )?;
-            store.release_owner(lease.fence, &holder, &operation_ref)?;
+            store.transition_run(CommandId::new(), run, RunState::Interrupted, lease.fence)?;
+            store.release_owner(project, lease.fence, &holder)?;
             Ok(())
         })
         .await
         .unwrap();
-    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     run
 }
@@ -647,9 +635,6 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"keep the migration reversible"),
     );
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let setup_operation = operation_ref.clone();
     let run_context = RunContext::new(
         run,
         task,
@@ -666,15 +651,8 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context, &setup_operation)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                lease.fence,
-                &setup_operation,
-            )?;
+            store.begin_run(CommandId::new(), run_context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
             Ok(())
         })
         .await
@@ -715,7 +693,7 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
                 u64::try_from(index + 1).unwrap(),
                 message,
                 lease.fence,
-                operation_ref.clone(),
+                project,
             )
             .await
             .unwrap();
@@ -728,22 +706,12 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
                 attempt,
                 AttemptState::Completed,
                 lease.fence,
-                &operation_ref,
             )?;
-            store.transition_run(
-                CommandId::new(),
-                run,
-                RunState::Completed,
-                lease.fence,
-                &operation_ref,
-            )?;
+            store.transition_run(CommandId::new(), run, RunState::Completed, lease.fence)?;
             Ok(())
         })
         .await
         .unwrap();
-    operation.bind_generation(run, attempt).unwrap();
-    operation.complete_generation(&runtime).await.unwrap();
-
     let input = CompactContextInput {
         command_id: CommandId::new(),
         project,

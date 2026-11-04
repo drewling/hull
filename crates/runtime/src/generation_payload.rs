@@ -1,4 +1,3 @@
-use crate::project_operation::ProjectOperationOwner;
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
 use hull_core::{AttemptId, ContentHash, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
@@ -29,7 +28,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) seat_message: Option<SeatMessageAdmissionInput>,
-    pub(super) operation: Option<ProjectOperationOwner>,
+    pub(super) operation: Option<hull_core::ProjectId>,
     pub(super) route_registry: Option<RouteRegistry>,
     pub(super) use_seat_model_selection: bool,
     pub(super) seat_model_admission: Option<SeatModelAdmission>,

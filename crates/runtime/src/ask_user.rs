@@ -507,13 +507,7 @@ mod tests {
     fn authorized_run_fixture(
         directory: &TempDir,
         queue_less: bool,
-    ) -> (
-        Store,
-        ProjectId,
-        RunContext,
-        AttemptId,
-        hull_store::ProjectOperationPermit,
-    ) {
+    ) -> (Store, ProjectId, RunContext, AttemptId) {
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         store
@@ -538,14 +532,12 @@ mod tests {
                 lead,
             )
             .unwrap();
-        let lead_operation = store.begin_project_operation(project).unwrap();
-        let lead_operation_ref = lead_operation.as_ref();
         let lead_fence = store
             .acquire_owner(
+                project,
                 lead,
                 "ask-user-replay-lead-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &lead_operation_ref,
             )
             .unwrap()
             .fence;
@@ -564,7 +556,6 @@ mod tests {
                     lead_fence,
                     vec![lead_revision.clone()],
                 ),
-                &lead_operation_ref,
             )
             .unwrap();
         let lead_attempt = AttemptId::new();
@@ -581,7 +572,6 @@ mod tests {
                     credential_ref: None,
                 },
                 lead_fence,
-                &lead_operation_ref,
             )
             .unwrap();
 
@@ -628,9 +618,6 @@ mod tests {
                 })
                 .unwrap();
         }
-        lead_operation
-            .bind_generation(lead_run, lead_attempt)
-            .unwrap();
         store
             .transition_attempt(
                 CommandId::new(),
@@ -638,7 +625,6 @@ mod tests {
                 lead_attempt,
                 hull_core::AttemptState::Completed,
                 lead_fence,
-                &lead_operation_ref,
             )
             .unwrap();
         store
@@ -647,18 +633,15 @@ mod tests {
                 lead_run,
                 hull_core::RunState::Completed,
                 lead_fence,
-                &lead_operation_ref,
             )
             .unwrap();
-        lead_operation.complete_generation(&store).unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "ask-user-replay-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation.as_ref(),
             )
             .unwrap()
             .fence;
@@ -673,9 +656,7 @@ mod tests {
             )],
         );
         let revision = run.sources[0].clone();
-        store
-            .begin_run(CommandId::new(), run.clone(), &operation.as_ref())
-            .unwrap();
+        store.begin_run(CommandId::new(), run.clone()).unwrap();
         let attempt = AttemptId::new();
         store
             .start_attempt(
@@ -690,10 +671,9 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
-        (store, project, run, attempt, operation)
+        (store, project, run, attempt)
     }
 
     #[test]
@@ -890,7 +870,7 @@ mod tests {
     #[test]
     fn ask_user_unclassified_store_failures_do_not_claim_the_decision_was_not_recorded() {
         assert!(matches!(
-            store_error(&StoreError::RecoveryRequired),
+            store_error(&StoreError::Poisoned),
             ToolOutcome::Error { code, .. } if code == "outcome_unknown"
         ));
     }
@@ -902,7 +882,7 @@ mod tests {
     )]
     async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
         let directory = TempDir::new().unwrap();
-        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory, false);
+        let (store, project, run, attempt) = authorized_run_fixture(&directory, false);
         let artifact_bytes = b"canonical image bytes";
         let artifact_path = ProjectRelativePath::new("outputs/diagram.png").unwrap();
         std::fs::create_dir_all(directory.path().join("outputs")).unwrap();
@@ -982,21 +962,11 @@ mod tests {
             effect: EffectId::new(),
         };
         let first = tool
-            .invoke_with_project_operation(
-                context.clone(),
-                call.clone(),
-                CancellationToken::new(),
-                operation.as_ref(),
-            )
+            .invoke(context.clone(), call.clone(), CancellationToken::new())
             .await
             .unwrap();
         let replay = tool
-            .invoke_with_project_operation(
-                context,
-                call,
-                CancellationToken::new(),
-                operation.as_ref(),
-            )
+            .invoke(context, call, CancellationToken::new())
             .await
             .unwrap();
         let decision_id = |outcome| match outcome {
@@ -1154,7 +1124,7 @@ mod tests {
     #[tokio::test]
     async fn ask_user_records_inbox_decision_for_queue_less_seat_send() {
         let directory = TempDir::new().unwrap();
-        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory, true);
+        let (store, project, run, attempt) = authorized_run_fixture(&directory, true);
         let shared_store = Arc::new(Mutex::new(Some(store.clone())));
         let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
         let registration =
@@ -1171,7 +1141,7 @@ mod tests {
         let run_id = run.run;
         let task_id = run.task;
         let outcome = tool
-            .invoke_with_project_operation(
+            .invoke(
                 ToolExecutionContext {
                     run,
                     attempt,
@@ -1179,7 +1149,6 @@ mod tests {
                 },
                 call,
                 CancellationToken::new(),
-                operation.as_ref(),
             )
             .await
             .unwrap();

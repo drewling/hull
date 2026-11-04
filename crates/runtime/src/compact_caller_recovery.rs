@@ -97,7 +97,7 @@ impl Runtime {
         self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
         let root = self.inner.artifact_root.clone();
-        let result = async {
+        async {
             let existing = self
                 .store_call({
                     let project = binding.project;
@@ -134,8 +134,7 @@ impl Runtime {
             })
             .await
         }
-        .await;
-        result
+        .await
     }
 
     /// Recovers one explicitly selected command within the host-authorized project scope.

@@ -2,9 +2,7 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
-use hull_store::{
-    FileWriteReceipt, ProjectMutationCapture, ProjectOperationRef, StagedWriteRecord,
-};
+use hull_store::{FileWriteReceipt, ProjectMutationCapture, StagedWriteRecord};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
@@ -15,7 +13,6 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
     pub(crate) tool_round: u64,
-    pub(crate) operation: ProjectOperationRef,
 }
 
 pub(crate) struct ProjectMutationWriteResult {
@@ -42,16 +39,8 @@ struct PreparedProjectWriteInstall {
 }
 
 impl ProjectMutationContext {
-    pub(crate) fn new(
-        run: RunContext,
-        tool_round: u64,
-        operation: ProjectOperationRef,
-    ) -> Option<Self> {
-        (tool_round > 0).then_some(Self {
-            run,
-            tool_round,
-            operation,
-        })
+    pub(crate) fn new(run: RunContext, tool_round: u64, _operation: ProjectId) -> Option<Self> {
+        (tool_round > 0).then_some(Self { run, tool_round })
     }
 
     pub(crate) fn fence(&self) -> OwnerFence {

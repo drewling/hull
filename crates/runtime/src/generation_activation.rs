@@ -7,8 +7,8 @@ use crate::{
     generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, OwnerFence, Role,
-    RunContext, RunId, Scope, SeatId, SourceRevision, Timestamp,
+    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, OwnerFence,
+    ProjectId, Role, RunContext, RunId, Scope, SeatId, SourceRevision, Timestamp,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1, OwnerLease};
@@ -52,7 +52,6 @@ pub(super) struct GenerationActivation {
     pub(super) active_run: ActiveRun,
     pub(super) _active_guard: ActiveRunGuard,
     pub(super) heartbeat: LeaseHeartbeat,
-    pub(super) operation: crate::project_operation::ProjectOperationOwner,
 }
 
 pub(super) async fn activate(
@@ -80,7 +79,6 @@ async fn activate_prepared(
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
-        operation,
     } = prepared;
     let GenerateInnerInput {
         command_id,
@@ -116,7 +114,6 @@ async fn activate_prepared(
         newly_admitted,
     } = admission;
     if !newly_admitted {
-        operation.complete_without_generation(runtime).await?;
         return Ok(ActivationResult::Handled(GenerateOutcome::Submitted(
             admission_receipt,
         )));
@@ -152,7 +149,6 @@ async fn activate_prepared(
             fence: lease.fence,
             project: scope.project(),
             holder_for_lease: holder_for_lease.clone(),
-            operation: operation.clone(),
         },
     )
     .await?;
@@ -173,7 +169,7 @@ async fn activate_prepared(
         &lease,
         &holder_for_lease,
         reservation,
-        &operation,
+        scope.project(),
     )?;
 
     Ok(ActivationResult::Started(Box::new(GenerationActivation {
@@ -207,7 +203,6 @@ async fn activate_prepared(
         active_run: active.active_run,
         _active_guard: active.active_guard,
         heartbeat: active.heartbeat,
-        operation,
     })))
 }
 
@@ -280,7 +275,6 @@ struct AttemptStartInput {
     fence: OwnerFence,
     project: hull_core::ProjectId,
     holder_for_lease: String,
-    operation: crate::project_operation::ProjectOperationOwner,
 }
 
 async fn start_attempt(
@@ -299,9 +293,7 @@ async fn start_attempt(
         fence,
         project,
         holder_for_lease,
-        operation,
     } = input;
-    let cleanup_operation = operation.clone();
     let start_attempt = runtime
         .store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
@@ -337,32 +329,10 @@ async fn start_attempt(
         })
         .await;
     match start_attempt {
-        Ok(receipt) => match operation.bind_generation(run, attempt) {
-            Ok(()) => Ok(receipt),
-            Err(error) => {
-                let _ = runtime
-                    .cleanup_failed_attempt_admission(
-                        project,
-                        run,
-                        attempt,
-                        fence,
-                        holder_for_lease,
-                        cleanup_operation,
-                    )
-                    .await;
-                Err(error)
-            }
-        },
+        Ok(receipt) => Ok(receipt),
         Err(error) => {
             let _ = runtime
-                .cleanup_failed_attempt_admission(
-                    project,
-                    run,
-                    attempt,
-                    fence,
-                    holder_for_lease,
-                    cleanup_operation,
-                )
+                .cleanup_failed_attempt_admission(project, run, attempt, fence, holder_for_lease)
                 .await;
             Err(error)
         }
@@ -384,7 +354,7 @@ fn register_active_run(
     lease: &OwnerLease,
     holder_for_lease: &str,
     reservation: RunReservation,
-    operation: &crate::project_operation::ProjectOperationOwner,
+    project: ProjectId,
 ) -> Result<ActiveRunRegistration, RuntimeError> {
     let cancellation = CancellationToken::new();
     let finalization = Arc::new(AsyncMutex::new(()));
@@ -394,6 +364,7 @@ fn register_active_run(
     let active_run = ActiveRun {
         cancellation: cancellation.clone(),
         fence: lease.fence,
+        project,
         attempt: Some(attempt),
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         cancellation_receipt: Arc::new(std::sync::Mutex::new(None)),
@@ -403,7 +374,6 @@ fn register_active_run(
         generation_finished: generation_finished.clone(),
         cancel_waiters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         finalization: finalization.clone(),
-        operation: operation.clone(),
     };
     {
         let mut active = runtime
@@ -427,10 +397,10 @@ fn register_active_run(
         finalization: finalization.clone(),
     };
     let heartbeat = runtime.start_lease_heartbeat(
+        project,
         lease.fence,
         holder_for_lease.to_owned(),
         cancellation.clone(),
-        operation.reference(),
     );
     Ok(ActiveRunRegistration {
         cancellation,

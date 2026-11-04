@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
-    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, ProjectOperationRef, QueueItemCloseReason,
-    QueueItemId, Scope, SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot,
-    append_event, attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
+    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, QueueItemCloseReason, QueueItemId, Scope,
+    SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
+    attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
     validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
@@ -621,7 +621,7 @@ impl Store {
             "handoff",
             &(task, source, successor, from_owner, to_owner, fence),
         )?;
-        let (project, replay) = self.with_connection(|connection| {
+        let (_, replay) = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let scope_row: Option<(String, String)> = transaction
@@ -645,22 +645,9 @@ impl Store {
         if let Some(receipt) = replay {
             return Ok(receipt);
         }
-        let operation = self.begin_project_operation(project)?;
-        let result = self.handoff_with_permit(
-            command_id,
-            task,
-            source,
-            successor,
-            from_owner,
-            to_owner,
-            fence,
-            &operation.as_ref(),
-        );
-        let completion = operation.complete_without_generation(self);
-        match (result, completion) {
-            (Ok(receipt), Ok(())) => Ok(receipt),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        }
+        self.handoff_inner(
+            command_id, task, source, successor, from_owner, to_owner, fence, None,
+        )
     }
 
     /// Performs a contextual handoff while acquiring the Store's normal project-operation permit.
@@ -699,7 +686,7 @@ impl Store {
                 Some(context),
             ),
         )?;
-        let (project, replay) = self.with_connection(|connection| {
+        let (_, replay) = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let row: Option<(String, String)> = transaction
@@ -723,75 +710,6 @@ impl Store {
         if let Some(receipt) = replay {
             return Ok(receipt);
         }
-        let operation = self.begin_project_operation(project)?;
-        let result = self.handoff_inner(
-            command_id,
-            task,
-            source,
-            successor,
-            from_owner,
-            to_owner,
-            fence,
-            Some(context),
-            &operation.as_ref(),
-        );
-        let completion = operation.complete_without_generation(self);
-        match (result, completion) {
-            (Ok(receipt), Ok(())) => Ok(receipt),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        }
-    }
-
-    /// Performs a handoff as a dependent transition of an already admitted project operation.
-    ///
-    /// Runtime callers should use this form so the same permit spans the surrounding operation.
-    /// The compatibility [`Store::handoff`] wrapper acquires its own short permit because its
-    /// only side effect is this synchronous transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the operation is invalid or abandoned, the command conflicts with an
-    /// earlier receipt, the fence or owner is invalid, the source is not active, or persistence
-    /// fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn handoff_with_permit(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        source: QueueItemId,
-        successor: QueueItemId,
-        from_owner: SeatId,
-        to_owner: SeatId,
-        fence: OwnerFence,
-        operation: &ProjectOperationRef,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.handoff_inner(
-            command_id, task, source, successor, from_owner, to_owner, fence, None, operation,
-        )
-    }
-
-    /// Performs a fenced handoff and atomically stores bounded context on its successor.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when context is invalid, selected evidence is not attached to the source,
-    /// the operation or owner fence is invalid, the source is not active, or persistence fails.
-    #[allow(clippy::too_many_arguments)]
-    pub fn handoff_with_context_and_permit(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        source: QueueItemId,
-        successor: QueueItemId,
-        from_owner: SeatId,
-        to_owner: SeatId,
-        fence: OwnerFence,
-        context: &hull_core::WorkHandoffContext,
-        operation: &ProjectOperationRef,
-    ) -> Result<CommitReceipt, StoreError> {
-        context
-            .validate()
-            .map_err(|_| StoreError::InvalidHandoffContext)?;
         self.handoff_inner(
             command_id,
             task,
@@ -801,7 +719,6 @@ impl Store {
             to_owner,
             fence,
             Some(context),
-            operation,
         )
     }
 
@@ -816,7 +733,6 @@ impl Store {
         to_owner: SeatId,
         fence: OwnerFence,
         context: Option<&hull_core::WorkHandoffContext>,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         if source == successor {
             return Err(StoreError::SelfHandoff);
@@ -846,7 +762,6 @@ impl Store {
                 &(task, source, successor, from_owner, to_owner, fence),
             )?,
         };
-        let _operation_use = operation.enter(self, operation.project())?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope_row: Option<(String, String)> = transaction
@@ -859,10 +774,7 @@ impl Store {
             let Some((project_text, task_text)) = scope_row else {
                 return Err(StoreError::QueueItemNotFound);
             };
-            let project = parse_id::<ProjectId>(&project_text)?;
-            if project != operation.project() {
-                return Err(StoreError::InvalidOperationPermit);
-            }
+            let _project = parse_id::<ProjectId>(&project_text)?;
             if parse_id::<TaskId>(&task_text)? != task {
                 return Err(StoreError::TaskNotFound);
             }
