@@ -97,6 +97,19 @@ fn pages_reject_invalid_boundaries_and_malformed_utf8_even_outside_page() {
 }
 
 #[test]
+fn continuation_page_error_names_the_missing_version_field() {
+    let Err(error) = Request::parse(&json!({"offset":1,"max_bytes":64})) else {
+        panic!("continuation without a version must be rejected")
+    };
+    let ToolOutcome::Error { code, message } = error.outcome() else {
+        panic!("expected invalid page error")
+    };
+    assert_eq!(code, "invalid_file_page");
+    assert!(message.contains("version"));
+    assert!(message.contains("returned version token"));
+}
+
+#[test]
 fn page_cancellation_never_returns_partial_success() {
     struct CancellingReader {
         cancellation: CancellationToken,
