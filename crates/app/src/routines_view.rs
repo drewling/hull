@@ -409,6 +409,16 @@ impl RoutinesView {
         self.load_routines(cx);
     }
 
+    pub(crate) fn refresh_after_run_terminal_event(
+        &mut self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selection.project() == project {
+            self.load_routines(cx);
+        }
+    }
+
     fn retry_conflict_refresh(&mut self, cx: &mut Context<Self>) {
         let Some(mut notice) = self.revision_conflict else {
             return;
