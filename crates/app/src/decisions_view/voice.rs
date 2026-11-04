@@ -396,7 +396,10 @@ impl DecisionsView {
             self.inbox_voice.state = VoiceState::Idle;
         } else {
             self.inbox_voice.state = VoiceState::Failed;
-            self.state.answer_status = Some(voice_error_message(error));
+            self.state.answer_status = Some(crate::voice_controls::voice_error_message(
+                error,
+                "answer draft",
+            ));
         }
         cx.notify();
     }
@@ -545,7 +548,10 @@ impl DecisionsView {
             Err(error) => {
                 self.inbox_voice.context = None;
                 self.inbox_voice.state = VoiceState::Failed;
-                self.state.answer_status = Some(voice_error_message(&error));
+                self.state.answer_status = Some(crate::voice_controls::voice_error_message(
+                    &error,
+                    "answer draft",
+                ));
             }
         }
         cx.notify();
@@ -655,16 +661,6 @@ fn replace_at_selection(
     let mut replacement = previous.to_owned();
     replacement.replace_range(selection, transcript);
     Some((replacement, cursor))
-}
-
-fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> String {
-    use crate::shell::runtime_data::VoiceTaskError;
-    match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => "Another voice session is already active. Cancel it before recording again.".to_owned(),
-        _ => "Voice capture or local transcription failed. Your answer draft is unchanged.".to_owned(),
-    }
 }
 
 #[cfg(test)]
