@@ -117,53 +117,6 @@ impl Store {
         })
     }
 
-    /// Returns the number of installed snapshots in one retained round using SQLite row metadata.
-    /// This avoids loading any saved file before-images just to show whether Undo is available.
-    ///
-    /// # Errors
-    /// Returns an error if the project/run/seat tuple does not match, the stored identity is
-    /// malformed, or SQLite cannot read the round.
-    pub fn project_mutation_snapshot_count_for_undo(
-        &self,
-        round: &ProjectMutationRound,
-    ) -> Result<usize, StoreError> {
-        checked_round(round.tool_round)?;
-        self.with_connection(|connection| {
-            let owner: Option<(String, String)> = connection
-                .query_row(
-                    "SELECT project_id,owner_seat FROM runs WHERE id=?1",
-                    [round.run.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((run_project, run_owner)) = owner else {
-                return Err(StoreError::RunNotFound);
-            };
-            if run_project != round.project.to_string() {
-                return Err(StoreError::ProjectNotFound);
-            }
-            if run_owner != round.seat.to_string() {
-                return Err(StoreError::WrongOwner);
-            }
-            let count: i64 = connection.query_row(
-                "SELECT COUNT(*)
-                   FROM project_mutation_snapshots s
-                   JOIN project_mutation_rounds r ON r.id=s.round_id
-                  WHERE r.project_id=?1 AND r.seat_id=?2 AND r.run_id=?3
-                    AND r.tool_round=?4 AND r.state='available' AND s.state='installed'",
-                params![
-                    round.project.to_string(),
-                    round.seat.to_string(),
-                    round.run.to_string(),
-                    checked_round(round.tool_round)?
-                ],
-                |row| row.get(0),
-            )?;
-            usize::try_from(count)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-        })
-    }
-
     /// Reads one retained round for an explicit local user undo request.
     ///
     /// # Errors
