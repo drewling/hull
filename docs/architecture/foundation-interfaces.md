@@ -32,4 +32,4 @@ Stop signals the existing turn's cancellation token. It is a request, not proof 
 
 Producer audit: `c293e8e8` scopes monotonically ordered text and settled/reconcile events by command, does not emit for replay, and persists final or uncertain state before settled. Source tests cover ordering, replay and cancellation/stream failure uncertainty; no live provider or App proof is implied. The producer's stream is transient, so lag recovery and Pending polling are App obligations, not a replay guarantee. Test interleaved command IDs, sequence gap/lag, Pending then terminal, failed history read, settled replacement, replay, stop/uncertain, stale view results and user scroll away from tail at the real App boundary.
 
-A source map is not proof of feature acceptance. Current slice SPEC and PROGRESS files record remaining work. Historical foundation verification remains in [the QA record](../qa/foundation-acceptance.md), with its original dates and limitations.
+A source map is not proof of feature acceptance. Current slice SPEC and PROGRESS files record remaining work.

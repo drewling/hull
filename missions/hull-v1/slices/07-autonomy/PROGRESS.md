@@ -2,13 +2,6 @@
 
 State: in progress. The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) remains authoritative.
 
-## Built
-
-- Away/Present state, return-interval briefing, transcript/journal activity and bounded tool activity are Runtime-backed. Away does not add per-action approval prompts; project-root and scope checks remain.
-- ResolveBlock can atomically answer an eligible decision during Away and continue work, with durable receipts, answer history and recovery.
-- CLI presence and briefing commands expose the active Away interval or latest completed interval. The App offers a discoverable briefing reopen action and opens a project only for a confirmed project ID.
-- Definitive pre-intent non-dispatch outcomes are recorded as `ToolCallNotDispatched` before returning. If persistence fails, surface that failure instead of claiming a durable rejection; successful dispatch remains on its normal path.
-
 ## Acceptance gaps
 
 - Complete one recorded real-App Away-to-Present journey. Verify ordinary project, shell and configured MCP work continues without approval prompts while scope, owner and cancellation checks remain.
