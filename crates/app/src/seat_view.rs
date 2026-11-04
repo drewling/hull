@@ -7,6 +7,8 @@ mod voice;
 
 use std::{path::PathBuf, time::Duration};
 
+use crate::voice_capture::VoiceHost;
+
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
@@ -131,16 +133,12 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
-    voice_state: voice::SeatVoiceState,
+    voice: crate::voice_capture::VoiceCapture,
     voice_model_availability: voice::VoiceModelAvailability,
     dictate_key_phase: crate::voice_controls::DictateKeyPhase,
     dictate_key_generation: u64,
-    voice_attempt: u64,
     voice_target_id: hull_core::VoiceTargetId,
     voice_revision: u64,
-    voice_context: Option<voice::SeatVoiceContext>,
-    voice_previous_text: Option<String>,
-    voice_inserted_text: Option<String>,
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_busy: bool,
@@ -319,7 +317,7 @@ impl SeatView {
                 view.composer_error = None;
                 view.composer_notice = None;
                 view.voice_revision = view.voice_revision.wrapping_add(1);
-                if view.voice_state.is_active() {
+                if view.voice.state.is_active() {
                     view.cancel_voice_capture(cx);
                 }
                 if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
@@ -394,16 +392,12 @@ impl SeatView {
             composer_sending: false,
             stop_requested_for: None,
             stop_error: None,
-            voice_state: voice::SeatVoiceState::Idle,
+            voice: crate::voice_capture::VoiceCapture::default(),
             voice_model_availability: voice::VoiceModelAvailability::Available,
             dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
             dictate_key_generation: 0,
-            voice_attempt: 0,
             voice_target_id: hull_core::VoiceTargetId::new(),
             voice_revision: 0,
-            voice_context: None,
-            voice_previous_text: None,
-            voice_inserted_text: None,
             composer_error: None,
             provider_recovery,
             provider_recovery_busy: false,
@@ -440,8 +434,6 @@ impl SeatView {
             self.cancel_voice_capture(cx);
             self.voice_target_id = hull_core::VoiceTargetId::new();
             self.voice_revision = 0;
-            self.voice_previous_text = None;
-            self.voice_inserted_text = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -927,7 +919,7 @@ impl SeatView {
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let message = self.editor.read(cx).value().trim().to_owned();
-        if message.is_empty() || self.composer_sending || self.voice_state.is_active() {
+        if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
             return;
         }
         if unknown_run_blocks_send(&self.seat.current_run) {
@@ -1004,10 +996,9 @@ impl SeatView {
     }
 
     fn clear_voice_draft_after_send(&mut self) {
-        self.voice_state = voice::SeatVoiceState::Idle;
-        self.voice_context = None;
-        self.voice_previous_text = None;
-        self.voice_inserted_text = None;
+        self.voice.state = crate::voice_capture::VoiceState::Idle;
+        self.voice.context = None;
+        self.voice.reset_draft();
     }
 }
 
@@ -1164,14 +1155,17 @@ mod tests {
                     editor.set_value("spoken words", window, editor_cx);
                 });
                 view.composer_sending = true;
-                view.voice_state = voice::SeatVoiceState::Draft;
-                view.voice_previous_text = Some("prior draft".to_owned());
-                view.voice_inserted_text = Some("spoken words".to_owned());
+                view.voice.state = crate::voice_capture::VoiceState::Draft;
+                view.voice.previous_text = Some("prior draft".to_owned());
+                view.voice.inserted_text = Some("spoken words".to_owned());
                 view.apply_send_result(Err("temporary send failure".to_owned()), window, cx);
-                assert!(matches!(view.voice_state, voice::SeatVoiceState::Draft));
+                assert!(matches!(
+                    view.voice.state,
+                    crate::voice_capture::VoiceState::Draft
+                ));
                 assert_eq!(view.editor.read(cx).value(), "spoken words");
-                assert_eq!(view.voice_previous_text.as_deref(), Some("prior draft"));
-                assert_eq!(view.voice_inserted_text.as_deref(), Some("spoken words"));
+                assert_eq!(view.voice.previous_text.as_deref(), Some("prior draft"));
+                assert_eq!(view.voice.inserted_text.as_deref(), Some("spoken words"));
 
                 view.composer_sending = true;
                 view.apply_send_result(
@@ -1182,10 +1176,13 @@ mod tests {
 
                 assert_eq!(view.editor.read(cx).value(), "");
                 assert!(!view.composer_sending);
-                assert!(matches!(view.voice_state, voice::SeatVoiceState::Idle));
-                assert!(view.voice_previous_text.is_none());
-                assert!(view.voice_inserted_text.is_none());
-                assert!(view.voice_context.is_none());
+                assert!(matches!(
+                    view.voice.state,
+                    crate::voice_capture::VoiceState::Idle
+                ));
+                assert!(view.voice.previous_text.is_none());
+                assert!(view.voice.inserted_text.is_none());
+                assert!(view.voice.context.is_none());
             });
         });
 

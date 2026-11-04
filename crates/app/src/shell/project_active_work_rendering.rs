@@ -375,6 +375,30 @@ fn running_seats_label(
     }
 }
 
+fn project_home_active_work_empty(
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let shell = shell.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(empty_state_note(
+            "Nothing active right now. Describe the work and a seat will pick it up.",
+            theme,
+        ))
+        .child(
+            Button::new("project-home-empty-new-work")
+                .label("New work")
+                .small()
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.open_new_work(window, cx));
+                }),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,28 +582,4 @@ mod tests {
             "at least 1 locally active seat"
         );
     }
-}
-
-fn project_home_active_work_empty(
-    theme: &Theme,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    let shell = shell.clone();
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(spacing::SM))
-        .child(empty_state_note(
-            "Nothing active right now. Describe the work and a seat will pick it up.",
-            theme,
-        ))
-        .child(
-            Button::new("project-home-empty-new-work")
-                .label("New work")
-                .small()
-                .on_click(move |_, window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_new_work(window, cx));
-                }),
-        )
 }
