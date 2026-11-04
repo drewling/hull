@@ -1,6 +1,7 @@
 use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
 use hull_core::{
-    AttemptId, CommandId, HeldDeliveryId, Message, MessageId, Role, RunId, ViewAvailability,
+    AttemptId, CommandId, Generation, HeldDeliveryId, Message, MessageId, Role, RunId,
+    ViewAvailability,
 };
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
@@ -38,9 +39,7 @@ impl RuntimeProjectData {
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let ViewAvailability::Available(Some(generation)) = seat.generation else {
-            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
-        };
+        let generation = generation_precondition(seat.generation)?;
         let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
         else {
             return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
@@ -74,7 +73,7 @@ impl RuntimeProjectData {
             delivery: HeldDeliveryId::new(),
             project,
             seat: seat.seat,
-            expected_generation: Some(generation),
+            expected_generation: generation,
             expected_control_revision,
             message: Message::new(
                 MessageId::new(),
@@ -117,5 +116,14 @@ impl RuntimeProjectData {
             provisional,
             completion,
         }))
+    }
+}
+
+pub(super) fn generation_precondition(
+    generation: ViewAvailability<Option<Generation>>,
+) -> Result<Option<Generation>, String> {
+    match generation {
+        ViewAvailability::Available(generation) => Ok(generation),
+        _ => Err("Seat generation is unavailable. Refresh and try again.".to_owned()),
     }
 }
