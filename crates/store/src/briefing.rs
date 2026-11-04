@@ -1,9 +1,8 @@
 use hull_core::{
-    Actor, ArtifactRef, BriefingCursor, BriefingIncomplete, BriefingItem, BriefingKind,
-    BriefingPage, BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
+    Actor, ArtifactRef, BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage,
+    BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 
 mod projection;
 
@@ -12,26 +11,9 @@ use projection::BriefingProjection;
 use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
-const BRIEFING_CURSOR_SCHEMA: u32 = 2;
 const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
-const MAX_BRIEFING_PAGE_LIMIT: usize = 100;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
-const MAX_BRIEFING_CURSOR_BYTES: usize = 16 * 1024;
 const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-struct BriefingCursorClaims {
-    schema: u32,
-    interval: hull_core::AwayIntervalId,
-    actor: Actor,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    projects: Option<Vec<hull_core::ProjectId>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    project_scope_hash: Option<[u8; 32]>,
-    start_cursor: EventCursor,
-    high_water: EventCursor,
-    last_cursor: EventCursor,
-}
 
 #[derive(Clone)]
 struct Candidate {
@@ -61,14 +43,14 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
-    /// Reads a stable, bounded event-derived briefing page for the caller-authorized projects.
+    /// Reads a bounded event-derived briefing for the caller-authorized projects.
     ///
     /// Evidence values identify durable references linked to the represented work or decision.
     /// They do not prove that the referenced file is still available or unchanged. Artifact
     /// consumers must perform their normal authorization and content-hash checks when opening it.
     ///
     /// # Errors
-    /// Returns an error when authorization, cursor validation, journal integrity, or bounds fail.
+    /// Returns an error when authorization, journal integrity, or bounds fail.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
@@ -78,10 +60,7 @@ impl Store {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
         }
-        if input.limit == 0
-            || input.limit > MAX_BRIEFING_PAGE_LIMIT
-            || input.authorized_projects.is_empty()
-        {
+        if input.authorized_projects.is_empty() {
             return Err(StoreError::LimitExceeded);
         }
         let mut projects = input.authorized_projects;
@@ -90,7 +69,6 @@ impl Store {
         if projects.is_empty() || projects.len() > MAX_AUTHORIZED_PROJECTS {
             return Err(StoreError::LimitExceeded);
         }
-        let project_scope_hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&projects)?).into();
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -99,34 +77,13 @@ impl Store {
             let committed = current_cursor(&transaction)?;
             let start = interval.start_cursor;
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
-            let (after, high_water) = match input.cursor.as_ref() {
-                Some(cursor) => {
-                    let claims = decode_page_cursor(cursor)?;
-                    let project_scope_matches = claims.schema == BRIEFING_CURSOR_SCHEMA
-                        && claims.projects.is_none()
-                        && claims.project_scope_hash == Some(project_scope_hash);
-                    if !project_scope_matches || claims.interval != input.interval
-                        || claims.actor != input.actor
-                        || claims.start_cursor != start
-                        || claims.last_cursor > claims.high_water
-                        || claims.high_water > committed || claims.high_water < start
-                        || interval
-                            .ended
-                            .as_ref()
-                            .is_some_and(|end| claims.high_water > end.end_cursor)
-                    {
-                        return Err(StoreError::InvalidBriefingCursor);
-                    }
-                    (claims.last_cursor, claims.high_water)
-                }
-                None => (EventCursor::ZERO, high_water),
-            };
+            let after = EventCursor::ZERO;
 
             let mut projection = BriefingProjection::new(
                 start,
                 high_water,
                 after,
-                input.limit.saturating_add(1),
+                usize::MAX,
             );
             let mut fully_scanned_projects = Vec::new();
             let mut incomplete = None;
@@ -168,7 +125,6 @@ impl Store {
                             fully_scanned_projects,
                             projects_not_fully_scanned: projects[project_index..].to_vec(),
                             tool_activity_may_be_incomplete: true,
-                            additional_items_omitted: false,
                         });
                         break 'project_scan;
                     }
@@ -194,11 +150,6 @@ impl Store {
                         && candidate.envelope.cursor <= high_water
                 })
                 .collect();
-            let has_more = candidates.len() > input.limit;
-            candidates.truncate(input.limit);
-            if let Some(incomplete) = &mut incomplete {
-                incomplete.additional_items_omitted = has_more;
-            }
             projection::attach_tool_activity(
                 &transaction,
                 &projects,
@@ -212,19 +163,6 @@ impl Store {
                     return Err(StoreError::LimitExceeded);
                 }
             }
-            let next = if has_more && incomplete.is_none() {
-                let last_cursor = candidates.last().ok_or(StoreError::MalformedRecord)?.envelope.cursor;
-                Some(encode_page_cursor(&BriefingCursorClaims {
-                    schema: BRIEFING_CURSOR_SCHEMA,
-                    interval: input.interval,
-                    actor: input.actor,
-                    projects: None,
-                    project_scope_hash: Some(project_scope_hash),
-                    start_cursor: start,
-                    high_water,
-                    last_cursor,
-                })?)
-            } else { None };
             let items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
@@ -246,7 +184,6 @@ impl Store {
                 interval: input.interval,
                 high_water,
                 items,
-                next,
                 incomplete,
             })
         })
@@ -352,22 +289,6 @@ fn candidate(
     }
 }
 
-fn encode_page_cursor(claims: &BriefingCursorClaims) -> Result<BriefingCursor, StoreError> {
-    let encoded = serde_json::to_string(claims)?;
-    if encoded.len() > MAX_BRIEFING_CURSOR_BYTES {
-        return Err(StoreError::LimitExceeded);
-    }
-    Ok(BriefingCursor::from_encoded(encoded))
-}
-
-fn decode_page_cursor(cursor: &BriefingCursor) -> Result<BriefingCursorClaims, StoreError> {
-    if cursor.as_encoded().len() > MAX_BRIEFING_CURSOR_BYTES {
-        return Err(StoreError::InvalidBriefingCursor);
-    }
-    serde_json::from_str(cursor.as_encoded())
-        .map_err(|source| StoreError::caused(StoreError::InvalidBriefingCursor, source))
-}
-
 fn to_i64(cursor: EventCursor) -> Result<i64, StoreError> {
     i64::try_from(cursor.get())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
@@ -407,165 +328,6 @@ mod tests {
         let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
         let lease = store.acquire_owner(project, seat, holder, expiry).unwrap();
         lease.fence
-    }
-
-    #[test]
-    fn public_store_cursor_survives_return_and_reopen_without_widening() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("briefing.sqlite3");
-        let store = Store::open(&path).unwrap();
-        let first_project = ProjectId::new();
-        let second_project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), first_project, "first")
-            .unwrap();
-        store
-            .create_project(CommandId::new(), second_project, "second")
-            .unwrap();
-        let mut authorized_projects = vec![first_project];
-        for index in 0..128 {
-            let project = ProjectId::new();
-            store
-                .create_project(CommandId::new(), project, &format!("authorized-{index}"))
-                .unwrap();
-            authorized_projects.push(project);
-        }
-        authorized_projects.sort_unstable();
-        authorized_projects.dedup();
-        assert_eq!(authorized_projects.len(), 129);
-
-        let owner = SeatId::new();
-        let fence = acquire_test_owner(&store, first_project, owner, "briefing-test");
-        let first = create_work(&store, first_project, owner);
-        let second = create_work(&store, first_project, owner);
-        let irrelevant = create_work(&store, second_project, owner);
-
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: hull_core::AwayPolicyRevision::FIRST,
-                mode: hull_core::PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-
-        complete_work(&store, first.0, first.1, owner, fence);
-        complete_work(&store, second.0, second.1, owner, fence);
-        complete_work(&store, irrelevant.0, irrelevant.1, owner, fence);
-
-        let first = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: authorized_projects.clone(),
-                cursor: None,
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(first.items.len(), 1);
-        assert_eq!(first.items[0].project, first_project);
-        let continuation = first
-            .next
-            .clone()
-            .expect("second authorized completion remains");
-        assert!(continuation.as_encoded().len() < MAX_BRIEFING_CURSOR_BYTES);
-        let pinned = first.high_water;
-
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(2).unwrap(),
-                mode: PresenceMode::Present,
-                interval: Some(interval),
-            })
-            .unwrap();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(3).unwrap(),
-                mode: PresenceMode::Away,
-                interval: Some(AwayIntervalId::new()),
-            })
-            .unwrap();
-        let later = create_work(&store, first_project, owner);
-        complete_work(&store, later.0, later.1, owner, fence);
-        drop(store);
-        let store = Store::open(&path).unwrap();
-        let second = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects,
-                cursor: Some(continuation),
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(second.high_water, pinned);
-        assert_eq!(second.items.len(), 1);
-        assert_eq!(second.items[0].project, first_project);
-        assert!(second.next.is_none());
-    }
-
-    #[test]
-    fn briefing_cursor_binds_scope() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(
-            directory
-                .path()
-                .join("briefing-cursor-compatibility.sqlite3"),
-        )
-        .unwrap();
-        let project = ProjectId::new();
-        let other_project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "authorized")
-            .unwrap();
-        store
-            .create_project(CommandId::new(), other_project, "other")
-            .unwrap();
-
-        let owner = SeatId::new();
-        let fence = acquire_test_owner(&store, project, owner, "briefing-cursor-compatibility");
-        let first_work = create_work(&store, project, owner);
-        let second_work = create_work(&store, project, owner);
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-        complete_work(&store, first_work.0, first_work.1, owner, fence);
-        complete_work(&store, second_work.0, second_work.1, owner, fence);
-
-        let first_page = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: None,
-                limit: 1,
-            })
-            .unwrap();
-        let continuation = first_page.next.clone().expect("second completion remains");
-        let changed_scope = store.briefing_page(BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![other_project],
-            cursor: Some(continuation),
-            limit: 1,
-        });
-        assert!(matches!(
-            changed_scope,
-            Err(StoreError::InvalidBriefingCursor)
-        ));
     }
 
     #[test]
@@ -628,15 +390,12 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: projects.to_vec(),
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
 
         assert!(page.items.iter().any(|item| {
             item.kind == BriefingKind::WorkCompleted && item.task == Some(completed_task)
         }));
-        assert!(page.next.is_none());
         let encoded = serde_json::to_value(&page).unwrap();
         assert!(encoded["next"].is_null());
         assert_eq!(
@@ -664,7 +423,6 @@ mod tests {
             incomplete.projects_not_fully_scanned,
             vec![blocked_project, unscanned_project]
         );
-        assert!(!incomplete.additional_items_omitted);
     }
 
     fn start_activity_run(
@@ -791,8 +549,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         let item = page
@@ -826,78 +582,6 @@ mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn away_briefing_later_page_keeps_activity_at_pinned_high_water() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("briefing-paged-activity.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let owner = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "paged tool activity")
-            .unwrap();
-        let fence = acquire_test_owner(&store, project, owner, "briefing-paged-activity-test");
-        let (first_task, _) = create_work(&store, project, owner);
-        let (second_task, _) = create_work(&store, project, owner);
-        let (later_task, _) = create_work(&store, project, owner);
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-
-        let (first_run, first_attempt) = start_activity_run(&store, project, first_task, fence);
-        record_activity_for_failed_run(&store, first_run, first_attempt, fence);
-        let (second_run, second_attempt) = start_activity_run(&store, project, second_task, fence);
-        record_activity_for_failed_run(&store, second_run, second_attempt, fence);
-
-        let first_page = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: None,
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(first_page.items.len(), 1);
-        assert_eq!(first_page.items[0].run, Some(first_run));
-        let pinned_high_water = first_page.high_water;
-        let continuation = first_page.next.expect("second run is on the next page");
-
-        let (later_run, later_attempt) = start_activity_run(&store, project, later_task, fence);
-        record_activity_for_failed_run(&store, later_run, later_attempt, fence);
-
-        let second_page = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: Some(continuation),
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(second_page.high_water, pinned_high_water);
-        assert_eq!(second_page.items.len(), 1);
-        let item = &second_page.items[0];
-        assert_eq!(item.run, Some(second_run));
-        assert!(item.tool_activity.iter().any(|summary| {
-            summary.category == ToolActivityCategory::ProjectFile
-                && summary.outcome == ToolActivityOutcome::Succeeded
-                && summary.count == 1
-        }));
-        assert!(item.tool_activity.iter().any(|summary| {
-            summary.category == ToolActivityCategory::Team
-                && summary.outcome == ToolActivityOutcome::Denied
-                && summary.count == 1
-        }));
-        assert!(second_page.next.is_none());
     }
 
     #[test]
@@ -958,8 +642,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         let item = page
@@ -973,74 +655,6 @@ mod tests {
             outcome: ToolActivityOutcome::Denied,
             count: 1,
         }));
-    }
-
-    #[test]
-    fn public_store_briefing_pages_one_hundred_items_and_rejects_limit_101() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("briefing-limit.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let owner = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "briefing limit")
-            .unwrap();
-        let fence = acquire_test_owner(&store, project, owner, "briefing-limit-test");
-        let interval = AwayIntervalId::new();
-        store
-            .set_presence(hull_core::SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(interval),
-            })
-            .unwrap();
-
-        for _ in 0..101 {
-            let (task, item) = create_work(&store, project, owner);
-            complete_work(&store, task, item, owner, fence);
-        }
-
-        let first = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: None,
-                limit: 100,
-            })
-            .unwrap();
-        assert_eq!(first.items.len(), 100);
-        assert!(first.next.is_some());
-        assert!(
-            first
-                .items
-                .iter()
-                .all(|item| item.kind == BriefingKind::WorkCompleted)
-        );
-
-        let last = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: first.next,
-                limit: 100,
-            })
-            .unwrap();
-        assert_eq!(last.items.len(), 1);
-        assert!(last.next.is_none());
-
-        assert!(matches!(
-            store.briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: None,
-                limit: 101,
-            }),
-            Err(StoreError::LimitExceeded)
-        ));
     }
 
     #[test]
@@ -1213,8 +827,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         let answered = page
@@ -1257,8 +869,6 @@ mod tests {
             interval,
             actor: Actor::User,
             authorized_projects: vec![authorized],
-            cursor: None,
-            limit: 10,
         };
         assert_eq!(store.briefing_page(input.clone()).unwrap().items, []);
         drop(store);
@@ -1309,12 +919,9 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         assert_eq!(page.items, Vec::new());
-        assert!(page.next.is_none());
     }
 
     #[test]
@@ -1354,12 +961,9 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         assert_eq!(page.items, [] as [hull_core::BriefingItem; 0]);
-        assert!(page.next.is_none());
         let incomplete = page
             .incomplete
             .expect("oversized event is reported as a blocker");
@@ -1436,8 +1040,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         let completed = page
@@ -1462,8 +1064,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         let completed = page
@@ -1479,8 +1079,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             }),
             Err(StoreError::LimitExceeded)
         ));
@@ -1647,8 +1245,6 @@ mod tests {
                 interval,
                 actor: Actor::User,
                 authorized_projects: vec![project],
-                cursor: None,
-                limit: 10,
             })
             .unwrap();
         assert_eq!(page.items.len(), 1);
