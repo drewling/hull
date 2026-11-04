@@ -177,9 +177,9 @@ impl ProviderProfiles {
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
                     .child(if runtime_starting {
-                        "Connecting to Runtime…"
+                        "Connecting to Hull…"
                     } else {
-                        "Runtime is not connected."
+                        "Hull is not connected."
                     }),
             )
             .child(
@@ -187,7 +187,7 @@ impl ProviderProfiles {
                     .label(if runtime_starting {
                         "Connecting…"
                     } else {
-                        "Retry Runtime"
+                        "Reconnect"
                     })
                     .small()
                     .outline()
@@ -701,7 +701,7 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
             "Sign-in completed, but provider settings changed. Checking the profile again."
         }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Sign-in completed, but Runtime routes could not refresh. Check the profile status again."
+            "Sign-in completed, but Hull could not refresh its provider routes. Check the profile status again."
         }
     }
 }
