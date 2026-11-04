@@ -1151,6 +1151,24 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .child(summary.clone()),
         );
     }
+    if let Some(reason) = &item.reason {
+        facts = facts.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.text_faint)
+                        .child("Why"),
+                )
+                .child(div().min_w_0().line_clamp(2).child(reason.clone())),
+        );
+    }
     if let Some(detail) = &item.detail {
         facts = facts.child(
             div()
@@ -1162,7 +1180,7 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .child(detail.clone()),
         );
     }
-    if item.summary.is_none() && item.detail.is_none() {
+    if item.summary.is_none() && item.detail.is_none() && item.reason.is_none() {
         facts = facts.child(
             empty_state_note("No details recorded.", theme)
                 .w_full()

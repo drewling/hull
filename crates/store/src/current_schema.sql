@@ -129,12 +129,6 @@ CREATE TABLE human_control_state(
     expires_at TEXT,
     PRIMARY KEY(project_id,seat_id)
 );
-CREATE TABLE manual_compact_caller_requests(
-    command_id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
-    binding_json TEXT NOT NULL CHECK(length(CAST(binding_json AS BLOB)) <= 8192)
-);
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -510,7 +504,6 @@ CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_
 CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
 CREATE INDEX held_deliveries_by_project_seat_sequence ON held_deliveries(project_id,seat_id,sequence);
-CREATE INDEX manual_compact_caller_requests_by_seat ON manual_compact_caller_requests(project_id,seat_id,command_id);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

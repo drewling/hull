@@ -2,7 +2,7 @@
 
 **Job:** "What happened while I was gone?" (ia.md, Away briefing). Read it once, open anything that needs me, press Done.
 
-**Behaviour is decided elsewhere.** `docs/architecture/autonomy.md` owns when it opens, the one-shot rule, dismissal, reopen, the "{count} shown" rule and the wording of the empty, no-interval and failed-read lines. This file only says how the screen looks. Target, not evidence that it ships. No new words.
+**Behaviour is decided elsewhere.** `docs/architecture/autonomy.md` owns when it opens, the one-shot rule, dismissal, reopen, the "{count} shown" rule and the wording of the empty, no-interval and failed-read lines. This file only says how the screen looks. Target, not evidence that it ships.
 
 **Closest references.** Linear Pulse digest and Codex's daily brief (ia.md), and the existing Inbox list for rows. Hull's own Inbox row, `theme.list_row`, `error_state`, `loading_state` and `empty_state` in `components/list_state.rs` are the pieces to use. No reference app has a "while you were away" page, so this follows Hull's list screens.
 
@@ -22,7 +22,8 @@ Content column, `CHAT_COLUMN_MAX_WIDTH` (720), centred, same side padding as Pro
 Full width, `min_h` like the Inbox decision row (68, can grow for large text), `py_2`, bottom hairline `border`, no card, no outline. Not clickable as a whole row unless it has a target, so no hover fill on rows without an action.
 
 - Line 1, `BODY_SIZE` medium: the existing kind label ("Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Waiting for a response", "Outcome uncertain"). Failure uses `status_error` for a small leading mark; uncertain and blocked use `status_waiting`. The label text stays `text` so colour is never the only cue. Completed and answered get no mark.
-- Line 2, `META_SIZE` `text_muted`: the references already shown ("Project activity", "Task activity", "Decision activity", "Run activity") joined with " · " instead of wrapped separate spans, one line, truncating. Evidence count, "{n} evidence items", on the same line, `text_faint`.
+- When present, show the event-recorded summary, then a compact `META_SIZE` `text_muted` line labelled "Why" with the recorded reason. Do not infer a reason when the event has none. Show the recorded result/detail separately when present; rows grow to fit these lines.
+- Reference line, `META_SIZE` `text_muted`: the references already shown ("Project activity", "Task activity", "Decision activity", "Run activity") joined with " · " instead of wrapped separate spans, one line, truncating. Evidence count, "{n} evidence items", on the same line, `text_faint`.
 - Action: "Open decision" as a ghost small button at the right of line 1, only when a decision exists. It needs a tooltip only if it is icon only, it is not. Tab reaches it, Enter or Space activates it. Do not show a disabled link for a missing target, show nothing.
 - A row must never call an uncertain or failed item successful, and the kind label alone carries that.
 
@@ -46,7 +47,7 @@ Tab order: Done, then rows with an action in order, then Retry or Load more. Row
 
 ## Narrow and long data
 
-At about 700 px: header title and Done stay on one line, the title may wrap onto two before Done wraps. Long reference text truncates, never wraps the row beyond two lines. Fifty rows scroll inside the page, header stays put if the page uses the shared page scroll. The page is a single scroll area, not nested scrollers.
+At about 700 px: header title and Done stay on one line, the title may wrap onto two before Done wraps. Long reference text truncates. Summary and reason text wrap to at most two lines each. Fifty rows scroll inside the page, header stays put if the page uses the shared page scroll. The page is a single scroll area, not nested scrollers.
 
 ## Frames for QA (shared dev build, window-only, light and dark)
 

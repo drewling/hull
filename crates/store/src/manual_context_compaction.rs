@@ -453,17 +453,11 @@ pub struct ManualContextCheckpointSourceSnapshot {
 /// One completed queue-less chat task's authored input and transcript artifacts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatHistorySource {
-    task: TaskId,
     input: ArtifactRef,
     transcripts: Vec<TranscriptRecord>,
 }
 
 impl ChatHistorySource {
-    #[must_use]
-    pub fn task(&self) -> TaskId {
-        self.task
-    }
-
     #[must_use]
     pub fn input(&self) -> &ArtifactRef {
         &self.input
@@ -520,11 +514,6 @@ impl ManualContextCheckpointSourceSnapshot {
     #[must_use]
     pub fn transcript_snapshot(&self) -> &ContextTranscriptSnapshot {
         &self.transcript_snapshot
-    }
-
-    #[must_use]
-    pub fn event_cursor(&self) -> EventCursor {
-        self.event_cursor
     }
 }
 
@@ -950,7 +939,6 @@ fn load_completed_chat_history_sources(
         let run = parse_id::<RunId>(&run_id)?;
         let (transcripts, _) = super::context_compaction::load_transcript_source(transaction, run)?;
         sources.push(ChatHistorySource {
-            task,
             input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
             transcripts,
         });
