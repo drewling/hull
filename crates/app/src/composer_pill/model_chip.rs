@@ -91,7 +91,7 @@ impl ComposerPill {
         let handler = self.handlers.model_choice.clone();
         let open_handler = self.handlers.model_menu_open.clone();
         let focus = self.props.focus_handles.model.clone();
-        let trigger = model_trigger(id.clone(), &label, theme).into_any_element();
+        let trigger = model_trigger(id.clone(), &label, theme);
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
@@ -181,7 +181,7 @@ impl ComposerPill {
                     cx.stop_propagation();
                 }
             })
-            .child(crate::theme::focus_ring(popover, focus, window, theme))
+            .child(crate::theme::focus_ring(popover, &focus, window, theme))
             .into_any_element()
     }
 }

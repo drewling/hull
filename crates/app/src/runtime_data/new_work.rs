@@ -657,7 +657,7 @@ impl Render for NewWorkComposer {
                     .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
             ),
             ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
-            ModelChipState::Ready | ModelChipState::Disabled => model_picker.notice(),
+            ModelChipState::Ready => model_picker.notice(),
         };
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),

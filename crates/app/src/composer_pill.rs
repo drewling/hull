@@ -104,7 +104,6 @@ pub(crate) enum ModelChipState {
     Ready,
     Loading,
     Unavailable,
-    Disabled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -951,9 +950,10 @@ impl ComposerPill {
             if let Some(status) = self.props.model_status.clone() {
                 row = row.child(
                     div()
+                        .id(format!("{}.model-status-text", self.props.id_prefix))
+                        .role(gpui::Role::Status)
                         .flex_1()
                         .min_w_0()
-                        .role(gpui::Role::Status)
                         .text_size(px(META_SIZE))
                         .text_color(if warning {
                             theme.status_waiting
@@ -983,8 +983,6 @@ impl ComposerPill {
                     .px(px(spacing::SM))
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_waiting)
-                    .hover(|style| style.bg(theme.hover))
-                    .active(|style| style.bg(theme.selected))
                     .tab_stop(false)
                     .on_click(move |event, window, cx| handler(event, window, cx));
                 let sign_in = div()
