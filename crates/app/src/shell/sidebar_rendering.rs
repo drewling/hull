@@ -172,9 +172,11 @@ pub(super) fn project_list_rows(
                                     |this, count| this.child(sidebar_tree_count(count, &theme)),
                                 ),
                         )
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |event, window, cx| {
                             let _ = weak_select.update(cx, |shell, cx| {
-                                if active {
+                                if event.click_count() == 2 {
+                                    shell.rename_project(project_id, window, cx);
+                                } else if active {
                                     shell.switch_project(project_id, project_name.clone(), cx);
                                 }
                             });
