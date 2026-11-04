@@ -583,6 +583,19 @@ impl AppShell {
         if let Some(error) = self.runtime_startup_error.clone() {
             return self.render_runtime_startup_error(error, theme, cx);
         }
+        if self.runtime_bootstrap_task.is_none() && self.runtime_host.is_some() {
+            return div()
+                .flex_1()
+                .px(px(spacing::XL))
+                .pt(px(spacing::XL))
+                .child(page_title("Inbox"))
+                .child(empty_state(
+                    "No project open",
+                    "Open a project to see questions waiting on you.",
+                    theme,
+                ))
+                .into_any_element();
+        }
         div()
             .flex_1()
             .px(px(spacing::XL))
