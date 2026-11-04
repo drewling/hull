@@ -1,4 +1,4 @@
-use super::run_state::{execution_source_queue_item_id, project_blocked_run_state};
+use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
@@ -568,7 +568,7 @@ impl Store {
             } else {
                 validate_run_terminal_fence(&transaction, run, fence)?.1
             };
-            if matches!(state, RunState::Running | RunState::Blocked) {
+            if matches!(state, RunState::Running) {
                 return Err(StoreError::InvalidTransition);
             }
             if handed_off_source {
@@ -666,18 +666,17 @@ impl Store {
             let cursor = current_cursor(&transaction)?;
             let runs = {
                 let mut statement = transaction.prepare(
-                    "SELECT context_json,state,
-                        EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+                    "SELECT context_json,state
                      FROM runs WHERE project_id=?1 AND state IN ('running','interrupted') ORDER BY rowid LIMIT 10001",
                 )?;
                 let rows = statement.query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })?;
                 let mut runs = Vec::new();
                 for row in rows {
-                    let (context, state, has_blocked_marker) = row?;
+                    let (context, state) = row?;
                     let context: RunContext = serde_json::from_str(&context)?;
-                    let state = project_blocked_run_state(parse_run_state(&state)?, has_blocked_marker);
+                    let state = parse_run_state(&state)?;
                     runs.push(RunRecord { context, state });
                 }
                 runs
