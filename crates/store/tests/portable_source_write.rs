@@ -4,8 +4,8 @@ use hull_core::{
     TaskId, Timestamp,
 };
 use hull_store::{
-    CURRENT_SCHEMA_VERSION, ImportProjectDefinition, ImportProjectDefinitionSeat,
-    PortableDefinitionEntity, PrepareLeadSeatInstructionWrite, Store, StoreError,
+    ImportProjectDefinition, ImportProjectDefinitionSeat, PortableDefinitionEntity,
+    PrepareLeadSeatInstructionWrite, Store, StoreError,
 };
 use rusqlite::Connection;
 use std::fs;
