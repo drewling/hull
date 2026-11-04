@@ -1288,11 +1288,10 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_color(theme.text_muted)
-                .child("Loading transcript history…");
+            return div().flex_1().p_4().child(crate::components::loading_state(
+                "Loading transcript history…",
+                theme,
+            ));
         }
         if self.run.is_none() {
             if self.error.is_none() {
