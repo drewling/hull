@@ -80,7 +80,11 @@ impl Runtime {
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
                 Err(error) => {
-                    tracing::warn!(failure_class = provider_error_class(&error), "provider call failed to start");
+                    tracing::warn!(
+                        failure_class = provider_error_class(&error),
+                        provider_error = %error,
+                        "provider call failed to start"
+                    );
                     return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
                 }
             }
@@ -240,6 +244,7 @@ impl Runtime {
                 Some(Err(error)) => {
                     tracing::warn!(
                         failure_class = provider_error_class(&error),
+                        provider_error = %error,
                         "provider stream failed"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(turn)));
