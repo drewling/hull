@@ -227,7 +227,7 @@ fn host_runtime_startup_error(
         {
             (
                 "store_coordinator_busy",
-                "The Hull database is already in use by another Hull instance. Close that instance, then try again.",
+                "Hull is already open. Focus the existing window to continue.",
             )
         }
         hull_runtime::OpenHostRuntimeError::Store(error)
@@ -372,17 +372,20 @@ mod tests {
     use hull_runtime::{RuntimeCommand, ShutdownMode, StoreError};
 
     #[test]
-    fn startup_store_errors_keep_safe_actionable_categories() {
-        let coordinator_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::caused(
-            StoreError::CoordinatorAlreadyRunning,
-            std::io::Error::other("/private/data/path"),
-        ));
-        let (category, message) = host_runtime_startup_error(&coordinator_error);
-        assert_eq!(category, "store_coordinator_busy");
-        assert!(message.contains("another Hull instance"));
-        assert!(message.contains("Close that instance"));
-        assert!(message.contains("try again"));
-        assert!(!message.contains("/private/data/path"));
+    fn second_hull_start_shows_focus_hint_and_other_store_errors_stay_safe() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        fs::create_dir(&data_dir).unwrap();
+        let existing_store = hull_runtime::Store::open(data_dir.join("hull.sqlite"))
+            .expect("first Hull owns the Store coordinator");
+        let Err(message) = RuntimeHost::start_at(data_dir) else {
+            panic!("second Hull startup must fail while the first owns the Store");
+        };
+        assert_eq!(
+            message,
+            "Hull is already open. Focus the existing window to continue."
+        );
+        drop(existing_store);
 
         let sqlite_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
             found: "private-version-detail".to_owned(),
@@ -399,6 +402,7 @@ mod tests {
         assert_eq!(category, "store_open");
         assert!(message.contains("Keep the data folder unchanged"));
         assert!(!message.contains("/private/data/path"));
+        assert!(!message.contains("Hull is already open"));
     }
 
     #[test]
