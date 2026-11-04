@@ -64,6 +64,10 @@ The Away switch and return briefing are still in progress and have not received 
 
 Unattended Runtime work is **unlimited by default**. To opt a seat into a cap, run `hull seat SEAT_ID turn-limit N`; after that many tool rounds, Runtime makes one final model response with tools disabled. Use `hull seat SEAT_ID turn-limit unlimited` to explicitly disable a saved cap, or `hull seat SEAT_ID turn-limit default` to clear the setting and return to the unlimited default. Interactive user-to-seat messages are unlimited regardless of this setting. Other autonomy guardrails and the complete Away flow are still being validated.
 
+## Headless CLI stop
+
+Press Ctrl-C in the `hull run` terminal to stop the headless CLI process. There is no `hull seat SEAT_ID stop` command for controlling work in a separate Hull process.
+
 ## Related
 
 - [README](../README.md) for setup and current project status.
