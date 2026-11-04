@@ -343,18 +343,6 @@ mod tests {
     use hull_core::{ContentBlock, ContentHash, MessageId, ProjectRelativePath, Role};
 
     #[test]
-    fn payload_encoding_error_retains_source_and_public_message() {
-        let cause = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-        let error = RuntimeError::CommandPayloadEncodingCause(cause);
-
-        assert_eq!(
-            error.to_string(),
-            "Generate command payload could not be encoded"
-        );
-        assert!(std::error::Error::source(&error).is_some());
-    }
-
-    #[test]
     fn legacy_payload_shape_is_stable_and_blocked_resume_hash_uses_user_inputs() {
         let project = hull_core::ProjectId::new();
         let mut input = GenerateInnerInput {

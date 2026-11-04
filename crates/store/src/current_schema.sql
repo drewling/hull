@@ -513,7 +513,6 @@ CREATE TABLE work_outcomes(
     evidence_json TEXT NOT NULL,
     FOREIGN KEY(source_run_id,source_attempt_id) REFERENCES attempts(run_id,attempt_id)
 );
-CREATE INDEX context_compaction_invalidations_by_command ON context_compaction_checkpoint_invalidations(command_id);
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX effects_by_run_state ON effects(run_id,state);

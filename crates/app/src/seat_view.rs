@@ -466,7 +466,9 @@ impl SeatView {
             })
             .unwrap_or_default();
             self.restoring_draft = Some(draft.clone());
+            let placeholder = format!("Message {}…", seat.display_name);
             self.editor.update(cx, |editor, editor_cx| {
+                editor.set_placeholder(placeholder, window, editor_cx);
                 editor.set_value(draft, window, editor_cx);
             });
             self.composer_error = None;
