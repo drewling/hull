@@ -621,7 +621,7 @@ impl AppShell {
             .gap(px(spacing::SM))
             .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
-                "Runtime could not start",
+                "Hull could not start",
                 retry_disabled,
                 move |_, _, app| {
                     let _ = shell.update(app, super::AppShell::retry_runtime_host);

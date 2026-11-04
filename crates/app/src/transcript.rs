@@ -54,6 +54,7 @@ pub(crate) struct TranscriptView {
     history_load_state: TranscriptHistoryLoadState,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
+    history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
     request_generation: u64,
@@ -281,6 +282,7 @@ impl TranscriptView {
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
+            history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
             request_generation: 0,
@@ -357,6 +359,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
         self.error =
@@ -439,6 +442,7 @@ impl TranscriptView {
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata =
             run_metadata_with_authored_message(started.run, started.task, authored_message);
@@ -678,6 +682,9 @@ impl TranscriptView {
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
+                }
+                if std::mem::take(&mut this.history_reload_pending) {
+                    this.load_history(cx);
                 }
                 cx.notify();
             });
@@ -1065,6 +1072,8 @@ impl TranscriptView {
             .any(|loaded| loaded.page_load_state.is_loading())
         {
             self.load_history(cx);
+        } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
+            self.history_reload_pending = true;
         }
         cx.notify();
     }
