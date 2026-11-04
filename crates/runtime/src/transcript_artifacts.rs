@@ -12,6 +12,16 @@ use std::{
     path::Path,
 };
 
+struct TranscriptWriteRequest {
+    project: ProjectId,
+    run: RunId,
+    attempt: AttemptId,
+    sequence: u64,
+    message: Message,
+    fence: OwnerFence,
+    require_current_owner: bool,
+}
+
 impl Runtime {
     pub(super) async fn load_completed_chat_history(
         &self,
@@ -68,9 +78,15 @@ impl Runtime {
         fence: OwnerFence,
         _operation: ProjectId,
     ) -> Result<ArtifactRef, RuntimeError> {
-        self.persist_transcript_with_owner_check(
-            project, run, attempt, sequence, message, fence, false,
-        )
+        self.persist_transcript_with_owner_check(TranscriptWriteRequest {
+            project,
+            run,
+            attempt,
+            sequence,
+            message,
+            fence,
+            require_current_owner: false,
+        })
         .await
     }
 
@@ -83,22 +99,31 @@ impl Runtime {
         message: Message,
         fence: OwnerFence,
     ) -> Result<ArtifactRef, RuntimeError> {
-        self.persist_transcript_with_owner_check(
-            project, run, attempt, sequence, message, fence, true,
-        )
+        self.persist_transcript_with_owner_check(TranscriptWriteRequest {
+            project,
+            run,
+            attempt,
+            sequence,
+            message,
+            fence,
+            require_current_owner: true,
+        })
         .await
     }
 
     async fn persist_transcript_with_owner_check(
         &self,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        sequence: u64,
-        message: Message,
-        fence: OwnerFence,
-        require_current_owner: bool,
+        request: TranscriptWriteRequest,
     ) -> Result<ArtifactRef, RuntimeError> {
+        let TranscriptWriteRequest {
+            project,
+            run,
+            attempt,
+            sequence,
+            message,
+            fence,
+            require_current_owner,
+        } = request;
         let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
         let path = ProjectRelativePath::new(format!(
             "{project}/transcripts/{run}-{attempt}-{sequence}.json"
