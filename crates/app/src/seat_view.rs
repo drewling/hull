@@ -557,13 +557,14 @@ impl SeatView {
     pub(crate) fn attach_started_run(
         &mut self,
         started: crate::shell::runtime_data::StartedRun,
+        authored_message: Option<hull_core::Message>,
         cx: &mut Context<Self>,
     ) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
         self.transcript.update(cx, |transcript, cx| {
-            transcript.attach_started_run(started, cx);
+            transcript.attach_started_run(started, authored_message, cx);
         });
         cx.notify();
     }
@@ -969,7 +970,7 @@ impl SeatView {
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
                 self.clear_sent_editor(window, cx);
-                self.attach_started_run(started, cx);
+                self.attach_started_run(started, None, cx);
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
                 self.clear_sent_editor(window, cx);
