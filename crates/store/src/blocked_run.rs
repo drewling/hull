@@ -685,6 +685,35 @@ mod tests {
     }
 
     #[test]
+    fn blocked_run_pin_rejects_generic_attempt_insertion() {
+        let running = running_run(true);
+        block(&running);
+        let attempt = AttemptId::new();
+        let route = serde_json::to_string(&running.route).unwrap();
+        let result = running.store.with_connection(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
+                    params![
+                        running.run.to_string(),
+                        attempt.to_string(),
+                        route,
+                        running.fence.seat.to_string(),
+                        i64::try_from(running.fence.generation.get()).unwrap(),
+                    ],
+                )
+                .map(|_| ())
+                .map_err(StoreError::from)
+        });
+        assert!(matches!(
+            result,
+            Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, Some(message))))
+                if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER
+                    && message.contains("blocked run requires explicit safe admission")
+        ));
+    }
+
+    #[test]
     fn attempt_receipts_replay_only_in_their_own_protocol() {
         for tracked in [false, true] {
             let running = running_run(tracked);

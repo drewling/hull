@@ -8,7 +8,7 @@ use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
     ModelStateRevision, ProjectId, Scope, SeatId, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
-use hull_runtime::{ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
+use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
 use std::{
     fs,
     future::Future,
@@ -481,6 +481,116 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
+}
+
+#[test]
+fn completed_new_work_closes_only_its_project_obligation() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let other_project = ProjectId::new();
+        let other_owner = SeatId::new();
+        let other_task = TaskId::new();
+        let other_item = hull_core::QueueItemId::new();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: other_project,
+                name: "Other project".into(),
+                root: None,
+            })
+            .await
+            .unwrap();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: other_project,
+                seat: other_owner,
+                name: "Other owner".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateWork {
+                input: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task: other_task,
+                    scope: Scope::new(other_project, None, None).unwrap(),
+                    title: "Unrelated task".into(),
+                    outcome: "Remain pending".into(),
+                    done_condition: "Not run".into(),
+                    first_obligation: other_item,
+                    owner: other_owner,
+                    source_revision: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let plan = fixture.plan("Create todo.txt");
+        let task = plan.create.task;
+        let item = plan.create.first_obligation;
+        let started = match fixture
+            .data
+            .start_work_with_outcome(plan, None)
+            .await
+            .unwrap()
+        {
+            super::super::WorkStartOutcome::Started(started) => started,
+            super::super::WorkStartOutcome::Queued { .. } => panic!("work should start"),
+        };
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the provider run starts");
+        fixture.provider_release.notify_one();
+        started.completion.await.unwrap().unwrap();
+
+        let completed = fixture
+            .runtime
+            .work_snapshot(fixture.project, task, 10)
+            .await
+            .unwrap();
+        assert!(completed.obligations.iter().any(|obligation| {
+            obligation.id == item && obligation.state == hull_runtime::QueueItemState::Completed
+        }));
+        assert_active_work_task(&fixture.runtime, fixture.project, task, None).await;
+
+        let unchanged = fixture
+            .runtime
+            .work_snapshot(other_project, other_task, 10)
+            .await
+            .unwrap();
+        assert!(unchanged.obligations.iter().any(|obligation| {
+            obligation.id == other_item && obligation.state == hull_runtime::QueueItemState::Pending
+        }));
+        assert_active_work_task(&fixture.runtime, other_project, other_task, Some(1)).await;
+
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
+async fn assert_active_work_task(
+    runtime: &hull_runtime::Runtime,
+    project: ProjectId,
+    task: TaskId,
+    expected_pending_count: Option<usize>,
+) {
+    let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
+    let item = snapshot
+        .items
+        .iter()
+        .find(|candidate| candidate.task == task);
+    if let Some(expected_count) = expected_pending_count {
+        assert!(matches!(
+            item.map(|candidate| &candidate.pending_obligations),
+            Some(ViewAvailability::Available(pending)) if pending.count == expected_count
+        ));
+    } else {
+        assert!(item.is_none());
+    }
 }
 
 #[test]
