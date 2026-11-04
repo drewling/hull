@@ -17,7 +17,8 @@ use hull_core::{
     LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
     ModelSource, PodId, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext,
     RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
+    TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult, UserModelProposalId,
+    UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -58,6 +59,7 @@ enum CaptureFixture {
     RootlessProject,
     RevokedLead,
     ReviewLinks,
+    AskUserResult,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -245,6 +247,10 @@ fn parse_args(
             CaptureFixture::ReviewLinks,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--ask-user-result-fixture") => (
+            CaptureFixture::AskUserResult,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -256,7 +262,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -271,6 +277,7 @@ async fn seed(
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
+    let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
     let todo_fixture = sidebar_fixture;
     let single_option_fixture = matches!(
         fixture,
@@ -305,7 +312,14 @@ async fn seed(
     }
     if !proposal_fixture && !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, &artifacts, project, seat, task)?;
+        seed_transcript(
+            &store,
+            &artifacts,
+            project,
+            seat,
+            task,
+            ask_user_result_fixture,
+        )?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -347,13 +361,15 @@ fn format_seed_summary(
         if proposal_fixture {
             0
         } else {
-            TRANSCRIPT.len()
+            TRANSCRIPT.len() + usize::from(matches!(fixture, CaptureFixture::AskUserResult))
         },
         question_count,
         if proposal_fixture {
             " and Store-admitted proposal capture data"
         } else if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
+        } else if matches!(fixture, CaptureFixture::AskUserResult) {
+            ", simulated ask_user result"
         } else {
             ""
         }
@@ -555,6 +571,7 @@ fn seed_transcript(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
+    include_ask_user_result: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let operation = store.begin_project_operation(project)?;
     let fence = store
@@ -581,14 +598,7 @@ fn seed_transcript(
         ),
         &operation.as_ref(),
     )?;
-    for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
-        let message = Message::new(
-            MessageId::new(),
-            *role,
-            vec![ContentBlock::Text {
-                text: (*text).into(),
-            }],
-        );
+    let commit_message = |sequence, message: Message| -> Result<(), Box<dyn std::error::Error>> {
         let bytes = serde_json::to_vec(&message)?;
         let path = ProjectRelativePath::new(format!("transcript/{sequence}.json"))?;
         let full_path = artifacts.join(path.as_str());
@@ -606,6 +616,35 @@ fn seed_transcript(
             fence,
             &operation.as_ref(),
         )?;
+        Ok(())
+    };
+    for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
+        let message = Message::new(
+            MessageId::new(),
+            *role,
+            vec![ContentBlock::Text {
+                text: (*text).into(),
+            }],
+        );
+        commit_message(sequence, message)?;
+    }
+    if include_ask_user_result {
+        let response = serde_json::to_string(&serde_json::json!({
+            "decision_id": DecisionId::new().as_uuid(),
+            "outcome": "recorded"
+        }))?;
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text: response }],
+                },
+            ))],
+        );
+        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
