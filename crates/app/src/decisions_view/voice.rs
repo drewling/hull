@@ -18,9 +18,6 @@ pub(super) struct InboxVoice {
     pub(super) capture: VoiceCapture,
     pub(super) target_id: VoiceTargetId,
     pub(super) revision: DraftRevision,
-    pub(super) dictate_pending: bool,
-    pub(super) dictate_hold_active: bool,
-    pub(super) dictate_generation: u64,
 }
 
 impl Default for InboxVoice {
@@ -29,97 +26,17 @@ impl Default for InboxVoice {
             capture: VoiceCapture::default(),
             target_id: VoiceTargetId::new(),
             revision: DraftRevision::default(),
-            dictate_pending: false,
-            dictate_hold_active: false,
-            dictate_generation: 0,
         }
     }
 }
 
 impl DecisionsView {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
-        self.inbox_voice.dictate_pending = false;
-        self.inbox_voice.dictate_generation = self.inbox_voice.dictate_generation.wrapping_add(1);
-        if self.inbox_voice.dictate_hold_active {
-            self.inbox_voice.dictate_hold_active = false;
-            self.toggle_answer_recording(cx);
-        }
-    }
-
-    pub(super) fn handle_dictate_key_down(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let matches = cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| crate::keymap::matches_state(event, ActionId::Dictate, state));
-        if !matches {
-            return false;
-        }
-        if event.is_held {
-            window.prevent_default();
-            return true;
-        }
-        let enabled = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .is_none_or(|preferences| preferences.hold_to_talk);
-        if enabled {
-            self.inbox_voice.dictate_pending = true;
-            self.inbox_voice.dictate_generation =
-                self.inbox_voice.dictate_generation.wrapping_add(1);
-            let generation = self.inbox_voice.dictate_generation;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    let voice = &mut this.inbox_voice;
-                    if voice.dictate_pending && voice.dictate_generation == generation {
-                        voice.dictate_pending = false;
-                        voice.dictate_hold_active = true;
-                        this.record_answer(cx);
-                    }
-                });
-            })
-            .detach();
-        } else {
-            self.toggle_answer_recording(cx);
-        }
-        window.prevent_default();
-        true
-    }
-
     pub(crate) fn handle_dictate_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !matches!(
-            key.to_ascii_lowercase().as_str(),
-            "d" | "shift" | "cmd" | "meta" | "super"
-        ) {
-            return false;
-        }
-        if self.inbox_voice.dictate_pending {
-            self.inbox_voice.dictate_pending = false;
-            self.inbox_voice.dictate_generation =
-                self.inbox_voice.dictate_generation.wrapping_add(1);
-            self.toggle_answer_recording(cx);
-            return true;
-        }
-        if self.inbox_voice.dictate_hold_active {
-            self.inbox_voice.dictate_hold_active = false;
-            self.toggle_answer_recording(cx);
-            return true;
-        }
-        false
-    }
-
-    fn toggle_answer_recording(&mut self, cx: &mut Context<Self>) {
-        self.toggle_voice_capture(cx);
+        crate::voice_capture::is_dictate_key_release(key) && self.dictate_key_up(cx)
     }
 
     fn answer_voice_control_status(&self) -> (VoiceControlState, Option<String>) {
-        let holding = self.inbox_voice.dictate_hold_active;
+        let holding = self.inbox_voice.capture.hold_holding();
         self.inbox_voice
             .capture
             .state
@@ -140,41 +57,9 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
-        let hold_to_talk_enabled = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .is_none_or(|preferences| preferences.hold_to_talk);
         let (state, status) = self.answer_voice_control_status();
-        let hold_press: Option<Listener> = if hold_to_talk_enabled {
-            Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if cx
-                    .try_global::<crate::voice_preferences::VoicePreferences>()
-                    .is_none_or(|preferences| preferences.hold_to_talk)
-                    && !this.inbox_voice.dictate_pending
-                {
-                    this.inbox_voice.dictate_pending = true;
-                    this.inbox_voice.dictate_generation =
-                        this.inbox_voice.dictate_generation.wrapping_add(1);
-                    let generation = this.inbox_voice.dictate_generation;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.inbox_voice.dictate_pending
-                                && this.inbox_voice.dictate_generation == generation
-                            {
-                                this.inbox_voice.dictate_pending = false;
-                                this.inbox_voice.dictate_hold_active = true;
-                                this.record_answer(cx);
-                            }
-                        });
-                    })
-                    .detach();
-                }
-            })))
-        } else {
-            None
-        };
+        let hold_press: Option<Listener> = crate::voice_capture::hold_to_talk_enabled(cx)
+            .then(|| Rc::new(cx.listener(|this, _, _, cx| this.hold_press(cx))) as Listener);
         let handlers = VoiceControlHandlers {
             record: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.record_answer(cx)),
@@ -187,17 +72,9 @@ impl DecisionsView {
             }))),
             discard: None,
             hold_press,
-            hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if this.inbox_voice.dictate_pending {
-                    this.inbox_voice.dictate_pending = false;
-                    this.inbox_voice.dictate_generation =
-                        this.inbox_voice.dictate_generation.wrapping_add(1);
-                }
-                if this.inbox_voice.dictate_hold_active {
-                    this.inbox_voice.dictate_hold_active = false;
-                    this.toggle_answer_recording(cx);
-                }
-            }))),
+            hold_release: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.hold_button_release(cx)),
+            )),
         };
         let shortcut = cx
             .try_global::<KeymapState>()
@@ -337,10 +214,6 @@ impl VoiceHost for DecisionsView {
                 Instant::now(),
             );
         }
-    }
-
-    fn voice_stopped(&mut self) {
-        self.inbox_voice.dictate_hold_active = false;
     }
 
     fn voice_cancelled(&mut self) {
