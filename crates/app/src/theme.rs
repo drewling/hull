@@ -272,6 +272,7 @@ pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
 pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
+pub const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
