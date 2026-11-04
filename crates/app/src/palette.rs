@@ -344,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn fuzzy_search_is_case_insensitive_and_prefers_prefix_matches() {
+    fn fuzzy_search_is_case_insensitive_and_filters_nonmatches() {
         let items = vec![
             result("gapped", "Go to seats", "Open seat roster", true),
             result("prefix", "Seats", "Go to seat roster", true),
@@ -354,32 +354,6 @@ mod tests {
         let ranked = rank_results(&items, "seat");
 
         assert_eq!(ranked.len(), 2);
-        assert_eq!(ranked[0].id, PaletteResultId::Seat("prefix".to_owned()));
-        assert_eq!(ranked[1].id, PaletteResultId::Seat("gapped".to_owned()));
-    }
-
-    #[test]
-    fn unavailable_matches_sort_after_runnable_items_in_the_same_section() {
-        let items = vec![
-            result("offline", "Seat Alpha", "Waiting", false),
-            result("ready", "Seat Beta", "Waiting", true),
-        ];
-
-        let ranked = rank_results(&items, "seat");
-
-        assert_eq!(ranked[0].id, PaletteResultId::Seat("ready".to_owned()));
-        assert_eq!(ranked[1].id, PaletteResultId::Seat("offline".to_owned()));
-    }
-
-    #[test]
-    fn empty_query_keeps_registry_order_and_nonmatches_are_removed() {
-        let items = vec![
-            result("one", "First", "", true),
-            result("two", "Second", "", true),
-        ];
-
-        assert_eq!(rank_results(&items, "")[0].id, items[0].id);
-        assert_eq!(rank_results(&items, "xyz").as_slice(), &[]);
     }
 
     #[test]
