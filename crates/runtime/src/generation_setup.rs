@@ -66,7 +66,7 @@ impl Runtime {
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
         let admission_holder = input.wake_admission.map_or_else(
-            || format!("hull-runtime:{}", input.run),
+            || format!("hull-runtime:pid:{}:{}", std::process::id(), input.run),
             |wake| wake.holder.clone(),
         );
 

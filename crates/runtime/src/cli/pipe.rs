@@ -54,6 +54,9 @@ pub async fn run_pipe_prompt(
     if super::is_help_request(prompt) {
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
+    runtime
+        .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+        .await?;
     let data_dir = data_dir.to_path_buf();
     let route_config = runtime
         .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))

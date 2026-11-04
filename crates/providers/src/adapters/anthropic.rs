@@ -8,7 +8,7 @@ use crate::{
     AnthropicToolUseStartDiagnostic, Capability, CapabilityAvailability, Provider, ProviderError,
     ProviderErrorClass, ProviderEvent, ProviderFuture, ProviderId, ProviderProtocolDiagnostic,
     ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind, Route,
+    RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
@@ -142,40 +142,6 @@ impl AnthropicAdapter {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
         }
-    }
-
-    /// Creates an adapter using Hull's validated Anthropic subscription session.
-    #[must_use]
-    pub fn with_subscription_oauth(
-        provider_id: ProviderId,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            API_BASE_URL,
-            AnthropicCredentials::Subscription(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            Some(DEFAULT_IDLE_TIMEOUT),
-        )
-    }
-
-    /// Creates a subscription OAuth adapter with an optional per-read idle timeout.
-    ///
-    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
-    /// remain active.
-    #[must_use]
-    pub fn with_subscription_oauth_and_idle_timeout(
-        provider_id: ProviderId,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            API_BASE_URL,
-            AnthropicCredentials::Subscription(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            idle_timeout,
-        )
     }
 
     /// Creates a subscription OAuth adapter with configured connection and optional read-idle timeouts.
@@ -358,6 +324,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -472,6 +439,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -563,6 +531,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -769,6 +738,19 @@ fn anthropic_error_type(body: &[u8]) -> &'static str {
         return "unknown";
     };
     safe_anthropic_error_type(error_type)
+}
+
+fn anthropic_error_message(body: &[u8]) -> SafeProviderHttpErrorMessage {
+    let message = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    SafeProviderHttpErrorMessage::from_untrusted(message.as_deref())
 }
 
 fn safe_anthropic_error_type(error_type: &str) -> &'static str {

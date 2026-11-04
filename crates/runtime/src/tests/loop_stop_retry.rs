@@ -108,3 +108,36 @@ async fn decision_retry_replays_after_route_removal_without_provider_redispatch(
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn cli_inbox_answer_acknowledges_a_loop_stop_decision() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let pin = stopped_decision(&runtime, project, seat).await;
+    let id = serde_json::to_value(pin.decision).unwrap();
+    let id = id.as_str().unwrap().to_owned();
+
+    // The stop decision's only option shares the decision's UUID.
+    let command = crate::cli::CliCommand::InboxAnswer {
+        decision: id.clone(),
+        option: id,
+        response: Some("reviewed".into()),
+    };
+    let answered = crate::cli::execute(&runtime, project, root.path(), &command)
+        .await
+        .unwrap();
+    assert_eq!(answered["answered"], true);
+
+    let inbox = crate::cli::execute(
+        &runtime,
+        project,
+        root.path(),
+        &crate::cli::CliCommand::Inbox,
+    )
+    .await
+    .unwrap();
+    assert_eq!(inbox["decisions"], serde_json::json!([]));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
