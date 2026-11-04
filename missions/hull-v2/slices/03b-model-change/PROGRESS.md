@@ -6,9 +6,11 @@ Runtime and Store persist current/pending routes and apply selections at the nex
 
 Store now exposes `fail_pending_seat_model_change`: it CAS-checks the exact pending target and revision, retains it as failed provenance, preserves the current route, and receipt-replays a distinct failure command. Release no longer promotes a pending route before Runtime validates it; the next validated admission applies it atomically, while a failed pending target remains unapplied. Runtime integration remains in progress. The PR review fix and its checks are pending.
 
+App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-20261104-2242`): `picker-luna-selected.png` showed `gpt-6-luna` saved for the next turn, and `prompt-ready.png` showed `hi`. `after-luna-run.png` showed Failed with `hi` still in the composer. The stored attempt was run `01a1a8bb-3eba-7141-bbff-eda34d96f0d1`, attempt `01a1a8bb-3eba-7141-bbff-edaa30b9c925`, route `openai-main / gpt-6-luna`, status `Unknown`, terminal reason `failed`, tokens null. This proves route selection and a failed attempt only. It does not prove a successful answer, ProviderReported usage, the failure cause, or an admitted old-route turn finishing after the picker change. No SPEC box is ticked.
+
 ## Open gaps
 
 - Finish independent integrated review and remaining picker/wake checks, including saved seat routes without host defaults or global defaults forwarded.
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
-- Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. No isolated model route is approved, so do not use owner credentials or claim real-model acceptance.
+- Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The approved scratch/auth setup produced a failed attempt only. Do not claim real-model acceptance until successful proof; do not use owner credentials.
 - All SPEC proof boxes remain open.
