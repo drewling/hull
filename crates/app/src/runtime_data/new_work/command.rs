@@ -35,6 +35,27 @@ fn clear_routine_draft_after_result(
     }
 }
 
+fn authored_message_for_started_task(
+    pending: Option<&crate::shell::runtime_data::WorkStartPlan>,
+    task: TaskId,
+) -> Option<hull_core::Message> {
+    pending
+        .filter(|plan| plan.create.task == task)
+        .map(|plan| plan.authored_message.clone())
+}
+
+fn started_work(
+    project_name: String,
+    run: crate::shell::runtime_data::StartedRun,
+    authored_message: Option<hull_core::Message>,
+) -> StartedWork {
+    StartedWork {
+        project_name,
+        run,
+        authored_message,
+    }
+}
+
 pub(super) fn work_input(
     draft: &WorkDraft,
     owner: SeatId,
@@ -131,13 +152,7 @@ impl NewWorkComposer {
 
     pub(super) fn begin_submit(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        if matches!(
-            self.voice_state,
-            super::voice::VoiceState::Starting
-                | super::voice::VoiceState::CancellingStart
-                | super::voice::VoiceState::Recording { .. }
-                | super::voice::VoiceState::Transcribing { .. }
-        ) {
+        if self.voice.state.is_active() {
             self.status.error = Some(
                 "Stop or cancel voice capture before starting work. Review the draft before running it."
                     .to_owned(),
@@ -148,7 +163,11 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let picker = self.model_picker.read(cx);
+        if let Some(reason) = picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+        {
             self.status.error = Some(reason.to_owned());
             cx.notify();
             return;
@@ -279,7 +298,7 @@ impl NewWorkComposer {
                             this.editor.update(cx, |editor, cx| {
                                 editor.set_value(String::new(), window, cx);
                             });
-                            this.status.started_work = Some(StartedWork { project_name, run });
+                            this.status.started_work = Some(started_work(project_name, run, None));
                             this.close(window, cx);
                         }
                         Ok((_, SeatMessageResult::Compacted)) => {
@@ -431,9 +450,11 @@ impl NewWorkComposer {
         self.status.progress = None;
         match result {
             Ok(WorkStartOutcome::Started(run)) if run.task == task => {
+                let authored_message =
+                    authored_message_for_started_task(self.status.pending.as_ref(), task);
                 self.status.pending = None;
                 self.status.seat_ready_for_pending = false;
-                self.status.started_work = Some(StartedWork { project_name, run });
+                self.status.started_work = Some(started_work(project_name, run, authored_message));
                 self.close(window, cx);
             }
             Ok(WorkStartOutcome::Queued {
@@ -500,6 +521,47 @@ mod tests {
         ));
         assert_eq!(newer.ask, "Review support tickets weekly");
         assert!(newer.routine_intent);
+    }
+
+    #[test]
+    fn started_work_keeps_the_matching_authored_user_message() {
+        use hull_core::{ContentBlock, Message, MessageId, Role};
+
+        let task = TaskId::new();
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Write the requested file".to_owned(),
+            }],
+        );
+        let plan = crate::shell::runtime_data::WorkStartPlan {
+            create: hull_runtime::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(ProjectId::new(), None, None)
+                    .expect("valid project scope"),
+                title: "Write the requested file".to_owned(),
+                outcome: "Write the requested file".to_owned(),
+                done_condition: "Complete the request".to_owned(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: SeatId::new(),
+                source_revision: None,
+            },
+            seat_request_id: CommandId::new(),
+            explicit_seat: None,
+            authored_message: message.clone(),
+            pin_command: CommandId::new(),
+            run: hull_core::RunId::new(),
+            attempt: hull_core::AttemptId::new(),
+            generate_command: CommandId::new(),
+        };
+
+        assert_eq!(
+            authored_message_for_started_task(Some(&plan), task),
+            Some(message)
+        );
+        assert!(authored_message_for_started_task(Some(&plan), TaskId::new()).is_none());
     }
 
     #[test]

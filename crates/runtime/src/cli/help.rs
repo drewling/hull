@@ -28,7 +28,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
         let store = hull_store::Store::open(data_dir.join("hull.sqlite")).map_err(|error| {
             if matches!(error, hull_store::StoreError::CoordinatorAlreadyRunning) {
-                CliError("another Hull is using this store".into())
+                CliError(super::STORE_COORDINATOR_BUSY_MESSAGE.into())
             } else {
                 CliError(format!("open local Hull Store: {error}"))
             }

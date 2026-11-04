@@ -16,10 +16,28 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 fn main() -> ExitCode {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if print_global_help(&args) {
+        return ExitCode::SUCCESS;
+    }
     if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }
     tokio_main()
+}
+
+fn print_global_help(args: &[String]) -> bool {
+    match args {
+        [arg] if arg == "--help" || arg == "help" => {
+            println!("{}", cli::usage());
+            true
+        }
+        [arg] if arg == "--version" => {
+            println!("hull {}", env!("CARGO_PKG_VERSION"));
+            true
+        }
+        _ => false,
+    }
 }
 
 #[tokio::main]
@@ -31,6 +49,7 @@ async fn tokio_main() -> ExitCode {
     match Box::pin(run(args)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {
+            let usage_error = message == cli::usage();
             if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")
             {
                 println!(
@@ -48,13 +67,20 @@ async fn tokio_main() -> ExitCode {
                 format!("hull: {message}")
             };
             eprintln!("{rendered}");
-            ExitCode::FAILURE
+            if usage_error {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
 
 async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     let json_output = args.iter().any(|arg| arg == "--json");
+    if print_voice_install_help(&args) {
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "auth") {
         let auth_args = args
             .iter()
@@ -150,6 +176,20 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
             .map_err(|error| (error.to_string(), json_output))?
     );
     Ok(())
+}
+
+fn print_voice_install_help(args: &[String]) -> bool {
+    if !args
+        .iter()
+        .map(String::as_str)
+        .eq(["voice", "install", "--help"])
+    {
+        return false;
+    }
+    println!(
+        "Usage: hull voice install\nDownloads and installs the Parakeet v3 int8 speech recognition model.\nThe model is licensed under CC BY 4.0."
+    );
+    true
 }
 
 async fn open_command_runtime(

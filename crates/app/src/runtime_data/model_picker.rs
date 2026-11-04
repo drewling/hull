@@ -301,6 +301,11 @@ impl ModelPicker {
         }
     }
 
+    /// New Work waits for the first model selection before it can send.
+    pub fn first_load_blocker(&self) -> Option<&'static str> {
+        (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
+    }
+
     pub fn label(&self) -> String {
         if self.loading && self.selection.is_none() {
             return "Loading model…".to_owned();

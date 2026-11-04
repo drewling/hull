@@ -146,6 +146,33 @@ fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
         .collect()
 }
 
+fn merge_run_descriptor(
+    existing: &SeatTranscriptRun,
+    refreshed: &SeatTranscriptRun,
+) -> SeatTranscriptRun {
+    let mut merged = refreshed.clone();
+    if merged.run == existing.run && merged.task == existing.task && merged.user_messages.is_empty()
+    {
+        merged.user_messages.clone_from(&existing.user_messages);
+    }
+    merged
+}
+
+fn run_metadata_with_authored_message(
+    run: RunId,
+    task: TaskId,
+    authored_message: Option<Message>,
+) -> SeatTranscriptRun {
+    SeatTranscriptRun {
+        run,
+        task,
+        user_messages: authored_message
+            .filter(|message| message.role() == Role::User)
+            .into_iter()
+            .collect(),
+    }
+}
+
 fn hook_configuration_diagnostic(message: &Message) -> Option<String> {
     if message.role() != Role::System {
         return None;
@@ -352,7 +379,12 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
+    pub(crate) fn attach_started_run(
+        &mut self,
+        started: StartedRun,
+        authored_message: Option<Message>,
+        cx: &mut Context<Self>,
+    ) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
@@ -364,7 +396,13 @@ impl TranscriptView {
         let initial_attempt = initial_activity
             .as_ref()
             .map_or(started.attempt, |activity| activity.attempt);
-        self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
+        self.reset_for_started_run(
+            &started,
+            authored_message,
+            initial_activity,
+            initial_attempt,
+            cx,
+        );
         let target = self.target;
         let run = started.run;
         let activity_generation = self.tool_activity_generation;
@@ -390,6 +428,7 @@ impl TranscriptView {
     fn reset_for_started_run(
         &mut self,
         started: &StartedRun,
+        authored_message: Option<Message>,
         initial_activity: Option<hull_runtime::ToolActivitySnapshot>,
         initial_attempt: AttemptId,
         cx: &mut Context<Self>,
@@ -401,11 +440,8 @@ impl TranscriptView {
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
         self.remove_run(started.run);
-        let metadata = SeatTranscriptRun {
-            run: started.run,
-            task: started.task,
-            user_messages: Vec::new(),
-        };
+        let metadata =
+            run_metadata_with_authored_message(started.run, started.task, authored_message);
         let mut descriptors = Vec::with_capacity(self.run_descriptors.len() + 1);
         descriptors.push(metadata.clone());
         descriptors.extend(
@@ -675,8 +711,8 @@ impl TranscriptView {
                 self.run_descriptors
                     .iter()
                     .find(|descriptor| descriptor.run == loaded.metadata.run)
-                    .filter(|descriptor| **descriptor != loaded.metadata)
-                    .cloned()
+                    .map(|descriptor| merge_run_descriptor(&loaded.metadata, descriptor))
+                    .filter(|descriptor| descriptor != &loaded.metadata)
             })
             .collect();
         for metadata in updates {
@@ -2552,11 +2588,17 @@ fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
 fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
     append_content(&mut parts, message.content());
-    if parts.is_empty() {
+    let text = if parts.is_empty() {
         "No text content".to_owned()
     } else {
         parts.join("\n")
+    };
+    if message.role() == Role::System
+        && let Some(display_copy) = hull_runtime::session_start_context_display_copy(&text)
+    {
+        return display_copy;
     }
+    text
 }
 
 fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
@@ -2596,17 +2638,17 @@ pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
-        apply_activity_attempt_change, inbox_question_result_for_message, message_text,
-        research_result_for_message, research_result_from_json, safe_result_origin,
-        should_show_active_run_waiting,
+        apply_activity_attempt_change, inbox_question_result_for_message, merge_run_descriptor,
+        message_text, research_result_for_message, research_result_from_json,
+        run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
         transcript_truncation_notice,
     };
     use hull_core::{
-        AttemptId, ContentBlock, Message, MessageId, Role, RunId, ToolCallId, ToolOutcome,
+        AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCallId, ToolOutcome,
         ToolResult,
     };
-    use hull_runtime::TranscriptMessageBlock;
+    use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
 
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
@@ -2685,6 +2727,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn started_new_work_prompt_survives_an_empty_history_refresh() {
+        let run = RunId::new();
+        let task = TaskId::new();
+        let prompt = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Write the requested file".to_owned(),
+            }],
+        );
+        let optimistic = run_metadata_with_authored_message(run, task, Some(prompt.clone()));
+        assert_eq!(optimistic.user_messages, vec![prompt]);
+
+        let refreshed = SeatTranscriptRun {
+            run,
+            task,
+            user_messages: Vec::new(),
+        };
+        assert_eq!(merge_run_descriptor(&optimistic, &refreshed), optimistic);
+    }
+
+    #[test]
     fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
         let message = Message::new(
             MessageId::new(),
@@ -2707,6 +2771,28 @@ pub(crate) mod tests {
             message_text(&message),
             "first line\nsecond line\nImage attachment"
         );
+    }
+
+    #[test]
+    fn session_start_context_is_redacted_only_in_the_transcript_display_copy() {
+        let context =
+            "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line";
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: context.to_owned(),
+            }],
+        );
+
+        assert_eq!(
+            message_text(&message),
+            "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
+        );
+        assert!(matches!(
+            &message.content()[0],
+            ContentBlock::Text { text } if text == context
+        ));
     }
 
     #[test]

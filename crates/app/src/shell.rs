@@ -19,7 +19,7 @@ use std::{rc::Rc, sync::Arc};
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 
-use hull_core::{CommandId, ProjectId};
+use hull_core::{CommandId, Message, ProjectId};
 use hull_runtime::RuntimeCommand;
 
 use crate::{
@@ -121,6 +121,11 @@ struct RowState {
 struct PortableImportNotice {
     message: String,
     choose_folder: bool,
+}
+
+struct PendingRunStream {
+    run: StartedRun,
+    authored_message: Option<Message>,
 }
 
 fn portable_import_capture_notice(capture_mode: bool) -> Option<PortableImportNotice> {
@@ -230,7 +235,7 @@ pub struct AppShell {
     project_notice: Option<String>,
     portable_import_notice: Option<PortableImportNotice>,
     runtime_seats: Vec<hull_core::SeatView>,
-    pending_run_stream: Option<StartedRun>,
+    pending_run_stream: Option<PendingRunStream>,
     started_seat_to_select: Option<String>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_control_notice: Option<seat_control_feedback::SeatControlNotice>,
@@ -1213,7 +1218,10 @@ impl AppShell {
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);
-                shell.pending_run_stream = Some(started.run);
+                shell.pending_run_stream = Some(PendingRunStream {
+                    run: started.run,
+                    authored_message: started.authored_message,
+                });
                 shell.started_seat_to_select = Some(owner.to_string());
                 shell.selected_index = shell
                     .snapshot

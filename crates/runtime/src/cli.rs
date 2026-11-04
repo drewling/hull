@@ -27,6 +27,8 @@ const PROJECT_LIST_LIMIT: usize = 500;
 const TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 const STARTUP_LIMIT: usize = 10_000;
+const STORE_COORDINATOR_BUSY_MESSAGE: &str =
+    "another Hull is using this store\nclose the other Hull or run with another --data-dir";
 
 #[derive(Debug)]
 pub struct CliError(pub String);
@@ -172,7 +174,7 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
     Box::pin(open_runtime_inner(
         data_dir,
-        Some("another Hull is using this store"),
+        Some(STORE_COORDINATOR_BUSY_MESSAGE),
     ))
     .await
 }
@@ -662,7 +664,15 @@ mod tests {
                 panic!("a second CLI Runtime must not open the owned Store");
             }
         };
-        assert_eq!(error.to_string(), "another Hull is using this store");
+        assert_eq!(error.to_string(), STORE_COORDINATOR_BUSY_MESSAGE);
+        let help_error = match open_help_runtime(directory.path()).await {
+            Err(error) => error,
+            Ok((runtime, _)) => {
+                runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+                panic!("local help must not open a Store owned by another Hull");
+            }
+        };
+        assert_eq!(help_error.to_string(), STORE_COORDINATOR_BUSY_MESSAGE);
         drop(store);
     }
 

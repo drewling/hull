@@ -2,6 +2,7 @@ use gpui::{Context, Window};
 use hull_core::{CommandId, ProjectId, ViewAvailability};
 
 use super::{NewWorkComposer, RosterAuthority, WorkDraft};
+use crate::voice_capture::VoiceHost;
 
 impl NewWorkComposer {
     pub(super) fn select_project(
@@ -13,7 +14,7 @@ impl NewWorkComposer {
     ) {
         #[cfg(target_os = "macos")]
         {
-            self.invalidate_voice(cx);
+            self.cancel_voice_capture(cx);
             self.voice_target_id = hull_core::VoiceTargetId::new();
             self.draft_revision = hull_core::DraftRevision::default();
         }
@@ -129,7 +130,7 @@ impl NewWorkComposer {
         };
         #[cfg(target_os = "macos")]
         {
-            self.invalidate_voice(cx);
+            self.cancel_voice_capture(cx);
             self.voice_target_id = hull_core::VoiceTargetId::new();
         }
         self.status.pending = None;
