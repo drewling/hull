@@ -851,6 +851,13 @@ pub(super) fn rail_seat_row(
     theme: &Theme,
 ) -> impl IntoElement + 'static {
     let theme = *theme;
+    let initial = name
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map_or_else(
+            || "?".to_owned(),
+            |character| character.to_uppercase().collect::<String>(),
+        );
     let seat_label = format!("{name}, {} status", status.label().to_lowercase());
     HullRow::new(("seat-rail", index), &theme)
         .selected(selected || keyboard_focused)
@@ -860,7 +867,7 @@ pub(super) fn rail_seat_row(
         .items_center()
         .justify_center()
         .accessibility_label(seat_label.clone())
-        .tooltip(seat_label)
+        .tooltip(name.to_owned())
         .child(
             div()
                 .size_full()
@@ -868,18 +875,35 @@ pub(super) fn rail_seat_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(status_dot(status, &theme))
-                .when(selected || keyboard_focused, |tile| {
-                    tile.child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .top(px(12.))
-                            .w(px(2.))
-                            .h(px(16.))
-                            .bg(theme.accent),
-                    )
-                }),
+                .child(
+                    div()
+                        .size(px(crate::sidebar::RAIL_AVATAR_SIZE))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if selected {
+                            theme.accent
+                        } else if keyboard_focused {
+                            theme.focus
+                        } else {
+                            theme.border
+                        })
+                        .bg(theme.raised)
+                        .text_size(px(META_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(initial)
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(0.))
+                                .bottom(px(0.))
+                                .child(status_dot(status, &theme)),
+                        ),
+                ),
         )
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| {
