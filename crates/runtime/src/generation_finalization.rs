@@ -17,7 +17,23 @@ pub(super) enum TerminalTransition {
     AttemptAndRun {
         attempt: AttemptState,
         run: RunState,
+        failure_detail: Option<String>,
     },
+}
+
+const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
+
+pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<String> {
+    let RuntimeError::Provider(error) = error? else {
+        return None;
+    };
+    Some(
+        error
+            .to_string()
+            .chars()
+            .take(MAX_ATTEMPT_FAILURE_DETAIL_CHARS)
+            .collect(),
+    )
 }
 
 pub(super) async fn persist_terminal_state(
@@ -34,9 +50,24 @@ pub(super) async fn persist_terminal_state(
                 })
                 .await
         }
-        TerminalTransition::AttemptAndRun { attempt, run } => {
+        TerminalTransition::AttemptAndRun {
+            attempt,
+            run,
+            failure_detail,
+        } => {
             if let Err(error) = runtime
                 .store_call(move |store| {
+                    if attempt == AttemptState::Failed
+                        && let Some(detail) = failure_detail
+                    {
+                        return store.fail_attempt_with_detail(
+                            CommandId::new(),
+                            input.run,
+                            input.attempt,
+                            detail,
+                            input.fence,
+                        );
+                    }
                     store.transition_attempt(
                         CommandId::new(),
                         input.run,

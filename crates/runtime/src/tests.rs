@@ -1420,6 +1420,7 @@ fn assert_cancelled_event_order(
                     run: event_run,
                     attempt: event_attempt,
                     state: AttemptState::Cancelled,
+                    ..
                 } if event_run == run && event_attempt == attempt
             )
         })
