@@ -484,6 +484,51 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
 }
 
 #[test]
+fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let started = fixture
+            .data
+            .start_work_with_outcome(fixture.plan("Say only: Started reply"), None)
+            .await
+            .expect("work starts before reads are saturated");
+        let super::super::WorkStartOutcome::Started(started) = started else {
+            panic!("the fixture should start the provider run");
+        };
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the provider run is active before Stop");
+
+        let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match fixture.data.tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("foreground read slot should be available"),
+            })
+            .collect();
+        let cancellation = fixture
+            .data
+            .cancel_run(CommandId::new(), started.run)
+            .await;
+        drop(guards);
+
+        assert!(
+            cancellation.is_ok(),
+            "Stop must reach Runtime even when read admission is full: {cancellation:?}"
+        );
+        let completion = tokio::time::timeout(Duration::from_secs(5), started.completion)
+            .await
+            .expect("cancelled run should complete")
+            .expect("cancelled run completion should be observed");
+        assert!(completion.is_err(), "cancellation should end the provider run");
+        fixture
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .expect("fixture Runtime shuts down cleanly");
+    });
+}
+
+#[test]
 fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
     use std::error::Error;
 
