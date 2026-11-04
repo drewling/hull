@@ -8,7 +8,7 @@ use super::SeatView;
 use crate::{
     shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
-    voice_controls::{DictateKeyPhase, VoiceControlState},
+    voice_controls::VoiceControlState,
 };
 
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -82,10 +82,6 @@ impl VoiceHost for SeatView {
         }
     }
 
-    fn voice_stopped(&mut self) {
-        self.dictate_key_phase = DictateKeyPhase::Idle;
-    }
-
     fn voice_cancelled(&mut self) {}
 
     fn voice_failed(&mut self, error: &VoiceTaskError, cx: &mut Context<Self>) {
@@ -114,7 +110,7 @@ impl SeatView {
         &self,
         cx: &Context<Self>,
     ) -> (VoiceControlState, Option<String>) {
-        let holding = self.dictate_key_phase == DictateKeyPhase::Holding;
+        let holding = self.voice.hold_holding();
         if let Some(live) = self.voice.state.live_presentation(holding) {
             return live;
         }

@@ -6,7 +6,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use super::RuntimeProjectData;
-use crate::composer_pill::{ModelMenuState, ModelPickerChoice};
+use crate::composer_pill::{ModelChipState, ModelMenuState, ModelPickerChoice};
 
 #[path = "model_picker/choices.rs"]
 mod choices;
@@ -37,6 +37,7 @@ pub(crate) struct ModelPicker {
     pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
+    close_when_unavailable: bool,
     refresh_after_save: bool,
     pub status: Option<String>,
     pub error: Option<String>,
@@ -55,6 +56,7 @@ impl ModelPicker {
             menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
+            close_when_unavailable: false,
             refresh_after_save: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
@@ -92,6 +94,10 @@ impl ModelPicker {
             self.reload_selection(true, cx);
         }
         cx.notify();
+    }
+
+    pub fn set_close_when_unavailable(&mut self, close: bool) {
+        self.close_when_unavailable = close;
     }
 
     pub fn refresh_for_events(
@@ -160,6 +166,15 @@ impl ModelPicker {
                     this.loading = false;
                     let observation_target = match (selection, settings) {
                         (Ok(selection), Ok(settings)) => {
+                            if this.close_when_unavailable
+                                && matches!(
+                                    &selection.current_route,
+                                    SeatModelRouteStatus::Unavailable { .. }
+                                )
+                            {
+                                this.open = false;
+                                *this.menu.borrow_mut() = None;
+                            }
                             this.selection = Some(selection.clone());
                             this.settings = Some(settings.clone());
                             this.status = None;
@@ -269,6 +284,21 @@ impl ModelPicker {
     pub fn submission_blocker(&self) -> Option<&'static str> {
         self.saving
             .then_some("Wait for the model selection to finish saving.")
+    }
+
+    pub fn chip_state(&self) -> ModelChipState {
+        if self.loading || self.saving {
+            ModelChipState::Loading
+        } else if self.selection.as_ref().is_some_and(|selection| {
+            matches!(
+                &selection.current_route,
+                SeatModelRouteStatus::Unavailable { .. }
+            )
+        }) {
+            ModelChipState::Unavailable
+        } else {
+            ModelChipState::Ready
+        }
     }
 
     /// New Work waits for the first model selection before it can send.
