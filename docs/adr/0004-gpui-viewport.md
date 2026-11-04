@@ -22,4 +22,4 @@ Commit to this toolkit. Fix capability, accessibility, virtualization and integr
 
 Build the Apple Silicon shell, palette, seat list and variable-height streaming transcript. Prove keyboard, focus, IME, copy behavior, stable list IDs, VoiceOver actions, virtualization and bounded memory and idle CPU. Capture native light and dark surfaces against Zed and Zeron. Record startup, input, frame and RSS measurements against [ADR 0007](0007-ui-performance-budgets.md). Toolkit selection is not a performance or accessibility pass.
 
-The dated [toolkit research](../research/toolkit.md) remains historical evidence. Measurements against GPUI 0.2.2 do not establish acceptance of the new dependency family. Slice 04 closes only when the actual selected app passes its native contract.
+The 2026-10-21 toolkit research is in git history only. Measurements against GPUI 0.2.2 do not establish acceptance of the new dependency family. Slice 04 closes only when the actual selected app passes its native contract.

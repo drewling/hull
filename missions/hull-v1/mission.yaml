@@ -4,15 +4,6 @@ composition:
   mission_markdown:
     spec: SPEC.md
   slices:
-    - ref: slices/01-research-and-spec/slice.yaml
-      order: 10
-      active: false
-    - ref: slices/02-architecture/slice.yaml
-      order: 20
-      active: false
-    - ref: slices/03-foundation/slice.yaml
-      order: 30
-      active: false
     - ref: slices/04-ui-and-seat-view/slice.yaml
       order: 40
       active: true
