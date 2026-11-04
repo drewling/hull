@@ -73,6 +73,7 @@ pub(crate) struct RoutinesView {
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
+    accepted_runs: HashMap<RoutineId, AcceptedRoutineRun>,
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
@@ -97,6 +98,27 @@ pub(crate) struct RoutinesView {
     frequency_change: FrequencyChange,
     #[cfg(test)]
     routine_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
+}
+
+#[derive(Clone, Copy)]
+struct AcceptedRoutineRun {
+    selection: ProjectSelection,
+    routine: RoutineId,
+    occurrence: OccurrenceId,
+}
+
+fn accepted_run_is_queued(
+    accepted_run: Option<AcceptedRoutineRun>,
+    selection: ProjectSelection,
+    routine: RoutineId,
+    last_run: Option<hull_runtime::RoutineLastRun>,
+) -> bool {
+    accepted_run.is_some_and(|accepted| {
+        accepted.selection == selection
+            && accepted.routine == routine
+            && !last_run
+                .is_some_and(|run| run.routine == routine && run.occurrence == accepted.occurrence)
+    })
 }
 
 enum EditorReturnTarget {
@@ -286,6 +308,7 @@ impl RoutinesView {
             declared_result: None,
             declared_result_task: None,
             pending_command: None,
+            accepted_runs: HashMap::new(),
             pending_author: None,
             mutation_busy: false,
             mutation_error: None,
@@ -329,6 +352,7 @@ impl RoutinesView {
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;
+            self.accepted_runs.clear();
             self.pending_author = None;
             self.confirm_delete = None;
             self.mutation_busy = false;
@@ -454,6 +478,18 @@ impl RoutinesView {
             let _ = this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
+                    let selection = view.selection;
+                    let last_runs = &view.state.last_runs;
+                    view.accepted_runs.retain(|routine, accepted| {
+                        accepted.selection == selection
+                            && !last_runs
+                                .get(routine)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|run| {
+                                    run.routine == *routine && run.occurrence == accepted.occurrence
+                                })
+                    });
                     let draft_rebased = view.conflict_draft.as_mut().is_some_and(|draft| {
                         if let Some(current) = view
                             .state
@@ -1043,6 +1079,14 @@ impl RoutinesView {
         }
         self.edit_base_state = EditBaseState::Current;
         let selection = self.selection;
+        let accepted_run = match &command {
+            PendingCommand::RunNow(input) => Some(AcceptedRoutineRun {
+                selection,
+                routine: input.routine,
+                occurrence: input.occurrence.id,
+            }),
+            _ => None,
+        };
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let (outcome_selection, command_id, result) = match command {
@@ -1087,7 +1131,7 @@ impl RoutinesView {
                     )
                 }
             };
-            let _ = this.update(cx, |view, cx| {
+            let _ = this.update(cx, move |view, cx| {
                 let matches_pending = view
                     .pending_command
                     .as_ref()
@@ -1099,6 +1143,10 @@ impl RoutinesView {
                 match result {
                     Ok(()) => {
                         view.pending_command = None;
+                        if let Some(accepted_run) = accepted_run {
+                            view.accepted_runs
+                                .insert(accepted_run.routine, accepted_run);
+                        }
                         view.clear_resolved_conflict_draft(edited_routine);
                         view.reload(cx);
                     }
@@ -1168,6 +1216,65 @@ mod tests {
                 "routine view did not finish its load and mutation"
             );
         }
+    }
+
+    #[test]
+    fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
+        use hull_core::{
+            CommandId, OccurrenceId, ProjectId, QueueItemId, RoutineId, RunId, TaskId, Timestamp,
+        };
+        use hull_runtime::{RoutineLastRun, RoutineLastRunState};
+
+        let project = ProjectId::new();
+        let routine = RoutineId::new();
+        let selection = super::ProjectSelection::new(project, CommandId::new());
+        let occurrence = OccurrenceId::new();
+        let accepted = Some(super::AcceptedRoutineRun {
+            selection,
+            routine,
+            occurrence,
+        });
+        let last_run = RoutineLastRun {
+            project,
+            routine,
+            occurrence: OccurrenceId::new(),
+            task: TaskId::new(),
+            obligation: QueueItemId::new(),
+            run: RunId::new(),
+            state: RoutineLastRunState::Ok,
+            at: Timestamp::now(),
+        };
+
+        assert!(super::accepted_run_is_queued(
+            accepted, selection, routine, None
+        ));
+        assert!(super::accepted_run_is_queued(
+            accepted,
+            selection,
+            routine,
+            Some(last_run),
+        ));
+        assert!(!super::accepted_run_is_queued(
+            accepted,
+            selection,
+            routine,
+            Some(RoutineLastRun {
+                occurrence,
+                ..last_run
+            }),
+        ));
+        assert!(!super::accepted_run_is_queued(
+            accepted,
+            super::ProjectSelection::new(ProjectId::new(), CommandId::new()),
+            routine,
+            None,
+        ));
+        assert!(!super::accepted_run_is_queued(
+            accepted,
+            selection,
+            RoutineId::new(),
+            None,
+        ));
     }
 
     #[gpui::test]
