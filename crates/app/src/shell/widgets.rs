@@ -1378,5 +1378,5 @@ pub(super) fn disconnected_banner(theme: &Theme) -> impl IntoElement {
         .bg(theme.surface)
         .text_size(px(META_SIZE))
         .text_color(theme.status_waiting)
-        .child("Lost connection to the Hull runtime · showing last known state · Reconnecting…")
+        .child("Lost connection to Hull · showing the last known state · Reconnecting…")
 }
