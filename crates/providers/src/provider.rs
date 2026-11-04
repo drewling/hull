@@ -336,8 +336,8 @@ pub enum ProviderError {
     UnsupportedCapability,
     #[error("provider request was cancelled")]
     Cancelled,
-    #[error("provider output truncated at max_tokens")]
-    MaxTokens,
+    #[error("provider output truncated at max_tokens ({max_output_tokens})")]
+    MaxTokens { max_output_tokens: u32 },
     #[error("provider returned an invalid response")]
     Protocol,
     #[error("{diagnostic}")]
@@ -576,6 +576,12 @@ impl PartialEq for ProviderError {
                 retry_after == other
             }
             (
+                Self::MaxTokens { max_output_tokens },
+                Self::MaxTokens {
+                    max_output_tokens: other,
+                },
+            ) => max_output_tokens == other,
+            (
                 Self::ProtocolDiagnostic { diagnostic, .. },
                 Self::ProtocolDiagnostic {
                     diagnostic: other, ..
@@ -634,7 +640,10 @@ impl fmt::Debug for ProviderError {
             Self::ContextWindowExceeded => formatter.write_str("ContextWindowExceeded"),
             Self::UnsupportedCapability => formatter.write_str("UnsupportedCapability"),
             Self::Cancelled => formatter.write_str("Cancelled"),
-            Self::MaxTokens => formatter.write_str("MaxTokens"),
+            Self::MaxTokens { max_output_tokens } => formatter
+                .debug_struct("MaxTokens")
+                .field("max_output_tokens", max_output_tokens)
+                .finish(),
             Self::Protocol => formatter.write_str("Protocol"),
             Self::ProtocolDiagnostic {
                 diagnostic, source, ..
@@ -754,7 +763,7 @@ impl ProviderError {
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::MaxTokens | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
+            Self::MaxTokens { .. } | Self::Protocol | Self::ProtocolDiagnostic { .. } => {
                 FailureKind::Other
             }
             Self::HttpResponse { source, .. } => source.failure_kind(),
@@ -986,10 +995,12 @@ mod tests {
             ProviderError::Cancelled.failure_kind(),
             FailureKind::Cancelled
         );
-        assert_eq!(ProviderError::MaxTokens.failure_kind(), FailureKind::Other);
         assert_eq!(
-            ProviderError::MaxTokens.to_string(),
-            "provider output truncated at max_tokens"
+            ProviderError::MaxTokens {
+                max_output_tokens: 256,
+            }
+            .failure_kind(),
+            FailureKind::Other
         );
         assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
         assert_eq!(

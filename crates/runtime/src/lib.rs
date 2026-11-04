@@ -263,7 +263,7 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
     matches!(
         provider_error.failure_kind(),
         hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
-    ) || matches!(provider_error, ProviderError::MaxTokens)
+    ) || matches!(provider_error, ProviderError::MaxTokens { .. })
 }
 
 #[cfg(test)]
