@@ -971,19 +971,23 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         let expected_failure_kind = expected.failure_kind();
         assert_eq!(**source, expected);
         assert_eq!(error.failure_kind(), expected_failure_kind);
-        let rendered = format!("{error:?} {error}");
-        assert!(rendered.contains(wire_error_type));
-        assert!(rendered.contains("messages.0.content.0.type: extra inputs are not permitted"));
-        assert!(!rendered.contains("test-key"));
-        assert!(!rendered.contains("sk-ant-secret"));
-        assert!(!rendered.contains("api_key"));
-        let mut source = std::error::Error::source(&error);
-        while let Some(cause) = source {
-            let rendered_source = cause.to_string();
-            assert!(!rendered_source.contains("sk-ant-secret"));
-            assert!(!rendered_source.contains("api_key"));
-            source = std::error::Error::source(cause);
-        }
+        assert_redacted_provider_error(&error, wire_error_type);
+    }
+}
+
+fn assert_redacted_provider_error(error: &ProviderError, wire_error_type: &str) {
+    let rendered = format!("{error:?} {error}");
+    assert!(rendered.contains(wire_error_type));
+    assert!(rendered.contains("messages.0.content.0.type: extra inputs are not permitted"));
+    assert!(!rendered.contains("test-key"));
+    assert!(!rendered.contains("sk-ant-secret"));
+    assert!(!rendered.contains("api_key"));
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let rendered_source = cause.to_string();
+        assert!(!rendered_source.contains("sk-ant-secret"));
+        assert!(!rendered_source.contains("api_key"));
+        source = std::error::Error::source(cause);
     }
 }
 
