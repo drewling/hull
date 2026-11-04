@@ -8,7 +8,7 @@ use crate::{
     AnthropicToolUseStartDiagnostic, Capability, CapabilityAvailability, Provider, ProviderError,
     ProviderErrorClass, ProviderEvent, ProviderFuture, ProviderId, ProviderProtocolDiagnostic,
     ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind, Route,
+    RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
@@ -358,6 +358,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -472,6 +473,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -563,6 +565,7 @@ impl Provider for AnthropicAdapter {
                     ProviderError::HttpResponse {
                         status,
                         error_type: anthropic_error_type(body),
+                        message: anthropic_error_message(body),
                         source: Box::new(source),
                     }
                 })
@@ -769,6 +772,19 @@ fn anthropic_error_type(body: &[u8]) -> &'static str {
         return "unknown";
     };
     safe_anthropic_error_type(error_type)
+}
+
+fn anthropic_error_message(body: &[u8]) -> SafeProviderHttpErrorMessage {
+    let message = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    SafeProviderHttpErrorMessage::from_untrusted(message.as_deref())
 }
 
 fn safe_anthropic_error_type(error_type: &str) -> &'static str {
