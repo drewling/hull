@@ -450,6 +450,9 @@ impl SeatView {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
+        let recovery = super::compact_recovery::is_explicit_recovery(
+            self.editor.read(cx).value().as_ref(),
+        );
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
