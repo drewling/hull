@@ -196,8 +196,7 @@ pub(crate) use wake_commands::{
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
-    WorkOutcomeReplayInput,
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
@@ -882,26 +881,6 @@ fn insert_running_attempt(
 }
 
 impl Store {
-    /// Rechecks the durability settings on the live writer connection.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the connection is poisoned or any required pragma is no longer set.
-    pub fn verify_durability(&self) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let foreign_keys: i64 =
-                connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
-            let journal_mode: String =
-                connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-            let synchronous: i64 =
-                connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
-            if foreign_keys != 1 || !journal_mode.eq_ignore_ascii_case("wal") || synchronous != 2 {
-                return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
-            }
-            Ok(())
-        })
-    }
-
     /// Checks that an exact owner generation remains current and unexpired at `now`.
     ///
     /// # Errors
@@ -1041,31 +1020,9 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_tests {
-    use super::{PoisonedStoreMutex, Store, StoreError};
+    use super::StoreError;
     use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
     use std::error::Error as _;
-
-    #[test]
-    fn poisoned_database_mutex_keeps_diagnostic_source_and_public_context() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("poisoned.sqlite3")).unwrap();
-        let poisoned = store.clone();
-        let join = std::thread::spawn(move || {
-            let _connection = poisoned.inner.connection.lock().unwrap();
-            panic!("poison test lock");
-        });
-        assert!(join.join().is_err());
-
-        let error = store.verify_durability().unwrap_err();
-        assert_eq!(error.to_string(), "database mutex was poisoned");
-        assert!(error.is_kind(&StoreError::Poisoned));
-        assert!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
-                .is_some_and(|source| source.0.contains("poisoned lock"))
-        );
-    }
 
     #[test]
     fn contextual_errors_keep_the_validation_source_and_existing_display() {

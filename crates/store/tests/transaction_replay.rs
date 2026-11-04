@@ -494,21 +494,23 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let attempt = AttemptId::new();
     let payload = GeneratePayloadHashV1(ContentHash::sha256(b"explicit decision retry"));
     let receipt = store
-        .admit_interrupted_generate_for_decision(command, &payload, &pin, attempt, &route, fence)
+        .admit_interrupted_generate_for_decision_with_dispatch_tracking(
+            command, &payload, &pin, attempt, &route, fence,
+        )
         .unwrap();
     let next_stop = loop_stop_input(project, owner, fence, run, attempt);
     store.stop_run_with_decision(next_stop).unwrap();
 
     assert_eq!(
         store
-            .admit_interrupted_generate_for_decision(
+            .admit_interrupted_generate_for_decision_with_dispatch_tracking(
                 command, &payload, &pin, attempt, &route, fence,
             )
             .unwrap(),
         receipt
     );
     assert!(matches!(
-        store.admit_interrupted_generate_for_decision(
+        store.admit_interrupted_generate_for_decision_with_dispatch_tracking(
             CommandId::new(),
             &payload,
             &pin,
@@ -521,13 +523,13 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let mut wrong_pin = pin.clone();
     wrong_pin.attempt = attempt;
     assert!(matches!(
-        store.replay_generate_for_decision(command, &payload, &wrong_pin),
+        store.replay_generate_for_decision_with_dispatch_tracking(command, &payload, &wrong_pin),
         Err(StoreError::CommandPayloadConflict)
     ));
     drop(store);
     let reopened = open_store(&directory);
     let replay = reopened
-        .replay_generate_for_decision(command, &payload, &pin)
+        .replay_generate_for_decision_with_dispatch_tracking(command, &payload, &pin)
         .unwrap()
         .unwrap();
     assert_eq!(replay.receipt, receipt);
@@ -574,7 +576,7 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    store.admit_interrupted_generate_for_decision(
+                    store.admit_interrupted_generate_for_decision_with_dispatch_tracking(
                         CommandId::new(),
                         &GeneratePayloadHashV1(ContentHash::sha256(b"racing retry")),
                         &pin,

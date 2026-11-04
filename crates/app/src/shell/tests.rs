@@ -1,17 +1,15 @@
 use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
-use super::widgets::{
-    disconnected_banner_visible, inbox_count_is_unknown, status_mark_path, visible_inbox_count,
-};
+use super::widgets::{disconnected_banner_visible, inbox_count_is_unknown, visible_inbox_count};
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
     consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
     inbox_count_project_ids, increase_contrast_override, is_schedule_shortcut,
     is_seat_control_shortcut, keyboard_row_is_focused, move_narrow_focus_for_tab,
-    roster_handles_vertical_navigation, seat_accessibility_label, seat_name_has_id_suffix,
-    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
-    sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
-    toggle_sidebar_state, truncate_seat_name,
+    roster_handles_vertical_navigation, seat_accessibility_label, selected_seat_position,
+    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
+    step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+    truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::app_palette_results;
@@ -2055,21 +2053,18 @@ fn long_names_ending_in_an_index_keep_the_id_visible_when_truncated() {
     assert_eq!(truncated.chars().count(), 18);
     assert!(truncated.contains('…'));
     assert_eq!(truncated, "worker-12…45678901");
+    assert_eq!(
+        truncate_seat_name("worker_123456789012345678901", 18),
+        "worker_12…45678901"
+    );
 }
 
 #[test]
 fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
     let truncated = truncate_seat_name("a-very-long-display-name", 12);
     assert_eq!(truncated, "a-very-long…");
+    assert_eq!(truncate_seat_name("worker-123-build", 12), "worker-123-…");
     assert_eq!(truncate_seat_name("短い名前", 24), "短い名前");
-}
-
-#[test]
-fn seat_name_id_suffix_detection_requires_a_numeric_final_segment() {
-    assert!(seat_name_has_id_suffix("worker-123"));
-    assert!(seat_name_has_id_suffix("worker_123"));
-    assert!(!seat_name_has_id_suffix("worker-123-build"));
-    assert!(!seat_name_has_id_suffix("worker-name"));
 }
 
 #[test]
@@ -2087,23 +2082,6 @@ fn accessibility_label_helper_preserves_full_name_and_status_details() {
         seat_accessibility_label("worker", "Idle", None, "Never active"),
         "worker, Idle, Never active"
     );
-}
-
-#[test]
-fn every_seat_status_uses_its_dedicated_svg_asset() {
-    assert_eq!(
-        status_mark_path(AppSeatStatus::Running),
-        "status/running.svg"
-    );
-    assert_eq!(
-        status_mark_path(AppSeatStatus::Waiting),
-        "status/waiting.svg"
-    );
-    assert_eq!(status_mark_path(AppSeatStatus::Idle), "status/idle.svg");
-    assert_eq!(status_mark_path(AppSeatStatus::Unknown), "status/idle.svg");
-    assert_eq!(status_mark_path(AppSeatStatus::Failed), "status/failed.svg");
-    assert_eq!(status_mark_path(AppSeatStatus::Stale), "status/stale.svg");
-    assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
 }
 
 #[gpui::test]
