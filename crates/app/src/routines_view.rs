@@ -43,7 +43,8 @@ use crate::{
     shell::AppShell,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH,
-        ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        ROUTINE_SEAT_MAX_WIDTH, ROUTINE_TITLE_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
+        TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -1181,7 +1182,9 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::presentation::{editor_frequency_label, recurrence_zone_name};
+    use super::presentation::{
+        editor_frequency_label, one_off_last_run_display, recurrence_zone_name,
+    };
     use super::{
         EditorKeyAction, FrequencyChange, append_zone_label, edited_recurring_recurrence,
         last_run_display, parse_clock, short_zone_label, unchanged_one_off,
@@ -1849,6 +1852,24 @@ mod tests {
             &time_zone,
         );
         assert_eq!(older, "Succeeded · Oct 24");
+        let (one_off, tooltip) = one_off_last_run_display(
+            Some(RoutineLastRun {
+                state: RoutineLastRunState::Ok,
+                at: Timestamp::from_utc(
+                    DateTime::parse_from_rfc3339("2026-10-23T23:15:00Z")
+                        .expect("valid one-off timestamp")
+                        .to_utc(),
+                ),
+                ..run_identity
+            }),
+            now,
+            &time_zone,
+        );
+        assert_eq!(one_off, "Ran Oct 24");
+        assert_eq!(
+            tooltip.as_deref(),
+            Some("Succeeded · October 24, 2026 at 1:15:00 AM +02:00")
+        );
     }
 
     #[test]
