@@ -479,8 +479,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         },
     );
     let request = crate::ProviderRequest::new(
-        hull_core::RunId::new(),
-        hull_core::AttemptId::new(),
         route,
         vec![
             hull_core::Message::new(

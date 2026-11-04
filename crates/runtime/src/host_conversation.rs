@@ -5,7 +5,7 @@
 
 use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
-use hull_core::{AttemptId, CommandId, ContentBlock, Message, MessageId, Role, RunId};
+use hull_core::{CommandId, ContentBlock, Message, MessageId, Role};
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState,
@@ -190,16 +190,7 @@ impl Runtime {
             .await?;
         let messages = host_messages(history, command_id, text);
 
-        // These IDs satisfy the existing provider transport contract only. They are not admitted
-        // to Store and must never be interpreted as project execution identities.
-        let request = ProviderRequest::new(
-            RunId::new(),
-            AttemptId::new(),
-            route,
-            messages,
-            Vec::new(),
-            None,
-        );
+        let request = ProviderRequest::new(route, messages, Vec::new(), None);
         if cancellation.is_cancelled() {
             return mark_uncertain_and_load(self, command_id).await;
         }

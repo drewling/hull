@@ -1417,8 +1417,6 @@ impl Runtime {
                     let request_count = context_compaction::count_request_input(
                         context_compaction::CountRequest {
                             adapter: provider.adapter.clone(),
-                            run,
-                            attempt,
                             route: route.clone(),
                             messages: count_messages,
                             tools: call_tools.clone(),
@@ -1480,8 +1478,6 @@ impl Runtime {
                                 let candidate_count = context_compaction::count_request_input(
                                     context_compaction::CountRequest {
                                         adapter: provider.adapter.clone(),
-                                        run,
-                                        attempt,
                                         route: route.clone(),
                                         messages: projected.clone(),
                                         tools: call_tools.clone(),
@@ -1511,8 +1507,6 @@ impl Runtime {
                                 context_compaction::SplitRequest {
                                     count: context_compaction::CountRequest {
                                         adapter: provider.adapter.clone(),
-                                        run,
-                                        attempt,
                                         route: route.clone(),
                                         messages: Vec::new(),
                                         tools: call_tools.clone(),
@@ -1602,8 +1596,6 @@ impl Runtime {
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
-                                    run,
-                                    attempt,
                                     route: route.clone(),
                                     messages: compacted.clone(),
                                     tools: call_tools.clone(),
