@@ -128,6 +128,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
+- Write the plain version first. Add a lease, fence, journal, replay, cursor, hash, retry identity or second variant of an existing function only in the PR that fixes a failure you saw, and name that failure in the PR.
 - Production code should handle errors from its own state without panicking. Prefer returning an error or degrading gracefully. Fix `unwrap()` and `expect()` paths you touch.
 - Prefer `libc::kill` to shelling out to `/bin/kill`.
 - Keep test-only helpers and SQL in test modules, not production files.
