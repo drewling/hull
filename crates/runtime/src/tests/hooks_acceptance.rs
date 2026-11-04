@@ -149,7 +149,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
         ))
         .await;
 
-    assert!(matches!(result, Err(RuntimeError::HookFailed)));
+    assert!(matches!(result, Err(RuntimeError::HookFailed(_))));
     assert!(requests.lock().unwrap().is_empty());
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
