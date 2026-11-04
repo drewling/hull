@@ -6,6 +6,9 @@ struct PortableInstructionUpdateProvider {
     saw_read_result: Arc<AtomicBool>,
     saw_update_result: Arc<AtomicBool>,
     update_outcome: Arc<Mutex<Option<ToolOutcome>>>,
+    source_change_before_update: Option<std::path::PathBuf>,
+    retry_after_conflict: bool,
+    retry_outcomes: Arc<Mutex<Vec<ToolOutcome>>>,
 }
 
 impl Provider for PortableInstructionUpdateProvider {
@@ -15,6 +18,10 @@ impl Provider for PortableInstructionUpdateProvider {
             .collect()
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This fake provider orchestrates the public tool-call lifecycle for updater regressions."
+    )]
     fn stream(
         &self,
         request: ProviderRequest,
@@ -24,7 +31,16 @@ impl Provider for PortableInstructionUpdateProvider {
         let saw_read_result = self.saw_read_result.clone();
         let saw_update_result = self.saw_update_result.clone();
         let update_outcome = self.update_outcome.clone();
+        let source_change_before_update = self.source_change_before_update.clone();
+        let retry_after_conflict = self.retry_after_conflict;
+        let retry_outcomes = self.retry_outcomes.clone();
         Box::pin(async move {
+            if invocation == 1
+                && let Some(path) = source_change_before_update
+            {
+                std::fs::write(path, "newer external instructions")
+                    .map_err(|_| ProviderError::Transient)?;
+            }
             if invocation == 1 {
                 saw_read_result.store(
                     request.messages().iter().flat_map(Message::content).any(|block| {
@@ -46,6 +62,9 @@ impl Provider for PortableInstructionUpdateProvider {
                     })
                     .collect();
                 *update_outcome.lock().unwrap() = outcomes.last().cloned();
+                if let Some(outcome) = outcomes.last() {
+                    retry_outcomes.lock().unwrap().push(outcome.clone());
+                }
                 saw_update_result.store(
                     outcomes.iter().any(|outcome| match outcome {
                         ToolOutcome::Success { content } => content.iter().any(|block| {
@@ -55,6 +74,31 @@ impl Provider for PortableInstructionUpdateProvider {
                     }),
                     Ordering::SeqCst,
                 );
+                if invocation == 2 && retry_after_conflict {
+                    let name = "project.update_lead_seat_instructions";
+                    let arguments = serde_json::json!({
+                        "instructions": "updated lead instructions"
+                    });
+                    let provider_call_id = ProviderCallId::new("portable-instructions-retry")
+                        .map_err(|_| ProviderError::Transient)?;
+                    let fragment =
+                        serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
+                    return Ok(Box::pin(stream::iter(vec![
+                        Ok(ProviderEvent::ToolCallStarted {
+                            index: 0,
+                            provider_call_id: provider_call_id.clone(),
+                            name: name.into(),
+                        }),
+                        Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                        Ok(ProviderEvent::ToolCallComplete {
+                            index: 0,
+                            provider_call_id,
+                            name: name.into(),
+                            arguments,
+                        }),
+                        Ok(ProviderEvent::Completed),
+                    ])) as ProviderStream);
+                }
                 return Ok(Box::pin(stream::iter(vec![
                     Ok(ProviderEvent::TextDelta("updated".into())),
                     Ok(ProviderEvent::Completed),
@@ -132,6 +176,9 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
             saw_read_result: saw_read_result.clone(),
             saw_update_result: saw_update_result.clone(),
             update_outcome: update_outcome.clone(),
+            source_change_before_update: None,
+            retry_after_conflict: false,
+            retry_outcomes: Arc::new(Mutex::new(Vec::new())),
         }),
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
@@ -178,8 +225,113 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
         "latest tool result: {:?}",
         update_outcome.lock().unwrap()
     );
+    assert!(matches!(
+        update_outcome.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Success { content })
+            if content.iter().any(|block| matches!(
+                block,
+                ContentBlock::Text { text }
+                    if text.contains("undo is unavailable for this tool round")
+            ))
+    ));
     assert_eq!(
         fs::read_to_string(project_root.join("roles/lead.md")).unwrap(),
         "updated lead instructions"
+    );
+    let undo_rounds = runtime
+        .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
+        .await
+        .unwrap();
+    assert!(
+        undo_rounds.iter().all(|round| round.run != run),
+        "the installed portable update must not remain available for undo"
+    );
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public-path test checks stale-source conflict handling and read-receipt pinning across a retry."
+)]
+async fn stale_instruction_update_retry_requires_a_fresh_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("portable-project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::create_dir_all(project_root.join("roles")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let instruction_path = project_root.join("roles/lead.md");
+    std::fs::write(&instruction_path, "original lead instructions").unwrap();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(
+            r#"{{"version":1,"project":{{"id":"{project}","name":"Portable update"}},"project_lead_seat_id":"{seat}","seats":[{{"id":"{seat}","name":"Lead","role":"lead","instructions":"roles/lead.md"}}]}}"#
+        ),
+    )
+    .unwrap();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let retry_outcomes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(PortableInstructionUpdateProvider {
+            calls: calls.clone(),
+            saw_read_result: Arc::new(AtomicBool::new(false)),
+            saw_update_result: Arc::new(AtomicBool::new(false)),
+            update_outcome: Arc::new(Mutex::new(None)),
+            source_change_before_update: Some(instruction_path.clone()),
+            retry_after_conflict: true,
+            retry_outcomes: retry_outcomes.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_update_lead_seat_instructions(project, project_root.clone()),
+        ],
+    );
+    runtime
+        .import_project_folder(project_root.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Update lead instructions".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Update the lead instructions",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    let outcomes = retry_outcomes.lock().unwrap();
+    assert!(matches!(
+        outcomes.first(),
+        Some(ToolOutcome::Error { code, .. }) if code == "source_revision_changed"
+    ));
+    assert!(matches!(
+        outcomes.get(1),
+        Some(ToolOutcome::Error { code, .. }) if code == "read_required"
+    ));
+    assert_eq!(
+        std::fs::read_to_string(instruction_path).unwrap(),
+        "newer external instructions"
     );
 }
