@@ -169,6 +169,66 @@ impl Store {
         self.acquire_owner_for_scope(project, seat, holder, expires_at)
     }
 
+    /// Replaces the exact owner lease observed by startup recovery.
+    ///
+    /// Runtime must establish that the recorded holder process has exited before calling this.
+    /// The Store compares the full observed lease identity atomically so a renewed or replaced
+    /// owner cannot be fenced using a stale recovery snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::StaleFence`] if the expiry is invalid or the observed lease changed,
+    /// [`StoreError::SeatNotFound`] if the seat does not belong to the project, or a database/lock
+    /// error if access fails.
+    pub fn replace_owner_during_recovery(
+        &self,
+        project: ProjectId,
+        expected: &OwnerLease,
+        expected_holder: &str,
+        holder: &str,
+        expires_at: Timestamp,
+    ) -> Result<OwnerLease, StoreError> {
+        if expires_at.as_utc() <= chrono::Utc::now() {
+            return Err(StoreError::StaleFence);
+        }
+        let expected_generation = i64::try_from(expected.fence.generation.get())
+            .map_err(|source| StoreError::caused(StoreError::StaleFence, source))?;
+        let next_generation = expected_generation
+            .checked_add(1)
+            .ok_or(StoreError::StaleFence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_owner_project(&transaction, project, expected.fence.seat)?;
+            let changed = transaction.execute(
+                "UPDATE owner_leases SET generation=?2,holder=?3,expires_at=?4
+                 WHERE seat_id=?1 AND generation=?5 AND holder=?6 AND expires_at=?7",
+                params![
+                    expected.fence.seat.to_string(),
+                    next_generation,
+                    holder,
+                    expires_at.as_utc().to_rfc3339(),
+                    expected_generation,
+                    expected_holder,
+                    expected.expires_at.as_utc().to_rfc3339(),
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::StaleFence);
+            }
+            transaction.commit()?;
+            let generation = Generation::new(
+                u64::try_from(next_generation)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            )
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            Ok(OwnerLease {
+                fence: OwnerFence::new(expected.fence.seat, generation),
+                expires_at,
+            })
+        })
+    }
+
     fn acquire_owner_for_scope(
         &self,
         project: ProjectId,

@@ -688,9 +688,17 @@ pub struct StartupRecoverySnapshot {
     pub runs: Vec<RunRecord>,
     pub attempts: Vec<AttemptRecord>,
     pub unsettled_effect_runs: std::collections::HashSet<RunId>,
-    pub owners: Vec<OwnerLease>,
+    pub owners: Vec<StartupRecoveryOwner>,
     pub staged_writes: Vec<PendingStagedWrite>,
     pub pending_project_mutation_snapshots: bool,
+}
+
+/// Owner lease identity needed to decide whether a running process still owns recovery work.
+#[derive(Clone, Debug)]
+pub struct StartupRecoveryOwner {
+    pub fence: OwnerFence,
+    pub holder: String,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
