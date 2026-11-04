@@ -2615,6 +2615,19 @@ fn hook_event_summary(role: Role, text: &str) -> Option<String> {
     {
         return Some(event.to_owned());
     }
+    if role == Role::Tool
+        && let Some(rest) = text.strip_prefix("Tool error: exit_status: ")
+        && let Some((status, _)) = rest.split_once('\n')
+    {
+        // Hook process output, which the Tool denied row already explains.
+        let code = status
+            .strip_prefix("Some(")
+            .and_then(|s| s.strip_suffix(')'));
+        return Some(match code {
+            Some(code) => format!("Exited with code {code}"),
+            None => "Ended without an exit code".to_owned(),
+        });
+    }
     if role != Role::System {
         return None;
     }
@@ -2887,6 +2900,19 @@ pub(crate) mod tests {
         assert_eq!(
             transcript_display_message(&hook),
             ("Hook", "Blocked: policy gate".to_owned())
+        );
+
+        let hook_exit = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::Text {
+                text: "Tool error: exit_status: Some(2)\nstdout:\n\nstderr:\nHOOK-BLOCKED-WRITE\n"
+                    .to_owned(),
+            }],
+        );
+        assert_eq!(
+            transcript_display_message(&hook_exit),
+            ("Hook", "Exited with code 2".to_owned())
         );
 
         let write = Message::new(
