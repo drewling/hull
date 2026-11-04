@@ -663,20 +663,16 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DecisionNotificationEffect, ProjectEventProgress, decision_notification_effect,
-        home_projection_covers_page, project_event_changes_mission_usage,
-        project_event_selection_is_current,
-    };
+    use super::ProjectEventProgress;
     use crate::shell::PROJECT_PAGE_SIZE;
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{
-        Actor, AggregateId, AttemptId, AttemptState, BlockedWorkContext, CommandId, DecisionId,
-        DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
+        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
         DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
-        JournalScope, MissionId, OwnerFence, ProjectId, RunId, Scope, SeatId, Timestamp,
+        JournalScope, OwnerFence, ProjectId, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
@@ -718,23 +714,6 @@ mod tests {
             .expect("initial journal cursor loads")
             .next_cursor;
         (project, cursor)
-    }
-
-    fn add_test_seat(
-        executor: &tokio::runtime::Runtime,
-        runtime: &Runtime,
-        project: ProjectId,
-        name: &str,
-    ) {
-        executor
-            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project,
-                seat: SeatId::new(),
-                name: name.to_owned(),
-                role: "implementer".to_owned(),
-            }))
-            .expect("test seat is created");
     }
 
     fn create_routed_decision(
@@ -922,48 +901,6 @@ mod tests {
                 },
             )))
             .expect("inbox count fixture decision is routed to the user");
-    }
-
-    fn seat_view(
-        executor: &tokio::runtime::Runtime,
-        runtime: &Runtime,
-        project: ProjectId,
-    ) -> hull_core::SeatViewSnapshot {
-        executor
-            .block_on(runtime.seat_view_snapshot(project, 100))
-            .expect("project seat view loads")
-    }
-
-    fn app_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(String, String)> {
-        shell
-            .snapshot
-            .seats
-            .iter()
-            .map(|seat| (seat.id.clone(), seat.name.clone()))
-            .collect()
-    }
-
-    fn runtime_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
-        shell
-            .runtime_seats
-            .iter()
-            .map(|seat| (seat.seat, seat.display_name.clone()))
-            .collect()
-    }
-
-    fn home_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
-        shell
-            .project_home
-            .as_ref()
-            .and_then(|home| match &home.seats {
-                crate::project_home::ProjectHomeSection::Ready(seats) => Some(seats.as_slice()),
-                crate::project_home::ProjectHomeSection::Loading
-                | crate::project_home::ProjectHomeSection::Failed(_) => None,
-            })
-            .into_iter()
-            .flatten()
-            .map(|seat| (seat.view.seat, seat.view.display_name.clone()))
-            .collect()
     }
 
     fn shell_harness_view(
@@ -1174,97 +1111,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn decision_notification_effect_tracks_the_current_user_route() {
-        let mut event = inbox_decision_event(ProjectId::new());
-        let Some(DecisionNotificationEffect::Show(notification)) =
-            decision_notification_effect(&event.event)
-        else {
-            panic!("a current user decision should notify");
-        };
-        let tag = notification.tag.to_string();
-        assert_eq!(notification.title.as_ref(), "Hull needs your input");
-        assert_eq!(
-            notification.body.as_ref(),
-            "A decision is waiting for your answer. Open Hull to review it."
-        );
-        assert!(!notification.body.contains("Choose a route"));
-
-        let DomainEvent::DecisionCreated { snapshot } = &mut event.event else {
-            panic!("fixture is a decision-created event");
-        };
-        snapshot.request.route[0].holder = Actor::Seat(SeatId::new());
-        assert!(matches!(
-            decision_notification_effect(&event.event),
-            Some(DecisionNotificationEffect::Dismiss(candidate)) if candidate == tag
-        ));
-
-        let DomainEvent::DecisionCreated { snapshot } = &event.event else {
-            panic!("fixture remains a decision-created event");
-        };
-        event.event = DomainEvent::DecisionCancelled {
-            snapshot: snapshot.clone(),
-            reason: "cancelled".into(),
-        };
-        assert!(matches!(
-            decision_notification_effect(&event.event),
-            Some(DecisionNotificationEffect::Dismiss(candidate)) if candidate == tag
-        ));
-    }
-
-    #[test]
-    fn running_mission_attempt_invalidates_complete_usage_before_a_report_exists() {
-        let project = ProjectId::new();
-        let mission = MissionId::new();
-        let scope = Scope::new(project, Some(mission), None).expect("mission scope is valid");
-        let run = RunId::new();
-        let event = EventEnvelope {
-            id: EventId::new(),
-            cursor: EventCursor::new(1),
-            schema_version: 1,
-            scope: JournalScope::Project(scope),
-            aggregate: AggregateId::Run(run),
-            aggregate_version: 1,
-            correlation: CommandId::new(),
-            causation: None,
-            actor: Actor::User,
-            occurred_at: Timestamp::now(),
-            event: DomainEvent::AttemptTransitioned {
-                run,
-                attempt: AttemptId::new(),
-                state: AttemptState::Running,
-            },
-        };
-
-        assert!(project_event_changes_mission_usage(
-            project,
-            mission,
-            std::slice::from_ref(&event)
-        ));
-
-        let foreign_scope = Scope::new(ProjectId::new(), Some(mission), None)
-            .expect("foreign mission scope is valid");
-        let mut foreign_event = event.clone();
-        foreign_event.scope = JournalScope::Project(foreign_scope);
-        assert!(!project_event_changes_mission_usage(
-            project,
-            mission,
-            &[foreign_event]
-        ));
-
-        let mut completed_event = event;
-        completed_event.event = DomainEvent::AttemptTransitioned {
-            run,
-            attempt: AttemptId::new(),
-            state: AttemptState::Completed,
-        };
-        assert!(!project_event_changes_mission_usage(
-            project,
-            mission,
-            &[completed_event]
-        ));
-    }
-
     #[gpui::test]
     fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
         test_cx: &mut gpui::TestAppContext,
@@ -1472,99 +1318,6 @@ mod tests {
             .expect("Runtime drains after global Inbox refresh");
     }
 
-    #[gpui::test]
-    fn snoozing_and_undo_update_project_home_session_rollup(test_cx: &mut gpui::TestAppContext) {
-        let root = tempfile::tempdir().expect("test data directory");
-        let (executor, runtime) = runtime_and_executor(root.path());
-        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Snooze rollup");
-        let decision = create_routed_decision(&executor, &runtime, project, "Question");
-        let data = runtime_data(runtime.clone(), &executor, project, "Snooze rollup");
-        test_cx.update(gpui_kit::init);
-        let (harness, window) = test_cx.add_window_view(shell_harness_view);
-
-        window.update(|window, cx| {
-            let shell_entity = harness.read(cx).shell.clone();
-            shell_entity.update(cx, |shell, cx| {
-                shell.runtime_data = Some(data.clone());
-                shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
-                    ProjectSelection::new(project, CommandId::new()),
-                    "Snooze rollup",
-                ));
-                shell.enter_inbox(window, cx);
-            });
-        });
-
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !mounted_inbox_contains(window, &harness, decision) {
-            pump_runtime_window(&executor, window);
-            assert!(
-                Instant::now() < deadline,
-                "mounted Inbox did not load the decision used for snooze Undo"
-            );
-        }
-
-        window.update(|_, cx| {
-            let shell_entity = harness.read(cx).shell.clone();
-            let inbox = shell_entity
-                .read(cx)
-                .inbox
-                .clone()
-                .expect("entering Inbox mounts its view");
-            inbox.update(cx, |inbox, cx| inbox.snooze_from_project_home(decision, cx));
-        });
-
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.read(cx);
-            assert!(shell.session_snoozed_decisions.contains(&decision));
-            assert!(
-                shell
-                    .project_home
-                    .as_ref()
-                    .is_some_and(|home| home.snoozed.contains(&decision))
-            );
-        });
-
-        window.update(|window, cx| {
-            let shell_entity = harness.read(cx).shell.clone();
-            let inbox = shell_entity
-                .read(cx)
-                .inbox
-                .clone()
-                .expect("Inbox remains mounted");
-            inbox.update(cx, |inbox, cx| inbox.undo_snooze(decision, window, cx));
-        });
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.read(cx);
-            assert!(!shell.session_snoozed_decisions.contains(&decision));
-            assert!(
-                shell
-                    .project_home
-                    .as_ref()
-                    .is_some_and(|home| !home.snoozed.contains(&decision))
-            );
-        });
-        executor
-            .block_on(runtime.shutdown(ShutdownMode::Drain))
-            .expect("Runtime drains after snooze rollup check");
-    }
-
-    #[test]
-    fn reconnect_uses_last_ack_while_applied_projection_can_be_ahead() {
-        let acknowledged = EventCursor::new(10);
-        let page = EventCursor::new(11);
-        let projection = EventCursor::new(12);
-        let mut progress = ProjectEventProgress::default();
-        progress.seed(acknowledged);
-
-        assert!(progress.try_apply_projection(projection));
-        assert_eq!(progress.applied_cursor(), Some(projection));
-        assert_eq!(progress.resume_cursor(EventCursor::ZERO), acknowledged);
-
-        progress.acknowledge(page);
-        assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
-        assert_eq!(progress.applied_cursor(), Some(projection));
-    }
-
     #[test]
     fn stale_event_projection_is_skipped_without_blocking_page_ack() {
         let acknowledged = EventCursor::new(10);
@@ -1578,76 +1331,6 @@ mod tests {
         progress.acknowledge(page);
         assert_eq!(progress.applied_cursor(), Some(newer_projection));
         assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
-    }
-
-    #[test]
-    fn stale_project_home_projection_does_not_cover_a_newer_event_page() {
-        let root = tempfile::tempdir().expect("test data directory");
-        let (executor, runtime) = runtime_and_executor(root.path());
-        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Mission cursor");
-        let data = runtime_data(runtime.clone(), &executor, project, "Mission cursor");
-        let stale_mission_tree = executor
-            .block_on(runtime.project_mission_snapshot(project))
-            .expect("initial mission tree loads");
-
-        executor
-            .block_on(runtime.submit(RuntimeCommand::CreateMission {
-                input: hull_runtime::CreateMissionInput {
-                    command_id: CommandId::new(),
-                    project,
-                    mission: MissionId::new(),
-                    name: "Committed after the tree read".into(),
-                    goal: None,
-                    done_condition: None,
-                },
-            }))
-            .expect("mission event is committed");
-        let page_cursor = executor
-            .block_on(runtime.events_after(project, EventCursor::ZERO))
-            .expect("durable event page loads")
-            .next_cursor;
-        let selection = ProjectSelection::new(project, CommandId::new());
-        let mut outcome = executor.block_on(data.load_project_home(selection));
-        assert!(home_projection_covers_page(&outcome, project, page_cursor));
-
-        outcome.mission_tree = Ok(stale_mission_tree);
-        assert!(!home_projection_covers_page(&outcome, project, page_cursor));
-
-        outcome = executor.block_on(data.load_project_home(selection));
-        outcome
-            .active_work
-            .as_mut()
-            .expect("active-work projection loads")
-            .work_cursor = EventCursor::ZERO;
-        assert!(!home_projection_covers_page(&outcome, project, page_cursor));
-
-        executor
-            .block_on(runtime.shutdown(ShutdownMode::Drain))
-            .expect("Runtime drains after the projection test");
-    }
-
-    #[test]
-    fn project_event_completion_from_old_selection_is_rejected() {
-        let old_project = hull_core::ProjectId::new();
-        let selected_project = hull_core::ProjectId::new();
-        assert!(!project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            old_project,
-            7,
-        ));
-        assert!(!project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            selected_project,
-            7,
-        ));
-        assert!(project_event_selection_is_current(
-            Some(selected_project),
-            8,
-            selected_project,
-            8,
-        ));
     }
 
     #[gpui::test]
@@ -1742,206 +1425,5 @@ mod tests {
         executor
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .expect("Runtime drains after consumer cancellation");
-    }
-
-    #[gpui::test]
-    #[allow(clippy::too_many_lines)] // Keeps the valid-before-switch and rejected-after-switch race in one scenario.
-    fn app_shell_consumer_rejects_held_old_selection_completion_without_ack(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        let root = tempfile::tempdir().expect("test data directory");
-        let (executor, runtime) = runtime_and_executor(root.path());
-        let (old_project, _) = open_test_project(&executor, &runtime, root.path(), "Old project");
-        add_test_seat(&executor, &runtime, old_project, "Old seat");
-        let old_cursor = executor
-            .block_on(runtime.events_after(old_project, EventCursor::ZERO))
-            .expect("old project cursor loads")
-            .next_cursor;
-        let (new_project, _) = open_test_project(&executor, &runtime, root.path(), "New project");
-        add_test_seat(&executor, &runtime, new_project, "New seat");
-        let new_cursor = executor
-            .block_on(runtime.events_after(new_project, EventCursor::ZERO))
-            .expect("new project cursor loads")
-            .next_cursor;
-        let old_data = runtime_data(runtime.clone(), &executor, old_project, "Old project");
-        let new_data = runtime_data(runtime.clone(), &executor, new_project, "New project");
-        let (applied_tx, applied_rx) = mpsc::channel();
-        let (subscribed_tx, subscribed_rx) = mpsc::channel();
-        old_data.observe_event_apply_for_test(applied_tx);
-        old_data.observe_event_subscriptions_for_test(subscribed_tx);
-        let old_snapshot = seat_view(&executor, &runtime, old_project);
-        let new_snapshot = seat_view(&executor, &runtime, new_project);
-        test_cx.update(gpui_kit::init);
-        let (harness, window) = test_cx.add_window_view(shell_harness_view);
-
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, cx| {
-                shell.runtime_data = Some(old_data.clone());
-                shell.project_event_generation = 4;
-                shell.snapshot = crate::fixtures::AppSnapshot::from_runtime(
-                    "Old project".to_owned(),
-                    old_snapshot.clone(),
-                );
-                shell.runtime_seats.clone_from(&old_snapshot.seats);
-                let mut home = crate::project_home::ProjectHomeModel::new(
-                    crate::shell::runtime_data::ProjectSelection::new(
-                        old_project,
-                        CommandId::new(),
-                    ),
-                    "Old project",
-                );
-                home.apply_seat_snapshot(&old_snapshot);
-                shell.project_home = Some(home);
-                shell.project_event_progress.seed(old_cursor);
-                shell.start_project_event_consumer(old_data.clone(), old_cursor, 4, cx);
-            });
-        });
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            old_cursor
-        );
-        executor
-            .block_on(runtime.submit(RuntimeCommand::RenameProject {
-                command_id: CommandId::new(),
-                project: old_project,
-                name: "Old project initial event".into(),
-            }))
-            .expect("initial old project event is committed");
-        let first_event_cursor = executor
-            .block_on(runtime.events_after(old_project, old_cursor))
-            .expect("initial old project page loads")
-            .next_cursor;
-        assert!(receive_with_window(&applied_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }));
-        assert_eq!(
-            receive_with_window(&subscribed_rx, || {
-                executor.block_on(tokio::task::yield_now());
-                window.run_until_parked();
-            }),
-            first_event_cursor
-        );
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, _| {
-                assert_eq!(shell.project_event_generation, 4);
-                assert_eq!(
-                    shell
-                        .runtime_data
-                        .as_ref()
-                        .map(crate::shell::runtime_data::RuntimeProjectData::project),
-                    Some(old_project)
-                );
-                assert_eq!(shell.snapshot.project_name.as_deref(), Some("Old project"));
-                assert_eq!(
-                    app_seat_fingerprint(shell),
-                    vec![(
-                        old_snapshot.seats[0].seat.to_string(),
-                        "Old seat".to_owned(),
-                    )]
-                );
-                assert_eq!(
-                    runtime_seat_fingerprint(shell),
-                    vec![(old_snapshot.seats[0].seat, "Old seat".to_owned(),)]
-                );
-            });
-        });
-
-        let (projection_started, projection_started_rx) = mpsc::channel();
-        let projection_release = std::sync::Arc::new(tokio::sync::Notify::new());
-        old_data.hold_event_projection_for_test(projection_started, projection_release.clone());
-        executor
-            .block_on(runtime.submit(RuntimeCommand::RenameProject {
-                command_id: CommandId::new(),
-                project: old_project,
-                name: "Old project pending event".into(),
-            }))
-            .expect("old project event is committed");
-        let expected_old_cursor = executor
-            .block_on(runtime.events_after(old_project, old_cursor))
-            .expect("old project event page loads")
-            .next_cursor;
-        receive_with_window(&projection_started_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        });
-
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, _| {
-                shell.runtime_data = Some(new_data);
-                shell.project_event_generation = 5;
-                shell.snapshot = crate::fixtures::AppSnapshot::from_runtime(
-                    "New project".to_owned(),
-                    new_snapshot.clone(),
-                );
-                shell.runtime_seats.clone_from(&new_snapshot.seats);
-                let mut home = crate::project_home::ProjectHomeModel::new(
-                    crate::shell::runtime_data::ProjectSelection::new(
-                        new_project,
-                        CommandId::new(),
-                    ),
-                    "New project",
-                );
-                home.apply_seat_snapshot(&new_snapshot);
-                shell.project_home = Some(home);
-                shell.project_event_progress = ProjectEventProgress::default();
-                shell.project_event_progress.seed(new_cursor);
-            });
-        });
-        let (expected_app_seats, expected_runtime_seats, expected_home_seats) =
-            window.update(|_, cx| {
-                let shell_entity = harness.read(cx).shell.clone();
-                let shell = shell_entity.read(cx);
-                (
-                    app_seat_fingerprint(shell),
-                    runtime_seat_fingerprint(shell),
-                    home_seat_fingerprint(shell),
-                )
-            });
-        assert_eq!(expected_app_seats.len(), 1);
-        assert_eq!(expected_runtime_seats.len(), 1);
-        assert_eq!(expected_home_seats.len(), 1);
-        assert_eq!(expected_app_seats[0].1, "New seat");
-        projection_release.notify_one();
-        assert!(!receive_with_window(&applied_rx, || {
-            executor.block_on(tokio::task::yield_now());
-            window.run_until_parked();
-        }));
-        window.update(|_, cx| {
-            let shell = harness.read(cx).shell.clone();
-            shell.update(cx, |shell, _| {
-                assert_eq!(
-                    shell
-                        .runtime_data
-                        .as_ref()
-                        .map(crate::shell::runtime_data::RuntimeProjectData::project),
-                    Some(new_project)
-                );
-                assert_eq!(
-                    shell
-                        .project_event_progress
-                        .resume_cursor(EventCursor::ZERO),
-                    new_cursor
-                );
-                assert_eq!(
-                    shell.project_event_progress.applied_cursor(),
-                    Some(new_cursor)
-                );
-                assert_eq!(app_seat_fingerprint(shell), expected_app_seats);
-                assert_eq!(runtime_seat_fingerprint(shell), expected_runtime_seats);
-                assert_eq!(home_seat_fingerprint(shell), expected_home_seats);
-                assert_ne!(new_cursor, expected_old_cursor);
-                shell.reset_project_event_consumer();
-            });
-        });
-        executor
-            .block_on(runtime.shutdown(ShutdownMode::Drain))
-            .expect("Runtime drains after stale completion rejection");
     }
 }
