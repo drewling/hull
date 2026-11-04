@@ -128,6 +128,19 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         tool_activity: Vec::new(),
         summary: None,
         detail: None,
+        reason: match kind {
+            BriefingKind::WorkCompleted => Some(
+                "The Lead asked for a verified result after the invoice calculation failed at the boundary."
+                    .to_owned(),
+            ),
+            BriefingKind::Waiting => {
+                Some("The next step needs a response from the project owner.".to_owned())
+            }
+            BriefingKind::Blocked => {
+                Some("A project decision is required to continue safely.".to_owned())
+            }
+            _ => None,
+        },
     }
 }
 
