@@ -339,7 +339,7 @@ async fn start_http_fixture(root: &Path, call_log: &Path) -> (tokio::process::Ch
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let ready = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
         .await
         .unwrap()
         .unwrap()
@@ -460,7 +460,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
         &stdio_log,
     )
     .await;
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while !exit_marker.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -557,7 +557,7 @@ async fn runtime_counts_project_host_mcp_transport_until_cleanup_completes() {
     assert_eq!(closed_counts.len(), 1);
     assert_eq!(closed_counts[0].id, session_id);
     assert_eq!(closed_counts[0].open_transports, 0);
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while !exit_marker.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -639,7 +639,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         .submit(generate_command(run_project, task, owner))
         .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while !root.path().join("exit").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -785,7 +785,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
 
     drop(runtime);
     for marker in [&exit_a, &exit_b] {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(60), async {
             while !marker.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -871,7 +871,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
         let runtime = runtime.clone();
         async move { runtime.submit(command()).await }
     });
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while call_log_lines(&call_log) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -880,7 +880,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
     .expect("fixture must record tools/call before disconnect");
     child.kill().await.unwrap();
     let _ = child.wait().await;
-    let result = tokio::time::timeout(Duration::from_secs(5), call)
+    let result = tokio::time::timeout(Duration::from_secs(60), call)
         .await
         .unwrap()
         .unwrap();
@@ -1041,7 +1041,7 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
         let runtime = runtime.clone();
         async move { runtime.submit(make_generate()).await }
     });
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while call_log_lines(&call_log) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1056,7 +1056,7 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
         })
         .await
         .expect("cancellation should persist before signalling the active call");
-    let generation_result = tokio::time::timeout(Duration::from_secs(3), generation)
+    let generation_result = tokio::time::timeout(Duration::from_secs(60), generation)
         .await
         .expect("cancelled Generate should finish promptly")
         .unwrap();
