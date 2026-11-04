@@ -280,6 +280,9 @@ pub(super) struct SplitRequest {
     pub count: CountRequest,
     pub protected_context: Vec<Message>,
     pub history: Vec<Message>,
+    /// History as it is actually sent to the provider. The source history may also contain
+    /// redacted hook-audit messages that are available to summarization but not ordinary turns.
+    pub prompt_history: Vec<Message>,
     pub recent_token_target: u32,
 }
 
@@ -287,7 +290,7 @@ pub(super) async fn split_for_compaction(
     request: SplitRequest,
     cancellation: CancellationToken,
 ) -> Result<Option<(Vec<Message>, Vec<Message>)>, RuntimeError> {
-    let mut prompt_history = request.history.clone();
+    let mut prompt_history = request.prompt_history;
     prune_old_tool_outputs(&mut prompt_history);
     let split_points = (0..=prompt_history.len())
         .map(|split| include_complete_tool_groups(&prompt_history, split))
@@ -319,16 +322,25 @@ pub(super) async fn split_for_compaction(
         }
     }
     let split = match selected {
-        Some(0) if !request.history.is_empty() => split_points
+        Some(0) if !prompt_history.is_empty() => split_points
             .iter()
             .copied()
             .find(|split| *split > 0)
-            .unwrap_or(request.history.len()),
+            .unwrap_or(prompt_history.len()),
         Some(split) => split,
-        None => request.history.len(),
+        None => prompt_history.len(),
     };
+    let source_split = prompt_history
+        .get(split)
+        .and_then(|message| {
+            request
+                .history
+                .iter()
+                .position(|source| source.id() == message.id())
+        })
+        .unwrap_or(request.history.len());
     Ok(Some((
-        request.history[..split].to_vec(),
+        request.history[..source_split].to_vec(),
         prompt_history[split..].to_vec(),
     )))
 }
@@ -353,6 +365,43 @@ pub(super) fn complete_projection(
         messages.push(nudge.clone());
     }
     messages
+}
+
+/// Replaces the covered prefix with the newest summary that still points into this history.
+/// A missing marker means the summary cannot be applied, so the original messages remain intact.
+pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
+    let valid_summaries = history
+        .iter()
+        .enumerate()
+        .filter_map(|(summary_index, summary)| {
+            let covered_up_to = summary.covered_up_to()?;
+            let covered_index = history[..summary_index]
+                .iter()
+                .rposition(|message| message.id() == covered_up_to)?;
+            Some((summary_index, covered_index, summary))
+        })
+        .collect::<Vec<_>>();
+
+    let Some((summary_index, covered_index, summary)) = valid_summaries.last().copied() else {
+        return history.to_vec();
+    };
+
+    let mut projected = Vec::with_capacity(history.len().saturating_sub(covered_index));
+    projected.push(summary.clone());
+    projected.extend(
+        history
+            .iter()
+            .enumerate()
+            .skip(covered_index + 1)
+            .filter(|(index, _)| {
+                *index != summary_index
+                    && !valid_summaries
+                        .iter()
+                        .any(|(valid_index, _, _)| valid_index == index)
+            })
+            .map(|(_, message)| message.clone()),
+    );
+    projected
 }
 
 pub(super) fn checkpoint_projection(
@@ -1183,8 +1232,8 @@ mod tests {
     use super::{
         CheckpointCandidate, CompactionLimits, ContextCheckpointAdmission, CountRequest,
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
-        count_request_input, latest_checkpoint_tip, prune_old_tool_outputs,
-        read_admitted_summary_candidates, select_checkpoint_candidate,
+        count_request_input, covered_summary_projection, latest_checkpoint_tip,
+        prune_old_tool_outputs, read_admitted_summary_candidates, select_checkpoint_candidate,
         split_at_complete_tool_groups, split_for_compaction,
     };
     use crate::{ContextSourceCause, RuntimeError};
@@ -1335,6 +1384,24 @@ mod tests {
     }
 
     #[test]
+    fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
+        let first = text_message("oldest");
+        let covered_through = text_message("covered through");
+        let summary = text_message("summary").with_covered_up_to(covered_through.id());
+        let recent = text_message("recent");
+        let projected =
+            covered_summary_projection(&[first, covered_through, summary.clone(), recent.clone()]);
+        assert_eq!(
+            projected.iter().map(Message::id).collect::<Vec<_>>(),
+            vec![summary.id(), recent.id()]
+        );
+
+        let stale = text_message("stale summary").with_covered_up_to(MessageId::new());
+        let history = vec![recent, stale];
+        assert_eq!(covered_summary_projection(&history), history);
+    }
+
+    #[test]
     fn model_budget_uses_published_limits_and_explicit_unknown_fallback() {
         let known = CompactionLimits::for_model("claude-haiku-5-5", Some(2_000));
         assert_eq!(known.context_window, 1_000_000);
@@ -1366,7 +1433,8 @@ mod tests {
                     effort: None,
                 },
                 protected_context: vec![text_message("system")],
-                history,
+                history: history.clone(),
+                prompt_history: history,
                 recent_token_target: 24,
             },
             CancellationToken::new(),
