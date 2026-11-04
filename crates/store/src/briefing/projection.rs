@@ -96,10 +96,8 @@ impl BriefingProjection {
                     refs,
                 );
                 item.summary = self.task_titles.get(task).cloned();
-                item.detail = self
-                    .work_outcomes
-                    .remove(&(*task, *queue_item))
-                    .or_else(|| self.work_intents.get(task).cloned());
+                item.detail = self.work_outcomes.remove(&(*task, *queue_item));
+                item.reason = self.work_intents.get(task).cloned();
                 self.push_terminal(item);
                 self.blocked.remove(&(*task, *queue_item));
             }
@@ -117,7 +115,7 @@ impl BriefingProjection {
                     Vec::new(),
                 );
                 blocked.summary = self.task_titles.get(task).cloned();
-                blocked.detail = Some(briefing_text(reason));
+                blocked.reason = Some(briefing_text(reason));
                 self.blocked.insert((*task, *item), blocked);
             }
             DomainEvent::DecisionCreated { snapshot }
@@ -142,7 +140,7 @@ impl BriefingProjection {
                         )?,
                     );
                     decision.summary = Some(briefing_text(&request.question));
-                    decision.detail = (!request.blocked.summary.trim().is_empty())
+                    decision.reason = (!request.blocked.summary.trim().is_empty())
                         .then(|| briefing_text(&request.blocked.summary));
                     self.decisions.insert(request.id, decision);
                 }
@@ -169,6 +167,11 @@ impl BriefingProjection {
                 );
                 decision.summary = Some(briefing_text(&request.question));
                 decision.detail = answer_detail(snapshot, answer);
+                decision.reason = answer
+                    .note
+                    .as_deref()
+                    .filter(|note| !note.trim().is_empty())
+                    .map(briefing_text);
                 self.push_terminal(decision);
             }
             DomainEvent::DecisionCancelled { snapshot, .. } => {
@@ -277,7 +280,6 @@ fn answer_detail(
     for part in option
         .into_iter()
         .chain(response)
-        .chain(answer.note.clone())
         .filter(|part| !part.trim().is_empty())
     {
         if !unique.contains(&part) {
