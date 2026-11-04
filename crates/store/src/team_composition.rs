@@ -721,8 +721,6 @@ mod tests {
         run: RunId,
         attempt: hull_core::AttemptId,
         fence: OwnerFence,
-        operation: crate::ProjectOperationPermit,
-        operation_ref: crate::ProjectOperationRef,
     }
 
     fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
@@ -737,14 +735,12 @@ mod tests {
                 lead,
             )
             .unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
+                project,
                 lead,
                 "lead-authority-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -763,7 +759,6 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
-                &operation_ref,
             )
             .unwrap();
         let attempt = hull_core::AttemptId::new();
@@ -780,15 +775,12 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation_ref,
             )
             .unwrap();
         LeadRunAuthority {
             run,
             attempt,
             fence,
-            operation,
-            operation_ref,
         }
     }
 
@@ -890,7 +882,6 @@ mod tests {
             .unwrap();
         let run = authority.run;
         let fence = authority.fence;
-        drop(authority.operation);
         drop(store);
         let store = Store::open(&store_path).unwrap();
         assert_eq!(
@@ -1013,7 +1004,6 @@ mod tests {
 
         let run = authority.run;
         let fence = authority.fence;
-        drop(authority.operation);
         drop(store);
         let store = Store::open(&store_path).unwrap();
         assert_eq!(
