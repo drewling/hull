@@ -1,6 +1,6 @@
 # UI review rubric
 
-Applies to every UI PR, UX and UI together. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
+Applies to every UI PR, UX and UI together. design-designer scores it; authors self-score with it before opening. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
 
 A UI PR merges only when every screen it touches scores 9 or above as a whole. Not the diff, not the delta: the screen as a person sees it after the PR.
 
@@ -16,7 +16,7 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 
 - Every touched screen scores 9 or above on average, no measure under 8.
 - Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
-- Gaps found on screens the PR does not touch are not blockers. File them as one UI queue item, worst first, and name the owner. A gap with no owner is not filed.
+- Gaps found on screens the PR does not touch are not blockers. File them as one rig queue item, worst first, with a named owner.
 
 Automatic fails: false or misleading content, a contradiction of the screen's spec, a regression, internal detail shown to the user (hook lines, hashes, raw ids, process output), a duplicate or dead control, or no screenshot.
 
