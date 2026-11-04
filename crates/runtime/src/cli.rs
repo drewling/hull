@@ -81,9 +81,6 @@ pub enum CliCommand {
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },
-    SeatStop {
-        seat: String,
-    },
     SeatUndo {
         seat: String,
     },
@@ -173,7 +170,11 @@ pub fn default_data_dir() -> Result<PathBuf, CliError> {
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    Box::pin(open_runtime_inner(data_dir, None)).await
+    Box::pin(open_runtime_inner(
+        data_dir,
+        Some("another Hull is using this store"),
+    ))
+    .await
 }
 
 /// Opens the app-compatible Runtime for a work-create command and explains coordinator contention.
@@ -336,7 +337,6 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::SeatStop { seat } => stop(runtime, project, seat).await,
         CliCommand::SeatUndo { seat } => undo(runtime, project, artifact_root, seat).await,
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
@@ -476,27 +476,6 @@ async fn set_seat_turn_limit(
     Ok(json!({ "seat": seat, "turn_limit": setting }))
 }
 
-async fn stop(runtime: &Runtime, project: ProjectId, seat_id: &str) -> Result<Value, CliError> {
-    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
-    let current_run = runtime
-        .store_call(move |store| store.project_seat_current_run(project, seat_id))
-        .await
-        .map_err(project_seat_cli_error)?;
-    let Some(run) = (match current_run {
-        ViewAvailability::Available(run) => run,
-        _ => None,
-    }) else {
-        return Ok(json!({ "seat": seat_id, "stopped": false, "reason": "no active run" }));
-    };
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await?;
-    Ok(json!({ "seat": seat_id, "run": run, "stopped": true }))
-}
-
 fn project_seat_cli_error(error: crate::RuntimeError) -> CliError {
     match error {
         crate::RuntimeError::Store(hull_store::StoreError::SeatNotFound) => {
@@ -627,6 +606,66 @@ mod tests {
     use super::*;
     use crate::{CompactContextInput, RuntimeCommand, ShutdownMode};
     use hull_core::{DomainEvent, EventCursor};
+
+    #[tokio::test]
+    async fn empty_cli_seat_send_creates_no_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Empty send test".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+
+        let error = send(
+            &runtime,
+            project,
+            &directory.path().join("artifacts"),
+            &seat.to_string(),
+            " \n\t ",
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("no task was created"));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            !events
+                .events
+                .iter()
+                .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_reports_when_another_hull_owns_the_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = hull_store::Store::open(directory.path().join("hull.sqlite")).unwrap();
+
+        let error = match open_runtime(directory.path()).await {
+            Err(error) => error,
+            Ok((runtime, _)) => {
+                runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+                panic!("a second CLI Runtime must not open the owned Store");
+            }
+        };
+        assert_eq!(error.to_string(), "another Hull is using this store");
+        drop(store);
+    }
 
     #[tokio::test]
     async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
