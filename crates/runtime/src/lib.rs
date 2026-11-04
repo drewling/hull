@@ -2217,15 +2217,27 @@ impl Runtime {
                 }
                 if finalization_error.is_none() {
                     let failed_attempt = attempt;
+                    let failure_detail =
+                        generation_finalization::provider_failure_detail(provider_error.as_ref());
                     if let Err(error) = self
                         .store_call(move |store| {
-                            store.transition_attempt(
-                                CommandId::new(),
-                                run,
-                                failed_attempt,
-                                AttemptState::Failed,
-                                lease.fence,
-                            )
+                            if let Some(detail) = failure_detail {
+                                store.fail_attempt_with_detail(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    detail,
+                                    lease.fence,
+                                )
+                            } else {
+                                store.transition_attempt(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    AttemptState::Failed,
+                                    lease.fence,
+                                )
+                            }
                         })
                         .await
                     {
@@ -2473,16 +2485,24 @@ impl Runtime {
                             },
                         )
                     } else {
+                        let attempt = if was_cancelled {
+                            AttemptState::Cancelled
+                        } else if effect_uncertain || predispatch_failure {
+                            AttemptState::Interrupted
+                        } else if completed {
+                            AttemptState::Completed
+                        } else {
+                            AttemptState::Failed
+                        };
+                        let failure_detail = if attempt == AttemptState::Failed {
+                            generation_finalization::provider_failure_detail(
+                                provider_error.as_ref(),
+                            )
+                        } else {
+                            None
+                        };
                         generation_finalization::TerminalTransition::AttemptAndRun {
-                            attempt: if was_cancelled {
-                                AttemptState::Cancelled
-                            } else if effect_uncertain || predispatch_failure {
-                                AttemptState::Interrupted
-                            } else if completed {
-                                AttemptState::Completed
-                            } else {
-                                AttemptState::Failed
-                            },
+                            attempt,
                             run: if was_cancelled {
                                 RunState::Cancelled
                             } else if effect_uncertain {
@@ -2494,6 +2514,7 @@ impl Runtime {
                             } else {
                                 RunState::Failed
                             },
+                            failure_detail,
                         }
                     },
                 },

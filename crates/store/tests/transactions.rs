@@ -795,6 +795,7 @@ fn cancelling_run_and_active_attempt_is_atomic_and_replayable() {
             run: event_run,
             attempt: event_attempt,
             state: hull_core::AttemptState::Cancelled,
+            failure_detail: None,
         } if event_run == run && event_attempt == attempt
     ));
     assert_eq!(

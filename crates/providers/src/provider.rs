@@ -359,7 +359,7 @@ pub enum ProviderError {
         source: Option<Box<ProviderErrorSource>>,
     },
     #[error(
-        "The provider could not complete the request. Check your provider connection, then try again."
+        "The provider returned HTTP {status} ({error_type}). Check your provider connection, then try again."
     )]
     HttpResponse {
         status: u16,
@@ -1024,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn http_errors_hide_status_codes_and_provider_field_details() {
+    fn http_errors_show_only_status_and_allowlisted_provider_type() {
         let error = ProviderError::HttpResponse {
             status: 400,
             error_type: "invalid_request_error",
@@ -1036,9 +1036,8 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "The provider could not complete the request. Check your provider connection, then try again."
+            "The provider returned HTTP 400 (invalid_request_error). Check your provider connection, then try again."
         );
-        assert!(!error.to_string().contains("HTTP 400"));
         assert!(!error.to_string().contains("messages.0.content.2.type"));
         assert!(StdError::source(&error).is_some());
     }
