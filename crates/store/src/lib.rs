@@ -167,7 +167,6 @@ pub use seat_view::{
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
     RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput, SeatTranscriptRunSource,
-    UpdateSeatControlOutcomeInput,
 };
 use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,

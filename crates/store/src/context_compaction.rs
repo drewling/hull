@@ -150,19 +150,6 @@ impl Store {
         })
     }
 
-    /// Returns a fingerprint and high-water mark for the run's committed transcript references.
-    ///
-    /// # Errors
-    /// Returns `RunNotFound` for an unknown run or a database/record decoding error.
-    pub fn context_transcript_snapshot(
-        &self,
-        run: RunId,
-    ) -> Result<ContextTranscriptSnapshot, StoreError> {
-        self.with_connection(|connection| {
-            load_transcript_source(connection, run).map(|(_, snapshot)| snapshot)
-        })
-    }
-
     /// Returns transcript rows and their fingerprint from the same Store read snapshot.
     ///
     /// # Errors
@@ -273,57 +260,6 @@ impl Store {
                 })
             })
             .collect()
-        })
-    }
-
-    /// Returns whether checkpoint history has been invalidated without a later valid admission.
-    ///
-    /// Invalidation remains relevant across retries even when there is no active checkpoint,
-    /// because a future request must not dispatch an uncounted reconstruction of that history.
-    ///
-    /// # Errors
-    /// Returns `SeatNotFound` for a seat outside the project or a database error.
-    pub fn context_checkpoint_recovery_required(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            let belongs: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
-                params![seat.to_string(), project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !belongs {
-                return Err(StoreError::SeatNotFound);
-            }
-            connection
-                .query_row(
-                    "SELECT EXISTS(
-                         SELECT 1
-                           FROM context_compaction_checkpoint_invalidations
-                          WHERE project_id=?1 AND seat_id=?2
-                     ) AND NOT EXISTS(
-                         SELECT 1
-                           FROM context_compaction_checkpoints checkpoint
-                          WHERE checkpoint.project_id=?1 AND checkpoint.seat_id=?2
-                            AND checkpoint.revision > (
-                                SELECT MAX(root_revision)
-                                  FROM context_compaction_checkpoint_invalidations
-                                 WHERE project_id=?1 AND seat_id=?2
-                            )
-                            AND NOT EXISTS (
-                                SELECT 1
-                                  FROM context_compaction_checkpoint_invalidations invalidation
-                                 WHERE invalidation.project_id=checkpoint.project_id
-                                   AND invalidation.seat_id=checkpoint.seat_id
-                                   AND invalidation.checkpoint_revision=checkpoint.revision
-                            )
-                     )",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
         })
     }
 
@@ -1112,8 +1048,9 @@ mod tests {
         let running = running_run();
         let stale_snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         running
             .store
             .commit_transcript(
@@ -1138,8 +1075,9 @@ mod tests {
 
         let current_snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let admitted =
             admit_checkpoint(&running, admission_input(&running, 0, &current_snapshot)).unwrap();
         assert_eq!(admitted.revision, 1);
@@ -1172,8 +1110,9 @@ mod tests {
         let running = running_run();
         let snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let input = admission_input(&running, 0, &snapshot);
         let admitted = admit_checkpoint(&running, input.clone()).unwrap();
         let events = running
@@ -1271,8 +1210,9 @@ mod tests {
         let running = running_run();
         let snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
         let mut second_input = admission_input(&running, 1, &snapshot);
         second_input.expected_parent = Some(first.checkpoint_hash.clone());
@@ -1297,12 +1237,6 @@ mod tests {
                 .context_checkpoint_admissions(running.project, running.seat)
                 .unwrap(),
             vec![second.clone()]
-        );
-        assert!(
-            !running
-                .store
-                .context_checkpoint_recovery_required(running.project, running.seat)
-                .unwrap()
         );
         assert_eq!(
             running
@@ -1365,8 +1299,9 @@ mod tests {
         let running = running_run();
         let snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
         let mut stale = invalidation_input(
             &running,
@@ -1434,8 +1369,9 @@ mod tests {
             terminal_source_run(&running, running.project, running.seat);
         let snapshot = running
             .store
-            .context_transcript_snapshot(source_run)
-            .unwrap();
+            .context_transcripts_with_snapshot(source_run)
+            .unwrap()
+            .1;
         let mut input = admission_input(&running, 0, &snapshot);
         input.source_run = source_run;
         input.source_attempt = source_attempt;
@@ -1466,8 +1402,9 @@ mod tests {
             );
             let snapshot = running
                 .store
-                .context_transcript_snapshot(source_run)
-                .unwrap();
+                .context_transcripts_with_snapshot(source_run)
+                .unwrap()
+                .1;
             let mut input = admission_input(&running, 0, &snapshot);
             input.source_run = source_run;
             input.source_attempt = source_attempt;
@@ -1497,8 +1434,9 @@ mod tests {
             terminal_source_run(&running, running.project, other_seat);
         let snapshot = running
             .store
-            .context_transcript_snapshot(source_run)
-            .unwrap();
+            .context_transcripts_with_snapshot(source_run)
+            .unwrap()
+            .1;
         let mut input = admission_input(&running, 0, &snapshot);
         input.source_run = source_run;
         input.source_attempt = source_attempt;
@@ -1531,8 +1469,9 @@ mod tests {
         let (source_run, source_attempt) = terminal_source_run(&running, other_project, other_seat);
         let snapshot = running
             .store
-            .context_transcript_snapshot(source_run)
-            .unwrap();
+            .context_transcripts_with_snapshot(source_run)
+            .unwrap()
+            .1;
         let mut input = admission_input(&running, 0, &snapshot);
         input.source_run = source_run;
         input.source_attempt = source_attempt;
@@ -1548,8 +1487,9 @@ mod tests {
         let running = running_run();
         let snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let input = admission_input(&running, 0, &snapshot);
         running
             .store
@@ -1572,8 +1512,9 @@ mod tests {
         let running = running_run();
         let snapshot = running
             .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
+            .context_transcripts_with_snapshot(running.run)
+            .unwrap()
+            .1;
         let input = admission_input(&running, 0, &snapshot);
         {
             let connection = running.store.inner.connection.lock().unwrap();
