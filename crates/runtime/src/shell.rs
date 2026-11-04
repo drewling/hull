@@ -6,7 +6,7 @@ use std::{
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-const MAX_TASKS: usize = 128;
+const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
 const MAX_RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -42,6 +42,14 @@ struct ShellTask {
     join: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
+impl ShellTask {
+    fn is_running(&self) -> bool {
+        self.state
+            .lock()
+            .map_or(true, |state| state.status == "running")
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ShellTasks {
     tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
@@ -72,7 +80,8 @@ impl ShellTasks {
         run: RunId,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
-        if tasks.len() >= MAX_TASKS {
+        let active_tasks = tasks.values().filter(|task| task.is_running()).count();
+        if active_tasks >= MAX_ACTIVE_TASKS {
             return Err(());
         }
         let id = hull_core::CommandId::new().to_string();
@@ -412,6 +421,42 @@ mod tests {
 
     fn owner() -> OwnerFence {
         OwnerFence::new(SeatId::new(), Generation::FIRST)
+    }
+
+    #[test]
+    fn completed_background_tasks_do_not_consume_active_task_capacity() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handles = (0..MAX_ACTIVE_TASKS)
+            .map(|_| {
+                tasks
+                    .start(project, owner, run)
+                    .expect("register background task")
+            })
+            .collect::<Vec<_>>();
+
+        assert!(tasks.start(project, owner, run).is_err());
+        let completed = &handles[0];
+        tasks.finish(
+            &completed.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+
+        assert!(tasks.start(project, owner, run).is_ok());
+        assert_eq!(
+            tasks
+                .read(&completed.id, project, owner, run, 0, MAX_READ_BYTES)
+                .unwrap()
+                .status,
+            "completed"
+        );
     }
 
     #[test]
