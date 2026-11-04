@@ -13,7 +13,8 @@ impl Provider for TruncatedReplyProvider {
         _: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         assert_eq!(request.max_output_tokens(), Some(16));
-        Box::pin(async {
+        let max_output_tokens = request.max_output_tokens().unwrap_or_default();
+        Box::pin(async move {
             Ok(Box::pin(stream::iter([
                 Ok(ProviderEvent::TextDelta("unfinished response".into())),
                 Ok(ProviderEvent::Usage(hull_core::TokenUsage {
@@ -21,7 +22,7 @@ impl Provider for TruncatedReplyProvider {
                     output: 16,
                     ..Default::default()
                 })),
-                Err(ProviderError::MaxTokens),
+                Err(ProviderError::MaxTokens { max_output_tokens }),
             ])) as ProviderStream)
         })
     }
@@ -106,7 +107,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     .to_string();
     assert!(error.contains("was created with the full request saved"));
     assert!(error.contains(
-        "execution outcome is unknown: provider operation failed: provider output truncated at max_tokens"
+        "execution outcome is unknown: provider operation failed: provider output truncated at max_tokens (16)"
     ));
     assert!(error.contains("before resubmitting"));
     assert!(!error.contains("provider returned an invalid response"));
