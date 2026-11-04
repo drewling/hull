@@ -668,6 +668,7 @@ mod tests {
         home_projection_covers_page, project_event_changes_mission_usage,
         project_event_selection_is_current,
     };
+    use crate::shell::PROJECT_PAGE_SIZE;
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{
@@ -675,7 +676,7 @@ mod tests {
         DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
         DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
-        JournalScope, MissionId, ProjectId, RunId, Scope, SeatId, Timestamp,
+        JournalScope, MissionId, OwnerFence, ProjectId, RunId, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
@@ -835,6 +836,94 @@ mod tests {
         decision
     }
 
+    fn create_inbox_count_fixture_owner(
+        executor: &tokio::runtime::Runtime,
+        runtime: &Runtime,
+        project: ProjectId,
+    ) -> (SeatId, OwnerFence) {
+        let requester = SeatId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: requester,
+                name: "Inbox count requester".to_owned(),
+                role: "worker".to_owned(),
+            }))
+            .expect("inbox count requester is created");
+
+        let now = Timestamp::now();
+        let fence = executor
+            .block_on(runtime.acquire_owner(
+                project,
+                requester,
+                "project-event-inbox-count-test".to_owned(),
+                Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
+            ))
+            .expect("inbox count requester acquires its owner fence")
+            .fence;
+        (requester, fence)
+    }
+
+    fn create_inbox_count_fixture_decision(
+        executor: &tokio::runtime::Runtime,
+        runtime: &Runtime,
+        project: ProjectId,
+        requester: SeatId,
+        fence: OwnerFence,
+        name: &str,
+    ) {
+        let mut request = match inbox_decision_event(project).event {
+            DomainEvent::DecisionCreated { snapshot } => snapshot.request,
+            _ => unreachable!("decision fixture has a create event"),
+        };
+        let now = Timestamp::now();
+        request.created_at = now;
+        request.question = name.to_owned();
+        request.origin = DecisionOrigin {
+            task: None,
+            obligation: None,
+            requester,
+            requester_generation: fence.generation,
+        };
+        request.route = vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(requester),
+                entered_at: now,
+                state: hull_core::DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: hull_core::DecisionHopState::Waiting,
+            },
+        ];
+        request.current_hop = Some(0);
+        let decision = request.id;
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateDecision(
+                hull_runtime::CreateDecisionInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::Seat(requester),
+                    fence,
+                    request,
+                },
+            )))
+            .expect("inbox count fixture decision is created");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::AdvanceDecisionRoute(
+                hull_runtime::AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
+                    decision,
+                    expected_revision: DecisionRevision::FIRST,
+                    actor: Actor::Seat(requester),
+                    fence: Some(fence),
+                    user_override_reason: None,
+                },
+            )))
+            .expect("inbox count fixture decision is routed to the user");
+    }
+
     fn seat_view(
         executor: &tokio::runtime::Runtime,
         runtime: &Runtime,
@@ -936,8 +1025,30 @@ mod tests {
         executor: &tokio::runtime::Runtime,
         window: &mut gpui::VisualTestContext,
     ) {
-        executor.block_on(tokio::task::yield_now());
+        executor.block_on(async {
+            for _ in 0..16 {
+                tokio::task::yield_now().await;
+            }
+        });
         window.run_until_parked();
+    }
+
+    fn wait_for_inbox_count(
+        executor: &tokio::runtime::Runtime,
+        window: &mut gpui::VisualTestContext,
+        harness: &gpui::Entity<EventConsumerHarness>,
+        expected: crate::decisions::InboxCountState,
+        failure: &str,
+    ) {
+        for _ in 0..128 {
+            pump_runtime_window(executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == expected {
+                return;
+            }
+        }
+        let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+        panic!("{failure}, last state after 128 executor pumps: {count_state:?}");
     }
 
     fn mounted_inbox_contains(
@@ -1261,7 +1372,7 @@ mod tests {
             .build()
             .expect("Runtime executor starts");
         let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
-        for index in 0..500 {
+        for index in 0..PROJECT_PAGE_SIZE {
             store
                 .create_project(
                     CommandId::new(),
@@ -1273,7 +1384,15 @@ mod tests {
         let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
             .expect("Runtime starts");
         let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
-        create_routed_decision(&executor, &runtime, project, "First question");
+        let (requester, fence) = create_inbox_count_fixture_owner(&executor, &runtime, project);
+        create_inbox_count_fixture_decision(
+            &executor,
+            &runtime,
+            project,
+            requester,
+            fence,
+            "First question",
+        );
         let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
         test_cx.update(gpui_kit::init);
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -1287,18 +1406,13 @@ mod tests {
             });
         });
 
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            pump_runtime_window(&executor, window);
-            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-            if count_state == crate::decisions::InboxCountState::Ready(1) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "initial full-membership count did not load, last state: {count_state:?}"
-            );
-        }
+        wait_for_inbox_count(
+            &executor,
+            window,
+            &harness,
+            crate::decisions::InboxCountState::Ready(1),
+            "initial full-membership count did not load",
+        );
 
         window.update(|_, cx| {
             let shell_entity = harness.read(cx).shell.clone();
@@ -1313,21 +1427,23 @@ mod tests {
         });
 
         for index in 1..105 {
-            create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
-        }
-
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            pump_runtime_window(&executor, window);
-            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-            if count_state == crate::decisions::InboxCountState::Ready(105) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "event refresh did not load all projects, last state: {count_state:?}"
+            create_inbox_count_fixture_decision(
+                &executor,
+                &runtime,
+                project,
+                requester,
+                fence,
+                &format!("Question {index}"),
             );
         }
+
+        wait_for_inbox_count(
+            &executor,
+            window,
+            &harness,
+            crate::decisions::InboxCountState::Ready(105),
+            "event refresh did not load all projects",
+        );
 
         window.update(|window, cx| {
             let shell_entity = harness.read(cx).shell.clone();
@@ -1338,18 +1454,13 @@ mod tests {
             crate::decisions::InboxCountState::Loading,
             "re-entering Inbox starts a fresh full-membership count"
         );
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            pump_runtime_window(&executor, window);
-            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-            if count_state == crate::decisions::InboxCountState::Ready(105) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "navigation refresh did not restore the full count, last state: {count_state:?}"
-            );
-        }
+        wait_for_inbox_count(
+            &executor,
+            window,
+            &harness,
+            crate::decisions::InboxCountState::Ready(105),
+            "navigation refresh did not restore the full count",
+        );
 
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.read(cx);
