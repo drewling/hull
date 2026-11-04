@@ -420,7 +420,7 @@ fn all_known_running_seats_allow_provisioning_after_run_events() {
 }
 
 #[test]
-fn delivery_control_policies_survive_current_schema_reopen() {
+fn unknown_delivery_policies_and_paused_policy_survive_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -436,7 +436,6 @@ fn delivery_control_policies_survive_current_schema_reopen() {
             .create_seat(CommandId::new(), project, seat, "Legacy seat", "assistant")
             .unwrap();
     }
-    set_automatic_policy(&store, project, null_policy);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -447,12 +446,14 @@ fn delivery_control_policies_survive_current_schema_reopen() {
             DeliveryPolicy::Paused,
         )
         .unwrap();
-    let cursor_before_migration = store.seat_view_snapshot(project, 10).unwrap().cursor;
+    make_policy_unknown(&database, project, missing, false);
+    make_policy_unknown(&database, project, null_policy, true);
+    let cursor_before_reopen = store.seat_view_snapshot(project, 10).unwrap().cursor;
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
     let snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
-    let policy = |seat| {
+    let delivery = |seat| {
         snapshot
             .seats
             .iter()
@@ -462,19 +463,13 @@ fn delivery_control_policies_survive_current_schema_reopen() {
             .desired_policy
             .clone()
     };
+    assert_eq!(delivery(missing), ViewAvailability::Unknown);
+    assert_eq!(delivery(null_policy), ViewAvailability::Unknown);
     assert_eq!(
-        policy(missing),
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
-    assert_eq!(
-        policy(null_policy),
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
-    assert_eq!(
-        policy(paused),
+        delivery(paused),
         ViewAvailability::Available(DeliveryPolicy::Paused)
     );
-    assert_eq!(snapshot.cursor, cursor_before_migration);
+    assert_eq!(snapshot.cursor, cursor_before_reopen);
 }
 
 #[test]
