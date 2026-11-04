@@ -1,6 +1,6 @@
 # Decisions and continuation
 
-The public boundary is [Runtime](../../crates/runtime/src/lib.rs); persistence is [Store's decision module](../../crates/store/src/decision.rs). Concrete DTOs and signatures live in source, not a second SDK in this document. The earlier W3b special-admission proposal is superseded by the existing answer-to-wake path.
+The public boundary is [Runtime](../../crates/runtime/src/lib.rs); persistence is [Store's decision module](../../crates/store/src/decision.rs). Concrete DTOs and signatures live in source, not a second SDK in this document. Decision continuation uses the existing answer-to-wake path.
 
 ## Reads and commands
 

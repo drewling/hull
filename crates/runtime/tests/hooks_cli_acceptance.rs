@@ -418,3 +418,62 @@ fn second_seat_send_in_a_store_keeps_prior_turns_in_role_order() {
         ["user", "assistant", "user", "assistant", "user"]
     );
 }
+
+#[test]
+fn pipe_request_tool_names_are_valid_provider_function_names() {
+    let directory = TempDir::new().unwrap();
+    let data_dir = directory.path().join("hull-data");
+    let project_dir = directory.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    write_route_config(&data_dir, listener.local_addr().unwrap().port());
+    // Plays a strict provider: function names must be 1 to 64 chars of letters, digits, _ or -.
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_http_request(&mut stream);
+        let text = String::from_utf8_lossy(&request);
+        let body: serde_json::Value =
+            serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        write_sse_response(
+            &mut stream,
+            &[
+                r#"{"type":"response.output_text.delta","delta":"ok"}"#,
+                r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            ],
+        );
+        body["tools"]
+            .as_array()
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["-p", "hi"])
+        .current_dir(&project_dir)
+        .env("HOME", directory.path().join("home"))
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("OPENAI_API_KEY", "fixture-only")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let names = server.join().unwrap();
+    assert!(!names.is_empty(), "the first send offers no tools");
+    for name in names {
+        assert!(
+            (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
+            "invalid provider function name: {name}"
+        );
+    }
+}

@@ -20,7 +20,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod away;
@@ -919,6 +919,7 @@ impl Store {
         })
     }
 
+    #[track_caller]
     fn with_connection<T>(
         &self,
         operation: impl FnOnce(&mut MutexGuard<'_, Connection>) -> Result<T, StoreError>,
@@ -926,7 +927,19 @@ impl Store {
         let mut connection = self.inner.connection.lock().map_err(|source| {
             StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
         })?;
-        operation(&mut connection)
+        let hold_started = Instant::now();
+        let result = operation(&mut connection);
+        let held_for = hold_started.elapsed();
+        if held_for >= Duration::from_secs(1) {
+            let caller = std::panic::Location::caller();
+            tracing::warn!(
+                held_for = ?held_for,
+                caller_file = caller.file(),
+                caller_line = caller.line(),
+                "Store connection mutex held for at least one second"
+            );
+        }
+        result
     }
 }
 

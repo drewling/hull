@@ -40,7 +40,7 @@ Source removal is a soft status change, not a row deletion. The Store explicitly
 
 Learn controls exist at different levels. A per-source learn-permission transition on an already-active source has no Store command; registration requires the existing active source to match, and reactivation uses a fresh cursor. Keep that source-permission transition unsupported and deferred. Separately, the model-level `LearningControls.learn_enabled` false-to-true transition is implemented: `set_learning_controls` advances each registered source's `enable_cursor` and `checkpoint_cursor` to the current event head for that source's project. Events committed while model learning is off are therefore not backfilled when it is re-enabled. The Store regression `source_registration_starts_at_head_and_reenable_moves_learning_floor` covers this boundary; do not conflate it with source-permission mutation.
 
-Proposed answers are deferred; the code is in git history. Keep request consistency so an already resolved question cannot receive a second initial answer.
+Proposed answers remain deferred. Keep request consistency so an already resolved question cannot receive a second initial answer.
 
 ## One answer and continuation path
 
