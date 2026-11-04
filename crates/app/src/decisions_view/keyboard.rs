@@ -1,6 +1,6 @@
 //! Keyboard routing for the native inbox.
 
-use super::{DecisionsView, detail, voice};
+use super::{DecisionsView, detail};
 use crate::theme::INBOX_DETAIL_BREAKPOINT;
 use gpui::{Context, Focusable, Window, px};
 use std::time::Instant;
@@ -99,13 +99,7 @@ impl DecisionsView {
         if self.handle_dictate_key_down(event, window, cx) {
             return true;
         }
-        let voice_active = matches!(
-            self.inbox_voice.state,
-            voice::VoiceState::Starting
-                | voice::VoiceState::CancellingStart
-                | voice::VoiceState::Recording { .. }
-                | voice::VoiceState::Transcribing { .. }
-        );
+        let voice_active = self.inbox_voice.capture.state.is_active();
         if !event.is_held && key == "escape" && (self.inbox_voice.dictate_pending || voice_active) {
             if voice_active {
                 self.notices

@@ -131,13 +131,7 @@ impl NewWorkComposer {
 
     pub(super) fn begin_submit(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        if matches!(
-            self.voice_state,
-            super::voice::VoiceState::Starting
-                | super::voice::VoiceState::CancellingStart
-                | super::voice::VoiceState::Recording { .. }
-                | super::voice::VoiceState::Transcribing { .. }
-        ) {
+        if self.voice.state.is_active() {
             self.status.error = Some(
                 "Stop or cancel voice capture before starting work. Review the draft before running it."
                     .to_owned(),
@@ -148,7 +142,11 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let picker = self.model_picker.read(cx);
+        if let Some(reason) = picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+        {
             self.status.error = Some(reason.to_owned());
             cx.notify();
             return;
