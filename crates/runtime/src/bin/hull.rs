@@ -16,10 +16,28 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 fn main() -> ExitCode {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if print_global_help(&args) {
+        return ExitCode::SUCCESS;
+    }
     if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }
     tokio_main()
+}
+
+fn print_global_help(args: &[String]) -> bool {
+    match args {
+        [arg] if arg == "--help" || arg == "help" => {
+            println!("{}", cli::usage());
+            true
+        }
+        [arg] if arg == "--version" => {
+            println!("hull {}", env!("CARGO_PKG_VERSION"));
+            true
+        }
+        _ => false,
+    }
 }
 
 #[tokio::main]
@@ -31,6 +49,7 @@ async fn tokio_main() -> ExitCode {
     match Box::pin(run(args)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {
+            let usage_error = message == cli::usage();
             if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")
             {
                 println!(
@@ -48,7 +67,11 @@ async fn tokio_main() -> ExitCode {
                 format!("hull: {message}")
             };
             eprintln!("{rendered}");
-            ExitCode::FAILURE
+            if usage_error {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
