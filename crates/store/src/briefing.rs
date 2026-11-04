@@ -24,6 +24,7 @@ struct Candidate {
     run: Option<RunId>,
     summary: Option<String>,
     detail: Option<String>,
+    reason: Option<String>,
     evidence: Vec<ArtifactRef>,
     tool_activity: Vec<hull_core::ToolActivitySummary>,
 }
@@ -175,6 +176,7 @@ impl Store {
                     run: candidate.run,
                     summary: candidate.summary,
                     detail: candidate.detail,
+                    reason: candidate.reason,
                     evidence: candidate.evidence,
                     tool_activity: candidate.tool_activity,
                 })
@@ -284,6 +286,7 @@ fn candidate(
         run,
         summary: None,
         detail: None,
+        reason: None,
         evidence,
         tool_activity: Vec::new(),
     }
@@ -787,7 +790,7 @@ mod tests {
                 value: DecisionValue::Text("pinned".to_owned()),
             },
             proposal: None,
-            note: None,
+            note: Some("The pinned evidence remains authoritative.".to_owned()),
         };
         store
             .answer_decision(crate::AnswerDecisionInput {
@@ -834,6 +837,14 @@ mod tests {
             .find(|item| item.kind == BriefingKind::DecisionAnswered)
             .unwrap();
         assert_eq!(answered.evidence, vec![pinned]);
+        assert_eq!(
+            answered.reason.as_deref(),
+            Some("The pinned evidence remains authoritative.")
+        );
+        assert_eq!(
+            answered.detail.as_deref(),
+            Some("Use pinned evidence · pinned")
+        );
         assert!(!answered.evidence.contains(&later));
     }
 
@@ -1050,7 +1061,8 @@ mod tests {
         assert_eq!(close_receipt.last_cursor, Some(completed.cursor));
         assert_eq!(completed.evidence, vec![evidence]);
         assert_eq!(completed.summary.as_deref(), Some("evidence task"));
-        assert_eq!(completed.detail.as_deref(), Some("completed"));
+        assert_eq!(completed.reason.as_deref(), Some("completed"));
+        assert_eq!(completed.detail, None);
     }
 
     #[test]
@@ -1251,7 +1263,8 @@ mod tests {
         assert_eq!(page.items[0].task, Some(task));
         assert_eq!(page.items[0].cursor, blocked_cursor);
         assert_eq!(page.items[0].summary.as_deref(), Some("blocked task"));
-        assert_eq!(page.items[0].detail.as_deref(), Some("waiting again"));
+        assert_eq!(page.items[0].reason.as_deref(), Some("waiting again"));
+        assert_eq!(page.items[0].detail, None);
         assert!(unblocked_cursor < page.items[0].cursor);
         assert!(page.items[0].cursor < start_cursor);
     }
