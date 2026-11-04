@@ -1,5 +1,4 @@
 use super::*;
-use crate::RecoveryStart;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
     Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, OwnerFence, ProjectId,
@@ -12,7 +11,7 @@ struct Fixture {
     _directory: tempfile::TempDir,
     database: PathBuf,
     store: Store,
-    operation: super::super::ProjectOperationPermit,
+    project: ProjectId,
     payload: ArtifactRef,
     input: RunRoutineNowInput,
 }
@@ -29,7 +28,6 @@ fn fixture() -> Fixture {
     store
         .create_seat(CommandId::new(), project, seat, "Routine seat", "worker")
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
 
     let routine = RoutineId::new();
     let at = Timestamp::now();
@@ -110,7 +108,7 @@ fn fixture() -> Fixture {
         _directory: directory,
         database,
         store,
-        operation,
+        project,
         payload,
         input,
     }
@@ -118,26 +116,15 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn run_now(&self, input: RunRoutineNowInput) -> Result<RunRoutineNowOutcome, StoreError> {
-        self.store.run_routine_now(input, &self.operation.as_ref())
+        self.store.run_routine_now(input, self.project)
     }
 
     fn admit_scheduled(
         &self,
         input: AdmitScheduledOccurrenceInput,
     ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
-        self.store
-            .admit_scheduled_occurrence(input, &self.operation.as_ref())
+        self.store.admit_scheduled_occurrence(input, self.project)
     }
-}
-
-fn operation_after_recovery(
-    store: &Store,
-    project: ProjectId,
-) -> super::super::ProjectOperationPermit {
-    if let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() {
-        recovery.finish(store).unwrap();
-    }
-    store.begin_project_operation(project).unwrap()
 }
 
 fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, RunId, OwnerFence) {
@@ -150,19 +137,16 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
         .1;
     fixture
         .store
-        .mark_wake_delivered(
-            outcome.occurrence.wake.unwrap(),
-            &fixture.operation.as_ref(),
-        )
+        .mark_wake_delivered(fixture.project, outcome.occurrence.wake.unwrap())
         .unwrap();
     let expires_at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
     let owner = fixture
         .store
         .acquire_owner(
+            routine.definition.scope.project(),
             routine.definition.target,
             holder,
             expires_at,
-            &fixture.operation.as_ref(),
         )
         .unwrap();
     let run = RunId::new();
@@ -177,7 +161,6 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
                 owner.fence,
                 Vec::new(),
             ),
-            &fixture.operation.as_ref(),
         )
         .unwrap();
     (outcome, run, owner.fence)
@@ -214,7 +197,6 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
         .store
         .create_routine_for_seat(input.clone(), run, fence)
         .unwrap();
-    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     assert_eq!(
@@ -442,7 +424,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
             deleted_at: Timestamp::now(),
         })
         .unwrap();
-    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let deleted = reopened.routine(project, routine).unwrap().unwrap();
@@ -739,13 +720,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let task = run_now.receipt.task.unwrap();
     fixture
         .store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            fence,
-            &fixture.operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
         .unwrap();
     let scheduled = scheduled_input(
         &fixture,
@@ -753,17 +728,10 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
         Timestamp::now(),
     );
 
-    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    let project = reopened
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .0;
-    let operation = operation_after_recovery(&reopened, project);
     let replay = reopened
-        .run_routine_now(fixture.input.clone(), &operation.as_ref())
+        .run_routine_now(fixture.input.clone(), fixture.project)
         .unwrap();
     assert!(!replay.newly_created);
     assert_eq!(replay.occurrence.run, Some(run));
@@ -776,7 +744,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     assert!(replay.occurrence.finished_at.is_none());
 
     let held = reopened
-        .admit_scheduled_occurrence(scheduled, &operation.as_ref())
+        .admit_scheduled_occurrence(scheduled, fixture.project)
         .unwrap();
     assert_eq!(
         held.occurrence.disposition,
@@ -807,13 +775,7 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
     let (run_now, run, fence) = start_routine_run(&fixture, "uncertain-routine-test");
     fixture
         .store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Uncertain,
-            fence,
-            &fixture.operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Uncertain, fence)
         .unwrap();
 
     let replay = fixture.run_now(fixture.input.clone()).unwrap();
@@ -892,13 +854,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
         fixture
             .store
-            .transition_run(
-                CommandId::new(),
-                run,
-                run_state,
-                fence,
-                &fixture.operation.as_ref(),
-            )
+            .transition_run(CommandId::new(), run, run_state, fence)
             .unwrap();
         let replay = fixture.run_now(fixture.input.clone()).unwrap();
         assert_eq!(replay.occurrence.run, Some(run));
@@ -938,7 +894,7 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
     let owner = fixture
         .store
-        .acquire_owner(seat, "routine-test", expiry, &fixture.operation.as_ref())
+        .acquire_owner(project, seat, "routine-test", expiry)
         .unwrap();
     fixture
         .store
@@ -954,7 +910,6 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
                 control_revision: 1,
                 expires_at: expiry,
             }),
-            &fixture.operation.as_ref(),
         )
         .unwrap();
 
@@ -1012,15 +967,9 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
         1
     );
     assert!(matches!(
-        fixture.store.claim_wake(
-            CommandId::new(),
-            project,
-            wake,
-            "routine-test",
-            now,
-            expiry,
-            &fixture.operation.as_ref(),
-        ),
+        fixture
+            .store
+            .claim_wake(CommandId::new(), project, wake, "routine-test", now, expiry,),
         Err(StoreError::HumanControlActive)
     ));
 }
@@ -1123,7 +1072,6 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
         fixture.payload
     );
 
-    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let project = reopened
@@ -1131,9 +1079,8 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
         .unwrap()
         .unwrap()
         .0;
-    let operation = operation_after_recovery(&reopened, project);
     let replayed = reopened
-        .run_routine_now(fixture.input.clone(), &operation.as_ref())
+        .run_routine_now(fixture.input.clone(), project)
         .unwrap();
     assert!(!replayed.newly_created);
     assert_eq!(replayed.receipt, original.receipt);
