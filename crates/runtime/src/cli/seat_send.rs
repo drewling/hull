@@ -320,30 +320,8 @@ pub(super) async fn send(
     let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
     let task = TaskId::new();
     let run = RunId::new();
-    let retry_options = if explicit_route_override {
-        crate::workflows::CliTaskRetryOptions::ExplicitRoute {
-            route: route.as_str().to_owned(),
-            source_revision: explicit_source_revision.clone().ok_or_else(|| {
-                CliError("explicit route override did not resolve a source revision".into())
-            })?,
-            authored_effort: effort_override,
-            authored_max_output_tokens: max_output_tokens_override,
-            effective_effort: effort,
-            effective_max_output_tokens: max_output_tokens,
-        }
-    } else {
-        crate::workflows::CliTaskRetryOptions::SeatSelected {
-            authored_effort: effort_override,
-            authored_max_output_tokens: max_output_tokens_override,
-        }
-    };
     let input = runtime
-        .write_cli_task_execution_input_artifact(
-            project,
-            task,
-            vec![message.clone()],
-            retry_options,
-        )
+        .write_task_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     if let Err(error) = runtime
         .submit(RuntimeCommand::CreateTaskWithInput {
@@ -364,7 +342,7 @@ pub(super) async fn send(
         .await
     {
         return Err(CliError(format!(
-            "task creation outcome for {task} is unknown: {error}. Check `hull task input {task}` before resubmitting the message."
+            "task creation outcome for {task} is unknown: {error}. Check the task in Hull before resubmitting the message."
         )));
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
@@ -426,89 +404,19 @@ pub(super) async fn acquire_compact_owner(
     Ok((lease.fence, holder))
 }
 
-pub(super) async fn retry(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: &str,
-    task: &str,
-) -> Result<Value, CliError> {
-    let seat = parse_id::<SeatId>(seat, "seat")?;
-    let task = parse_id::<TaskId>(task, "task")?;
-    let input = runtime
-        .retryable_cli_task_execution_input(project, task, seat)
-        .await
-        .map_err(|error| {
-            if matches!(&error, crate::RuntimeError::TaskRetryOptionsUnavailable) {
-                CliError(format!(
-                    "task {task} input is still available with `task input {task}`, but it predates safe retry-option pinning and cannot be retried without risking a different request; resubmit with `seat {seat} send` and the intended options"
-                ))
-            } else {
-                CliError(error.to_string())
-            }
-        })?;
-    let run = RunId::new();
-    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
-    match input.retry {
-        crate::workflows::CliTaskRetryOptions::SeatSelected {
-            authored_effort,
-            authored_max_output_tokens,
-        } => {
-            runtime
-                .generate_with_seat_model_selection(
-                    CommandId::new(),
-                    run,
-                    AttemptId::new(),
-                    task,
-                    scope,
-                    seat,
-                    input.messages,
-                    authored_max_output_tokens,
-                    authored_effort,
-                )
-                .await
-                .map_err(|error| generation_cli_error(error, task, seat))?;
-        }
-        crate::workflows::CliTaskRetryOptions::ExplicitRoute {
-            route,
-            source_revision,
-            effective_effort,
-            effective_max_output_tokens,
-            ..
-        } => {
-            runtime
-                .submit(RuntimeCommand::Generate {
-                    command_id: CommandId::new(),
-                    run,
-                    attempt: AttemptId::new(),
-                    task,
-                    scope,
-                    owner: seat,
-                    route: hull_providers::RouteId::from(route.as_str()),
-                    route_source: source_revision,
-                    messages: input.messages,
-                    max_output_tokens: effective_max_output_tokens,
-                    effort: effective_effort,
-                })
-                .await
-                .map_err(|error| generation_cli_error(error, task, seat))?;
-        }
-    }
-    Ok(json!({ "seat": seat, "task": task, "run": run, "retried": true }))
-}
-
 fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
     match error {
         crate::RuntimeError::SeatModelRouteUnavailable
         | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
-            "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Inspect it with `task input {task}` and retry this same task with `seat {seat} retry {task}` after correcting the route."
+            "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Correct the route, then resubmit the message with `seat {seat} send`."
         )),
         crate::RuntimeError::ProviderRoutePreflight(
             hull_providers::ProviderError::MissingOAuthProfile,
         ) => CliError(format!(
-            "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, inspect the saved input with `task input {task}` before deciding whether to retry, then retry this same task with `seat {seat} retry {task}`."
+            "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, then resubmit the message with `seat {seat} send`."
         )),
         error => CliError(format!(
-            "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Inspect it with `task input {task}` before deciding whether to retry."
+            "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Check the run in Hull before resubmitting."
         )),
     }
 }
@@ -606,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn route_change_error_identifies_saved_task_input_and_same_task_retry() {
+    fn route_change_error_identifies_saved_task_and_confirms_no_request_was_sent() {
         let task = TaskId::new();
         let seat = super::super::SeatId::new();
         let message =
@@ -616,8 +524,8 @@ mod tests {
         assert!(message.contains(&task.to_string()));
         assert!(message.contains("full request saved"));
         assert!(message.contains("no provider request was sent"));
-        assert!(message.contains(&format!("task input {task}")));
-        assert!(message.contains(&format!("seat {seat} retry {task}")));
+        assert!(message.contains(&format!("seat {seat} send")));
+        assert!(!message.contains(" retry "));
     }
 
     #[test]
@@ -648,7 +556,7 @@ mod tests {
             let message = generation_cli_error(error, task, seat).to_string();
 
             assert!(message.contains("execution outcome is unknown"));
-            assert!(message.contains("before deciding whether to retry"));
+            assert!(message.contains("before resubmitting"));
             assert!(!message.contains("no provider request was sent"));
         }
     }

@@ -21,7 +21,7 @@ fn check_completion_cancellation(reopen: bool) {
     let store = Store::open(directory.path().join("cancel-after-outcome.sqlite3")).unwrap();
     let project = create_project(&store, "Cancellation outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
     let effect = EffectId::new();
     store
         .record_effect_intent(
@@ -39,7 +39,7 @@ fn check_completion_cancellation(reopen: bool) {
         .mark_effect_dispatched(CommandId::new(), effect, fence)
         .unwrap();
     store
-        .declare_work_completed_with_permit(
+        .declare_work_completed(
             CommandId::new(),
             task,
             item,
@@ -49,15 +49,13 @@ fn check_completion_cancellation(reopen: bool) {
             fence,
             "Work completed before the run was cancelled".to_owned(),
             Vec::new(),
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref()),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
         Err(StoreError::InvalidTransition)
     ));
     if reopen {
-        drop(operation);
         drop(store);
         check_completion_settlement_after_reopen(
             &directory.path().join("cancel-after-outcome.sqlite3"),
@@ -77,7 +75,7 @@ fn check_completion_cancellation(reopen: bool) {
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref())
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
         .unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(
@@ -107,7 +105,7 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Declared cancellation project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     let effect = EffectId::new();
     store
@@ -130,7 +128,7 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
     let command_id = CommandId::new();
     let reason = "The requested scope is no longer needed";
     let receipt = store
-        .declare_work_cancelled_with_permit(
+        .declare_work_cancelled(
             command_id,
             task,
             item,
@@ -140,7 +138,6 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
             fence,
             reason.to_owned(),
             Vec::new(),
-            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(receipt.task, Some(task));
@@ -184,7 +181,7 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
         media_type: Some("text/plain".to_owned()),
     };
     assert!(matches!(
-        store.declare_work_completed_with_permit(
+        store.declare_work_completed(
             CommandId::new(),
             task,
             item,
@@ -194,7 +191,6 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
             fence,
             "Must not complete after cancellation".to_owned(),
             Vec::new(),
-            &operation.as_ref(),
         ),
         Err(StoreError::WorkAlreadyCancelled)
     ));
@@ -257,7 +253,6 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
     assert_eq!(recovery.effects[0].effect, effect);
     assert_eq!(recovery.effects[0].state, hull_store::EffectState::Unknown);
 
-    drop(operation);
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let snapshot = reopened.work_snapshot(project, task, 10).unwrap();
@@ -300,10 +295,10 @@ fn cancellation_remains_current_after_evidence_attachment_and_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Cancellation evidence project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     store
-        .declare_work_cancelled_with_permit(
+        .declare_work_cancelled(
             CommandId::new(),
             task,
             item,
@@ -313,7 +308,6 @@ fn cancellation_remains_current_after_evidence_attachment_and_reopen() {
             fence,
             "Work is no longer needed".to_owned(),
             Vec::new(),
-            &operation.as_ref(),
         )
         .unwrap();
 
@@ -343,7 +337,6 @@ fn cancellation_remains_current_after_evidence_attachment_and_reopen() {
     assert_eq!(cancellation.revision, declaration.revision);
     assert!(cancellation.current);
 
-    drop(operation);
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let persisted = reopened.work_snapshot(project, task, 10).unwrap();
@@ -359,13 +352,13 @@ fn cancellation_declaration_rejects_a_foreign_owner_fence() {
     let store = Store::open(directory.path().join("foreign-owner.sqlite3")).unwrap();
     let project = create_project(&store, "Foreign owner project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, _, operation) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _) = start_run(&store, project, owner);
     let foreign_owner = SeatId::new();
     create_seat(&store, project, foreign_owner);
     let foreign_fence = acquire_fence(&store, project, foreign_owner);
 
     assert!(matches!(
-        store.declare_work_cancelled_with_permit(
+        store.declare_work_cancelled(
             CommandId::new(),
             task,
             item,
@@ -375,7 +368,6 @@ fn cancellation_declaration_rejects_a_foreign_owner_fence() {
             foreign_fence,
             "Not this seat's run".to_owned(),
             Vec::new(),
-            &operation.as_ref(),
         ),
         Err(StoreError::WrongOwner)
     ));
@@ -393,9 +385,8 @@ fn cancellation_storage_and_work_survive_current_schema_reopen() {
     let database = directory.path().join("schema-49.sqlite3");
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Migration project");
-    let (task, _, _, _, _, operation) = start_run(&store, project, SeatId::new());
+    let (task, _, _, _, _) = start_run(&store, project, SeatId::new());
     let before = store.work_snapshot(project, task, 10).unwrap();
-    drop(operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -405,9 +396,6 @@ fn cancellation_storage_and_work_survive_current_schema_reopen() {
     drop(reopened);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
     let has_table: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_cancellations')",
@@ -415,7 +403,6 @@ fn cancellation_storage_and_work_survive_current_schema_reopen() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, hull_store::CURRENT_SCHEMA_VERSION);
     assert!(has_table);
 }
 

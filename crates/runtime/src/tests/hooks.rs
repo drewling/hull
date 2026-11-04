@@ -384,6 +384,157 @@ async fn user_prompt_submit_json_block_prevents_provider_dispatch() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn user_prompt_submit_context_with_secret_word_reaches_provider_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let additional_context = "This ordinary context mentions secret behavior for the agent.";
+    let output = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": additional_context
+        }
+    })
+    .to_string();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{
+                        "type": "command",
+                        "command": format!("cat >/dev/null; printf '%s' '{output}'")
+                    }]
+                }]
+            }
+        }),
+    );
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run_id = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run_id,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Use the hook context",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert!(requests.lock().unwrap().iter().flatten().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains(additional_context))
+        })
+    }));
+    let transcript = runtime.load_transcript_history(run_id).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| {
+        let ContentBlock::ToolResult(result) = block else {
+            return false;
+        };
+        let ToolOutcome::Success { content } = result.outcome() else {
+            return false;
+        };
+        content.iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("[redacted sensitive hook output]")
+                    && !text.contains(additional_context))
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn user_prompt_submit_failure_reports_status_and_redacts_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{
+                        "type": "command",
+                        "command": "printf '%s' '{}'; printf '%s\\n' 'API_TOKEN=TOPSECRET' >&2; exit 7"
+                    }]
+                }]
+            }
+        }),
+    );
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run_id = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let result = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run_id,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Exercise hook failure diagnostics",
+            Some(32),
+        ))
+        .await;
+
+    let Err(RuntimeError::HookFailed(detail)) = result else {
+        panic!("expected a detailed UserPromptSubmit hook failure");
+    };
+    assert!(detail.contains("exit Some(7)"));
+    assert!(detail.contains("[redacted sensitive hook output]"));
+    assert!(!detail.contains("TOPSECRET"));
+    assert!(requests.lock().unwrap().is_empty());
+    let transcript = runtime.load_transcript_history(run_id).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("Hook diagnostic")
+                    && text.contains("exit Some(7)")
+                    && text.contains("[redacted sensitive hook output]")
+                    && !text.contains("TOPSECRET"))
+        })
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn user_prompt_submit_hook_receives_prompt_beyond_64_kib() {

@@ -856,7 +856,6 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::{AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError};
-    use crate::ProjectOperationPermit;
     use hull_core::{
         Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
         CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, OwnerFence,
@@ -867,7 +866,6 @@ mod tests {
 
     struct RunningRun {
         _directory: TempDir,
-        operation: ProjectOperationPermit,
         store: Store,
         project: ProjectId,
         seat: SeatId,
@@ -898,14 +896,12 @@ mod tests {
                 seat,
             )
             .unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "checkpoint-admission-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -924,7 +920,6 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
-                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -941,12 +936,10 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation_ref,
             )
             .unwrap();
         RunningRun {
             _directory: directory,
-            operation,
             store,
             project,
             seat,
@@ -1042,8 +1035,6 @@ mod tests {
         attempt_state: AttemptState,
         run_state: RunState,
     ) -> (RunId, AttemptId) {
-        let source_operation = running.store.begin_project_operation(project).unwrap();
-        let source_operation_ref = source_operation.as_ref();
         let task = TaskId::new();
         running
             .store
@@ -1062,10 +1053,10 @@ mod tests {
             running
                 .store
                 .acquire_owner(
+                    project,
                     seat,
                     "checkpoint-source-test",
                     Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                    &source_operation_ref,
                 )
                 .unwrap()
                 .fence
@@ -1086,7 +1077,6 @@ mod tests {
                     source_fence,
                     vec![revision.clone()],
                 ),
-                &source_operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -1104,38 +1094,16 @@ mod tests {
                     credential_ref: None,
                 },
                 source_fence,
-                &source_operation_ref,
-            )
-            .unwrap();
-        source_operation.bind_generation(run, attempt).unwrap();
-        running
-            .store
-            .transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                attempt_state,
-                source_fence,
-                &source_operation_ref,
             )
             .unwrap();
         running
             .store
-            .transition_run(
-                CommandId::new(),
-                run,
-                run_state,
-                source_fence,
-                &source_operation_ref,
-            )
+            .transition_attempt(CommandId::new(), run, attempt, attempt_state, source_fence)
             .unwrap();
-        if run_state == RunState::Uncertain {
-            drop(source_operation);
-        } else {
-            source_operation
-                .complete_generation(&running.store)
-                .unwrap();
-        }
+        running
+            .store
+            .transition_run(CommandId::new(), run, run_state, source_fence)
+            .unwrap();
         (run, attempt)
     }
 
@@ -1268,13 +1236,11 @@ mod tests {
 
         let RunningRun {
             _directory: directory,
-            operation,
             store,
             project,
             seat,
             ..
         } = running;
-        drop(operation);
         drop(store);
         let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         assert_eq!(
@@ -1391,103 +1357,6 @@ mod tests {
                 .count(),
             1,
             "receipt replay must not append a second event"
-        );
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_a_different_run_under_the_same_project_permit() {
-        let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
-        let (other_run, other_attempt) = source_run_with_state(
-            &running,
-            running.project,
-            running.seat,
-            AttemptState::Completed,
-            RunState::Completed,
-        );
-        let mut input = admission_input(&running, 0, &snapshot);
-        input.authority_run = other_run;
-        input.authority_attempt = other_attempt;
-
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-    }
-
-    #[test]
-    fn checkpoint_invalidation_replay_validates_authority_run_project_first() {
-        let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcript_snapshot(running.run)
-            .unwrap();
-        let admitted = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
-        let input = invalidation_input(
-            &running,
-            admitted.revision,
-            Some(admitted.checkpoint_hash.clone()),
-            admitted.revision,
-            admitted.checkpoint_hash,
-            CommandId::new(),
-        );
-        let receipt = invalidate_checkpoint(&running, &input).unwrap();
-
-        let same_project_seat = running.seat;
-        let (same_project_run, same_project_attempt) = source_run_with_state(
-            &running,
-            running.project,
-            same_project_seat,
-            AttemptState::Completed,
-            RunState::Completed,
-        );
-        let mut same_project_authority = input.clone();
-        same_project_authority.authority_run = same_project_run;
-        same_project_authority.authority_attempt = same_project_attempt;
-
-        assert!(matches!(
-            invalidate_checkpoint(&running, &same_project_authority),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        assert_eq!(
-            invalidate_checkpoint(&running, &input).unwrap(),
-            receipt,
-            "failed same-project run replay must leave the original receipt intact"
-        );
-
-        let foreign_project = ProjectId::new();
-        let foreign_seat = SeatId::new();
-        running
-            .store
-            .create_project(CommandId::new(), foreign_project, "Foreign project")
-            .unwrap();
-        running
-            .store
-            .create_seat(
-                CommandId::new(),
-                foreign_project,
-                foreign_seat,
-                "Foreign seat",
-                "worker",
-            )
-            .unwrap();
-        let (foreign_run, foreign_attempt) =
-            terminal_source_run(&running, foreign_project, foreign_seat);
-        let mut foreign_authority = input.clone();
-        foreign_authority.authority_run = foreign_run;
-        foreign_authority.authority_attempt = foreign_attempt;
-
-        assert!(matches!(
-            invalidate_checkpoint(&running, &foreign_authority),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        assert_eq!(
-            invalidate_checkpoint(&running, &input).unwrap(),
-            receipt,
-            "failed foreign-scope replay must leave the original receipt intact"
         );
     }
 
@@ -1689,7 +1558,6 @@ mod tests {
                 running.run,
                 running.attempt,
                 running.fence,
-                &running.operation.as_ref(),
             )
             .unwrap();
 
@@ -1716,22 +1584,14 @@ mod tests {
                 )
                 .unwrap();
         }
-        let replacement_operation = running
-            .store
-            .begin_project_operation(running.project)
-            .unwrap();
-        let replacement_operation_ref = replacement_operation.as_ref();
         running
             .store
             .acquire_owner(
+                running.project,
                 running.seat,
                 "replacement-owner",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &replacement_operation_ref,
             )
-            .unwrap();
-        replacement_operation
-            .complete_without_generation(&running.store)
             .unwrap();
 
         assert!(matches!(

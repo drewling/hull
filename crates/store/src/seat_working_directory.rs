@@ -454,13 +454,12 @@ mod tests {
             })
             .unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "working-directory-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-                &operation.as_ref(),
             )
             .unwrap()
             .fence;
@@ -479,7 +478,6 @@ mod tests {
                     fence,
                     vec![source.clone()],
                 ),
-                &operation.as_ref(),
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -496,7 +494,6 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
 
@@ -766,11 +763,5 @@ mod tests {
                 path: None,
             }
         );
-        let version: i64 = reopened
-            .with_connection(|connection| {
-                Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
-            })
-            .unwrap();
-        assert_eq!(version, super::super::CURRENT_SCHEMA_VERSION);
     }
 }
