@@ -1717,17 +1717,17 @@ mod tests {
             DeliveryGuardState::Protected,
             "the rendered takeover request immediately protects delivery"
         );
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        test_cx.simulate_keystrokes("escape");
+        let stop_bounds = test_cx
+            .debug_bounds("seat-view-stop-run")
+            .expect("an active seat run exposes its Stop control");
+        test_cx.simulate_click(stop_bounds.center(), Modifiers::default());
         test_cx
             .condition(&view, |_, _| cancelled_streams.load(Ordering::SeqCst) == 1)
             .await;
         assert_eq!(
             cancelled_streams.load(Ordering::SeqCst),
             1,
-            "Escape drops the active provider stream"
+            "Stop cancels the active provider stream"
         );
         assert!(tokio_runtime.block_on(initial_generate).unwrap().is_err());
         let stopped = tokio_runtime
