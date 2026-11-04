@@ -851,22 +851,6 @@ fn admit_first_generate(
             wake.input.content_hash.clone(),
         ));
     }
-    if let Some(message) = seat_message {
-        return store.admit_seat_message(
-            command_id,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &scope,
-            sources,
-            owner,
-            &holder,
-            expiry,
-            &message,
-        );
-    }
-
     if let Some(selection) = seat_model_admission {
         return store.admit_generate_with_seat_model(
             command_id,
@@ -883,8 +867,24 @@ fn admit_first_generate(
                 selection: &selection,
                 held: held_submission.as_ref(),
                 wake: wake_admission.as_ref(),
-                seat_message: None,
+                seat_message: seat_message.as_ref(),
             },
+        );
+    }
+
+    if let Some(message) = seat_message {
+        return store.admit_seat_message(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            sources,
+            owner,
+            &holder,
+            expiry,
+            &message,
         );
     }
 

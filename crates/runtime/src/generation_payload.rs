@@ -92,7 +92,6 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
     }
     if input.use_seat_model_selection
         && (input.retry_interrupted
-            || input.seat_message.is_some()
             || input.held_submission.is_some()
             || input.route_plan.is_some())
     {
@@ -166,7 +165,19 @@ pub(super) fn encode_decision_retry(
 }
 
 fn encode_seat_model_selection(input: &GenerateInnerInput) -> serde_json::Result<Vec<u8>> {
-    if let Some(wake) = input.wake_admission.as_ref() {
+    if let Some(seat_message) = input.seat_message.as_ref() {
+        serde_json::to_vec(&(
+            "deliver_seat_message_with_seat_model_v1",
+            input.run,
+            input.attempt,
+            input.task,
+            &input.scope,
+            input.owner,
+            &input.messages,
+            input.max_output_tokens,
+            seat_message,
+        ))
+    } else if let Some(wake) = input.wake_admission.as_ref() {
         serde_json::to_vec(&(
             "dispatch_wake_with_seat_model_v1",
             wake,
