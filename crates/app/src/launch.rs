@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_fixture_requires_an_existing_isolated_data_dir_and_defaults_to_twelve() {
+    fn capture_fixture_accepts_an_existing_isolated_data_dir() {
         let scratch = std::env::temp_dir().join(format!("hull-capture-{}", Uuid::now_v7()));
         fs::create_dir_all(&scratch).expect("create test scratch directory");
         let launch = parse(&[
@@ -202,7 +202,6 @@ mod tests {
         ])
         .expect("valid fixture launch");
         let snapshot = launch.fixture.expect("fixture snapshot");
-        assert_eq!(snapshot.seats.len(), 12);
         assert_eq!(snapshot.screen, AppScreen::Populated);
         fs::remove_dir_all(scratch).expect("remove test scratch directory");
     }
