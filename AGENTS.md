@@ -62,7 +62,8 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Pull requests
 
-- Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.  **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the machinery check (the diff does what the title says and no more: no unrequested layers, files, settings or state), and, for UI PRs, the designer's rubric score passes. Nothing else blocks. Crash, race and data-loss worries are notes, not blockers.
+- Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
+- **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the designer's rubric score passes. Nothing else blocks. Crash, race and data-loss worries are notes, not blockers.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
@@ -71,7 +72,11 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
 - Tick the slice's `PROGRESS.md` box in the same PR when it finishes one. A slice is done when its SPEC boxes are ticked or cut.
-- The reviewer does the machinery check on every PR. On UI PRs, design-designer scores the whole touched screen, using the running app, against the reference and spec, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the designer is hyper critical. A slice-named test file or leftover dead code is a note, not a block.
+- The reviewer reviews the code of every PR and blocks on any of these:
+  - **Machinery:** the diff does more than the title says (unrequested layers, files, settings or state).
+  - **Duplication:** it adds a helper, type, component or path that already exists in the codebase instead of reusing or extending it. Name the existing one.
+  - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code left behind).
+- On UI PRs, design-designer scores the whole touched screen, using the running app, against the reference and spec, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the designer is hyper critical. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
 
@@ -106,7 +111,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - Fix concrete friction at the simplest existing seam. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Seats never wait on each other. If blocked, pick the next independent step.
 - Only the lead sends orders. One message, one owner, one outcome.
-- Process is build, check, one review (plus the designer's rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
+- Process is build, check, one code review (plus the designer's rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 - Changing tool behaviour (jcode, OpenRig, herdr forks) needs a before and after measurement from real logs.
 
