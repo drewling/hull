@@ -216,6 +216,20 @@ impl Provider for ManualSummaryProvider {
                         matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent"))
                     })
                 }), "the pinned chat task input must be included in compact history");
+                assert_eq!(
+                    messages
+                        .iter()
+                        .flat_map(Message::content)
+                        .filter(|block| matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent")))
+                        .count(),
+                    1,
+                    "the task input must not be repeated for each completed run"
+                );
+                assert!(messages.iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Earlier completed run transcript"))
+                    })
+                }), "transcript records from an earlier run of the task must be included");
             }
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
@@ -629,6 +643,80 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         .acquire_owner(project, seat, holder.clone(), expires_at)
         .await
         .unwrap();
+    let earlier_run = RunId::new();
+    let earlier_attempt = AttemptId::new();
+    let earlier_scope = Scope::new(project, None, None).unwrap();
+    let earlier_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"keep the migration reversible"),
+    );
+    runtime
+        .store_call(move |store| {
+            store.begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    earlier_run,
+                    task,
+                    earlier_scope,
+                    lease.fence,
+                    vec![earlier_revision.clone()],
+                ),
+            )?;
+            store.start_attempt(
+                CommandId::new(),
+                earlier_run,
+                earlier_attempt,
+                AttemptRouteSnapshot {
+                    provider: "scripted".into(),
+                    route: "scripted-route".into(),
+                    model: "test-model".into(),
+                    source_revision: earlier_revision,
+                    credential_ref: None,
+                },
+                lease.fence,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    runtime
+        .persist_transcript(
+            project,
+            earlier_run,
+            earlier_attempt,
+            1,
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Earlier completed run transcript: preserve the staged cutover decision."
+                        .into(),
+                }],
+            ),
+            lease.fence,
+            project,
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                earlier_run,
+                earlier_attempt,
+                AttemptState::Completed,
+                lease.fence,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                earlier_run,
+                RunState::Completed,
+                lease.fence,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"keep the migration reversible"),
@@ -783,10 +871,23 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         .load_completed_chat_history(project, seat, task)
         .await
         .unwrap();
+    for turn in [
+        "Earlier completed run transcript",
+        "Next, verify rollback against the staging snapshot.",
+    ] {
+        assert!(
+            history.iter().any(|message| {
+                message.content().iter().any(
+                    |block| matches!(block, ContentBlock::Text { text } if text.contains(turn)),
+                )
+            }),
+            "completed transcript turn is missing from chat history: {turn}"
+        );
+    }
     assert_eq!(
         history.len(),
-        source_history.len() + 2,
-        "chat history keeps the authored intent and one transcript-backed summary"
+        source_history.len() + 3,
+        "chat history keeps the authored intent, both run transcripts, and one transcript-backed summary"
     );
     let transcript_summary = history
         .iter()
