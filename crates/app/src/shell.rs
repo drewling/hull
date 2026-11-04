@@ -517,7 +517,6 @@ impl AppShell {
                             shell.snapshot = AppSnapshot {
                                 screen: AppScreen::NoProject,
                                 project_name: None,
-                                recent_projects: Vec::new(),
                                 seats: Vec::new(),
                             };
                             shell.set_destination(AppDestination::ProjectHome, cx);
