@@ -658,7 +658,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     content.push(json!({
                         "type":"tool_use",
                         "id":id,
-                        "name":call.name(),
+                        "name":wire_tool_name(call.name()),
                         "input":call.arguments(),
                     }));
                 }
