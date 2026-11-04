@@ -1,27 +1,53 @@
 #!/bin/sh
-# Red staging run: file one rig queue item to main-lead with the run URL, the
-# head commit author and what failed. Skips the item when the failure matches
-# the last one filed (the state file is cleared when staging goes green).
+# Red staging run: file ONE rig queue item to the seat that landed the head commit,
+# none more while staging stays red. The next green run closes it ("clear").
+# The seat comes from the PR branch prefix (seat/name), else main-lead. If the item
+# is still open after 30 minutes, a later red run pings main-lead once.
 # Usage: ci-notify-red <sha> <run-url> [log ...]
+#        ci-notify-red clear <sha>
 set -u
+export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
+state="$HOME/.hull-ci-red-item"   # lines: qitem id, epoch filed, escalated flag
+
+if [ "$1" = clear ]; then
+    [ -f "$state" ] || exit 0
+    id=$(sed -n 1p "$state")
+    rig queue update "$id" --state done --closure-reason no-follow-on \
+        --resolution "Staging is green again at ${2%"${2#????????}"}" || true
+    rm -f "$state"
+    exit 0
+fi
+
 sha=$1
 url=$2
 shift 2
-export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
 
-author=$(git log -1 --format='%an' "$sha")
 failed=$(for f in "$@"; do [ -f "$f" ] && grep -E '^test .* FAILED' "$f"; done | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
 errors=$(for f in "$@"; do [ -f "$f" ] && grep -E '^error(\[E[0-9]+\])?:' "$f"; done | sort -u | head -5)
 what="${failed:+Failing tests: $failed. }${errors:+Errors: $errors. }"
 [ -n "$what" ] || what="Nothing parsed from the logs (fmt or setup failed). "
 
-state="$HOME/.hull-ci-last-red"
-if [ "$(cat "$state" 2>/dev/null)" = "$what" ]; then
-    echo "same failure as the last item, not filing another"
+if [ -f "$state" ]; then
+    filed=$(sed -n 2p "$state")
+    if [ -z "$(sed -n 3p "$state")" ] && [ $(( $(date +%s) - filed )) -gt 1800 ]; then
+        echo escalated >> "$state"
+        rig send main-lead@hull "Staging has been red for 30+ minutes and item $(sed -n 1p "$state") is still open. Latest failing run: ${url}. ${what}"
+    else
+        echo "an item is already open for this red streak, not filing another"
+    fi
     exit 0
 fi
-printf '%s' "$what" > "$state"
 
-rig queue create --source review-reviewer@hull --destination main-lead@hull \
+branch=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[0].head.ref' 2>/dev/null)
+seat=${branch%%/*}
+case "$seat" in
+    core-*|ui-*|design-*|review-*|product-*) dest="$seat@hull" ;;
+    *) dest="main-lead@hull" ;;
+esac
+dest=${CI_RED_DEST:-$dest}
+
+id="ci-red-${sha%"${sha#????????}"}"
+rig queue create --id "$id" --source review-reviewer@hull --destination "$dest" \
     --summary "Staging is red at ${sha%"${sha#????????}"}" \
-    --body "Staging run on ${sha} failed: ${url}. Head commit author: ${author}. ${what}Main stays at its last green commit until a run passes."
+    --body "Staging run on ${sha} failed: ${url}. Your PR (${branch:-unknown}) landed this commit. ${what}Main stays at its last green commit until a run passes. This item closes itself when staging is green." \
+    && printf '%s\n%s\n' "$id" "$(date +%s)" > "$state"
