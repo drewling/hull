@@ -599,6 +599,14 @@ impl AppShell {
             if let Some(view) = &self.seat_view {
                 view.update(cx, |view, cx| {
                     view.set_target(data, target, seat.clone(), window, cx);
+                    for envelope in &projection.page.events {
+                        if envelope.scope.project() == Some(project)
+                            && let hull_core::DomainEvent::RunTransitioned { run, state } =
+                                &envelope.event
+                        {
+                            view.apply_run_transition(target, *run, *state, cx);
+                        }
+                    }
                     if projection_is_current
                         && let Some(plan) =
                             projection.home.todo_plans.as_ref().ok().and_then(|plans| {

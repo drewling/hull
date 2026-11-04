@@ -11,8 +11,8 @@ use crate::voice_capture::VoiceHost;
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
-    CommandId, ControlHolderId, RunId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
-    ViewAvailability,
+    CommandId, ControlHolderId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView,
+    UsageCoverage, ViewAvailability,
 };
 use hull_runtime::ControlLease;
 
@@ -31,6 +31,15 @@ pub(crate) struct SeatViewTarget {
     pub project: hull_core::ProjectId,
     pub seat: hull_core::SeatId,
     pub epoch: u64,
+}
+
+#[derive(Clone)]
+struct PendingSentDraft {
+    target: SeatViewTarget,
+    run: RunId,
+    text: String,
+    voice_revision: u64,
+    send_generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -130,6 +139,8 @@ pub(crate) struct SeatView {
     window_handle: gpui::AnyWindowHandle,
     model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
+    composer_send_generation: u64,
+    pending_sent_draft: Option<PendingSentDraft>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
     voice: crate::voice_capture::VoiceCapture,
@@ -271,6 +282,7 @@ impl SeatView {
     ) -> Self {
         let initial_draft = crate::voice_preferences::load_seat_composer_draft(
             &draft_preferences_path,
+            data.data_dir(),
             target.project,
             target.seat,
         )
@@ -319,6 +331,7 @@ impl SeatView {
                 }
                 if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
                     &view.draft_preferences_path,
+                    view.data.data_dir(),
                     view.target.project,
                     view.target.seat,
                     &raw_text,
@@ -388,6 +401,8 @@ impl SeatView {
             window_handle,
             model_picker,
             composer_sending: false,
+            composer_send_generation: 0,
+            pending_sent_draft: None,
             stop_requested_for: None,
             stop_error: None,
             voice: crate::voice_capture::VoiceCapture::default(),
@@ -430,6 +445,8 @@ impl SeatView {
             self.cancel_voice_capture(cx);
             self.voice_target_id = hull_core::VoiceTargetId::new();
             self.voice_revision = 0;
+            self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
+            self.pending_sent_draft = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -445,6 +462,7 @@ impl SeatView {
             self.composer_notice = None;
             let draft = crate::voice_preferences::load_seat_composer_draft(
                 &self.draft_preferences_path,
+                data.data_dir(),
                 target.project,
                 target.seat,
             )
@@ -504,6 +522,28 @@ impl SeatView {
         self.transcript.update(cx, |transcript, cx| {
             transcript.refresh_from_durable_event(cx);
         });
+    }
+
+    pub(crate) fn apply_run_transition(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        state: RunState,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || state != RunState::Completed {
+            return;
+        }
+        let Some(pending) = self
+            .pending_sent_draft
+            .as_ref()
+            .filter(|pending| pending.target == target && pending.run == run)
+            .cloned()
+        else {
+            return;
+        };
+        self.pending_sent_draft = None;
+        self.clear_submitted_draft(&pending, cx);
     }
 
     pub(crate) fn refresh_model_selection(
@@ -914,7 +954,8 @@ impl SeatView {
     }
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
-        let message = self.editor.read(cx).value().trim().to_owned();
+        let submitted_draft = self.editor.read(cx).value().to_string();
+        let message = submitted_draft.trim().to_owned();
         if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
             return;
         }
@@ -936,63 +977,132 @@ impl SeatView {
         {
             return;
         }
+        let run = RunId::new();
+        self.record_pending_sent_draft(self.target, run, submitted_draft);
         self.composer_sending = true;
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
         let seat = self.seat.clone();
         let target = self.target;
+        let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.send_seat_message(seat, message).await;
-            let _ = window_handle.update(cx, |_, window, cx| {
+            let result = data.send_seat_message(seat, message, submitted_run).await;
+            let _ = window_handle.update(cx, |_, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if this.target != target {
                         return;
                     }
-                    this.apply_send_result(result, window, cx);
+                    this.apply_send_result(result, submitted_run, cx);
                 });
             });
         }));
         cx.notify();
     }
 
+    fn record_pending_sent_draft(&mut self, target: SeatViewTarget, run: RunId, text: String) {
+        self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
+        self.pending_sent_draft = Some(PendingSentDraft {
+            target,
+            run,
+            text,
+            voice_revision: self.voice_revision,
+            send_generation: self.composer_send_generation,
+        });
+    }
+
     fn apply_send_result(
         &mut self,
         result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
-        window: &mut Window,
+        run: RunId,
         cx: &mut Context<Self>,
     ) {
         self.composer_sending = false;
         match result {
             Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
-                self.clear_sent_editor(window, cx);
+                if let Some(pending) = self
+                    .pending_sent_draft
+                    .as_mut()
+                    .filter(|pending| pending.run == run)
+                {
+                    pending.run = started.run;
+                }
                 self.attach_started_run(started, None, cx);
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
-                self.clear_sent_editor(window, cx);
+                self.discard_pending_sent_draft(run);
                 self.composer_notice = Some(
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
-                self.clear_sent_editor(window, cx);
+                self.discard_pending_sent_draft(run);
                 self.composer_error =
                     Some("Message saved and waiting for delivery to resume.".to_owned());
             }
-            Err(error) => self.composer_error = Some(error),
+            Err(error) => {
+                self.discard_pending_sent_draft(run);
+                self.composer_error = Some(error);
+            }
         }
         cx.notify();
     }
 
-    fn clear_sent_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, editor_cx| {
-            editor.set_value(String::new(), window, editor_cx);
-        });
-        self.clear_voice_draft_after_send();
+    fn discard_pending_sent_draft(&mut self, run: RunId) {
+        if self
+            .pending_sent_draft
+            .as_ref()
+            .is_some_and(|pending| pending.run == run)
+        {
+            self.pending_sent_draft = None;
+        }
     }
 
-    fn clear_voice_draft_after_send(&mut self) {
+    fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
+        if self.target != pending.target
+            || self.composer_send_generation != pending.send_generation
+            || self.voice_revision != pending.voice_revision
+            || self.voice.state.is_active()
+            || self.editor.read(cx).value().as_str() != pending.text
+        {
+            return;
+        }
+
+        let entity = cx.entity();
+        let editor = self.editor.clone();
+        let window_handle = self.window_handle;
+        let pending = pending.clone();
+        cx.defer(move |cx| {
+            let result = window_handle.update(cx, |_, window, cx| {
+                let text_matches = editor.update(cx, |editor, editor_cx| {
+                    gpui::EntityInputHandler::marked_text_range(editor, window, editor_cx).is_none()
+                        && editor.value().as_str() == pending.text
+                });
+                if !text_matches {
+                    return;
+                }
+
+                let can_clear = entity.update(cx, |view, _| {
+                    view.target == pending.target
+                        && view.composer_send_generation == pending.send_generation
+                        && view.voice_revision == pending.voice_revision
+                        && !view.voice.state.is_active()
+                });
+                if can_clear {
+                    entity.update(cx, |view, _| view.clear_voice_draft_after_completion());
+                    editor.update(cx, |editor, editor_cx| {
+                        editor.set_value(String::new(), window, editor_cx);
+                    });
+                }
+            });
+            if let Err(error) = result {
+                tracing::warn!(%error, "Seat composer window was unavailable after run completion");
+            }
+        });
+    }
+
+    fn clear_voice_draft_after_completion(&mut self) {
         self.voice.state = crate::voice_capture::VoiceState::Idle;
         self.voice.context = None;
         self.voice.reset_draft();
@@ -1041,7 +1151,8 @@ mod tests {
     use hull_core::{
         Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
         HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
-        ProjectRelativePath, QueueItemId, Role, RunId, Scope, SourceRevision, ViewAvailability,
+        ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SourceRevision,
+        ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -1127,7 +1238,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn seat_send_failure_preserves_text_then_success_clears(test_cx: &mut gpui::TestAppContext) {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer or voice work."
+    )]
+    fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.executor().allow_parking();
         test_cx.update(gpui_kit::init);
         let root = tempfile::tempdir().unwrap();
@@ -1145,6 +1262,7 @@ mod tests {
             SeatViewFocusHarness { view }
         });
         let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let failed_run = RunId::new();
 
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -1155,7 +1273,13 @@ mod tests {
                 view.voice.state = crate::voice_capture::VoiceState::Draft;
                 view.voice.previous_text = Some("prior draft".to_owned());
                 view.voice.inserted_text = Some("spoken words".to_owned());
-                view.apply_send_result(Err("temporary send failure".to_owned()), window, cx);
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned());
+                view.apply_send_result(Err("temporary send failure".to_owned()), failed_run, cx);
                 assert!(matches!(
                     view.voice.state,
                     crate::voice_capture::VoiceState::Draft
@@ -1167,12 +1291,31 @@ mod tests {
                 view.composer_sending = true;
                 view.apply_send_result(
                     Ok(crate::shell::runtime_data::SeatMessageResult::Compacted),
-                    window,
+                    failed_run,
                     cx,
                 );
 
-                assert_eq!(view.editor.read(cx).value(), "");
+                assert_eq!(view.editor.read(cx).value(), "spoken words");
                 assert!(!view.composer_sending);
+                assert!(matches!(
+                    view.voice.state,
+                    crate::voice_capture::VoiceState::Draft
+                ));
+                assert_eq!(view.voice.previous_text.as_deref(), Some("prior draft"));
+                assert_eq!(view.voice.inserted_text.as_deref(), Some("spoken words"));
+                assert!(view.voice.context.is_none());
+
+                let completed_run = RunId::new();
+                view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned());
+                view.apply_run_transition(target, completed_run, RunState::Failed, cx);
+                assert_eq!(view.editor.read(cx).value(), "spoken words");
+                view.apply_run_transition(target, completed_run, RunState::Completed, cx);
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.editor.read(cx).value(), "");
                 assert!(matches!(
                     view.voice.state,
                     crate::voice_capture::VoiceState::Idle
@@ -1180,6 +1323,71 @@ mod tests {
                 assert!(view.voice.previous_text.is_none());
                 assert!(view.voice.inserted_text.is_none());
                 assert!(view.voice.context.is_none());
+            });
+        });
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("submitted text", window, editor_cx);
+                });
+            });
+        });
+        window.run_until_parked();
+        let edited_run = RunId::new();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.record_pending_sent_draft(target, edited_run, "submitted text".to_owned());
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("newer draft", window, editor_cx);
+                });
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.apply_run_transition(target, edited_run, RunState::Completed, cx);
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.editor.read(cx).value(), "newer draft");
+            });
+        });
+
+        let voice_run = RunId::new();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("submitted before capture", window, editor_cx);
+                });
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.record_pending_sent_draft(
+                    target,
+                    voice_run,
+                    "submitted before capture".to_owned(),
+                );
+            });
+        });
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.apply_run_transition(target, voice_run, RunState::Completed, cx);
+                view.voice.state = crate::voice_capture::VoiceState::Starting;
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.editor.read(cx).value(), "submitted before capture");
+                assert!(matches!(
+                    view.voice.state,
+                    crate::voice_capture::VoiceState::Starting
+                ));
             });
         });
 
@@ -1933,7 +2141,7 @@ mod tests {
         test_cx.update(gpui_kit::init);
         let directory = TempDir::new().unwrap();
         let runtime = Runtime::new(
-            Store::open(directory.path().join("seat-draft.sqlite")).unwrap(),
+            Store::open(directory.path().join("hull.sqlite")).unwrap(),
             directory.path().join("artifacts"),
             vec![],
             vec![],
@@ -1950,11 +2158,12 @@ mod tests {
             seat: seat_id,
             epoch: 1,
         };
-        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
             runtime.clone(),
             tokio_runtime.handle().clone(),
             project,
             "Draft proof",
+            directory.path().to_path_buf(),
         );
         let mut seat = seat_view_with_route(ViewAvailability::Available(None));
         seat.project = project;
@@ -1994,6 +2203,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 project,
                 seat_id,
             )
@@ -2005,6 +2215,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 project,
                 hull_core::SeatId::new(),
             )
@@ -2016,6 +2227,7 @@ mod tests {
         assert_eq!(
             crate::voice_preferences::load_seat_composer_draft(
                 &preferences_path,
+                Some(directory.path()),
                 hull_core::ProjectId::new(),
                 seat_id,
             )
@@ -2053,6 +2265,127 @@ mod tests {
             assert_eq!(view.editor.read(cx).value(), draft_text);
             assert_eq!(view.control, ControlPresentation::Observing);
         });
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This verifies that scratch stores with shared IDs do not share composer drafts."
+    )]
+    fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = TempDir::new().unwrap();
+        let first_data_dir = root.path().join("scratch-one");
+        let second_data_dir = root.path().join("scratch-two");
+        std::fs::create_dir_all(&first_data_dir).unwrap();
+        std::fs::create_dir_all(&second_data_dir).unwrap();
+        let first_runtime = Runtime::new(
+            Store::open(first_data_dir.join("hull.sqlite")).unwrap(),
+            first_data_dir.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let second_runtime = Runtime::new(
+            Store::open(second_data_dir.join("hull.sqlite")).unwrap(),
+            second_data_dir.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let first_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            first_runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Scratch one",
+            first_data_dir.clone(),
+        );
+        let second_data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            second_runtime.clone(),
+            tokio_runtime.handle().clone(),
+            project,
+            "Scratch two",
+            second_data_dir.clone(),
+        );
+        let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+        seat.project = project;
+        seat.seat = seat_id;
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let preferences_path = root.path().join("shared-preferences/preferences.json");
+        let draft_text = "only in scratch one";
+
+        let (first_view, first_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                first_data.clone(),
+                None,
+                target,
+                seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        first_window.simulate_input(draft_text);
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                Some(&first_data_dir),
+                project,
+                seat_id,
+            )
+            .unwrap()
+            .as_deref(),
+            Some(draft_text)
+        );
+        assert_eq!(
+            crate::voice_preferences::load_seat_composer_draft(
+                &preferences_path,
+                Some(&second_data_dir),
+                project,
+                seat_id,
+            )
+            .unwrap(),
+            None,
+            "the same project and seat IDs in a separate data directory have no saved draft"
+        );
+
+        let (second_view, second_window) = test_cx.add_window_view(|window, cx| {
+            SeatView::new_with_draft_preferences_path(
+                second_data.clone(),
+                None,
+                target,
+                seat.clone(),
+                &theme,
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        });
+        second_window.update(|_, cx| {
+            assert_eq!(second_view.read(cx).editor.read(cx).value(), "");
+        });
+
+        drop(first_view);
+        drop(second_view);
+        tokio_runtime
+            .block_on(first_runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        tokio_runtime
+            .block_on(second_runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
     }
 
     fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {

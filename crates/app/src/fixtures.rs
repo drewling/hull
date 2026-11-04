@@ -59,7 +59,6 @@ pub struct AppSeat {
 pub struct AppSnapshot {
     pub screen: AppScreen,
     pub project_name: Option<String>,
-    pub recent_projects: Vec<String>,
     pub seats: Vec<AppSeat>,
 }
 
@@ -68,7 +67,6 @@ impl AppSnapshot {
         Self {
             screen: AppScreen::Loading,
             project_name: Some(project_name),
-            recent_projects: Vec::new(),
             seats: Vec::new(),
         }
     }
@@ -77,7 +75,6 @@ impl AppSnapshot {
         Self {
             screen: AppScreen::LoadError,
             project_name: Some(project_name),
-            recent_projects: Vec::new(),
             seats: Vec::new(),
         }
     }
@@ -123,7 +120,6 @@ impl AppSnapshot {
                 AppScreen::Populated
             },
             project_name: Some(project_name),
-            recent_projects: Vec::new(),
             seats,
         }
     }
