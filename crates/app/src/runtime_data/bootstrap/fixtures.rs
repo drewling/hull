@@ -154,6 +154,9 @@ impl ComposerStartFixture {
                 has_credential_metadata: true,
             }],
         };
+        runtime
+            .set_initial_host_provider_route_settings(route_settings.clone())
+            .unwrap();
         let data = RuntimeProjectData {
             host: super::super::RuntimeHostData::for_test(
                 runtime.clone(),
