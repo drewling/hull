@@ -5,8 +5,7 @@ use hull_core::{
 };
 use hull_store::{
     CURRENT_SCHEMA_VERSION, ImportProjectDefinition, ImportProjectDefinitionSeat,
-    PortableDefinitionEntity, PrepareLeadSeatInstructionWrite, ProjectOperationPermit,
-    RecoveryStart, Store, StoreError,
+    PortableDefinitionEntity, PrepareLeadSeatInstructionWrite, Store, StoreError,
 };
 use rusqlite::Connection;
 use std::fs;
@@ -22,7 +21,6 @@ struct Fixture {
     lead: SeatId,
     run: RunId,
     fence: OwnerFence,
-    operation: ProjectOperationPermit,
     expected: hull_store::PortableSourceReference,
 }
 
@@ -79,15 +77,12 @@ fn fixture() -> Fixture {
             lead,
         )
         .expect("create lead task");
-    let operation = store
-        .begin_project_operation(project)
-        .expect("begin project operation");
     let fence = store
         .acquire_owner(
+            project,
             lead,
             "source-revision-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )
         .expect("acquire lead owner")
         .fence;
@@ -102,7 +97,6 @@ fn fixture() -> Fixture {
                 fence,
                 vec![expected.source.clone()],
             ),
-            &operation.as_ref(),
         )
         .expect("begin lead run");
 
@@ -115,7 +109,6 @@ fn fixture() -> Fixture {
         lead,
         run,
         fence,
-        operation,
         expected,
     }
 }
@@ -186,12 +179,12 @@ fn lead_instruction_write_updates_hash_at_the_same_path_and_replays_once() {
     );
     let receipt = fixture
         .store
-        .prepare_lead_seat_instruction_write(input.clone(), &fixture.operation.as_ref())
+        .prepare_lead_seat_instruction_write(input.clone())
         .expect("prepare lead instruction write");
     assert_eq!(
         fixture
             .store
-            .prepare_lead_seat_instruction_write(input, &fixture.operation.as_ref())
+            .prepare_lead_seat_instruction_write(input)
             .expect("replay same preparation"),
         receipt
     );
@@ -235,10 +228,12 @@ fn stale_expected_source_is_rejected_before_a_write_is_journaled() {
     let fixture = fixture();
     let mut stale = fixture.expected.clone();
     stale.source.content_hash = ContentHash::sha256(b"stale version");
-    let result = fixture.store.prepare_lead_seat_instruction_write(
-        command(&fixture, CommandId::new(), stale, b"new instructions"),
-        &fixture.operation.as_ref(),
-    );
+    let result = fixture.store.prepare_lead_seat_instruction_write(command(
+        &fixture,
+        CommandId::new(),
+        stale,
+        b"new instructions",
+    ));
     assert!(matches!(result, Err(StoreError::SourceRevisionChanged)));
     assert_eq!(
         fs::read(fixture.root.join("roles/lead.md")).expect("read unchanged instructions"),
@@ -261,15 +256,12 @@ fn changed_portable_reference_conflicts_without_retargeting_or_overwriting() {
     let command_id = CommandId::new();
     fixture
         .store
-        .prepare_lead_seat_instruction_write(
-            command(
-                &fixture,
-                command_id,
-                fixture.expected.clone(),
-                b"new instructions",
-            ),
-            &fixture.operation.as_ref(),
-        )
+        .prepare_lead_seat_instruction_write(command(
+            &fixture,
+            command_id,
+            fixture.expected.clone(),
+            b"new instructions",
+        ))
         .expect("prepare instruction write");
     update_reference(
         &fixture.database,
@@ -306,15 +298,12 @@ fn newer_lead_instruction_contents_survive_a_staged_write_conflict() {
     let command_id = CommandId::new();
     fixture
         .store
-        .prepare_lead_seat_instruction_write(
-            command(
-                &fixture,
-                command_id,
-                fixture.expected.clone(),
-                b"stale lead instructions",
-            ),
-            &fixture.operation.as_ref(),
-        )
+        .prepare_lead_seat_instruction_write(command(
+            &fixture,
+            command_id,
+            fixture.expected.clone(),
+            b"stale lead instructions",
+        ))
         .expect("prepare stale instruction write");
 
     let newer_instructions = b"newer authored instructions";
@@ -347,15 +336,12 @@ fn pending_staged_write_survives_current_schema_reopen() {
     let command_id = CommandId::new();
     fixture
         .store
-        .prepare_lead_seat_instruction_write(
-            command(
-                &fixture,
-                command_id,
-                fixture.expected.clone(),
-                b"new instructions",
-            ),
-            &fixture.operation.as_ref(),
-        )
+        .prepare_lead_seat_instruction_write(command(
+            &fixture,
+            command_id,
+            fixture.expected.clone(),
+            b"new instructions",
+        ))
         .expect("prepare pending staged write");
 
     let database = fixture.database.clone();
@@ -365,7 +351,6 @@ fn pending_staged_write_survives_current_schema_reopen() {
     let root_identity = fixture.root.to_string_lossy().into_owned();
     let expected_hash = fixture.expected.source.content_hash.clone();
     let new_hash = ContentHash::sha256(b"new instructions");
-    drop(fixture.operation);
     drop(fixture.store);
 
     let reopened = Store::open(&database).expect("reopen current-schema Store database");
@@ -416,15 +401,12 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
     let command_id = CommandId::new();
     fixture
         .store
-        .prepare_lead_seat_instruction_write(
-            command(
-                &fixture,
-                command_id,
-                fixture.expected.clone(),
-                b"new instructions",
-            ),
-            &fixture.operation.as_ref(),
-        )
+        .prepare_lead_seat_instruction_write(command(
+            &fixture,
+            command_id,
+            fixture.expected.clone(),
+            b"new instructions",
+        ))
         .expect("prepare instruction write");
     Connection::open(&fixture.database)
         .expect("open test database")
@@ -465,19 +447,11 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
     let root = fixture.root.clone();
     let database = fixture.database.clone();
     let lead = fixture.lead;
-    drop(fixture.operation);
     drop(fixture.store);
 
     let store = Store::open(&database).expect("reopen Store after crash");
-    let RecoveryStart::Lease(recovery) = store
-        .begin_project_recovery(project)
-        .expect("start project recovery")
-    else {
-        panic!("pending source write requires recovery");
-    };
-    let recovery_ref = recovery.as_ref();
     store
-        .release_owner_during_recovery(project, old_fence, "source-revision-test", &recovery_ref)
+        .release_owner_during_recovery(project, old_fence, "source-revision-test")
         .expect("release stale owner during recovery");
     let replacement_fence = store
         .acquire_owner_during_recovery(
@@ -485,7 +459,6 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
             lead,
             "source-revision-takeover",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &recovery_ref,
         )
         .expect("acquire replacement owner")
         .fence;
@@ -496,11 +469,10 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
             run,
             RunState::Interrupted,
             replacement_fence,
-            &recovery_ref,
         )
         .expect("mark crashed run interrupted during recovery");
     let records = store
-        .reconcile_staged_writes_for_project(&root, project, 10, &recovery_ref)
+        .reconcile_staged_writes_for_project(&root, project, 10)
         .expect("reconcile renamed staged instruction");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].command_id, command_id);
