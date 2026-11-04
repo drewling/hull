@@ -60,9 +60,7 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_recovery_snapshot(project, max_records, max_records)
-            })
+            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
@@ -80,9 +78,7 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_recovery_snapshot(project, max_records, max_records)
-            })
+            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
         let now = chrono::Utc::now();
         if snapshot.pending_project_mutation_snapshots {
@@ -104,9 +100,7 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_recovery_snapshot(project, max_records, max_records)
-            })
+            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
@@ -183,9 +177,7 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_recovery_snapshot(project, max_records, max_records)
-            })
+            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
         let has_running_run = snapshot
             .runs
