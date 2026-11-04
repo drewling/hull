@@ -97,6 +97,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Open PRs
 
+- Slice 14 PR 1 (core-runtime-split): Automatic compaction uses the newest valid covered-prefix summary in later provider prompts without rewriting durable transcript messages. Manual `/compact [guidance]` retains its owner-fenced checkpoint flow and `PreCompact`. The restart-backed `public_generation_compacts_prompt_without_rewriting_durable_transcript` test passed (1/1), as did strict Runtime Clippy on the latest staging-merged tree. Legacy checkpoint cleanup remains for PR 2.
+
 - Item 40 Store-side startup recovery (this PR): replaces historical paging and decoding in three recovery loaders with active-run, running-attempt, and unsettled-effect SQL filters, all read in the same SQLite transaction. Pending staged writes remain independently bounded; owner/fence projection and effect validation are retained. The Runtime callers now use the simplified snapshot API. No tests were removed; `startup_and_generation_snapshots_handle_long_history_and_retry_state` passed (1/1), and `cargo check -p hull-runtime` passed. Strict Store Clippy and PR CI are run on the PR head. `wake_claims` remains unchanged because it has multiple consumers. This completes the Store-side query change; the Runtime reconciliation simplification remains coordinated with core-runtime-split.
 
 - PR #1515 removes the final alpha migration path and two unused table definitions. Fresh stores still bootstrap from the current schema; mismatched schemas return the fresh-data-dir error. Store check, fmt, strict Clippy, and full Store tests passed (310 tests, doc tests clean).
