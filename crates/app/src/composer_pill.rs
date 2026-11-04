@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui::{
     App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
@@ -66,6 +69,8 @@ pub(crate) struct ComposerPillFocusHandles {
     pub project: FocusHandle,
     pub seat: FocusHandle,
     pub model: FocusHandle,
+    pub provider_settings: FocusHandle,
+    pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
     pub voice_cancel: FocusHandle,
     pub voice_stop: FocusHandle,
@@ -92,6 +97,35 @@ pub(crate) struct ComposerRecoveryNotice {
 pub(crate) enum ComposerFocusMode {
     Modal,
     Inline,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelChipState {
+    Ready,
+    Loading,
+    Unavailable,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ModelFocusTarget {
+    Picker,
+    ProviderSettings,
+}
+
+fn model_focus_target(
+    state: ModelChipState,
+    model_picker_enabled: bool,
+    has_model_menu_handler: bool,
+    has_provider_settings_handler: bool,
+) -> Option<ModelFocusTarget> {
+    if state == ModelChipState::Unavailable {
+        has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
+    } else if state == ModelChipState::Ready && model_picker_enabled && has_model_menu_handler {
+        Some(ModelFocusTarget::Picker)
+    } else {
+        None
+    }
 }
 
 fn move_composer_focus(
@@ -145,6 +179,9 @@ pub(crate) struct ComposerPillProps {
     pub project: Option<String>,
     pub seat: Option<String>,
     pub model: String,
+    pub model_chip_state: ModelChipState,
+    pub model_status: Option<String>,
+    pub reserve_model_status_line: bool,
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
     pub model_menu: ModelMenuState,
@@ -171,6 +208,7 @@ pub(crate) struct ComposerPillHandlers {
     pub model: Option<Listener>,
     pub model_choice: Option<ModelChoiceListener>,
     pub model_menu_open: Option<ModelMenuOpenListener>,
+    pub open_provider_settings: Option<Listener>,
     pub schedule: Option<Listener>,
     pub schedule_key: Option<KeyListener>,
     pub routine: Option<Listener>,
@@ -258,6 +296,21 @@ impl ComposerPill {
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
         self.handlers = handlers;
         self
+    }
+
+    fn model_menu_actionable(&self) -> bool {
+        self.props.model_chip_state == ModelChipState::Ready
+            && self.props.model_picker_enabled
+            && self.handlers.model_menu_open.is_some()
+    }
+
+    fn model_focus_target(&self) -> Option<ModelFocusTarget> {
+        model_focus_target(
+            self.props.model_chip_state,
+            self.props.model_picker_enabled,
+            self.handlers.model_menu_open.is_some(),
+            self.handlers.open_provider_settings.is_some(),
+        )
     }
 
     pub(crate) fn voice_controls(
@@ -740,8 +793,12 @@ impl ComposerPill {
         if self.handlers.seat.is_some() {
             order.push(self.props.focus_handles.seat.clone());
         }
-        if self.props.model_picker_enabled && self.handlers.model_menu_open.is_some() {
-            order.push(self.props.focus_handles.model.clone());
+        match self.model_focus_target() {
+            Some(ModelFocusTarget::Picker) => order.push(self.props.focus_handles.model.clone()),
+            Some(ModelFocusTarget::ProviderSettings) => {
+                order.push(self.props.focus_handles.provider_settings.clone());
+            }
+            None => {}
         }
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
@@ -844,7 +901,7 @@ impl ComposerPill {
         )
     }
 
-    fn status_messages(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
+    fn status_messages(&self, window: &Window, theme: &Theme) -> Vec<gpui::AnyElement> {
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()
@@ -879,6 +936,79 @@ impl ComposerPill {
                 &self.props.id_prefix,
                 self.voice_state != VoiceControlState::Recording,
             ));
+        }
+        if self.props.reserve_model_status_line || self.props.model_status.is_some() {
+            let warning = self.props.model_chip_state == ModelChipState::Unavailable;
+            let mut row = div()
+                .id(format!("{}.model-status", self.props.id_prefix))
+                .debug_selector(|| "model-status-row".to_owned())
+                .w_full()
+                .h(px(CONTROL_HEIGHT_SM))
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS));
+            if let Some(status) = self.props.model_status.clone() {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .role(gpui::Role::Status)
+                        .text_size(px(META_SIZE))
+                        .text_color(if warning {
+                            theme.status_waiting
+                        } else {
+                            theme.text_muted
+                        })
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(status),
+                );
+            } else {
+                row = row.child(div().flex_1().min_w_0());
+            }
+            if warning && let Some(handler) = self.handlers.open_provider_settings.clone() {
+                let key_handler = handler.clone();
+                let focus = &self.props.focus_handles.provider_settings;
+                let button_id = format!("{}.provider-sign-in", self.props.id_prefix);
+                let button = Button::new(button_id.clone())
+                    .accessibility_id(button_id)
+                    .debug_selector(|| "model-sign-in-button".to_owned())
+                    .accessibility_label("Sign in")
+                    .label("Sign in")
+                    .small()
+                    .ghost()
+                    .rounded(px(CONTROL_RADIUS))
+                    .h(px(CONTROL_HEIGHT_SM))
+                    .px(px(spacing::SM))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_waiting)
+                    .hover(|style| style.bg(theme.hover))
+                    .active(|style| style.bg(theme.selected))
+                    .tab_stop(false)
+                    .on_click(move |event, window, cx| handler(event, window, cx));
+                let sign_in = div()
+                    .track_focus(focus)
+                    .tab_stop(true)
+                    .focus(|style| {
+                        style
+                            .border_1()
+                            .border_color(theme.focus)
+                            .rounded(px(CONTROL_RADIUS))
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            key_handler(&ClickEvent::default(), window, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(crate::theme::focus_ring(button, focus, window, theme));
+                row = row.child(sign_in);
+            }
+            messages.push(row.into_any_element());
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
@@ -1041,7 +1171,7 @@ impl RenderOnce for ComposerPill {
             &self.props.focus_handles.recovery_actions,
             cx,
         );
-        let status_messages = self.status_messages(&theme);
+        let status_messages = self.status_messages(window, &theme);
         let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
 
         let mut pill = div()
@@ -1110,6 +1240,27 @@ impl RenderOnce for ComposerPill {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_focus_tracks_the_action_available_in_each_chip_state() {
+        assert_eq!(
+            model_focus_target(ModelChipState::Ready, true, true, true),
+            Some(ModelFocusTarget::Picker)
+        );
+        assert_eq!(
+            model_focus_target(ModelChipState::Loading, true, true, true),
+            None
+        );
+        assert_eq!(
+            model_focus_target(ModelChipState::Unavailable, true, true, true),
+            Some(ModelFocusTarget::ProviderSettings)
+        );
+        assert_eq!(
+            model_focus_target(ModelChipState::Unavailable, true, true, false),
+            None,
+            "an unavailable Seat chip must not add a provider-settings stop"
+        );
+    }
 
     #[test]
     fn line_growth_stays_between_three_and_ten_lines() {
