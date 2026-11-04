@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
     AttemptId, CancellationToken, CommandId, ContentBlock, ContentHash, EffectId, Message,
@@ -28,7 +30,11 @@ struct PreparedHookInvocation {
     stdin: String,
 }
 
-fn hook_failure_detail(outcome: &ToolOutcome, parse_error: &str) -> String {
+fn hook_failure_detail(
+    handler: &hooks::HookHandler,
+    outcome: &ToolOutcome,
+    parse_error: &str,
+) -> String {
     let (status, stderr) = match outcome {
         ToolOutcome::Error { code, message } => {
             let status = message
@@ -50,14 +56,43 @@ fn hook_failure_detail(outcome: &ToolOutcome, parse_error: &str) -> String {
         ToolOutcome::Unknown { reason } => ("status unknown".to_owned(), Some(reason.as_str())),
         ToolOutcome::Cancelled => ("cancelled".to_owned(), None),
     };
+    let command = hooks::redact_sensitive_text(&handler.command)
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(160)
+        .collect::<String>();
+    if matches!(
+        outcome,
+        ToolOutcome::Unknown { reason }
+            if reason == "process timed out and its effect is not replayable"
+    ) {
+        return format!(
+            "{} hook '{command}' timed out after {}s; provider was not dispatched",
+            handler.event.as_str(),
+            handler.timeout.as_secs(),
+        );
+    }
     let stderr = stderr
         .map(hooks::redact_sensitive_text)
         .filter(|line| !line.trim().is_empty())
         .map(|line| line.chars().take(240).collect::<String>());
-    match stderr {
-        Some(stderr) => format!("{status}; stderr: {stderr}; {parse_error}"),
-        None => format!("{status}; {parse_error}"),
+    let mut detail = format!(
+        "{} hook '{command}' failed ({status})",
+        handler.event.as_str()
+    );
+    if let Some(stderr) = stderr {
+        let _ = write!(detail, "; stderr: {stderr}");
     }
+    if parse_error != "hook process did not exit successfully" {
+        let _ = write!(detail, "; {parse_error}");
+    }
+    detail
 }
 
 impl Runtime {
@@ -252,7 +287,7 @@ impl Runtime {
                     break;
                 }
                 Err(reason) => {
-                    let failure = hook_failure_detail(&outcome, reason);
+                    let failure = hook_failure_detail(&handler, &outcome, reason);
                     let diagnostic = hook_diagnostic_message(handler.source.label(), &failure);
                     sequence = sequence.saturating_add(1);
                     self.persist_transcript(

@@ -1,8 +1,0 @@
-# Open the project-scoped composer from the AppShell shortcut.
-sleep:1800
-cmd+n
-sleep:800
-shot composer
-esc
-sleep:300
-shot closed

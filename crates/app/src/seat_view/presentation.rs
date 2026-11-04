@@ -345,13 +345,8 @@ impl SeatView {
     }
 
     fn model_load_disabled_reason(
-        recovery: bool,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
-        if recovery {
-            return None;
-        }
-
         model_picker
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
@@ -368,8 +363,6 @@ impl SeatView {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
-        let recovery =
-            super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -402,7 +395,7 @@ impl SeatView {
                 .or_else(|| self.composer_error.clone())
                 .or_else(|| self.active_stop_error())
                 .or_else(|| model_picker.error.clone()),
-            send_disabled_reason: Self::model_load_disabled_reason(recovery, model_picker)
+            send_disabled_reason: Self::model_load_disabled_reason(model_picker)
                 .or(feedback.disabled_reason)
                 .or_else(|| {
                     self.provider_recovery

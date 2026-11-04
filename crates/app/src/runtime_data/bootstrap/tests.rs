@@ -50,13 +50,11 @@ fn built_in_slash_commands_and_path_like_text_skip_prompt_expansion() {
         &hull_runtime::skills::SkillRegistry::default(),
     );
 
-    for invocation in ["/compact", "/compact-retry saved-id", "/compact-saved"] {
-        assert_eq!(
-            expand_registered_prompt_command(&registry, invocation).unwrap(),
-            None,
-            "{invocation} should reach seat-message built-in handling"
-        );
-    }
+    assert_eq!(
+        expand_registered_prompt_command(&registry, "/compact").unwrap(),
+        None,
+        "/compact should reach seat-message built-in handling"
+    );
     assert_eq!(
         expand_registered_prompt_command(&registry, "/Users/x/file.rs look").unwrap(),
         None,
