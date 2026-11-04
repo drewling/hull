@@ -4,6 +4,7 @@ use hull_core::{ContentHash, ToolCall, ToolOutcome};
 
 const WARN_AT: u8 = 3;
 const BLOCK_AT: u8 = 5;
+const REPEATED_CALL_BLOCK_AT: u8 = 2;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct CallIdentity {
@@ -27,6 +28,7 @@ pub(super) enum FailureAction {
 #[derive(Default)]
 pub(super) struct ToolFailureLoop {
     failures: HashMap<FailureIdentity, u8>,
+    consecutive_calls: HashMap<CallIdentity, u8>,
     blocked_calls: HashSet<CallIdentity>,
     blocked_calls_shown_to_provider: HashSet<CallIdentity>,
     blocked_calls_pending_feedback: HashSet<CallIdentity>,
@@ -51,6 +53,27 @@ impl ToolFailureLoop {
     pub(super) fn finish_tool_round(&mut self) {
         self.blocked_calls_shown_to_provider
             .extend(self.blocked_calls_pending_feedback.drain());
+    }
+
+    /// Counts consecutive dispatched calls, independently of their outcomes.
+    pub(super) fn observe_dispatched_call(&mut self, call: &ToolCall) -> bool {
+        let Some(identity) = Self::call_identity(call) else {
+            return false;
+        };
+        if !self.consecutive_calls.contains_key(&identity) {
+            self.consecutive_calls.clear();
+            self.consecutive_calls.insert(identity, 1);
+            return false;
+        }
+
+        let count = self.consecutive_calls.entry(identity.clone()).or_default();
+        *count = count.saturating_add(1);
+        if *count >= REPEATED_CALL_BLOCK_AT {
+            self.blocked_calls.insert(identity);
+            true
+        } else {
+            false
+        }
     }
 
     /// Records definitive error outcomes for the current user message.
@@ -148,6 +171,33 @@ mod tests {
         );
         assert_eq!(guard.observe(&call, &error), FailureAction::None);
         assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
+    }
+
+    #[test]
+    fn consecutive_identical_dispatches_block_after_two_calls() {
+        let mut guard = ToolFailureLoop::default();
+        let (call, _) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
+
+        assert!(!guard.observe_dispatched_call(&call));
+        assert!(!guard.is_blocked(&call));
+        assert!(guard.observe_dispatched_call(&call));
+        assert!(guard.is_blocked(&call));
+    }
+
+    #[test]
+    fn different_dispatched_arguments_reset_the_consecutive_call_count() {
+        let mut guard = ToolFailureLoop::default();
+        let (call, _) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
+        let (changed_args, _) =
+            failed_call(serde_json::json!({"path":"src/main.rs"}), "write_failed");
+
+        assert!(!guard.observe_dispatched_call(&call));
+        assert!(!guard.observe_dispatched_call(&changed_args));
+        assert!(!guard.observe_dispatched_call(&call));
+        assert!(!guard.is_blocked(&call));
+        assert!(guard.observe_dispatched_call(&call));
+        assert!(guard.is_blocked(&call));
+        assert!(!guard.is_blocked(&changed_args));
     }
 
     #[test]

@@ -1907,6 +1907,7 @@ impl Runtime {
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
+                        let mut dispatched = false;
                         let (effective_call, tool_result) = if let Some((
                             completion_command_id,
                             outcome_revision,
@@ -1944,7 +1945,7 @@ impl Runtime {
                             let message = if blocked_after_feedback {
                                 "Loop protection stopped this run because the same blocked tool call was requested again after the model received the loop_detected result. No further tool calls in this provider turn were dispatched."
                             } else {
-                                "Loop protection blocked this exact tool call after five matching failures. Change the arguments or use another approach."
+                                "Loop protection blocked this exact tool call after repeated attempts. Change the arguments or use another approach."
                             };
                             (
                                 call.clone(),
@@ -2027,7 +2028,10 @@ impl Runtime {
                                 )
                                 .await
                             {
-                                Ok(result) => result,
+                                Ok(result) => {
+                                    dispatched = true;
+                                    result
+                                }
                                 Err(error) => {
                                     self.inner.tool_activity.publish_reconcile_required(
                                         run,
@@ -2090,6 +2094,8 @@ impl Runtime {
                         committed_turn = true;
                         compaction_history.push(result_message.clone());
                         conversation.push(result_message);
+                        let repeated_call_blocked = dispatched
+                            && tool_failure_loop.observe_dispatched_call(&effective_call);
                         if blocked_before_dispatch {
                             continue;
                         }
@@ -2134,7 +2140,19 @@ impl Runtime {
                             .await?;
                         protected_context.extend(feedback.iter().cloned());
                         conversation.extend(feedback);
-                        match tool_failure_loop.observe(&effective_call, &outcome) {
+                        let failure_action = tool_failure_loop.observe(&effective_call, &outcome);
+                        if repeated_call_blocked {
+                            let notice = Message::new(
+                                MessageId::new(),
+                                Role::System,
+                                vec![ContentBlock::Text {
+                                    text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments were dispatched twice consecutively and are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
+                                }],
+                            );
+                            protected_context.push(notice.clone());
+                            conversation.push(notice);
+                        }
+                        match failure_action {
                             tool_failure_loop::FailureAction::None => {}
                             tool_failure_loop::FailureAction::Warn => {
                                 let warning = Message::new(
