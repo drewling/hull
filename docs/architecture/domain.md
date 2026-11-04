@@ -6,7 +6,7 @@ kind: architecture_draft
 
 # Domain and authority contracts
 
-Draft vocabulary for [slice 02](../../missions/hull-v1/slices/02-architecture/SPEC.md). Entities listed for later phases are contracts to preserve, not a requirement to create tables, empty crates or unused types in foundation. Exact schema and ID-generation crate selection remain implementation decisions. Stable IDs are opaque, typed values, never names or paths.
+Draft vocabulary for the architecture slice (closed). Entities listed for later phases are contracts to preserve, not a requirement to create tables, empty crates or unused types in foundation. Exact schema and ID-generation crate selection remain implementation decisions. Stable IDs are opaque, typed values, never names or paths.
 
 ## Entities and invariants
 

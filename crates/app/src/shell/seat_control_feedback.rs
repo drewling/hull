@@ -279,11 +279,11 @@ mod tests {
 
         assert!(notice.update(
             ControlPresentation::Blocked,
-            Some("Runtime is busy".to_owned()),
+            Some("Hull is busy".to_owned()),
             None,
         ));
         assert!(notice.message.contains("Could not take control of Builder"));
-        assert!(notice.message.contains("Runtime is busy"));
+        assert!(notice.message.contains("Hull is busy"));
         assert!(notice.is_error);
     }
 
