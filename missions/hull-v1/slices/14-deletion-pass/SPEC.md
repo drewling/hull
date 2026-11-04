@@ -94,6 +94,23 @@ Staging `origin/staging` at 01:05Z. Pools: app prod 54.0k, inline tests 14.1k, t
 
 Batch 4 total about 17.7k est. Production-first order still applies, so do 31 and 28 before the tests that cover them.
 
+## Ranked areas, batch 5 (store, providers, core, mcp, voice, 01:10Z 11-04, rg and wc only)
+
+There is no `crates/cli`. The CLI is in `runtime/src/cli*`, covered by the CLI cuts. Pools on staging: store prod 31.8k, inline tests 8.4k, test files 19.8k. Providers prod 6.2k, inline 2.0k, test files 5.3k. Core prod 6.0k, tests 2.3k. mcp 1.7k and voice 1.3k are small. Core `workflows` exports are live (checked by caller grep), so no core prod cut, only core tests. Tests are 47% of store and 54% of providers.
+
+| # | Area | Measured | Est. removed | Owner |
+|---|------|----------|--------------|-------|
+| 32 | Store tests, transactions and replay: `tests/transactions` 2,157, `transaction_replay` 1,375, `wake_and_write_recovery` 826, `restart_recovery` 673, `coordinator` 511 (recovery-gate tests go with Area 5 B). Keep restart_recovery core case | ~5.5k | 2.5k | core-impl-2 |
+| 33 | Store tests, features: `tests/user_model` 1,537, `decisions` 1,272, `away` 1,212, `seat_view_acceptance` 1,131, `store_acceptance` 789, `seat_lifecycle_races` 753, `project_mutation` 710, `portable_source_write` 531, `seat_todo` 526, `seat_start` 511, `seat_lifecycle` 478 | ~9.4k | 3.5k | core-store-split |
+| 34 | Store inline tests: `briefing` 1,569, `manual_context_compaction` 1,173, `context_compaction` 977, `blocked_run` 727 (item 20), `team_composition` 717, `seat_model` 500, `startup_snapshot` 393, `seat_working_directory` 366, `routine/tests.rs` 1,388 | ~7.8k | 3k | core-store-split |
+| 35 | Provider test files: `adapters/tests.rs` 1,889, `openai_siwc_tests` 1,379, `openai_tests` 1,079, `anthropic_oauth_tests` 838, inline `lib.rs` 607 and `openai.rs` 604. Keep one stream, one tool call, one rate-limit fallback, one auth refresh and one redaction case per adapter | ~6.4k | 2.5k | core-impl-3 |
+| 36 | Provider production: `anthropic.rs` 1,343, `openai.rs` 1,233, `openai_siwc.rs` 1,073, `anthropic_oauth.rs` 817, `provider.rs` 876. Look for duplicate request builders and idle-timeout variants (`with_*` constructors already queued) | ~5.3k | 0.8k | core-impl-3 |
+| 37 | Store `routine` and `routine/occurrence_*` (1,137 + 658 + 415) after the routine editor cut 7b: delete send stages not reachable from run-now and scheduled runs | ~2.2k | 0.8k | core-store-split |
+| 38 | Core tests: `core/tests/public_contract.rs` 461, inline `workflows/decision` 320 and `occurrence` tests, 1,680 inline total. Keep serialization round-trip and redaction cases | ~2.3k | 0.8k | core-lint-and-panics |
+| 39 | mcp and voice: `mcp/tests/protocol.rs` 573 and inline 375, `voice/capture.rs` inline 389. Keep one stdio connect, one tool call, one capture start/stop | ~1.3k | 0.5k | core-lint-and-panics |
+
+Batch 5 total about 14.7k est. Batches 4 and 5 together about 32k est. Store and provider tests overlap items 2, 6, 7, 13, 16 and 20, so owners dedupe against those PRs before cutting.
+
 ## Test-cut guard (items 1 to 3 and any test removal)
 
 Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
