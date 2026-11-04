@@ -1034,10 +1034,6 @@ impl ToolRegistration {
                     "name": {
                         "type": "string",
                         "description": "Load this skill by its registered name. Omit to list available skills."
-                    },
-                    "cursor": {
-                        "type": "string",
-                        "description": "Continue listing after the prior page's last skill name."
                     }
                 },
                 "additionalProperties": false
@@ -1169,7 +1165,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn skill_registration_accepts_default_list_and_optional_name_or_cursor() {
+    fn skill_registration_accepts_default_list_and_optional_name() {
         let registration = ToolRegistration::skill_with_optional_user_root(None);
 
         assert_eq!(registration.schema().name, "skill");
@@ -1179,10 +1175,6 @@ mod tests {
                 "name": {
                     "type": "string",
                     "description": "Load this skill by its registered name. Omit to list available skills."
-                },
-                "cursor": {
-                    "type": "string",
-                    "description": "Continue listing after the prior page's last skill name."
                 }
             })
         );
@@ -1190,7 +1182,6 @@ mod tests {
         for arguments in [
             serde_json::json!({}),
             serde_json::json!({"name": "project-review"}),
-            serde_json::json!({"cursor": "project-review"}),
         ] {
             assert!(crate::tool_schema::tool_arguments_match(
                 &registration.schema().schema,
