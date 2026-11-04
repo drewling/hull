@@ -45,53 +45,13 @@ impl SeatView {
         )
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
-        let was_holding = self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding;
-        self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-        self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
-        if was_holding {
-            self.toggle_voice_capture(cx);
-        }
-    }
-
     fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
         #[cfg(target_os = "macos")]
-        let hold_to_talk_enabled = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .is_none_or(|preferences| preferences.hold_to_talk);
-        #[cfg(target_os = "macos")]
-        let voice_hold_press: Option<Listener> = if hold_to_talk_enabled {
-            Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
-                if cx
-                    .try_global::<crate::voice_preferences::VoicePreferences>()
-                    .is_none_or(|preferences| preferences.hold_to_talk)
-                    && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
-                {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
-                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-                    let generation = this.dictate_key_generation;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.dictate_key_phase
-                                == crate::voice_controls::DictateKeyPhase::Pending
-                                && this.dictate_key_generation == generation
-                            {
-                                this.dictate_key_phase =
-                                    crate::voice_controls::DictateKeyPhase::Holding;
-                                this.begin_voice_capture(cx);
-                            }
-                        });
-                    })
-                    .detach();
-                }
-            })))
-        } else {
-            None
-        };
+        let voice_hold_press: Option<Listener> = crate::voice_capture::hold_to_talk_enabled(cx)
+            .then(|| {
+                std::rc::Rc::new(cx.listener(|this: &mut Self, _, _, cx| this.hold_press(cx)))
+                    as Listener
+            });
         ComposerPillHandlers {
             model_choice: Some(std::rc::Rc::new(cx.listener(
                 |this, target: &hull_core::SeatModelTarget, _, cx| {
@@ -106,16 +66,9 @@ impl SeatView {
             #[cfg(target_os = "macos")]
             voice_hold_press,
             #[cfg(target_os = "macos")]
-            voice_hold_release: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
-                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-                }
-                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-                    this.toggle_voice_capture(cx);
-                }
-            }))),
+            voice_hold_release: Some(std::rc::Rc::new(
+                cx.listener(|this, _, _, cx| this.hold_button_release(cx)),
+            )),
             send: Some(std::rc::Rc::new(
                 cx.listener(|this, _, _, cx| this.send_message(cx)),
             )),
@@ -345,24 +298,7 @@ impl SeatView {
 
 impl SeatView {
     pub(crate) fn handle_voice_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !matches!(
-            key.to_ascii_lowercase().as_str(),
-            "d" | "shift" | "cmd" | "meta" | "super"
-        ) {
-            return false;
-        }
-        if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
-            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
-            self.toggle_voice_capture(cx);
-            return true;
-        }
-        if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
-            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            self.toggle_voice_capture(cx);
-            return true;
-        }
-        false
+        crate::voice_capture::is_dictate_key_release(key) && self.dictate_key_up(cx)
     }
 
     fn handle_voice_key_down(
@@ -371,54 +307,18 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let dictate = keymap.is_some_and(|state| {
-            crate::keymap::matches_state(event, crate::keymap::ActionId::Dictate, state)
-        });
-        if dictate {
-            if event.is_held {
-                window.prevent_default();
-                cx.stop_propagation();
-                return;
-            }
-            if cx
-                .try_global::<crate::voice_preferences::VoicePreferences>()
-                .is_none_or(|preferences| preferences.hold_to_talk)
-            {
-                self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
-                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
-                let generation = self.dictate_key_generation;
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending
-                            && this.dictate_key_generation == generation
-                        {
-                            this.dictate_key_phase =
-                                crate::voice_controls::DictateKeyPhase::Holding;
-                            this.begin_voice_capture(cx);
-                        }
-                    });
-                })
-                .detach();
-            } else {
-                self.toggle_voice_capture(cx);
-            }
-            window.prevent_default();
-            cx.stop_propagation();
-        } else if !event.is_held
-            && (self.voice.state.is_active()
-                || self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending)
+        if self.dictate_key_down(event, window, cx) {
+            return;
+        }
+        if !event.is_held
+            && (self.voice.state.is_active() || self.voice.hold_pending())
             && event.keystroke.key.eq_ignore_ascii_case("escape")
         {
             if self.voice.state.is_active() {
                 self.composer_notice = Some("Dictation discarded".to_owned());
                 self.cancel_voice_capture(cx);
             } else {
-                self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+                self.cancel_pending_hold();
             }
             window.prevent_default();
             cx.stop_propagation();
@@ -469,6 +369,9 @@ impl SeatView {
             project: None,
             seat: None,
             model: model_picker.label(),
+            model_chip_state: crate::composer_pill::ModelChipState::Ready,
+            model_status: None,
+            reserve_model_status_line: false,
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
