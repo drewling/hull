@@ -87,13 +87,11 @@ fn compact_message_reaches_local_compaction_handler() {
         .expect("the compact test seat is available");
     seat.generation = ViewAvailability::Unavailable;
 
-    let result = fixture
-        .executor
-        .block_on(fixture.data.send_seat_message(
-            seat,
-            "/compact".into(),
-            hull_core::RunId::new(),
-        ));
+    let result = fixture.executor.block_on(fixture.data.send_seat_message(
+        seat,
+        "/compact".into(),
+        hull_core::RunId::new(),
+    ));
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
