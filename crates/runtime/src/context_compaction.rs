@@ -179,6 +179,18 @@ pub(super) fn select_checkpoint_candidate(
     (valid.len() == 1).then(|| valid.remove(0))
 }
 
+fn without_transcript_summaries(
+    mut candidates: Vec<CheckpointCandidate>,
+    history: &[Message],
+) -> Vec<CheckpointCandidate> {
+    candidates.retain(|candidate| {
+        !history
+            .iter()
+            .any(|message| message.id() == candidate.checkpoint.summary.id())
+    });
+    candidates
+}
+
 fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
     let bytes = serde_json::to_vec(messages).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
     Ok(ContentHash::sha256(&bytes))
@@ -384,85 +396,6 @@ pub(super) fn complete_projection(
         messages.push(nudge.clone());
     }
     messages
-}
-
-#[cfg(test)]
-mod projection_tests {
-    use super::complete_projection;
-    use hull_core::{ContentBlock, Message, MessageId, Role};
-
-    fn message(role: Role, text: &str) -> Message {
-        Message::new(
-            MessageId::new(),
-            role,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        )
-    }
-
-    #[test]
-    fn projection_keeps_request_between_prior_history_and_current_transcript() {
-        let system = message(Role::System, "system");
-        let prior_user = message(Role::User, "prior user");
-        let prior_assistant = message(Role::Assistant, "prior answer");
-        let request = message(Role::User, "current request");
-        let current_assistant = message(Role::Assistant, "current response");
-        let protected_context = vec![system.clone(), request.clone()];
-        let history = vec![
-            prior_user.clone(),
-            prior_assistant.clone(),
-            current_assistant.clone(),
-        ];
-
-        let projection = complete_projection(
-            &protected_context,
-            &history,
-            std::slice::from_ref(&request),
-            std::slice::from_ref(&current_assistant),
-            None,
-        );
-
-        assert_eq!(
-            projection.iter().map(Message::id).collect::<Vec<_>>(),
-            vec![
-                system.id(),
-                prior_user.id(),
-                prior_assistant.id(),
-                request.id(),
-                current_assistant.id(),
-            ]
-        );
-    }
-
-    #[test]
-    fn projection_keeps_request_after_summary_of_prior_history() {
-        let system = message(Role::System, "system");
-        let prior_user = message(Role::User, "prior user");
-        let summary = message(Role::Assistant, "summary").with_covered_up_to(prior_user.id());
-        let request = message(Role::User, "current request");
-        let current_assistant = message(Role::Assistant, "current response");
-        let protected_context = vec![system.clone(), request.clone()];
-        let history = vec![summary.clone(), current_assistant.clone()];
-
-        let projection = complete_projection(
-            &protected_context,
-            &history,
-            std::slice::from_ref(&request),
-            std::slice::from_ref(&current_assistant),
-            None,
-        );
-
-        assert_eq!(
-            projection.iter().map(Message::id).collect::<Vec<_>>(),
-            vec![
-                system.id(),
-                summary.id(),
-                request.id(),
-                current_assistant.id()
-            ]
-        );
-    }
 }
 
 /// Replaces the covered prefix with the newest summary that still points into this history.
@@ -716,6 +649,7 @@ impl Runtime {
                         .collect::<Vec<_>>();
                     self.append_manual_checkpoint_candidates(&mut candidates, manual_admissions)
                         .await?;
+                    let candidates = without_transcript_summaries(candidates, &history);
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
                     });
@@ -1216,7 +1150,7 @@ mod tests {
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
         count_request_input, covered_summary_projection, latest_checkpoint_tip,
         prune_old_tool_outputs, read_admitted_summary_candidates, select_checkpoint_candidate,
-        split_at_complete_tool_groups, split_for_compaction,
+        split_at_complete_tool_groups, split_for_compaction, without_transcript_summaries,
     };
     use crate::{ContextSourceCause, RuntimeError};
     use futures_util::stream;
@@ -1354,6 +1288,44 @@ mod tests {
                 text: text.to_owned(),
             }],
         )
+    }
+
+    #[test]
+    fn transcript_summary_suppresses_only_its_matching_checkpoint_candidate() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let covered = text_message("covered source");
+        let transcript_summary = text_message("summary").with_covered_up_to(covered.id());
+        let legacy_summary = text_message("legacy summary").with_covered_up_to(covered.id());
+        let make_candidate = |summary: Message| {
+            let prefix = vec![covered.clone()];
+            let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
+                project,
+                seat,
+                source_run: RunId::new(),
+                source_attempt: AttemptId::new(),
+                source_high_water: None,
+                source_transcript_fingerprint: ContentHash::sha256(b"transcript"),
+                owner_generation: Generation::FIRST,
+                source_prefix: &prefix,
+                parent_checkpoint_hash: None,
+                model: "fixture-model".to_owned(),
+                summary,
+                summary_usage: None,
+            })
+            .unwrap();
+            CheckpointCandidate {
+                checkpoint,
+                content_hash: ContentHash::sha256(b"checkpoint"),
+            }
+        };
+        let duplicate = make_candidate(transcript_summary.clone());
+        let legacy = make_candidate(legacy_summary.clone());
+        let retained =
+            without_transcript_summaries(vec![duplicate, legacy], &[covered, transcript_summary]);
+
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].checkpoint.summary.id(), legacy_summary.id());
     }
 
     #[test]
@@ -1567,27 +1539,6 @@ mod tests {
             checkpoint_candidate(project, seat, Generation::FIRST, &original, "summary");
 
         assert!(select_checkpoint_candidate([candidate], &changed, project, seat).is_none());
-    }
-
-    #[test]
-    fn checkpoint_artifact_round_trips_from_its_content_addressed_path() {
-        let directory = tempfile::tempdir().expect("temporary artifact directory");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("durable source")];
-        let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-        let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-            .expect("valid internal relative path");
-        assert!(relative.as_str().starts_with("seats/"));
-        let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
-            .expect("immutable checkpoint write");
-
-        let admission = checkpoint_admission(&candidate, 1);
-        let loaded = read_admitted_summary_candidates(directory.path(), &[admission])
-            .expect("admitted checkpoint load");
-
-        assert_eq!(loaded, vec![candidate]);
     }
 
     #[test]

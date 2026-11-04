@@ -1,10 +1,10 @@
 # Progress: Headless CLI
 
-State: in progress.
+State: in progress. Mini-requirement 2 was corrected on 2026-11-04 to remove the CLI seat-stop command, which the parser rejects; its regression test remains.
 
 ## Acceptance gaps
 
-- Focused no-provider coverage now checks foreground startup reconciliation of a persisted run with an expired owner. The acceptance-head journey for `hull run`, `seats --json` and `seat send` remains open, including actual kill and restart without redispatch and reconciliation of SIGKILL/fake-provider coverage with the current SPEC proof.
+- Focused no-provider coverage now checks foreground startup reconciliation of a persisted run with an expired owner. The foreground pipe also releases the idle-check owner lease after each successful reconciliation, allowing a one-off routine that becomes due on a later tick to claim and dispatch its wake. Fake-provider regressions cover both an already-overdue routine and one due after an earlier idle-check tick; the Runtime library suite passed 521 tests. This is focused bug coverage, not the acceptance-head journey for `hull run`, `seats --json` and `seat send`, which remains open, including actual kill and restart without redispatch and reconciliation of SIGKILL/fake-provider coverage with the current SPEC proof.
 - Verify Slice 10's opt-in per-seat loop limit and single tools-off landing call through the CLI; one-shot start does not prove this behavior.
 - Finish formatting, strict Clippy, tests, independent review and merge evidence for the slice. No current-head acceptance is implied by historical command runs.
 - Headless Keychain behavior remains to be checked on the next macOS acceptance run without modifying saved credentials.

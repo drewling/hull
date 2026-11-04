@@ -517,7 +517,6 @@ impl AppShell {
                             shell.snapshot = AppSnapshot {
                                 screen: AppScreen::NoProject,
                                 project_name: None,
-                                recent_projects: Vec::new(),
                                 seats: Vec::new(),
                             };
                             shell.set_destination(AppDestination::ProjectHome, cx);
@@ -1304,7 +1303,8 @@ impl AppShell {
                 composer.open_for_project(project, project_name, window, cx);
             });
         } else {
-            self.new_work_notice = Some("Reconnect to Hull before starting work".to_owned());
+            self.new_work_notice =
+                Some("Open a project or reconnect to Hull to start work".to_owned());
             cx.notify();
         }
     }
