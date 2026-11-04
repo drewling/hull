@@ -1847,6 +1847,23 @@ fn render_turn_status(
                                 .unwrap_or_else(|| "Could not complete the reply.".to_owned()),
                         ),
                 )
+                .when(
+                    turn.failure
+                        .as_deref()
+                        .is_some_and(|failure| failure.contains("Connect a provider in Settings")),
+                    |this| {
+                        this.child(
+                            Button::new("hull-chat-open-settings")
+                                .label("Open Settings")
+                                .small()
+                                .outline()
+                                .on_click(|_, window, cx| {
+                                    window
+                                        .dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+                                }),
+                        )
+                    },
+                )
                 .when(is_editable_unadmitted_turn(turn), |this| {
                     let command = turn.command_id;
                     let edit_selector = format!("hull-edit-retry-{command}");
