@@ -1,7 +1,6 @@
 use super::super::*;
 use gpui::{
     Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, WindowAppearance, div,
-    prelude::*,
 };
 
 fn explicit_target() -> SeatModelTarget {
