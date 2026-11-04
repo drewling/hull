@@ -49,6 +49,7 @@ impl RoutinesView {
         let title = div()
             .min_w_0()
             .flex_1()
+            .max_w(px(ROUTINE_TITLE_MAX_WIDTH))
             .truncate()
             .font_weight(gpui::FontWeight::MEDIUM)
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
@@ -57,7 +58,6 @@ impl RoutinesView {
         let schedule =
             render_schedule_and_seat(schedule_label, seat, routine.id, theme).into_any_element();
         let status = h_flex()
-            .w(px(54.))
             .flex_shrink_0()
             .items_center()
             .gap(px(spacing::ICON_GAP))
@@ -88,8 +88,9 @@ impl RoutinesView {
         );
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
-        let last_run =
-            render_last_run(last_run, routine.id, compact, queued, theme).into_any_element();
+        let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
+        let last_run = render_last_run(last_run, routine.id, compact, queued, one_off, theme)
+            .into_any_element();
         let expanded = detail.is_some();
         let actions = Self::render_routine_actions(
             routine,
@@ -133,6 +134,14 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let preview = self.state.previews.get(&routine.id);
+        let already_ran = self
+            .state
+            .last_runs
+            .get(&routine.id)
+            .is_some_and(Option::is_some);
+        if matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) && already_ran {
+            return div().into_any_element();
+        }
         let next = next_run_label(routine, preview);
         let next_tooltip = next_run_tooltip(routine, preview);
         if routine.enabled {
@@ -151,7 +160,7 @@ impl RoutinesView {
                 })
                 .into_any_element();
             h_flex()
-                .w(px(ROUTINE_NEXT_RUN_WIDTH))
+                .max_w(px(ROUTINE_NEXT_RUN_WIDTH))
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -171,10 +180,7 @@ impl RoutinesView {
                 })
                 .into_any_element()
         } else {
-            div()
-                .w(px(ROUTINE_NEXT_RUN_WIDTH))
-                .flex_shrink_0()
-                .into_any_element()
+            div().flex_shrink_0().into_any_element()
         }
     }
 
@@ -340,6 +346,7 @@ impl RoutinesView {
                 Button::new(format!("routine-result-{routine_id}"))
                     .label("Result")
                     .small()
+                    .h(px(CONTROL_HEIGHT_SM))
                     .ghost()
                     .disabled(last_run.is_none())
                     .toggled(expanded)
@@ -1138,17 +1145,21 @@ fn render_schedule_and_seat(
     routine_id: RoutineId,
     theme: &Theme,
 ) -> gpui::Div {
+    let full_schedule = schedule.clone();
     h_flex()
         .min_w_0()
         .flex_1()
         .gap(px(spacing::XS))
         .child(
             div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
+                .id(format!("routine-schedule-{routine_id}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(schedule),
+                .child(schedule)
+                .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),
         )
         .child(
             div()
@@ -1193,7 +1204,6 @@ fn wide_routine_row_content(
                 .gap(px(spacing::XS))
                 .child(
                     h_flex()
-                        .w(px(390.))
                         .flex_shrink_0()
                         .items_center()
                         .gap(px(spacing::XS))
@@ -1405,11 +1415,29 @@ where
     )
 }
 
+pub(super) fn one_off_last_run_display<Tz: chrono::TimeZone>(
+    last_run: Option<hull_runtime::RoutineLastRun>,
+    now: Timestamp,
+    timezone: &Tz,
+) -> (String, Option<String>)
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let (label, tooltip) = last_run_display(last_run, now, timezone);
+    if last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Ok) {
+        let time = label.strip_prefix("Succeeded · ").unwrap_or(&label);
+        (format!("Ran {time}"), tooltip)
+    } else {
+        (label, tooltip)
+    }
+}
+
 fn render_last_run(
     last_run: Option<hull_runtime::RoutineLastRun>,
     routine_id: RoutineId,
     compact: bool,
     queued: bool,
+    one_off: bool,
     theme: &Theme,
 ) -> impl IntoElement {
     let failed = !queued
@@ -1417,24 +1445,28 @@ fn render_last_run(
     let uncertain = !queued
         && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Uncertain);
     let run_label = if queued {
-        "Run status"
+        Some("Run status")
+    } else if one_off && last_run.is_some() {
+        None
     } else if uncertain {
-        "Latest run"
+        Some("Latest run")
     } else {
-        "Last confirmed run"
+        Some("Last run")
     };
     let (label, full_tooltip) = if queued {
         (
             "Queued".to_owned(),
             Some("Run now was accepted. The row updates when the run completes.".to_owned()),
         )
+    } else if one_off {
+        one_off_last_run_display(last_run, Timestamp::now(), &chrono::Local)
     } else {
         last_run_display(last_run, Timestamp::now(), &chrono::Local)
     };
-    div()
+    let mut element = div()
         .id(format!("routine-last-run-{routine_id}"))
         .when(compact, gpui::Styled::w_full)
-        .when(!compact, |element| element.w(px(190.)))
+        .when(!compact, gpui::Styled::w_auto)
         .flex_shrink_0()
         .flex()
         .when(compact, |element| {
@@ -1442,37 +1474,39 @@ fn render_last_run(
         })
         .when(!compact, |element| {
             element.flex_col().gap(px(spacing::XXXS))
-        })
-        .child(
+        });
+    if let Some(run_label) = run_label {
+        element = element.child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
                 .child(run_label),
-        )
-        .when(compact, |element| {
-            element.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .child("·"),
-            )
-        })
-        .child(
+        );
+    }
+    if compact && run_label.is_some() {
+        element = element.child(
             div()
-                .id(format!("routine-last-run-value-{routine_id}"))
                 .text_size(px(META_SIZE))
-                .text_color(if failed {
-                    theme.status_error
-                } else if uncertain || queued {
-                    theme.status_waiting
-                } else {
-                    theme.text_muted
-                })
-                .child(label)
-                .when_some(full_tooltip, |element, full| {
-                    element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-                }),
-        )
+                .text_color(theme.text_faint)
+                .child("·"),
+        );
+    }
+    element.child(
+        div()
+            .id(format!("routine-last-run-value-{routine_id}"))
+            .text_size(px(META_SIZE))
+            .text_color(if failed {
+                theme.status_error
+            } else if uncertain || queued {
+                theme.status_waiting
+            } else {
+                theme.text_muted
+            })
+            .child(label)
+            .when_some(full_tooltip, |element, full| {
+                element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            }),
+    )
 }
 
 pub(super) fn weekday_label(monday_one_offset: i8) -> &'static str {

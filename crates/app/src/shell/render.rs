@@ -589,6 +589,15 @@ impl AppShell {
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
             .child(loading_state("Connecting to Runtime…", theme))
+            .child(
+                Button::new("inbox-runtime-open-settings")
+                    .label("Open Settings")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(window, cx);
+                    })),
+            )
             .into_any_element()
     }
 

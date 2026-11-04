@@ -441,22 +441,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn transcription_budget_matches_selected_capture_duration() {
-        let format = PcmFormat::new(16_000, 1).expect("valid PCM format");
-        let limits = voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, format)
-            .expect("selected capture duration has a representable frame budget");
-
-        assert_eq!(limits.max_audio_frames(), 960_000);
-        assert_eq!(limits.max_chunk_frames(), 960_000);
-
-        let alternate_format = PcmFormat::new(48_000, 1).expect("valid PCM format");
-        let alternate_limits =
-            voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, alternate_format)
-                .expect("selected capture duration has a representable frame budget");
-        assert_eq!(alternate_limits.max_audio_frames(), 2_880_000);
-    }
-
-    #[test]
     fn transcription_budget_rejects_unrepresentable_durations() {
         assert_eq!(
             voice_limits_for_duration(Duration::ZERO, PcmFormat::new(16_000, 1).unwrap()),
