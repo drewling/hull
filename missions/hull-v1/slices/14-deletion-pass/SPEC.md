@@ -64,7 +64,7 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 
 | # | Area | Measured | Est. removed | Owner |
 |---|------|----------|--------------|-------|
-| 17 | Recently Done (restored by #1370; retain current list and detail, not a cut candidate) | ~2.2k | 0 | none |
+| 17 | Recently Done (approved for deletion 2026-11-04; remove Project Home list/detail and its projection APIs, retaining shared accepted-work persistence/replay and return briefing) | ~2.2k | ~2.2k | core-impl |
 | 18 | Schema migrations (`schema_migration` 892, `migration` 53, `work_outcome/migration` 26). Alpha, no user data to protect: keep one current schema | ~1k | 0.9k | core-impl-2 |
 | 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
 | 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
