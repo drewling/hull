@@ -234,9 +234,9 @@ pub(super) async fn create_seat(
             reason: "seat creation was admitted but did not start".into(),
         };
     }
-    let Ok(arguments) = serde_json::from_value::<CreateSeatArguments>(call.arguments().clone())
-    else {
-        return invalid_seat_arguments();
+    let arguments = match parse_create_seat_arguments(call.arguments()) {
+        Ok(arguments) => arguments,
+        Err(outcome) => return outcome,
     };
     if arguments.name.trim().is_empty() {
         return invalid_seat_arguments();
@@ -775,10 +775,44 @@ fn invalid_arguments() -> ToolOutcome {
     }
 }
 
+fn parse_create_seat_arguments(
+    arguments: &serde_json::Value,
+) -> Result<CreateSeatArguments, ToolOutcome> {
+    if arguments
+        .as_object()
+        .is_some_and(|object| !object.contains_key("name"))
+    {
+        return Err(ToolOutcome::Error {
+            code: "invalid_seat_command".into(),
+            message: "seat creation is missing the required `name` field".into(),
+        });
+    }
+    serde_json::from_value(arguments.clone()).map_err(|_| invalid_seat_arguments())
+}
+
 fn invalid_seat_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_seat_command".into(),
         message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
+    }
+}
+
+#[cfg(test)]
+mod create_seat_argument_error_tests {
+    use super::{ToolOutcome, parse_create_seat_arguments};
+
+    #[test]
+    fn missing_seat_name_error_identifies_only_the_absent_name_field() {
+        let missing_name = serde_json::json!({"instructions": "Start work"});
+        let Err(ToolOutcome::Error { code, message }) = parse_create_seat_arguments(&missing_name)
+        else {
+            panic!("expected missing-name error");
+        };
+        assert_eq!(code, "invalid_seat_command");
+        assert_eq!(
+            message,
+            "seat creation is missing the required `name` field"
+        );
     }
 }
 
