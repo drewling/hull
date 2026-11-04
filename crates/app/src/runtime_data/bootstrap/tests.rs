@@ -556,17 +556,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
         assert!(completed.obligations.iter().any(|obligation| {
             obligation.id == item && obligation.state == hull_runtime::QueueItemState::Completed
         }));
-        let active_work = fixture
-            .runtime
-            .project_active_work_snapshot(fixture.project)
-            .await
-            .unwrap();
-        assert!(
-            active_work
-                .items
-                .iter()
-                .all(|candidate| candidate.task != task)
-        );
+        assert_active_work_task(&fixture.runtime, fixture.project, task, None).await;
 
         let unchanged = fixture
             .runtime
@@ -576,21 +566,31 @@ fn completed_new_work_closes_only_its_project_obligation() {
         assert!(unchanged.obligations.iter().any(|obligation| {
             obligation.id == other_item && obligation.state == hull_runtime::QueueItemState::Pending
         }));
-        let other_active_work = fixture
-            .runtime
-            .project_active_work_snapshot(other_project)
-            .await
-            .unwrap();
-        assert!(other_active_work.items.iter().any(|candidate| {
-            candidate.task == other_task
-                && matches!(
-                    &candidate.pending_obligations,
-                    ViewAvailability::Available(pending) if pending.count == 1
-                )
-        }));
+        assert_active_work_task(&fixture.runtime, other_project, other_task, Some(1)).await;
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
+}
+
+async fn assert_active_work_task(
+    runtime: &hull_runtime::Runtime,
+    project: ProjectId,
+    task: TaskId,
+    expected_pending_count: Option<usize>,
+) {
+    let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
+    let item = snapshot
+        .items
+        .iter()
+        .find(|candidate| candidate.task == task);
+    if let Some(expected_count) = expected_pending_count {
+        assert!(matches!(
+            item.map(|candidate| &candidate.pending_obligations),
+            Some(ViewAvailability::Available(pending)) if pending.count == expected_count
+        ));
+    } else {
+        assert!(item.is_none());
+    }
 }
 
 #[test]
