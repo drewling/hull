@@ -37,6 +37,20 @@ pub(super) async fn wait_for_foreground_tick_or_shutdown(
     }
 }
 
+async fn wait_for_foreground_tick_or_idle_or_shutdown(
+    shutdown: impl Future<Output = io::Result<()>>,
+    idle_remaining: Duration,
+) -> Result<bool, CliError> {
+    tokio::select! {
+        result = shutdown => {
+            result.map_err(|error| CliError(format!("wait for interrupt: {error}")))?;
+            Ok(false)
+        }
+        () = tokio::time::sleep(Duration::from_secs(5)) => Ok(true),
+        () = tokio::time::sleep(idle_remaining) => Ok(false),
+    }
+}
+
 /// Runs one prompt to completion on the dedicated CLI seat and returns only transcript content.
 ///
 /// # Errors
@@ -289,13 +303,15 @@ pub(super) async fn process_foreground_tick(
     source_revision: &SourceRevision,
     idle_policy: crate::lifecycle::IdlePolicy,
     wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     let now = runtime.scheduler_now()?;
     let mut after = None;
+    let mut had_foreground_activity = false;
     loop {
         let page = runtime
             .pending_wakes_due_page(project, now, after, hull_store::MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
+        had_foreground_activity |= !page.wakes.is_empty();
         dispatch_due_foreground_wakes(
             runtime,
             project,
@@ -326,7 +342,7 @@ pub(super) async fn process_foreground_tick(
         )
         .await;
     }
-    Ok(())
+    Ok(had_foreground_activity)
 }
 
 async fn dispatch_due_foreground_wakes(
@@ -422,8 +438,8 @@ async fn reconcile_foreground_idle_seats(
     }
 }
 
-/// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
-/// when interrupted. A zero idle timeout leaves shutdown disabled.
+/// Runs the Runtime headlessly and shuts down on interrupt or after the configured idle timeout.
+/// A zero idle timeout leaves idle shutdown disabled.
 ///
 /// # Errors
 /// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
@@ -449,13 +465,26 @@ pub async fn run_foreground(
         ),
     };
     let mut wake_retry_after = HashMap::new();
+    let idle_timeout = idle_after_seconds
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs);
+    let mut idle_since = tokio::time::Instant::now();
     let run_result = loop {
-        match wait_for_foreground_tick_or_shutdown(tokio::signal::ctrl_c()).await {
+        let idle_remaining =
+            idle_timeout.map(|timeout| timeout.saturating_sub(idle_since.elapsed()));
+        let keep_running = match idle_remaining {
+            Some(remaining) => {
+                wait_for_foreground_tick_or_idle_or_shutdown(tokio::signal::ctrl_c(), remaining)
+                    .await
+            }
+            None => wait_for_foreground_tick_or_shutdown(tokio::signal::ctrl_c()).await,
+        };
+        match keep_running {
             Ok(true) => {}
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
-        if let Err(error) = process_foreground_tick(
+        match process_foreground_tick(
             runtime,
             project,
             &host_routes,
@@ -466,7 +495,9 @@ pub async fn run_foreground(
         )
         .await
         {
-            break Err(error);
+            Ok(true) => idle_since = tokio::time::Instant::now(),
+            Ok(false) => {}
+            Err(error) => break Err(error),
         }
     };
     let shutdown = runtime.shutdown(ShutdownMode::Drain).await;

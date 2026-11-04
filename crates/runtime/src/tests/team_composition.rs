@@ -29,10 +29,11 @@ struct TeamCompositionProvider {
 
 fn contains_operator_instructions(request: &ProviderRequest) -> bool {
     request.messages().iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("project operator and staffing agent"))
-        })
+        message.role() == hull_core::Role::System
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.contains("project operator and staffing agent"))
+            })
     })
 }
 
