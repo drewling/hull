@@ -178,11 +178,6 @@ fn append_event_groups(
                 .as_deref()
                 .is_some_and(|value| !matches!(value, "startup" | "resume"))
         {
-            push_diagnostic(
-                config,
-                source,
-                "unsupported SessionStart matcher was ignored",
-            );
             continue;
         }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
