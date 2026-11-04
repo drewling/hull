@@ -14,6 +14,8 @@ mod read;
 mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
+#[cfg(target_os = "macos")]
+use crate::voice_capture::{VoiceHost, VoiceState};
 #[cfg(test)]
 use command::work_input;
 #[cfg(test)]
@@ -157,21 +159,11 @@ pub(crate) struct NewWorkComposer {
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
     #[cfg(target_os = "macos")]
-    voice_state: voice::VoiceState,
+    voice: crate::voice_capture::VoiceCapture,
     #[cfg(target_os = "macos")]
     voice_target_id: VoiceTargetId,
     #[cfg(target_os = "macos")]
-    voice_attempt: u64,
-    #[cfg(target_os = "macos")]
     draft_revision: DraftRevision,
-    #[cfg(target_os = "macos")]
-    voice_context: Option<voice::VoiceContext>,
-    #[cfg(target_os = "macos")]
-    voice_previous_text: Option<String>,
-    #[cfg(target_os = "macos")]
-    voice_draft_text: Option<String>,
-    #[cfg(target_os = "macos")]
-    voice_draft_edited: bool,
     #[cfg(target_os = "macos")]
     dictate_key_phase: crate::voice_controls::DictateKeyPhase,
     #[cfg(target_os = "macos")]
@@ -369,12 +361,12 @@ impl NewWorkComposer {
                     #[cfg(target_os = "macos")]
                     {
                         let current_text = editor.read(cx).value().to_string();
-                        if matches!(this.voice_state, voice::VoiceState::Draft)
-                            && this.voice_draft_text.as_deref() != Some(current_text.as_str())
+                        if matches!(this.voice.state, VoiceState::Draft)
+                            && this.voice.inserted_text.as_deref() != Some(current_text.as_str())
                         {
-                            this.voice_draft_edited = true;
+                            this.voice.draft_edited = true;
                         }
-                        if !matches!(this.voice_state, voice::VoiceState::Draft) {
+                        if !matches!(this.voice.state, VoiceState::Draft) {
                             this.draft_revision = this.draft_revision.next().unwrap_or_else(|| {
                                 this.voice_target_id = VoiceTargetId::new();
                                 DraftRevision::default()
@@ -413,21 +405,11 @@ impl NewWorkComposer {
             submit_attempted: false,
             drafts: BTreeMap::new(),
             #[cfg(target_os = "macos")]
-            voice_state: voice::VoiceState::Idle,
+            voice: crate::voice_capture::VoiceCapture::default(),
             #[cfg(target_os = "macos")]
             voice_target_id: VoiceTargetId::new(),
             #[cfg(target_os = "macos")]
-            voice_attempt: 0,
-            #[cfg(target_os = "macos")]
             draft_revision: DraftRevision::default(),
-            #[cfg(target_os = "macos")]
-            voice_context: None,
-            #[cfg(target_os = "macos")]
-            voice_previous_text: None,
-            #[cfg(target_os = "macos")]
-            voice_draft_text: None,
-            #[cfg(target_os = "macos")]
-            voice_draft_edited: false,
             #[cfg(target_os = "macos")]
             dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
             #[cfg(target_os = "macos")]
@@ -487,7 +469,7 @@ impl NewWorkComposer {
             self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
             self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
             self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            self.invalidate_voice(cx);
+            self.cancel_voice_capture(cx);
         }
         self.open = false;
         self.status.error = None;
@@ -673,6 +655,7 @@ impl Render for NewWorkComposer {
                 .or_else(|| self.status.routine_notice.clone()),
             send_disabled_reason: model_picker
                 .submission_blocker()
+                .or_else(|| model_picker.first_load_blocker())
                 .map(str::to_owned)
                 .or(presentation.send_disabled_reason),
             progress: presentation.progress,
@@ -877,11 +860,11 @@ mod tests {
         window.update(|_, cx| {
             let composer = harness.read(cx).composer.read(cx);
             assert!(
-                composer.voice_attempt > 0,
+                composer.voice.attempt > 0,
                 "Dictate shortcut reached New Work"
             );
-            assert!(matches!(composer.voice_state, voice::VoiceState::Idle));
-            assert!(composer.voice_context.is_none());
+            assert!(matches!(composer.voice.state, VoiceState::Idle));
+            assert!(composer.voice.context.is_none());
         });
     }
 
