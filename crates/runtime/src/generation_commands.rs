@@ -1,5 +1,5 @@
 use super::{GenerateOutcome, Runtime, RuntimeError, StoreError, ToolDispatchMode};
-use crate::{generation_payload, project_operation::ProjectOperationOwner};
+use crate::generation_payload;
 use hull_core::{
     AttemptId, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, RunId, RunState,
     Scope, SeatId, SourceRevision, TaskId,
@@ -406,7 +406,7 @@ impl Runtime {
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
-        operation: Option<ProjectOperationOwner>,
+        operation: Option<ProjectId>,
         route_registry: Option<super::RouteRegistry>,
         use_seat_model_selection: bool,
         seat_model_admission: Option<hull_store::SeatModelAdmission>,

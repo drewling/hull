@@ -108,27 +108,14 @@ async fn seed_running_attempt(
         source_revision,
         credential_ref: None,
     };
-    let operation = runtime
-        .begin_project_operation(project)
-        .await
-        .expect("begin project operation");
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                lease.fence,
-                &operation_ref,
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
             Ok(())
         })
         .await
         .expect("seed persisted running state without submitting Generate");
-    drop(operation);
 }
 
 fn expire_owner_lease(directory: &Path, seat: SeatId) {

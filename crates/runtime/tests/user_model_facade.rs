@@ -1579,13 +1579,12 @@ async fn create_routed_decision(
         })
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             requester,
             "user-model-ingestion-test",
             Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -1612,12 +1611,9 @@ async fn create_routed_decision(
         ))
         .await
         .unwrap();
-    operation.complete_without_generation(store).unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     store
-        .release_owner(fence, "user-model-ingestion-test", &operation.as_ref())
+        .release_owner(project, fence, "user-model-ingestion-test")
         .unwrap();
-    operation.complete_without_generation(store).unwrap();
     request
 }
 

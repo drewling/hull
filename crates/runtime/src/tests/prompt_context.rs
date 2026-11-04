@@ -81,17 +81,8 @@ async fn set_prompt_working_directory(
 ) {
     runtime
         .store_call(move |store| {
-            let operation = store.begin_project_operation(project)?;
-            let operation_ref = operation.as_ref();
-            store.set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                Some(path),
-                &operation_ref,
-            )?;
-            operation.complete_without_generation(&store)
+            store.set_seat_working_directory(CommandId::new(), project, seat, 0, Some(path))?;
+            Ok(())
         })
         .await
         .unwrap();

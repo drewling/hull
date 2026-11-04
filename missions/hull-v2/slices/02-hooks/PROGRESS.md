@@ -4,6 +4,8 @@
 
 User/project hook configuration, recorded SessionStart and Runtime-owned command execution are implemented. Prompt/pre-tool veto, post-tool feedback, bounded Stop continuation and automatic PreCompact have deterministic coverage. The headless CLI test `pipe_cli_dispatches_pre_tool_use_replacement_input` now proves a valid PreToolUse path/content replacement reaches the actual file dispatch, writing the transformed path and leaving the original untouched. A successful low-effort Claude Haiku 5.5 CLI smoke (`hi` → `HOOK_OK`) verified that UserPromptSubmit context reached the provider in an isolated scratch project. These are supporting evidence, not slice acceptance. Hook failures after settled effects do not undo or replay those effects.
 
+Unsupported SessionStart matcher groups outside `startup` and `resume` remain ignored, but no longer create a repeated System diagnostic on each run. The SessionStart Runtime test verifies the unsupported handler is not executed and the warning is absent from the provider transcript; other configuration diagnostics remain covered.
+
 ## Open gaps
 
 - Complete UserPromptSubmit restart-idempotence and broader App/CLI acceptance. The headless test covers a valid PreToolUse replacement reaching actual file dispatch, but not the full schema/path-transform proof.
@@ -21,3 +23,5 @@ Second CLI run (3 Nov 2026, staging `ed4675167`, `hull` built 10:55 CST, Haiku l
 - Not run: app path, cancellation. Boxes stay open.
 
 Running App run (3 Nov 2026, staging `3166add37`, `hull-app` 16:48 CST, Haiku low, scratch store, project `hooks.json`): a `PreToolUse` hook exiting 2 on `project.write_file` ran once, the file was not created, no write effect was recorded and the transcript showed "Tool denied: tool use was blocked by a configured hook". The Lead explained the block honestly but said the error gave no reason, so the hook's stderr text does not reach the model. Not run in the App: Stop, PreCompact, failing or timed-out hooks. Boxes stay open.
+
+Running App run (4 Nov 2026, `hull-app` 17:55 CST built from staging `de482552e`, Haiku low, scratch store `smk66`): a project `hooks.json` `PostToolUse` hook on `project.write_file` exiting 1 left `b.txt` written (effect settled success), the hook ran once and settled `error` with `process_failed` and its stderr. The App transcript showed the hook call, a "Tool error" row with the stderr text, and a "hook process did not exit successfully" diagnostic. Not shown in the App: timeout, Stop continuation, context hooks. No SPEC box ticked.

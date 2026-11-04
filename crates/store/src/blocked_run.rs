@@ -2,9 +2,9 @@ use super::run_state::ensure_no_unsettled_effects;
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     CommitReceipt, ContentHash, ContextTranscriptSnapshot, DomainEvent, GenerateAdmission,
-    GeneratePayloadHashV1, OwnerFence, ProjectOperationRef, RunId, RunState, Store, StoreError,
-    TransactionBehavior, TranscriptRecord, append_event, load_run_context, next_aggregate_version,
-    parse_id, payload_hash, replay_receipt, save_receipt, start_attempt_in_transaction,
+    GeneratePayloadHashV1, OwnerFence, RunId, RunState, Store, StoreError, TransactionBehavior,
+    TranscriptRecord, append_event, load_run_context, next_aggregate_version, parse_id,
+    payload_hash, replay_receipt, save_receipt, start_attempt_in_transaction,
     validate_run_attempt_fence, validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, params};
@@ -217,15 +217,11 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        self.ensure_run_exists(run)?;
-        let _operation_use = operation.enter_run(self, run)?;
         let input_hash = payload_hash("provider_dispatch_possible.v1", &(run, attempt, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &input_hash)? {
                 transaction.commit()?;
                 return Ok(receipt);
@@ -277,10 +273,7 @@ impl Store {
     pub fn block_interrupted_run(
         &self,
         input: &BlockInterruptedRunInput,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        self.ensure_run_exists(input.run)?;
-        let _operation_use = operation.enter_run(self, input.run)?;
         let input_hash = payload_hash(
             "block_interrupted_run.v1",
             &(
@@ -296,7 +289,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, input.run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &input_hash)? {
                 transaction.commit()?;
                 return Ok(receipt);
@@ -401,14 +393,10 @@ impl Store {
     pub fn admit_blocked_generate(
         &self,
         input: &ResumeBlockedGenerateInput,
-        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
-        self.ensure_run_exists(input.run)?;
-        let _operation_use = operation.enter_run(self, input.run)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::execution::validate_operation_run(&transaction, input.run, operation.project())?;
             let context = load_run_context(&transaction, input.run)?;
             let input_hash = payload_hash(
                 "runtime.blocked_generate.v1",
@@ -669,10 +657,9 @@ mod tests {
     }
 
     fn block(running: &RunningRun) {
-        let operation = running.operation.as_ref();
         running
             .store
-            .block_interrupted_run(&block_input(running), &operation)
+            .block_interrupted_run(&block_input(running))
             .unwrap();
     }
 
@@ -881,16 +868,9 @@ mod tests {
         input: &ResumeBlockedGenerateInput,
         attempt: AttemptId,
     ) {
-        let operation = running.operation.as_ref();
         running
             .store
-            .mark_provider_dispatch_possible(
-                CommandId::new(),
-                running.run,
-                attempt,
-                running.fence,
-                &operation,
-            )
+            .mark_provider_dispatch_possible(CommandId::new(), running.run, attempt, running.fence)
             .unwrap();
         let receipt_replay = running
             .store
@@ -910,10 +890,7 @@ mod tests {
             hull_core::Generation::new(running.fence.generation.get() + 1).unwrap(),
         );
         replay_input.transcript_snapshot.fingerprint = ContentHash::sha256(b"later snapshot");
-        let replay = running
-            .store
-            .admit_blocked_generate(&replay_input, &operation)
-            .unwrap();
+        let replay = running.store.admit_blocked_generate(&replay_input).unwrap();
         assert!(!replay.newly_admitted);
         let (records, snapshot) = running
             .store
@@ -921,17 +898,14 @@ mod tests {
             .unwrap();
         running
             .store
-            .block_interrupted_run(
-                &BlockInterruptedRunInput {
-                    command_id: CommandId::new(),
-                    run: running.run,
-                    attempt,
-                    fence: running.fence,
-                    transcript_records: records,
-                    transcript_snapshot: snapshot,
-                },
-                &operation,
-            )
+            .block_interrupted_run(&BlockInterruptedRunInput {
+                command_id: CommandId::new(),
+                run: running.run,
+                attempt,
+                fence: running.fence,
+                transcript_records: records,
+                transcript_snapshot: snapshot,
+            })
             .unwrap();
         assert_eq!(
             running
@@ -948,9 +922,7 @@ mod tests {
         unsafe_input.command_id = CommandId::new();
         unsafe_input.attempt = AttemptId::new();
         assert!(matches!(
-            running
-                .store
-                .admit_blocked_generate(&unsafe_input, &operation),
+            running.store.admit_blocked_generate(&unsafe_input),
             Err(StoreError::InvalidTransition)
         ));
     }
@@ -1055,11 +1027,10 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let operation = running.operation.as_ref();
         assert!(
             running
                 .store
-                .block_interrupted_run(&block_input(&running), &operation)
+                .block_interrupted_run(&block_input(&running))
                 .is_err()
         );
         running
@@ -1093,7 +1064,6 @@ mod tests {
                 running.run,
                 running.attempt,
                 running.fence,
-                &operation,
             )
             .unwrap();
         block(&running);
@@ -1148,7 +1118,7 @@ mod tests {
         assert!(
             running
                 .store
-                .admit_blocked_generate(&invalid_input, &operation)
+                .admit_blocked_generate(&invalid_input)
                 .is_err()
         );
         assert_eq!(
@@ -1161,10 +1131,7 @@ mod tests {
             BlockedRunResumeEligibility::Safe
         );
 
-        let admitted = running
-            .store
-            .admit_blocked_generate(&input, &operation)
-            .unwrap();
+        let admitted = running.store.admit_blocked_generate(&input).unwrap();
         assert!(admitted.newly_admitted);
         assert_generic_retry_is_rejected(&running, &input.external_payload_hash);
         assert!(
@@ -1174,10 +1141,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let replay = running
-            .store
-            .admit_blocked_generate(&input, &operation)
-            .unwrap();
+        let replay = running.store.admit_blocked_generate(&input).unwrap();
         assert!(!replay.newly_admitted);
         let early_replay = running
             .store
@@ -1221,7 +1185,6 @@ mod tests {
         for change_source_pin in [true, false] {
             let running = running_run(true);
             block(&running);
-            let operation = running.operation.as_ref();
             let (transcript_records, transcript_snapshot) = running
                 .store
                 .context_transcripts_with_snapshot(running.run)
@@ -1239,10 +1202,7 @@ mod tests {
                 transcript_records,
                 transcript_snapshot,
             };
-            running
-                .store
-                .admit_blocked_generate(&input, &operation)
-                .unwrap();
+            running.store.admit_blocked_generate(&input).unwrap();
 
             running
                 .store

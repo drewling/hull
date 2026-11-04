@@ -614,7 +614,6 @@ fn seed_transcript(
             },
             sequence,
             fence,
-            &operation.as_ref(),
         )?;
         Ok(())
     };

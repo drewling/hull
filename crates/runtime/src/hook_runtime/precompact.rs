@@ -1,9 +1,9 @@
 //! Automatic compaction hooks share the active attempt's effect and transcript authority.
 
 use super::{HookExecutionSpec, hooks};
+use crate::ProjectId;
 use crate::{Runtime, RuntimeError};
 use hull_core::{AttemptId, ContentBlock, ContentHash, Message, MessageId, Role, RunContext};
-use hull_store::ProjectOperationRef;
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
@@ -23,7 +23,7 @@ impl AutomaticCompactionHooks {
         source: &[Message],
         sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<Option<String>, RuntimeError> {
         let source_hash = ContentHash::sha256(
             &serde_json::to_vec(source).map_err(|_| RuntimeError::CommandPayloadEncoding)?,
@@ -48,7 +48,7 @@ impl AutomaticCompactionHooks {
                     diagnostic.source.label(),
                     diagnostic.message,
                     &mut visible,
-                    operation.clone(),
+                    operation,
                 )
                 .await?;
         }
@@ -74,7 +74,7 @@ impl AutomaticCompactionHooks {
                             "custom_instructions": null,
                             "source_prefix_hash": source_hash.as_str(),
                         }),
-                        operation: operation.clone(),
+                        operation,
                     },
                     sequence,
                     cancellation.clone(),
@@ -103,7 +103,7 @@ impl AutomaticCompactionHooks {
                             handler.source.label(),
                             reason,
                             &mut visible,
-                            operation.clone(),
+                            operation,
                         )
                         .await?;
                 }

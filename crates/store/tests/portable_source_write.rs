@@ -198,12 +198,7 @@ fn lead_instruction_write_updates_hash_at_the_same_path_and_replays_once() {
 
     let installed = fixture
         .store
-        .install_staged_write(
-            &fixture.root,
-            command_id,
-            fixture.fence,
-            &fixture.operation.as_ref(),
-        )
+        .install_staged_write(&fixture.root, command_id, fixture.fence)
         .expect("install and settle source revision");
     assert_eq!(installed.status, FileWriteStatus::Installed);
     assert_eq!(
@@ -229,12 +224,7 @@ fn lead_instruction_write_updates_hash_at_the_same_path_and_replays_once() {
     assert_eq!(
         fixture
             .store
-            .install_staged_write(
-                &fixture.root,
-                command_id,
-                fixture.fence,
-                &fixture.operation.as_ref(),
-            )
+            .install_staged_write(&fixture.root, command_id, fixture.fence,)
             .expect("replay settled installation"),
         installed
     );
@@ -291,12 +281,7 @@ fn changed_portable_reference_conflicts_without_retargeting_or_overwriting() {
 
     let record = fixture
         .store
-        .install_staged_write(
-            &fixture.root,
-            command_id,
-            fixture.fence,
-            &fixture.operation.as_ref(),
-        )
+        .install_staged_write(&fixture.root, command_id, fixture.fence)
         .expect("settle source reference conflict");
     assert_eq!(record.status, FileWriteStatus::Conflict);
     assert_eq!(
@@ -338,12 +323,7 @@ fn newer_lead_instruction_contents_survive_a_staged_write_conflict() {
 
     let record = fixture
         .store
-        .install_staged_write(
-            &fixture.root,
-            command_id,
-            fixture.fence,
-            &fixture.operation.as_ref(),
-        )
+        .install_staged_write(&fixture.root, command_id, fixture.fence)
         .expect("settle stale instruction conflict");
     assert_eq!(record.status, FileWriteStatus::Conflict);
     assert_eq!(
@@ -455,12 +435,9 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
         )
         .expect("install settlement failure trigger");
     assert!(matches!(
-        fixture.store.install_staged_write(
-            &fixture.root,
-            command_id,
-            fixture.fence,
-            &fixture.operation.as_ref(),
-        ),
+        fixture
+            .store
+            .install_staged_write(&fixture.root, command_id, fixture.fence,),
         Err(StoreError::Sqlite(_))
     ));
     assert_eq!(

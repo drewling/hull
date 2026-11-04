@@ -230,17 +230,14 @@ async fn project_shell_runs_pwd_and_relative_paths_from_saved_seat_directory() {
     let working_directory = ProjectRelativePath::new("nested").unwrap();
     runtime
         .store_call(move |store| {
-            let operation = store.begin_project_operation(project)?;
-            let operation_ref = operation.as_ref();
             store.set_seat_working_directory(
                 CommandId::new(),
                 project,
                 seat,
                 0,
                 Some(working_directory),
-                &operation_ref,
             )?;
-            operation.complete_without_generation(&store)
+            Ok(())
         })
         .await
         .unwrap();

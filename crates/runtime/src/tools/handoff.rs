@@ -1,7 +1,5 @@
 use super::{ToolBackend, ToolRegistration, schema};
-use crate::{
-    CommandId, ContentBlock, ProjectOperationRef, Runtime, RuntimeError, ToolExecutionContext,
-};
+use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{
     ArtifactRef, ProjectId, QueueItemId, SeatId, ToolCall, ToolOutcome, WorkHandoffContext,
 };
@@ -63,7 +61,6 @@ pub(crate) async fn handoff_work(
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
-    operation: ProjectOperationRef,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Unknown {
@@ -104,7 +101,7 @@ pub(crate) async fn handoff_work(
     let fence = context.run.owner;
     match runtime
         .store_call(move |store| {
-            store.handoff_with_context_and_permit(
+            store.handoff_with_context(
                 CommandId::from_uuid(call_uuid),
                 task,
                 source,
@@ -113,7 +110,6 @@ pub(crate) async fn handoff_work(
                 to_owner,
                 fence,
                 &handoff_context,
-                &operation,
             )
         })
         .await
@@ -235,13 +231,12 @@ mod tests {
             })
             .unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let fence = store
             .acquire_owner(
+                project,
                 owner,
                 "handoff-retry-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-                &operation.as_ref(),
             )
             .unwrap()
             .fence;
@@ -276,14 +271,7 @@ mod tests {
         )
         .unwrap();
 
-        let first = handoff_work(
-            &runtime,
-            context.clone(),
-            &call,
-            CancellationToken::new(),
-            operation.as_ref(),
-        )
-        .await;
+        let first = handoff_work(&runtime, context.clone(), &call, CancellationToken::new()).await;
         assert!(
             matches!(&first, ToolOutcome::Success { .. }),
             "first handoff result: {first:?}"
@@ -296,14 +284,7 @@ mod tests {
                 && obligation.successor == Some(successor)
         }));
 
-        let replay = handoff_work(
-            &runtime,
-            context.clone(),
-            &call,
-            CancellationToken::new(),
-            operation.as_ref(),
-        )
-        .await;
+        let replay = handoff_work(&runtime, context.clone(), &call, CancellationToken::new()).await;
         assert!(
             matches!(&first, ToolOutcome::Success { .. }),
             "first handoff result: {first:?}"
@@ -327,14 +308,8 @@ mod tests {
             }),
         )
         .unwrap();
-        let conflict = handoff_work(
-            &runtime,
-            context,
-            &changed_call,
-            CancellationToken::new(),
-            operation.as_ref(),
-        )
-        .await;
+        let conflict =
+            handoff_work(&runtime, context, &changed_call, CancellationToken::new()).await;
         assert!(matches!(
             conflict,
             ToolOutcome::Error { ref code, .. } if code == "handoff_rejected"

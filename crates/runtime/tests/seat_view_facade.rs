@@ -118,13 +118,12 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             seat,
         )
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "runtime-transcript-page-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -144,7 +143,6 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
                 fence,
                 vec![source_revision.clone()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -160,10 +158,8 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    operation.bind_generation(run, attempt).unwrap();
     let artifact = |sequence| {
         let message = Message::new(
             MessageId::new(),
@@ -185,14 +181,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     };
     for sequence in 0..2 {
         store
-            .commit_transcript(
-                CommandId::new(),
-                run,
-                artifact(sequence),
-                sequence,
-                fence,
-                &operation.as_ref(),
-            )
+            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
             .unwrap();
     }
     let events_before_read = runtime
@@ -227,14 +216,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         [ContentBlock::Text { text }] if text == "transcript message 0"
     ));
     store
-        .commit_transcript(
-            CommandId::new(),
-            run,
-            artifact(2),
-            2,
-            fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(CommandId::new(), run, artifact(2), 2, fence)
         .unwrap();
 
     let second = runtime
@@ -282,22 +264,14 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             attempt,
             hull_core::AttemptState::Completed,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
         .unwrap();
     store
-        .release_owner(fence, "runtime-transcript-page-test", &operation.as_ref())
+        .release_owner(project, fence, "runtime-transcript-page-test")
         .unwrap();
-    operation.complete_generation(&store).unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store);
@@ -680,16 +654,14 @@ async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_re
     )
     .unwrap();
     create_project_and_seat(&runtime, project, seat).await;
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .acquire_owner(
+            project,
             seat,
             "short-lived-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1)),
-            &operation.as_ref(),
         )
         .unwrap();
-    operation.complete_without_generation(&store).unwrap();
 
     let request = CommandId::new();
     runtime
@@ -1350,86 +1322,5 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
         .unwrap();
     assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
     assert!(acquired.lease.is_some());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn runtime_takeover_records_and_replays_blocked_for_non_generation_store_permit() {
-    let directory = TempDir::new().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    create_project_and_seat(&runtime, project, seat).await;
-
-    let holder = ControlHolderId::new();
-    let request = CommandId::new();
-    runtime
-        .request_seat_control(request, project, seat, None, 0, Actor::User, holder)
-        .await
-        .unwrap();
-
-    // This permit is deliberately outside Runtime's active Generate map, like routine and other
-    // non-generation Store operations that still make a quiescent takeover unsafe.
-    let permit = store.begin_project_operation(project).unwrap();
-    let command = CommandId::new();
-    let blocked = runtime
-        .acquire_seat_control(
-            command,
-            request,
-            project,
-            seat,
-            None,
-            1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
-    assert_eq!(
-        blocked.status.reason,
-        Some(hull_core::SeatControlReason::ExecutionInFlight)
-    );
-    assert!(blocked.lease.is_none());
-    let blocked_view = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(
-        blocked_view.seats[0].delivery.execution,
-        hull_core::ExecutionState::Unknown
-    );
-    assert_eq!(
-        blocked_view.seats[0].delivery.quiescence,
-        QuiescenceState::Blocked
-    );
-    assert_eq!(
-        blocked_view.seats[0].delivery.reason,
-        Some(hull_core::SeatControlReason::ExecutionInFlight)
-    );
-
-    // The blocked receipt remains authoritative after the permit drains. Retrying the same
-    // command cannot turn the earlier conservative result into a lease.
-    drop(permit);
-    let replay = runtime
-        .acquire_seat_control(
-            command,
-            request,
-            project,
-            seat,
-            None,
-            1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay.status, blocked.status);
-    assert!(replay.lease.is_none());
-
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

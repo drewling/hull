@@ -36,24 +36,14 @@ async fn seed_running_attempt(
         source_revision: route_source,
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                lease.fence,
-                &operation_ref,
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
             Ok(())
         })
         .await
         .unwrap();
-    drop(operation);
     lease.fence
 }
 
@@ -167,19 +157,10 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
         source_revision: route_source,
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                lease.fence,
-                &operation_ref,
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
             Ok(())
         })
         .await
@@ -189,7 +170,6 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
         project,
         seat,
         fence: lease.fence,
-        operation: operation.reference(),
         certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
     };
     crate::blocked_run_continuity::prepare_dispatch(
@@ -210,7 +190,6 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
         project,
         seat: invalid_seat,
         fence: lease.fence,
-        operation: operation.reference(),
         certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
     };
     let failure = crate::blocked_run_continuity::prepare_dispatch(
@@ -228,16 +207,9 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
     ));
     assert_eq!(summary_calls.load(Ordering::SeqCst), 1);
 
-    operation.bind_generation(run, attempt).unwrap();
-    crate::blocked_run_continuity::block_interrupted_run(
-        &runtime,
-        run,
-        attempt,
-        lease.fence,
-        &operation.reference(),
-    )
-    .await
-    .unwrap();
+    crate::blocked_run_continuity::block_interrupted_run(&runtime, run, attempt, lease.fence)
+        .await
+        .unwrap();
     let status = runtime
         .blocked_run_resume_status(run)
         .await
@@ -248,7 +220,6 @@ async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
         hull_store::BlockedRunResumeEligibility::Unavailable { ref reasons }
             if reasons.contains(&hull_store::BlockedRunResumeUnavailableReason::ProviderMayHaveDispatched)
     ));
-    operation.complete_generation(&runtime).await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -311,10 +282,6 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
         source_revision: route_source.clone(),
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let start_operation = operation_ref.clone();
-    let admission_operation = operation_ref.clone();
     let admission_holder = holder.clone();
     let fence = runtime
         .store_call(move |store| {
@@ -329,7 +296,6 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
                 seat,
                 &admission_holder,
                 expiry,
-                &admission_operation,
             )?;
             store.start_attempt_with_dispatch_tracking(
                 CommandId::new(),
@@ -337,7 +303,6 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
                 blocked_attempt,
                 route,
                 admission.context.owner,
-                &start_operation,
             )?;
             Ok(admission.context.owner)
         })
@@ -356,14 +321,10 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
         transcript_records,
         transcript_snapshot,
     };
-    let block_operation = operation_ref.clone();
     runtime
-        .store_call(move |store| store.block_interrupted_run(&block_input, &block_operation))
+        .store_call(move |store| store.block_interrupted_run(&block_input))
         .await
         .unwrap();
-    operation.bind_generation(run, blocked_attempt).unwrap();
-    operation.complete_generation(&runtime).await.unwrap();
-    drop(operation);
     runtime.release_owner(project, fence, holder).await.unwrap();
     runtime.reconcile_startup(project, 100).await.unwrap();
     assert!(
@@ -596,9 +557,6 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
         vec![ContentBlock::ToolResult(tool_result)],
     );
     let holder_for_admission = holder.clone();
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let admission_operation_ref = operation_ref.clone();
     let fence = runtime
         .store_call(move |store| {
             let admission = store.admit_generate(
@@ -612,7 +570,6 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 seat,
                 &holder_for_admission,
                 expiry,
-                &admission_operation_ref,
             )?;
             store.start_attempt(
                 CommandId::new(),
@@ -620,7 +577,6 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 original_attempt,
                 route_snapshot,
                 admission.context.owner,
-                &admission_operation_ref,
             )?;
             Ok(admission.context.owner)
         })
@@ -634,7 +590,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
             1,
             original_assistant,
             fence,
-            operation.reference(),
+            project,
         )
         .await
         .unwrap();
@@ -646,7 +602,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
             2,
             original_tool_result,
             fence,
-            operation.reference(),
+            project,
         )
         .await
         .unwrap();
@@ -658,21 +614,13 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 original_attempt,
                 AttemptState::Interrupted,
                 fence,
-                &operation_ref,
             )?;
-            store.transition_run(
-                CommandId::new(),
-                run,
-                RunState::Interrupted,
-                fence,
-                &operation_ref,
-            )?;
-            store.release_owner(fence, &holder, &operation_ref)?;
+            store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
+            store.release_owner(project, fence, &holder)?;
             Ok(())
         })
         .await
         .unwrap();
-    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     assert!(matches!(
         runtime

@@ -2,9 +2,8 @@ use hull_core::{Actor, AggregateId, CommandId, DomainEvent, EventCursor};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
-    CommitReceipt, ProjectOperationRef, RecordToolCallNotDispatchedInput, Store, StoreError,
-    append_event, load_run_context, next_aggregate_version, payload_hash, replay_receipt,
-    save_receipt,
+    CommitReceipt, RecordToolCallNotDispatchedInput, Store, StoreError, append_event,
+    load_run_context, next_aggregate_version, payload_hash, replay_receipt, save_receipt,
 };
 
 use super::{CompletedOutcomeLandingInput, validate_landing_binding};
@@ -28,9 +27,7 @@ impl Store {
         input: RecordToolCallNotDispatchedInput,
         completion_command_id: CommandId,
         outcome_revision: u64,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
         let payload = payload_hash(
             "record_completed_work_tool_call_not_dispatched_v1",
             &(
@@ -46,16 +43,8 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            super::super::execution::validate_operation_run(
-                &transaction,
-                input.run,
-                operation.project(),
-            )?;
-
             let context = load_run_context(&transaction, input.run)?;
-            if context.scope.project() != operation.project() {
-                return Err(StoreError::InvalidOperationPermit);
-            }
+            let project = context.scope.project();
             let completion = CompletedOutcomeLandingInput {
                 command_id: input.command_id,
                 completion_command_id,
@@ -64,7 +53,7 @@ impl Store {
                 fence: input.fence,
                 outcome_revision,
             };
-            validate_landing_binding(&transaction, &completion, operation.project())?;
+            validate_landing_binding(&transaction, &completion, project)?;
 
             let effect_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3)",
@@ -79,7 +68,6 @@ impl Store {
                 return Ok(receipt);
             }
 
-            let project = operation.project();
             let prior: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT category_json,outcome_json,event_cursor FROM tool_call_no_dispatch WHERE project_id=?1 AND run_id=?2 AND attempt_id=?3 AND call_id=?4",
