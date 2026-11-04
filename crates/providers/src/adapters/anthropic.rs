@@ -1,6 +1,5 @@
 use super::{
-    AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError, CredentialSource,
-    EnvCredentialSource,
+    AnthropicOAuthSessionManager, AuthError, CredentialSource, EnvCredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
@@ -389,28 +388,6 @@ impl Provider for AnthropicAdapter {
             })
     }
 
-    fn oauth_session_expires_at(
-        &self,
-        route: &crate::Route,
-    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
-        let AnthropicCredentials::Subscription(sessions) = &self.credentials else {
-            return None;
-        };
-        if route.provider != self.provider_id
-            || route.endpoint().trim_end_matches('/') != self.base_url
-        {
-            return None;
-        }
-        let sessions = Arc::clone(sessions);
-        let credential_ref = route.credential.clone()?;
-        Some(Box::pin(async move {
-            sessions
-                .session_expires_at(&credential_ref)
-                .await
-                .map_err(map_anthropic_session_expiry_error)
-        }))
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
@@ -671,15 +648,6 @@ fn anthropic_cited_snippets(value: &Value) -> BTreeMap<String, String> {
             (!cited_text.trim().is_empty()).then(|| (url.to_owned(), cited_text.to_owned()))
         })
         .collect()
-}
-
-pub(super) fn map_anthropic_session_expiry_error(source: AnthropicOAuthError) -> ProviderError {
-    let class = if source.is_keychain_denied() {
-        ProviderErrorClass::KeychainAccessDenied
-    } else {
-        ProviderErrorClass::CredentialStateUnavailable
-    };
-    ProviderError::with_source(class, source)
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
@@ -1150,10 +1118,13 @@ impl AnthropicStreamState {
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or(ProviderError::Protocol)?;
-            let name = self
-                .tool_names
-                .get(wire_name)
-                .ok_or(ProviderError::Protocol)?;
+            if wire_name.trim().is_empty() {
+                return Err(ProviderError::Protocol);
+            }
+            let requested_name = self.tool_names.get(wire_name);
+            let name = requested_name
+                .cloned()
+                .unwrap_or_else(|| wire_name.to_owned());
             let id = ProviderCallId::new(id).map_err(|source| {
                 ProviderError::with_source(ProviderErrorClass::Protocol, source)
             })?;
@@ -1170,6 +1141,10 @@ impl AnthropicStreamState {
                 provider_call_id: id,
                 name: name.clone(),
             }));
+            if requested_name.is_none() {
+                self.pending
+                    .push_back(Ok(ProviderEvent::ToolCallNotRequested { index }));
+            }
         } else if block_type != "text" {
             self.ignored_blocks.insert(index);
         }

@@ -14,6 +14,7 @@ struct TeamCompositionProvider {
     saw_team_schema: Arc<AtomicBool>,
     saw_project_roster: Arc<AtomicBool>,
     saw_plan_data: Arc<AtomicBool>,
+    saw_operator_prompt: Arc<AtomicBool>,
     finish_after: usize,
     runtime: Arc<Mutex<Option<Runtime>>>,
     observations: Arc<Mutex<Vec<TeamSnapshot>>>,
@@ -24,6 +25,15 @@ struct TeamCompositionProvider {
     worker_create_mission: bool,
     worker_create_seat: bool,
     create_seat_on_invocation: Option<usize>,
+}
+
+fn contains_operator_instructions(request: &ProviderRequest) -> bool {
+    request.messages().iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("project operator and staffing agent"))
+        })
+    })
 }
 
 impl Provider for TeamCompositionProvider {
@@ -48,6 +58,7 @@ impl Provider for TeamCompositionProvider {
         let saw_team_schema = self.saw_team_schema.clone();
         let saw_project_roster = self.saw_project_roster.clone();
         let saw_plan_data = self.saw_plan_data.clone();
+        let saw_operator_prompt = self.saw_operator_prompt.clone();
         let other_project_seat = self.other_project_seat;
         let worker_lookup_missions = self.worker_lookup_missions;
         let worker_create_mission = self.worker_create_mission;
@@ -64,6 +75,9 @@ impl Provider for TeamCompositionProvider {
                 .startup_snapshot(project, 20)
                 .await
                 .map_err(|_| ProviderError::Transient)?;
+            if contains_operator_instructions(&request) {
+                saw_operator_prompt.store(true, Ordering::SeqCst);
+            }
             let run_owners = snapshot
                 .runs
                 .into_iter()
@@ -648,6 +662,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
     let saw_team_schema = Arc::new(AtomicBool::new(false));
     let saw_project_roster = Arc::new(AtomicBool::new(false));
     let saw_plan_data = Arc::new(AtomicBool::new(false));
+    let saw_operator_prompt = Arc::new(AtomicBool::new(false));
     let observed_runtime = Arc::new(Mutex::new(None));
     let observations = Arc::new(Mutex::new(Vec::new()));
     let run = RunId::new();
@@ -668,6 +683,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
         worker_create_seat: false,
         create_seat_on_invocation: Some(10),
         saw_plan_data: saw_plan_data.clone(),
+        saw_operator_prompt: saw_operator_prompt.clone(),
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
@@ -733,6 +749,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
     assert_project_mission_created(&runtime, project, other_project).await;
 
     assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
+    assert!(saw_operator_prompt.load(Ordering::SeqCst));
     verify_team_composition_replay_and_reopen(
         root.path(),
         runtime,
@@ -919,6 +936,7 @@ async fn assert_worker_lookup_denied(
     let saw_tool_result = Arc::new(AtomicBool::new(false));
     let saw_denied_result = Arc::new(AtomicBool::new(false));
     let saw_team_schema = Arc::new(AtomicBool::new(false));
+    let saw_operator_prompt = Arc::new(AtomicBool::new(false));
     let observed_runtime = Arc::new(Mutex::new(None));
     let observations = Arc::new(Mutex::new(Vec::new()));
     let provider = Arc::new(TeamCompositionProvider {
@@ -928,6 +946,7 @@ async fn assert_worker_lookup_denied(
         saw_team_schema: saw_team_schema.clone(),
         saw_project_roster: Arc::new(AtomicBool::new(false)),
         saw_plan_data: Arc::new(AtomicBool::new(false)),
+        saw_operator_prompt: saw_operator_prompt.clone(),
         finish_after: 1,
         runtime: observed_runtime.clone(),
         observations,
@@ -983,6 +1002,7 @@ async fn assert_worker_lookup_denied(
 
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(!saw_team_schema.load(Ordering::SeqCst));
+    assert!(!saw_operator_prompt.load(Ordering::SeqCst));
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_denied_result.load(Ordering::SeqCst));
     assert_eq!(

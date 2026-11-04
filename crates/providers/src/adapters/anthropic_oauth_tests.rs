@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapters::oauth_callback::parse_callback;
 use futures_util::StreamExt;
 use keyring_core::{api::CredentialStore, mock};
 use std::sync::{
@@ -7,7 +8,7 @@ use std::sync::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 
 #[derive(Default)]
@@ -166,8 +167,8 @@ async fn callback_rejects_wrong_host_and_ambiguous_content_length() {
         let port = listener.local_addr().unwrap().port();
         let redirect_uri = format!("http://localhost:{port}/callback");
         let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            parse_callback_request(&mut stream, &redirect_uri).await
+            let (stream, _) = listener.accept().await.unwrap();
+            parse_callback(stream, &redirect_uri).await
         });
         let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let request = format!(
@@ -478,8 +479,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         },
     );
     let request = crate::ProviderRequest::new(
-        hull_core::RunId::new(),
-        hull_core::AttemptId::new(),
         route,
         vec![
             hull_core::Message::new(

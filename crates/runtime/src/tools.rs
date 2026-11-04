@@ -426,12 +426,9 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. Pages never authorize whole-file edits.",
+                "description": "Read UTF-8 project text. Small files are returned whole. Files over the size cap return their first 64 KiB with a truncation note and never authorize whole-file edits.",
                 "properties": {
-                    "path": {"type": "string"},
-                    "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
-                    "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
-                    "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
+                    "path": {"type": "string"}
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -510,8 +507,7 @@ impl ToolRegistration {
                     "glob": {"type": "string"},
                     "case_insensitive": {"type": "boolean"},
                     "context": {"type": "integer"},
-                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count", "content_page"]},
-                    "cursor": {"type": "string"},
+                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
                     "head_limit": {"type": "integer"}
                 },
                 "required": ["pattern"],
@@ -537,9 +533,7 @@ impl ToolRegistration {
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "head_limit": {"type": "integer"},
-                    "order": {"type": "string", "enum": ["newest", "path"]},
-                    "cursor": {"type": "string"}
+                    "head_limit": {"type": "integer"}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -564,22 +558,7 @@ impl ToolRegistration {
                 "properties": {
                     "path": {"type": "string"},
                     "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer"},
-                    "cursor": {
-                        "type": "object",
-                        "description": "The continuation cursor returned by a previous listing. Pass it unchanged.",
-                        "properties": {
-                            "version": {"type": "integer"},
-                            "root": {"type": "string"},
-                            "scope": {"type": "string"},
-                            "depth": {"type": "integer"},
-                            "walk_after": {"type": "string"},
-                            "replay": {"type": "boolean"},
-                            "shown": {"type": "array", "items": {"type": "string"}},
-                            "seen_directories": {"type": "array", "items": {"type": "string"}},
-                            "seen_collapsed": {"type": "array", "items": {"type": "string"}}
-                        }
-                    }
+                    "max_entries": {"type": "integer"}
                 },
                 "additionalProperties": false
             }),
@@ -1052,10 +1031,6 @@ impl ToolRegistration {
                     "name": {
                         "type": "string",
                         "description": "Load this skill by its registered name. Omit to list available skills."
-                    },
-                    "cursor": {
-                        "type": "string",
-                        "description": "Continue listing after the prior page's last skill name."
                     }
                 },
                 "additionalProperties": false
@@ -1187,45 +1162,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn project_list_dir_cursor_schema_accepts_returned_cursor_objects() {
-        let registration =
-            ToolRegistration::project_list_dir(ProjectId::new(), PathBuf::from("/fixture/project"));
-        for cursor in [
-            serde_json::json!({
-                "version": 1,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "after": "a.txt"
-            }),
-            serde_json::json!({
-                "version": 2,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "walk_after": "a.txt"
-            }),
-            serde_json::json!({
-                "version": 2,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "walk_after": "",
-                "replay": true,
-                "shown": ["b/"],
-                "seen_directories": ["b"],
-                "seen_collapsed": []
-            }),
-        ] {
-            assert!(crate::tool_schema::tool_arguments_match(
-                &registration.schema().schema,
-                &serde_json::json!({"cursor": cursor})
-            ));
-        }
-    }
-
-    #[test]
-    fn skill_registration_accepts_default_list_and_optional_name_or_cursor() {
+    fn skill_registration_accepts_default_list_and_optional_name() {
         let registration = ToolRegistration::skill_with_optional_user_root(None);
 
         assert_eq!(registration.schema().name, "skill");
@@ -1235,10 +1172,6 @@ mod tests {
                 "name": {
                     "type": "string",
                     "description": "Load this skill by its registered name. Omit to list available skills."
-                },
-                "cursor": {
-                    "type": "string",
-                    "description": "Continue listing after the prior page's last skill name."
                 }
             })
         );
@@ -1246,7 +1179,6 @@ mod tests {
         for arguments in [
             serde_json::json!({}),
             serde_json::json!({"name": "project-review"}),
-            serde_json::json!({"cursor": "project-review"}),
         ] {
             assert!(crate::tool_schema::tool_arguments_match(
                 &registration.schema().schema,

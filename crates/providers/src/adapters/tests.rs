@@ -5,8 +5,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    AttemptId, ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role,
-    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -61,14 +61,7 @@ fn request_with_route(
     messages: Vec<Message>,
     tools: Vec<ToolSchema>,
 ) -> ProviderRequest {
-    ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route,
-        messages,
-        tools,
-        Some(128),
-    )
+    ProviderRequest::new(route, messages, tools, Some(128))
 }
 
 #[test]
@@ -84,22 +77,6 @@ fn anthropic_request_maps_effort_and_output_cap() {
 
     assert_eq!(body["output_config"]["effort"], "low");
     assert_eq!(body["max_tokens"], 128);
-}
-
-#[test]
-fn anthropic_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
-    assert_eq!(
-        super::anthropic::map_anthropic_session_expiry_error(
-            super::AnthropicOAuthError::KeychainDenied,
-        )
-        .to_string(),
-        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
-    );
-    assert_eq!(
-        super::anthropic::map_anthropic_session_expiry_error(super::AnthropicOAuthError::Other,)
-            .to_string(),
-        "provider credential state is unavailable"
-    );
 }
 
 fn text_message(role: Role, text: &str) -> Message {
@@ -486,12 +463,15 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
 }
 
 #[tokio::test]
-async fn malformed_anthropic_tool_start_reports_redacted_shape_flags() {
-    let private_id = "toolu-private-id";
-    let private_name = "private_unrecognized_tool";
+async fn unrequested_anthropic_tool_start_emits_a_dispatch_marker() {
+    let provider_call_id = "toolu-private-id";
+    let unrequested_name = "unregistered_tool";
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":private_id,"name":private_name,"input":{}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":provider_call_id,"name":unrequested_name,"input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
     ]
     .into_iter()
     .map(|data| event(&data))
@@ -518,27 +498,28 @@ async fn malformed_anthropic_tool_start_reports_redacted_shape_flags() {
         .expect("HTTP response accepted");
     let events = stream.collect::<Vec<_>>().await;
     server.join().expect("fixture server joined");
-    let error = events
-        .into_iter()
-        .find_map(Result::err)
-        .expect("unrecognized tool name reports a protocol diagnostic");
-    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
-        panic!("expected a protocol diagnostic");
-    };
-    assert_eq!(diagnostic.event_type, "content_block_start");
-    assert_eq!(
-        diagnostic.anthropic_tool_use_start,
-        Some(crate::AnthropicToolUseStartDiagnostic {
-            index: crate::AnthropicToolIndexShape::Valid,
-            id: crate::AnthropicToolIdShape::NonEmpty,
-            name: crate::AnthropicToolNameMatch::NotRequested,
-        })
+    assert!(events.iter().all(Result::is_ok));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: id,
+            name,
+        }) if id.as_str() == provider_call_id && name == unrequested_name
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Ok(ProviderEvent::ToolCallNotRequested { index: 0 })))
     );
-    let formatted = [error.to_string(), format!("{error:?}")];
-    for text in &formatted {
-        assert!(!text.contains(private_id));
-        assert!(!text.contains(private_name));
-    }
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::ToolCallComplete {
+            index: 0,
+            name,
+            ..
+        }) if name == unrequested_name
+    )));
 }
 
 #[tokio::test]

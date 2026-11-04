@@ -1,8 +1,8 @@
 name: Rust CI
 
 # PRs get a fast fmt check. Every push to staging runs fmt, Clippy and tests on
-# the new head. Red files a rig queue item to the author seat of each PR that
-# landed since main. Green fast-forwards main to the exact SHA that was tested; every push is queued
+# the new head. Red files one rig queue item to the seat that landed the head commit
+# and the next green run closes it. Green fast-forwards main to the exact SHA that was tested; every push is queued
 # and tested, so main lands on the newest SHA that passed.
 # workflow_dispatch reruns the full check by hand (no promotion).
 on:
@@ -15,10 +15,10 @@ permissions:
   contents: write
 
 concurrency:
-  # A newer PR push replaces the old PR run. Each staging push gets its own group
-  # (keyed by SHA) because GitHub keeps only one pending run per group and would
-  # drop the middle ones. The single runner then works through every push in turn.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  # PRs: a newer push replaces the old run. Staging pushes share one group with
+  # cancel-in-progress off: a started run always finishes, and GitHub replaces
+  # older PENDING runs with the newest, so main promotes the newest green SHA.
+  group: ${{ github.event_name == 'push' && 'staging-push' || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -49,6 +49,9 @@ jobs:
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          # Two runners share the hull-local label and .cargo/config.toml points both at one
+          # target dir, so concurrent runs clobbered each other (E0463). One dir per runner.
+          echo "CARGO_TARGET_DIR=$HOME/.hull-ci-target-$RUNNER_NAME" >> "$GITHUB_ENV"
           rustup show active-toolchain || rustup toolchain install
           rustc --version && cargo --version && sccache --version
 
@@ -76,6 +79,7 @@ jobs:
       - name: Promote main to the tested commit
         if: github.event_name == 'push'
         run: |
+          scripts/ci-notify-red clear "$GITHUB_SHA"
           git fetch origin main
           # A newer green run may already have moved main past this commit.
           if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -84,7 +88,6 @@ jobs:
           fi
           git merge-base --is-ancestor origin/main "$GITHUB_SHA"
           git push origin "$GITHUB_SHA:refs/heads/main"
-          rm -f "$HOME/.hull-ci-last-red"
 
       - name: Tell main-lead the run failed
         if: failure() && github.event_name == 'push'

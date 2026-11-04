@@ -941,15 +941,21 @@ mod tests {
         }
     }
 
-    fn wait_for_inbox_decision(mut contains_decision: impl FnMut() -> bool) {
+    fn wait_for_inbox_decision(
+        executor: &tokio::runtime::Runtime,
+        mut contains_decision: impl FnMut() -> bool,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if contains_decision() {
                 return;
             }
+            executor.block_on(async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            });
             assert!(
                 Instant::now() < deadline,
-                "mounted Inbox did not load the decision refreshed by AppShell"
+                "mounted Inbox did not load the decision refreshed by AppShell within 5 seconds"
             );
         }
     }
@@ -1141,7 +1147,7 @@ mod tests {
             });
         });
 
-        wait_for_inbox_decision(|| {
+        wait_for_inbox_decision(&executor, || {
             pump_runtime_window(&executor, window);
             mounted_inbox_contains(window, &harness, first_decision)
         });
@@ -1164,7 +1170,7 @@ mod tests {
         assert!(receive_with_window(&applied_rx, || pump_runtime_window(
             &executor, window
         )));
-        wait_for_inbox_decision(|| {
+        wait_for_inbox_decision(&executor, || {
             pump_runtime_window(&executor, window);
             mounted_inbox_contains(window, &harness, second_decision)
         });

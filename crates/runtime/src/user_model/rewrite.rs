@@ -185,8 +185,6 @@ impl Runtime {
         self.validate_user_model_rewrite_pin(&pin).await?;
 
         let request = ProviderRequest::new(
-            input.run,
-            input.attempt,
             route.clone(),
             messages.clone(),
             Vec::new(),
