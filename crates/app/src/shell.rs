@@ -517,7 +517,6 @@ impl AppShell {
                             shell.snapshot = AppSnapshot {
                                 screen: AppScreen::NoProject,
                                 project_name: None,
-                                recent_projects: Vec::new(),
                                 seats: Vec::new(),
                             };
                             shell.set_destination(AppDestination::ProjectHome, cx);
@@ -627,7 +626,7 @@ impl AppShell {
             return;
         }
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Runtime is not connected".to_owned());
+            self.project_notice = Some("Hull is not connected".to_owned());
             cx.notify();
             return;
         };
@@ -815,7 +814,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Runtime is not connected".to_owned());
+            self.project_notice = Some("Hull is not connected".to_owned());
             cx.notify();
             return;
         };

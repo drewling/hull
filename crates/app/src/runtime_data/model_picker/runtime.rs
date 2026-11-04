@@ -44,10 +44,10 @@ impl RuntimeProjectData {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => {
-                return Err("Runtime is busy. Try again when it is ready.".to_owned());
+                return Err("Hull is busy. Try again in a moment.".to_owned());
             }
             ReadAdmission::Closed => {
-                return Err("Runtime stopped. Reopen the project and try again.".to_owned());
+                return Err("Hull stopped. Reopen the project and try again.".to_owned());
             }
         };
         let runtime = self.runtime.clone();
@@ -61,7 +61,7 @@ impl RuntimeProjectData {
                     .map_err(|error| error.to_string())
             })
             .await
-            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
     }
 
     pub(crate) async fn request_seat_model_change(
@@ -73,7 +73,7 @@ impl RuntimeProjectData {
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or_else(|| "Runtime stopped. Reopen the project and try again.".to_owned())?;
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
         let runtime = self.runtime.clone();
         let project = self.project;
         self.executor
@@ -91,6 +91,6 @@ impl RuntimeProjectData {
                     .map_err(|error| error.to_string())
             })
             .await
-            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
     }
 }

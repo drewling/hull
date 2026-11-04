@@ -179,7 +179,7 @@ impl ProviderProfiles {
                     .child(if runtime_starting {
                         "Connecting to Hull…"
                     } else {
-                        "Hull is not connected."
+                        "Hull is not connected. Retry to reconnect."
                     }),
             )
             .child(
@@ -249,7 +249,7 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("No supported OAuth provider profiles are configured."),
+                    .child("No provider sign-ins are set up. Add a provider route to Hull's config, then reopen Settings."),
             );
         } else {
             let mut groups = Vec::new();
@@ -387,7 +387,7 @@ impl ProviderProfiles {
                     .reconnect_provider(route_id.clone())
                     .await
                     .map(|outcome| reconnect_message(&outcome))
-                    .map_err(|_| "Sign in failed. Check provider setup."),
+                    .map_err(|_| "Sign in failed. Try again."),
                 ProfileAction::SignOut => data
                     .logout_provider(route_id.clone())
                     .await
@@ -820,7 +820,7 @@ mod tests {
     fn failed_sign_in_retries_without_replacing_status_retry() {
         let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
         let failed_sign_in = Some(ProfileFeedback {
-            message: "Sign in failed. Check provider setup.",
+            message: "Sign in failed. Try again.",
             is_error: true,
             retry_sign_in: true,
         });

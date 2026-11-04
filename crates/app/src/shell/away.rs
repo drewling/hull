@@ -456,10 +456,8 @@ impl AppShell {
             PresenceMode::Present => policy.active_interval,
         };
         if requested_mode == PresenceMode::Present && interval.is_none() {
-            self.away.status_error = Some(
-                "Away mode is active but its interval is unavailable. The return was not recorded."
-                    .to_owned(),
-            );
+            self.away.status_error =
+                Some("Hull could not record your return. Try turning Away off again.".to_owned());
             cx.notify();
             return;
         }
@@ -555,7 +553,8 @@ impl AppShell {
                         shell.away.clear_return_intent();
                         shell.away.policy = None;
                         tracing::warn!(%error, "could not load Away status");
-                        shell.away.status_error = Some("Away status is unavailable.".to_owned());
+                        shell.away.status_error =
+                            Some("Away status could not load. Try again in a moment.".to_owned());
                     }
                 }
                 cx.notify();
@@ -875,7 +874,7 @@ impl AppShell {
             content = content.child(empty_state(
                 IconName::Inbox,
                 "Nothing to show from your time away.",
-                "",
+                "Hull lists what happened here after you step away and come back.",
                 theme,
             ));
         }
@@ -937,7 +936,7 @@ impl AppShell {
             return content.child(empty_state(
                 IconName::Calendar,
                 "No time away recorded yet.",
-                "",
+                "Turn on Away when you leave and Hull will brief you here.",
                 theme,
             ));
         }
