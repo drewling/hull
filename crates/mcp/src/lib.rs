@@ -693,14 +693,6 @@ fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
     })
 }
 
-/// Canonicalize a project root before using it in a session key.
-///
-/// # Errors
-/// Returns an I/O error when the path does not exist or cannot be resolved.
-pub fn canonical_project_root(path: impl AsRef<Path>) -> Result<PathBuf, std::io::Error> {
-    std::fs::canonicalize(path)
-}
-
 #[cfg(test)]
 mod tests {
     use std::{ffi::OsString, fs, path::Path};
