@@ -533,7 +533,7 @@ mod tests {
         let first_work = create_work(&store, project, owner);
         let second_work = create_work(&store, project, owner);
         let interval = AwayIntervalId::new();
-        let start_cursor = store
+        store
             .set_presence(hull_core::SetPresenceInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
@@ -541,8 +541,6 @@ mod tests {
                 mode: PresenceMode::Away,
                 interval: Some(interval),
             })
-            .unwrap()
-            .first_cursor
             .unwrap();
         complete_work(&store, first_work.0, first_work.1, owner, fence);
         complete_work(&store, second_work.0, second_work.1, owner, fence);
