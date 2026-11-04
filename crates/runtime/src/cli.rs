@@ -62,6 +62,7 @@ pub enum CliCommand {
     Pipe {
         prompt: Option<String>,
         output_format: PipeOutputFormat,
+        verbose: bool,
     },
     Run {
         idle_after_seconds: Option<u64>,

@@ -322,6 +322,8 @@ impl ProviderProfiles {
         index: usize,
         action: ProfileAction,
         restore_focus: FocusHandle,
+        parent_focus: FocusHandle,
+        window_handle: gpui::AnyWindowHandle,
         cx: &mut Context<ShortcutsView>,
     ) {
         let Some(data) = self.data.clone() else {
@@ -344,8 +346,6 @@ impl ProviderProfiles {
         };
         row.busy = true;
         row.feedback = None;
-        let parent_focus = cx.entity().read(cx).focus.clone();
-        let window_handle = cx.entity().read(cx).window_handle;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -491,10 +491,14 @@ fn render_profile_action(
                 .tooltip("Removes saved credentials for this route from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let parent_focus = this.focus.clone();
+                    let window_handle = this.window_handle;
                     this.provider_profiles.start_action(
                         index,
                         ProfileAction::SignOut,
                         restore_focus.clone(),
+                        parent_focus,
+                        window_handle,
                         cx,
                     );
                 }))
@@ -519,10 +523,14 @@ fn render_profile_action(
                 .outline()
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let parent_focus = this.focus.clone();
+                    let window_handle = this.window_handle;
                     this.provider_profiles.start_action(
                         index,
                         ProfileAction::SignIn,
                         restore_focus.clone(),
+                        parent_focus,
+                        window_handle,
                         cx,
                     );
                 }))

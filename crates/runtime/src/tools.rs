@@ -641,10 +641,11 @@ impl ToolRegistration {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt."},
+                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
+                    "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
                     "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
                 },
-                "required": ["name", "instructions"],
+                "required": ["name"],
                 "additionalProperties": false
             }),
         );
