@@ -1301,6 +1301,15 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
 
     let durable_history = runtime.load_transcript_history(run).await.unwrap();
     assert_large_tool_result_is_preserved(&durable_history);
+    assert!(
+        durable_history.iter().any(|message| {
+            message.role() == Role::Assistant
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text == "compacted answer")
+                })
+        }),
+        "generation must resume and save an assistant answer after the summary"
+    );
 
     let transcript_path =
         transcript_path_for_run(&runtime, project, run, Path::new(root.path())).await;
