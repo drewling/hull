@@ -50,6 +50,7 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
     ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel, ProjectHomeSection,
 };
+use crate::voice_capture::VoiceHost;
 
 pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 
