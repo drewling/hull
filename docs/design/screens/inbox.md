@@ -17,7 +17,7 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 ## Detail
 
-Question, context and source, then the answer choice rows ("Choose an answer"), then Hull's suggestion block (Accept suggestion Enter, Reject X), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
+Question, context and source, then the answer choice rows ("Choose an answer"), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
 ## Review links
 
@@ -57,16 +57,13 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Subtitle line unchanged (`requester · summary`, `META_SIZE`, `text_muted`, `truncate`).
 - Answered tab rows: question and subtitle `text_muted`, age `text_faint`, so answered reads quieter than waiting.
 
-**I3. One consistent row height (68 px minimum).** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
+**I3. One consistent row height (68 px minimum).** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) is the row floor.
 - Every row is at least 68 px and always 2 lines (question, subtitle), as `min_h(INBOX_DECISION_ROW_HEIGHT)`. Decision: keep `min_h`, not an exact `h`, so larger accessible text is never clipped. Keep the token at 68.
-- Move the "✦ Suggested" pill onto the subtitle line, right aligned, `flex_shrink_0`: subtitle is `flex_1 min_w_0 truncate`, pill after it with `ml(spacing::SM)`. Pill unchanged (`px_1`, `CONTROL_RADIUS`, 1 px `accent` border, `LABEL_SIZE`, `accent` text).
 - Vertical padding `py_2` (8) so two lines (BODY 13 plus META 12 at about 18 and 16 line heights) sit centred in 68. Selected and unselected rows have the same height. Do not add an outline on select.
-- The faint status line used in other proposal states (`text_faint`, `LABEL_SIZE`) also goes on the subtitle line, never a third line.
 
 **I4. Detail leads with the question.** In `render_selected_detail` and `render_answer_choices`:
-- Order: question (`TITLE_SIZE`, semibold), meta line (`META_SIZE`, `text_muted`), then the answers, then the Hull suggestion card, then "Or answer yourself". Today the suggestion card comes first.
-- Section labels "HULL'S SUGGESTION", "CHOOSE AN ANSWER", "OR ANSWER YOURSELF": stop using all caps. Use sentence case "Hull's suggestion", "Choose an answer", "Or answer yourself", `META_SIZE`, semibold, `text_muted`, `mt(spacing::LG)` above and `mb(spacing::XS)` below. Existing words, only the case changes.
-- Suggestion card: keep, `SURFACE_RADIUS`, 1 px `border`, `bg(theme.surface)`, `p_3`. Its own sub-labels ("Suggested by Hull", "Past choices behind this suggestion") use `META_SIZE`, not `LABEL_SIZE`, so nothing below 12 px except the pill.
+- Order: question (`TITLE_SIZE`, semibold), meta line (`META_SIZE`, `text_muted`), then the answers, then "Or answer yourself".
+- Section labels "CHOOSE AN ANSWER", "OR ANSWER YOURSELF": stop using all caps. Use sentence case "Choose an answer", "Or answer yourself", `META_SIZE`, semibold, `text_muted`, `mt(spacing::LG)` above and `mb(spacing::XS)` below. Existing words, only the case changes.
 - Choice rows keep `min_h(CONTROL_HEIGHT)`, full width HullRow, 1/2 shortcut chips as now.
 
 **I5. Disabled primary recedes.** In `render_answer_footer`:
@@ -74,4 +71,4 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - When enabled the label stays "Answer · ⌘↵".
 - Snooze stays `Snooze · H` ghost small. The footer hint from I1 sits between them on the left, so layout is hint left, Snooze, Answer right. Footer height unchanged (`py_2`).
 
-Check list for the PR frames: wide dark and light with 7 rows including 2 Suggested, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.
+Check list for the PR frames: wide dark and light with 7 rows, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.

@@ -167,7 +167,6 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         focus: InboxFocusStop::Editor,
         detail_open: true,
         input_state: InboxKeyInputState::Modified,
-        proposal_action: InboxActionAvailability::Available,
         ..routing_context()
     });
     assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
@@ -209,30 +208,22 @@ fn routing_context() -> InboxKeyRoutingContext {
         input_state: InboxKeyInputState::Plain,
         detail_open: false,
         answer_action: InboxActionAvailability::Unavailable,
-        proposal_action: InboxActionAvailability::Unavailable,
         retry_action: InboxActionAvailability::Unavailable,
         choice_key: InboxChoiceKey::None,
     }
 }
 
 #[test]
-fn named_reject_and_retry_bindings_dispatch_defaults_and_custom_chords() {
+fn named_retry_binding_dispatches_defaults_and_custom_chords() {
     let directory = tempfile::tempdir().expect("temporary keymap directory");
     let mut keymap = crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
-    assert_eq!(
-        crate::keymap::display_state_chord(crate::keymap::ActionId::RejectInbox, &keymap)
-            .as_deref(),
-        Some("X")
-    );
     assert_eq!(
         crate::keymap::display_state_chord(crate::keymap::ActionId::RetryInbox, &keymap).as_deref(),
         Some("R")
     );
 
-    for (chord, expected) in [
-        ("x", InboxKeyAction::RejectSelected),
-        ("r", InboxKeyAction::Retry),
-    ] {
+    {
+        let (chord, expected) = ("r", InboxKeyAction::Retry);
         let event = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(chord).expect("default shortcut parses"),
             is_held: false,
@@ -245,25 +236,15 @@ fn named_reject_and_retry_bindings_dispatch_defaults_and_custom_chords() {
     }
 
     keymap
-        .set(crate::keymap::ActionId::RejectInbox, Some("q".to_owned()))
-        .expect("customize Reject");
-    keymap
         .set(crate::keymap::ActionId::RetryInbox, Some("t".to_owned()))
         .expect("customize Retry");
-    assert_eq!(
-        crate::keymap::display_state_chord(crate::keymap::ActionId::RejectInbox, &keymap)
-            .as_deref(),
-        Some("Q")
-    );
     assert_eq!(
         crate::keymap::display_state_chord(crate::keymap::ActionId::RetryInbox, &keymap).as_deref(),
         Some("T")
     );
 
-    for (chord, expected) in [
-        ("q", InboxKeyAction::RejectSelected),
-        ("t", InboxKeyAction::Retry),
-    ] {
+    {
+        let (chord, expected) = ("t", InboxKeyAction::Retry);
         let event = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(chord).expect("custom shortcut parses"),
             is_held: false,
@@ -274,7 +255,8 @@ fn named_reject_and_retry_bindings_dispatch_defaults_and_custom_chords() {
             Some(expected)
         );
     }
-    for chord in ["x", "r"] {
+    {
+        let chord = "r";
         let event = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(chord).expect("default shortcut parses"),
             is_held: false,
@@ -289,11 +271,10 @@ fn named_reject_and_retry_bindings_dispatch_defaults_and_custom_chords() {
 }
 
 #[test]
-fn accept_shortcut_routes_answerable_questions_without_a_model_proposal() {
+fn accept_shortcut_routes_answerable_questions() {
     let route = inbox_key_route(InboxKeyRoutingContext {
         named_action: Some(InboxKeyAction::AcceptSelected),
         answer_action: InboxActionAvailability::Available,
-        proposal_action: InboxActionAvailability::Unavailable,
         ..routing_context()
     });
     assert_eq!(route, InboxKeyRoute::Action(InboxKeyAction::AcceptSelected));

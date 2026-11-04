@@ -949,7 +949,6 @@ pub(crate) mod tests {
             },
             blocker_pin: None,
             source_run: None,
-            model_proposal: None,
         };
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -963,7 +962,6 @@ pub(crate) mod tests {
                     value: DecisionValue::Text("Keep".into()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,

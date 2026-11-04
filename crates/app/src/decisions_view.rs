@@ -3,13 +3,11 @@ mod detail;
 mod keyboard;
 mod loop_stop_retry;
 pub(crate) mod presentation;
-mod proposal;
-mod proposal_actions;
 mod voice;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
     InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_route,
-    named_inbox_key_action, proposal_action_is_available,
+    named_inbox_key_action,
 };
 #[cfg(test)]
 use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
@@ -37,29 +35,23 @@ use gpui_component::{
 };
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue,
-    EvidenceEpisode, EvidenceTrust, ModelProposalContent, ModelProposalStatus, ProjectId, SeatId,
-    Timestamp, UserModelProposal, UserModelProposalId, WakeId,
+    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
+    SeatId, WakeId,
 };
-use hull_runtime::TransitionDecisionProposalInput;
-use hull_runtime::{
-    AnswerDecisionInput, DecisionInboxFilter, ManualAnswerLearningStatus,
-    ProposalTerminalTransition,
-};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, ManualAnswerLearningStatus};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
     shell::runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
-        RuntimeProjectData,
+        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
     },
     theme::{
         BODY_SIZE, CONTROL_RADIUS, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT,
         INBOX_DETAIL_BREAKPOINT, INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH,
-        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LABEL_SIZE, LIST_ROW_HEIGHT,
-        META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE, Theme, spacing,
+        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE,
+        PAGE_TITLE_LINE, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -100,7 +92,7 @@ enum ConfirmationButtonFocus {
     Approve,
 }
 
-#[allow(clippy::struct_excessive_bools)] // Focus, detail visibility, and proposal transitions are independent UI facts.
+#[allow(clippy::struct_excessive_bools)] // Focus and detail visibility are independent UI facts.
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -142,10 +134,6 @@ pub(crate) struct DecisionsView {
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     loop_stop_retry: loop_stop_retry::LoopStopRetryState,
-    proposal_evidence: HashMap<(DecisionId, UserModelProposalId), Vec<EvidenceEpisode>>,
-    proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
-    proposal_transition: Option<TransitionDecisionProposalInput>,
-    proposal_transition_in_flight: bool,
     _clock: Task<()>,
 }
 
@@ -332,10 +320,6 @@ impl DecisionsView {
             load_task: None,
             answer_task: None,
             loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
-            proposal_evidence: HashMap::new(),
-            proposal_evidence_errors: HashMap::new(),
-            proposal_transition: None,
-            proposal_transition_in_flight: false,
             _clock: clock,
         };
         view.state.filter = initial_filter;
@@ -474,7 +458,6 @@ impl DecisionsView {
                     value: hull_core::DecisionValue::Text(option.label.clone()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,
@@ -583,7 +566,6 @@ impl DecisionsView {
                     }),
                     append,
                 );
-                this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
                 if disconnected {
                     this.state.status = InboxStatus::Disconnected;
@@ -689,14 +671,6 @@ impl DecisionsView {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
-        if let Some(proposal) = snapshot.model_proposal.as_ref()
-            && matches!(&proposal.status, ModelProposalStatus::Proposed)
-            && proposal.request_revision == snapshot.request.revision
-        {
-            let proposal = proposal.clone();
-            self.accept_model_proposal(&proposal, cx);
-            return;
-        }
         let Some(option) = snapshot.request.response_options.first() else {
             return;
         };
@@ -756,11 +730,6 @@ impl DecisionsView {
         } else {
             InboxActionAvailability::Unavailable
         };
-        let proposal_action = if self.current_proposal_is_actionable() {
-            InboxActionAvailability::Available
-        } else {
-            InboxActionAvailability::Unavailable
-        };
         let retry_action = if self.can_retry_selected() {
             InboxActionAvailability::Available
         } else {
@@ -780,7 +749,6 @@ impl DecisionsView {
             input_state,
             detail_open: self.detail_open,
             answer_action,
-            proposal_action,
             retry_action,
             choice_key,
         })
@@ -859,11 +827,6 @@ impl DecisionsView {
                 window.prevent_default();
                 true
             }
-            InboxKeyAction::RejectSelected => {
-                self.reject_model_proposal(cx);
-                window.prevent_default();
-                true
-            }
             InboxKeyAction::Retry => {
                 self.retry(cx);
                 window.prevent_default();
@@ -931,35 +894,12 @@ impl DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.refresh_history(cx);
-            self.refresh_proposal_evidence(cx);
             cx.notify();
         }
     }
 
-    fn current_proposal_is_actionable(&self) -> bool {
-        proposal_action_is_available(
-            self.state.can_answer(),
-            self.proposal_transition.is_some(),
-            self.proposal_transition_in_flight,
-        ) && self.state.selected().is_some_and(|snapshot| {
-            snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-                matches!(&proposal.status, ModelProposalStatus::Proposed)
-                    && proposal.request_revision == snapshot.request.revision
-            })
-        })
-    }
-
     fn can_retry_selected(&self) -> bool {
-        self.state.can_retry_answer()
-            || self.proposal_transition.is_some()
-            || self.state.error.is_some()
-            || self.notices.error.is_some()
-            || self.state.selected().is_some_and(|snapshot| {
-                snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-                    self.proposal_evidence_errors
-                        .contains_key(&(snapshot.request.id, proposal.id))
-                })
-            })
+        self.state.can_retry_answer() || self.state.error.is_some() || self.notices.error.is_some()
     }
 
     pub(crate) fn open_decision(
@@ -983,7 +923,6 @@ impl DecisionsView {
             self.editor_decision = None;
             self.confirmation = None;
             self.refresh_history(cx);
-            self.refresh_proposal_evidence(cx);
         } else if self.state.begin_direct_detail(id) {
             self.direct_decision_target = Some((project, id));
             self.direct_decision_projects.clear();
@@ -1086,7 +1025,6 @@ impl DecisionsView {
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
                             this.refresh_history_with_projects(projects, cx);
-                            this.refresh_proposal_evidence(cx);
                         }
                     }
                     Ok((projects, None)) => {
@@ -1133,12 +1071,6 @@ impl DecisionsView {
         let id = selected.request.id;
         self.history_for = Some(id);
         let project = selected.request.scope.project();
-        let has_terminal_proposal = selected.model_proposal.as_ref().is_some_and(|proposal| {
-            matches!(
-                &proposal.status,
-                ModelProposalStatus::Accepted { .. } | ModelProposalStatus::Rejected { .. }
-            )
-        });
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
@@ -1167,9 +1099,6 @@ impl DecisionsView {
                                         snapshot,
                                         answer,
                                     } => {
-                                        if has_terminal_proposal {
-                                            return None;
-                                        }
                                         let option = snapshot
                                             .request
                                             .response_options
@@ -1245,7 +1174,6 @@ impl DecisionsView {
                 selected_option: option,
                 payload,
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,
@@ -1384,16 +1312,6 @@ impl DecisionsView {
             })
         {
             self.load_direct_decision(project, decision, cx);
-        } else if self.proposal_transition.is_some() {
-            self.submit_proposal_transition(cx);
-        } else if let Some(key) = self.state.selected().and_then(|snapshot| {
-            snapshot
-                .model_proposal
-                .as_ref()
-                .map(|proposal| (snapshot.request.id, proposal.id))
-        }) && self.proposal_evidence_errors.remove(&key).is_some()
-        {
-            self.reload(false, cx);
         } else {
             self.reload(false, cx);
         }
@@ -1603,14 +1521,13 @@ fn option_payloads(
 fn footer_can_answer(
     request: &hull_core::DecisionRequest,
     draft: &str,
-    proposal_actionable: bool,
     choice_selected: bool,
 ) -> bool {
     if !draft.trim().is_empty() {
         return manual_answer_payload(request, draft).is_some();
     }
     let choices = detail::answer_choices(request, "");
-    !choices.is_empty() && (choices.len() == 1 || proposal_actionable || choice_selected)
+    !choices.is_empty() && (choices.len() == 1 || choice_selected)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

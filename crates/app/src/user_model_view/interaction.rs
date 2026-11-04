@@ -112,7 +112,7 @@ pub(super) fn update_disabled_reason(
         return Some("Turn on Learn to rebuild your model.");
     }
     if !use_model {
-        return Some("Turn on Suggest answers to rebuild your model.");
+        return Some("Turn on Use model to rebuild your model.");
     }
     match readiness {
         UpdateReadiness::Loading => Some("Wait for the model to finish loading before rebuilding."),

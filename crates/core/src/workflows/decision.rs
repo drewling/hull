@@ -1,7 +1,7 @@
 use super::{DecisionId, DecisionOptionId, DecisionRevision};
 use crate::{
-    Actor, ArtifactRef, CommandId, Generation, ModelProposalPin, QueueItemId, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp,
+    Actor, ArtifactRef, CommandId, Generation, QueueItemId, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -152,9 +152,6 @@ pub struct DecisionAnswer {
     pub selected_option: DecisionOptionId,
     pub payload: DecisionResponsePayload,
     pub proposal: Option<PinnedProposal>,
-    /// Exact user-model suggestion manually accepted, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_proposal: Option<ModelProposalPin>,
     pub note: Option<String>,
 }
 
@@ -505,7 +502,6 @@ mod tests {
                 value: DecisionValue::Text("continue".to_owned()),
             },
             proposal: None,
-            model_proposal: None,
             note: Some("explanatory only".to_owned()),
         }
     }
