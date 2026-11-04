@@ -906,68 +906,16 @@ mod tests {
             .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
         assert_eq!(inbox.decisions[0].source_run, Some(run_id));
-        let artifact_link = inbox.decisions[0].request.review_links[0].clone();
-        let runtime = crate::Runtime::new(
-            store.clone(),
-            directory.path().to_path_buf(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        let read_context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
-        assert!(matches!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &artifact_link,
-                )
-                .await
-                .unwrap(),
-            Some(crate::ReviewLinkActivation::FilePreview { content, media_type: Some(media_type), .. })
-                if content == artifact_bytes && media_type == "image/png"
-        ));
-        let ReviewLink::Artifact { label, target } = &artifact_link else {
+        assert_eq!(inbox.decisions[0].request.review_links.len(), 1);
+        let [ReviewLink::Artifact { label, target }] =
+            inbox.decisions[0].request.review_links.as_slice()
+        else {
             panic!("the ask-user artifact link must remain an artifact link");
         };
-        let tampered_link = ReviewLink::Artifact {
-            label: label.clone(),
-            target: ArtifactRef {
-                path: target.path.clone(),
-                content_hash: ContentHash::sha256(b"tampered selector"),
-                media_type: target.media_type.clone(),
-            },
-        };
-        assert!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &tampered_link,
-                )
-                .await
-                .unwrap()
-                .is_none()
-        );
-        std::fs::write(
-            directory.path().join("outputs/diagram.png"),
-            b"changed bytes",
-        )
-        .unwrap();
-        assert!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &artifact_link,
-                )
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert_eq!(label, "Output");
+        assert_eq!(target.path.as_str(), "outputs/diagram.png");
+        assert_eq!(target.content_hash, ContentHash::sha256(artifact_bytes));
+        assert_eq!(target.media_type.as_deref(), Some("image/png"));
         let source_obligation = store
             .run_source_obligation(run_id, attempt, owner)
             .unwrap()

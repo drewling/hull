@@ -1,14 +1,11 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
-    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId,
-    Timestamp,
+    Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
+    DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence, ProjectId, QueueItemId,
+    ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
-use hull_runtime::{
-    DecisionReadContext, ReviewLinkActivation, Runtime, RuntimeCommand, RuntimeError,
-};
+use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
     StoreError,
@@ -230,50 +227,17 @@ fn manual_answer(request: &DecisionRequest, command: CommandId) -> AnswerDecisio
 }
 
 #[tokio::test]
-async fn runtime_review_link_activation_revalidates_authorized_current_link() {
+async fn runtime_review_url_activation_revalidates_authorized_current_link() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("review-links.sqlite3");
     let (runtime, store) = make_runtime(&directory, &database);
     let project = ProjectId::new();
     let requester = SeatId::new();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::write(project_root.join("README.md"), "project review file").unwrap();
-    let binary_content = vec![0, 255, 13, 10];
-    std::fs::write(project_root.join("binary.dat"), &binary_content).unwrap();
-    std::fs::write(project_root.join("oversized.bin"), vec![0; 1_048_577]).unwrap();
-    let artifact_path = directory
-        .path()
-        .join("artifacts")
-        .join(project.to_string())
-        .join("artifacts/review.txt");
-    std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
-    std::fs::write(&artifact_path, "review artifact").unwrap();
-    create_project_and_seat_at_root(&runtime, project, requester, project_root.clone()).await;
+    create_project_and_seat(&runtime, project, requester).await;
 
     let link = ReviewLink::Url {
         label: "Review issue".into(),
         target: "https://example.com/issues/42".into(),
-    };
-    let project_file = ReviewLink::ProjectFile {
-        label: "Readme".into(),
-        target: ProjectRelativePath::new("README.md").unwrap(),
-    };
-    let artifact = ReviewLink::Artifact {
-        label: "Evidence".into(),
-        target: ArtifactRef {
-            path: ProjectRelativePath::new(format!("{project}/artifacts/review.txt")).unwrap(),
-            content_hash: ContentHash::sha256(b"review artifact"),
-            media_type: Some("text/plain".into()),
-        },
-    };
-    let binary_file = ReviewLink::ProjectFile {
-        label: "Binary data".into(),
-        target: ProjectRelativePath::new("binary.dat").unwrap(),
-    };
-    let oversized_file = ReviewLink::ProjectFile {
-        label: "Oversized file".into(),
-        target: ProjectRelativePath::new("oversized.bin").unwrap(),
     };
     let (request, _) = Box::pin(create_and_route_to_user_with_review_links(
         &runtime,
@@ -281,46 +245,11 @@ async fn runtime_review_link_activation_revalidates_authorized_current_link() {
         project,
         requester,
         Timestamp::from_utc(chrono::Utc::now()),
-        vec![
-            link.clone(),
-            project_file.clone(),
-            artifact.clone(),
-            binary_file.clone(),
-            oversized_file.clone(),
-        ],
+        vec![link.clone()],
     ))
     .await;
     let authorized = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    assert_eq!(
-        runtime
-            .get_decision(&authorized, project, request.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .source_run,
-        None,
-        "legacy decisions without run provenance retain project-scoped artifact activation"
-    );
-
     assert_review_url_activation(&runtime, &authorized, project, request.id, &link).await;
-    let file_cases = ReviewLinkFileCases {
-        project_file: &project_file,
-        artifact: &artifact,
-        binary_file: &binary_file,
-        oversized_file: &oversized_file,
-        artifact_path: &artifact_path,
-        binary_content,
-    };
-    assert_review_file_activation(&runtime, &authorized, project, request.id, file_cases).await;
-}
-
-struct ReviewLinkFileCases<'a> {
-    project_file: &'a ReviewLink,
-    artifact: &'a ReviewLink,
-    binary_file: &'a ReviewLink,
-    oversized_file: &'a ReviewLink,
-    artifact_path: &'a std::path::Path,
-    binary_content: Vec<u8>,
 }
 
 async fn assert_review_url_activation(
@@ -335,9 +264,7 @@ async fn assert_review_url_activation(
             .authorized_review_link_activation(authorized, project, decision, link)
             .await
             .unwrap(),
-        Some(ReviewLinkActivation::ExternalUrl(
-            url::Url::parse("https://example.com/issues/42").unwrap()
-        ))
+        Some(url::Url::parse("https://example.com/issues/42").unwrap())
     );
 
     let stale = ReviewLink::Url {
@@ -366,68 +293,6 @@ async fn assert_review_url_activation(
     assert_eq!(
         runtime
             .authorized_review_link_activation(authorized, project, decision, &unsafe_url)
-            .await
-            .unwrap(),
-        None
-    );
-}
-
-async fn assert_review_file_activation(
-    runtime: &Runtime,
-    authorized: &DecisionReadContext,
-    project: ProjectId,
-    decision: DecisionId,
-    cases: ReviewLinkFileCases<'_>,
-) {
-    assert_eq!(
-        runtime
-            .authorized_review_link_activation(authorized, project, decision, cases.project_file)
-            .await
-            .unwrap(),
-        Some(ReviewLinkActivation::FilePreview {
-            label: "Readme".into(),
-            file_name: "README.md".into(),
-            media_type: None,
-            content: b"project review file".to_vec(),
-        })
-    );
-
-    assert_eq!(
-        runtime
-            .authorized_review_link_activation(authorized, project, decision, cases.artifact)
-            .await
-            .unwrap(),
-        Some(ReviewLinkActivation::FilePreview {
-            label: "Evidence".into(),
-            file_name: "review.txt".into(),
-            media_type: Some("text/plain".into()),
-            content: b"review artifact".to_vec(),
-        })
-    );
-    assert_eq!(
-        runtime
-            .authorized_review_link_activation(authorized, project, decision, cases.binary_file)
-            .await
-            .unwrap(),
-        Some(ReviewLinkActivation::FilePreview {
-            label: "Binary data".into(),
-            file_name: "binary.dat".into(),
-            media_type: None,
-            content: cases.binary_content,
-        })
-    );
-    assert_eq!(
-        runtime
-            .authorized_review_link_activation(authorized, project, decision, cases.oversized_file)
-            .await
-            .unwrap(),
-        None
-    );
-
-    std::fs::write(cases.artifact_path, "changed artifact").unwrap();
-    assert_eq!(
-        runtime
-            .authorized_review_link_activation(authorized, project, decision, cases.artifact)
             .await
             .unwrap(),
         None
