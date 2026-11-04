@@ -64,6 +64,7 @@ mod team_composition;
 mod todo;
 mod tool_activity;
 mod transcript;
+pub use transcript::CommitManualCompactionSummaryInput;
 mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
