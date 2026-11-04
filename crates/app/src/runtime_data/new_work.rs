@@ -673,6 +673,7 @@ impl Render for NewWorkComposer {
                 .or_else(|| self.status.routine_notice.clone()),
             send_disabled_reason: model_picker
                 .submission_blocker()
+                .or_else(|| model_picker.first_load_blocker())
                 .map(str::to_owned)
                 .or(presentation.send_disabled_reason),
             progress: presentation.progress,
