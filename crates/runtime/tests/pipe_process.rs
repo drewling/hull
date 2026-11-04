@@ -56,6 +56,24 @@ fn prompt_argument_does_not_wait_for_open_piped_stdin() {
 }
 
 #[test]
+fn pipe_without_a_provider_route_points_to_provider_settings() {
+    let directory = TempDir::new().unwrap();
+    let mut child = launch_pipe(directory.path());
+    let _stdin_kept_open = child.stdin.take().unwrap();
+    let status = wait_briefly(&mut child).unwrap();
+    assert!(!status.success());
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "No provider route is configured. Add one in Settings > Providers, then retry."
+        ),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(!stderr.contains("--route ID"));
+}
+
+#[test]
 fn concurrent_pipe_reports_lock_before_opening_store() {
     let directory = TempDir::new().unwrap();
     fs::write(
