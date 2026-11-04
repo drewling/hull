@@ -55,7 +55,9 @@ jobs:
 
       - name: Run Clippy
         if: github.event_name != 'pull_request'
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: |
+          set -o pipefail
+          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
 
       - name: Run tests
         if: github.event_name != 'pull_request'
@@ -70,10 +72,11 @@ jobs:
           git fetch origin main
           git merge-base --is-ancestor origin/main "$GITHUB_SHA"
           git push origin "$GITHUB_SHA:refs/heads/main"
+          rm -f "$HOME/.hull-ci-last-red"
 
       - name: Tell main-lead the run failed
         if: failure() && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL" "$RUNNER_TEMP/test.log"
+        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL" "$RUNNER_TEMP/clippy.log" "$RUNNER_TEMP/test.log"

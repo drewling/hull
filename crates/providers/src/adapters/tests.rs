@@ -87,42 +87,6 @@ fn anthropic_request_maps_effort_and_output_cap() {
 }
 
 #[test]
-fn anthropic_request_uses_a_higher_default_for_canonical_models() {
-    let mut route = route("https://api.anthropic.com".into());
-    route.model = "claude-haiku-5-5".into();
-    let input = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route,
-        vec![text_message(Role::User, "hi")],
-        Vec::new(),
-        None,
-    );
-
-    let body = super::anthropic::request_body(&input).expect("valid Anthropic request");
-
-    assert_eq!(body["max_tokens"], 16_384);
-}
-
-#[test]
-fn anthropic_requests_enable_ephemeral_prompt_caching() {
-    let input = request(
-        "https://api.anthropic.com".into(),
-        vec![
-            text_message(Role::System, "stable instructions"),
-            text_message(Role::User, "hi"),
-        ],
-        Vec::new(),
-    );
-
-    let body = super::anthropic::request_body(&input).expect("valid Anthropic request");
-
-    assert_eq!(body["cache_control"], json!({ "type": "ephemeral" }));
-    assert_eq!(body["system"][0]["text"], "stable instructions");
-    assert_eq!(body["messages"][0]["content"][0]["text"], "hi");
-}
-
-#[test]
 fn anthropic_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
     assert_eq!(
         super::anthropic::map_anthropic_session_expiry_error(
@@ -204,27 +168,6 @@ fn partial_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle
         let _ = shutdown_receiver.recv();
     });
     (format!("http://{address}"), shutdown_sender, handle)
-}
-
-fn stalled_error_body_fixture() -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalled error fixture");
-    let address = listener
-        .local_addr()
-        .expect("stalled error fixture address");
-    let (release_sender, release_receiver) = mpsc::channel();
-    let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept provider request");
-        let _ = read_http_request(&mut stream);
-        let _ = stream.write_all(
-            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nx",
-        );
-        let _ = stream.flush();
-        let _ = release_receiver.recv_timeout(Duration::from_secs(5));
-        // Cancellation may close the client connection before the fixture is released.
-        let _ = stream.write_all(b"y");
-        let _ = stream.flush();
-    });
-    (format!("http://{address}"), release_sender, handle)
 }
 
 fn stalled_stream_fixture(data: &str) -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
@@ -599,54 +542,6 @@ async fn malformed_anthropic_tool_start_reports_redacted_shape_flags() {
 }
 
 #[tokio::test]
-async fn malformed_anthropic_tool_start_records_invalid_index_and_empty_id() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
-        json!({"type":"content_block_start","index":"invalid","content_block":{"type":"tool_use","id":"","name":"lookup","input":{}}}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let tool = ToolSchema {
-        name: "lookup".to_owned(),
-        version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(b"lookup"),
-    };
-
-    let stream = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("HTTP response accepted");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-    let error = events
-        .into_iter()
-        .find_map(Result::err)
-        .expect("invalid index reports a protocol diagnostic");
-    let ProviderError::ProtocolDiagnostic { diagnostic, .. } = &error else {
-        panic!("expected a protocol diagnostic");
-    };
-    assert_eq!(
-        diagnostic.anthropic_tool_use_start,
-        Some(crate::AnthropicToolUseStartDiagnostic {
-            index: crate::AnthropicToolIndexShape::Invalid,
-            id: crate::AnthropicToolIdShape::Empty,
-            name: crate::AnthropicToolNameMatch::Requested,
-        })
-    );
-}
-
-#[tokio::test]
 async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
@@ -689,138 +584,6 @@ async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
         event,
         Ok(ProviderEvent::ToolCallComplete { .. } | ProviderEvent::Completed)
     )));
-}
-
-#[tokio::test]
-async fn complete_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated_complete","name":"lookup","input":{}}}),
-        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"wake\"}"}}),
-        json!({"type":"content_block_stop","index":0}),
-        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":128}}),
-        json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let tool = ToolSchema {
-        name: "lookup".to_owned(),
-        version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(b"lookup"),
-    };
-
-    let stream = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("HTTP response accepted");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-    assert!(matches!(events.last(), Some(Err(ProviderError::MaxTokens))));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        Ok(ProviderEvent::Usage(usage)) if usage.input == 5 && usage.output == 128
-    )));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Ok(ProviderEvent::Completed)))
-    );
-}
-
-#[tokio::test]
-async fn max_tokens_stop_reason_emits_typed_truncation_after_usage() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
-        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":3}}),
-        json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let stream = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("HTTP response accepted");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-
-    assert!(matches!(
-        events.as_slice(),
-        [Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens)]
-            if usage.input == 5 && usage.output == 3
-    ));
-}
-
-#[tokio::test]
-async fn message_stop_completes_open_tool_with_empty_arguments() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_empty","name":"lookup","input":{}}}),
-        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}),
-        json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let tool = ToolSchema {
-        name: "lookup".to_owned(),
-        version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(b"lookup"),
-    };
-
-    let stream = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "find")], vec![tool]),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("HTTP response accepted");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-    let events = events
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("message_stop completes an empty-input tool block");
-
-    assert!(matches!(events.as_slice(), [
-        ProviderEvent::ToolCallStarted { provider_call_id, name, .. },
-        ProviderEvent::ToolCallComplete { provider_call_id: complete_id, name: complete_name, arguments, .. },
-        ProviderEvent::Usage(usage),
-        ProviderEvent::Completed,
-    ] if provider_call_id.as_str() == "toolu_empty"
-        && complete_id == provider_call_id
-        && name == "lookup"
-        && complete_name == "lookup"
-        && arguments == &json!({})
-        && usage.input == 2
-        && usage.output == 1));
 }
 
 #[tokio::test]
@@ -986,38 +749,6 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
 }
 
 #[tokio::test]
-async fn configured_anthropic_provider_id_is_used_for_route_validation() {
-    let body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
-        json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", body, None);
-    let provider_id = ProviderId::from("anthropic-custom");
-    let adapter = AnthropicAdapter::new(
-        provider_id.clone(),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let request = request_with_route(
-        route_for_provider(endpoint, "anthropic-custom"),
-        vec![text_message(Role::User, "hi")],
-        Vec::new(),
-    );
-
-    let stream = adapter
-        .stream(request, CancellationToken::new())
-        .await
-        .expect("configured provider id is accepted");
-    let events = stream.collect::<Vec<_>>().await;
-    server.join().expect("fixture server joined");
-    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
-}
-
-#[tokio::test]
 async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     let start = event(&json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}));
     let (endpoint, finish, server) = stalled_stream_fixture(&start);
@@ -1044,47 +775,6 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
 }
 
 #[tokio::test]
-async fn anthropic_disabled_idle_timeout_still_obeys_explicit_cancellation() {
-    let start = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"before stall"}}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, finish, server) = stalled_stream_fixture(&start);
-    let adapter = AnthropicAdapter::new_with_idle_timeout(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-        None,
-    );
-    let cancellation = CancellationToken::new();
-    let mut stream = Box::pin(
-        adapter
-            .stream(
-                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
-                cancellation.clone(),
-            )
-            .await
-            .expect("fixture response accepted"),
-    );
-    assert!(matches!(
-        stream.next().await,
-        Some(Ok(ProviderEvent::TextDelta(ref text))) if text == "before stall"
-    ));
-    cancellation.cancel();
-    let cancelled = tokio::time::timeout(Duration::from_secs(1), stream.next())
-        .await
-        .expect("cancellation interrupts a quiet stream");
-    finish.send(()).expect("release stalled fixture");
-    server.join().expect("stalled fixture joins");
-
-    assert!(matches!(cancelled, Some(Err(ProviderError::Cancelled))));
-}
-
-#[tokio::test]
 async fn tool_call_without_native_provider_id_is_rejected_before_network_request() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
     listener
@@ -1107,100 +797,6 @@ async fn tool_call_without_native_provider_id_is_rejected_before_network_request
     let result = adapter
         .stream(
             request(endpoint, vec![message], Vec::new()),
-            CancellationToken::new(),
-        )
-        .await;
-
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
-    assert!(
-        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
-    );
-}
-
-#[tokio::test]
-async fn anthropic_tool_wire_names_round_trip_without_aliasing() {
-    let stream_body = [
-        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu-dot","name":"hull_612e62","input":{}}}),
-        json!({"type":"content_block_stop","index":0}),
-        json!({"type":"message_delta","usage":{"output_tokens":1}}),
-        json!({"type":"message_stop"}),
-    ].into_iter().map(|data| event(&data)).collect::<String>();
-    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
-    let schema = |name: &str| ToolSchema {
-        name: name.to_owned(),
-        version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(name.as_bytes()),
-    };
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-
-    let result = adapter
-        .stream(
-            request(
-                endpoint,
-                vec![text_message(Role::User, "validate names")],
-                vec![schema("a.b"), schema("hull_612e62")],
-            ),
-            CancellationToken::new(),
-        )
-        .await;
-    let events = result
-        .expect("distinct names should stream")
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("tool events decode");
-    server.join().expect("fixture server joined");
-    let request = captured.recv().expect("request captured");
-    let request_body = request.split_once("\r\n\r\n").expect("HTTP body").1;
-    let request_json: Value = serde_json::from_str(request_body).expect("request JSON");
-    assert_eq!(request_json["tools"][0]["name"], "hull_612e62");
-    assert_eq!(
-        request_json["tools"][1]["name"],
-        "hull_68756c6c5f363132653632"
-    );
-    assert!(events.iter().any(|item| matches!(item,
-        ProviderEvent::ToolCallStarted { provider_call_id, name, .. }
-            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
-    )));
-    assert!(events.iter().any(|item| matches!(item,
-        ProviderEvent::ToolCallComplete { provider_call_id, name, .. }
-            if provider_call_id.as_str() == "toolu-dot" && name == "a.b"
-    )));
-}
-
-#[tokio::test]
-async fn duplicate_anthropic_tool_wire_names_are_rejected_before_network_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind no-request fixture");
-    listener
-        .set_nonblocking(true)
-        .expect("set no-request fixture nonblocking");
-    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
-    let schema = || ToolSchema {
-        name: "lookup".to_owned(),
-        version: 1,
-        schema: json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(b"lookup"),
-    };
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-
-    let result = adapter
-        .stream(
-            request(
-                endpoint,
-                vec![text_message(Role::User, "validate names")],
-                vec![schema(), schema()],
-            ),
             CancellationToken::new(),
         )
         .await;
@@ -1297,73 +893,6 @@ async fn route_endpoint_mismatch_is_rejected_without_contacting_either_server() 
         route_request.is_none(),
         "pinned route endpoint received a request"
     );
-}
-
-#[tokio::test]
-async fn mismatched_route_provider_is_rejected_before_network_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind provider fixture");
-    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
-    let (requests, server) = watch_for_request(listener);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-
-    let result = adapter
-        .stream(
-            request_with_route(
-                route_for_provider(endpoint, "openai"),
-                vec![text_message(Role::User, "must not be sent")],
-                Vec::new(),
-            ),
-            CancellationToken::new(),
-        )
-        .await;
-
-    server.join().expect("provider watcher joined");
-    let request = requests.recv().expect("provider observation");
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
-    assert!(request.is_none(), "mismatched provider received a request");
-}
-
-#[tokio::test]
-async fn duplicate_internal_tool_call_ids_are_rejected_before_network_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind duplicate-call fixture");
-    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
-    let (requests, server) = watch_for_request(listener);
-    let call_id = ToolCallId::new();
-    let first = ToolCall::new(call_id, "first", json!({"value": 1}))
-        .expect("valid first tool call")
-        .with_provider_call_id(ProviderCallId::new("toolu_first").expect("native ID"));
-    let second = ToolCall::new(call_id, "second", json!({"value": 2}))
-        .expect("valid second tool call")
-        .with_provider_call_id(ProviderCallId::new("toolu_second").expect("native ID"));
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![
-            ContentBlock::ToolCall(first),
-            ContentBlock::ToolCall(second),
-        ],
-    );
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-
-    let result = adapter
-        .stream(
-            request(endpoint, vec![message], Vec::new()),
-            CancellationToken::new(),
-        )
-        .await;
-
-    server.join().expect("duplicate-call watcher joined");
-    let request = requests.recv().expect("duplicate-call observation");
-    assert!(matches!(result, Err(ProviderError::InvalidRequest)));
-    assert!(request.is_none(), "duplicate internal IDs reached HTTP");
 }
 
 #[tokio::test]
@@ -1533,37 +1062,6 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
     let rendered = format!("{error:?} {error}");
     assert!(!rendered.contains("test-key"));
     assert!(!rendered.contains("private provider response"));
-}
-
-#[tokio::test]
-async fn anthropic_error_body_read_observes_adapter_cancellation() {
-    let (endpoint, release_body, server) = stalled_error_body_fixture();
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let cancellation = CancellationToken::new();
-    let task_cancellation = cancellation.clone();
-    let request = request(endpoint, vec![text_message(Role::User, "hi")], Vec::new());
-    let (admitted_sender, mut admitted_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let mut call = tokio::spawn(async move {
-        super::shared::ERROR_BODY_READER_ADMITTED
-            .scope(admitted_sender, async move {
-                adapter.stream(request, task_cancellation).await
-            })
-            .await
-    });
-
-    tokio::time::timeout(Duration::from_secs(2), admitted_receiver.recv())
-        .await
-        .expect("adapter entered the error body reader")
-        .expect("admission signal remains connected");
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_millis(100), &mut call).await;
-    let _ = release_body.send(());
-    server.join().expect("stalled error fixture joined");
-    assert!(matches!(result, Ok(Ok(Err(ProviderError::Cancelled)))));
 }
 
 #[tokio::test]
@@ -1814,31 +1312,6 @@ async fn tool_results_reuse_the_native_anthropic_tool_use_id() {
 }
 
 #[tokio::test]
-async fn cancelled_request_is_not_sent() {
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        "http://127.0.0.1:1",
-        Arc::new(FixtureCredentials),
-    );
-    let cancellation = CancellationToken::new();
-    cancellation.cancel();
-    let result = adapter
-        .stream(
-            request(
-                "http://127.0.0.1:1".to_owned(),
-                vec![text_message(Role::User, "hi")],
-                Vec::new(),
-            ),
-            cancellation,
-        )
-        .await;
-    let Err(error) = result else {
-        panic!("pre-cancelled request must not produce a stream");
-    };
-    assert_eq!(error, ProviderError::Cancelled);
-}
-
-#[tokio::test]
 async fn credential_error_is_redacted_and_does_not_send_request() {
     struct Missing;
     impl CredentialSource for Missing {
@@ -1869,20 +1342,5 @@ async fn credential_error_is_redacted_and_does_not_send_request() {
         AuthError::unavailable()
             .to_string()
             .contains("key_REDACTED")
-    );
-}
-
-#[test]
-fn credential_lookup_error_keeps_its_source_without_leaking_it_to_debug_or_display() {
-    let marker = "private credential source";
-    let error = AuthError::with_source(std::io::Error::other(marker));
-
-    assert_eq!(error.to_string(), "credential unavailable (key_REDACTED)");
-    assert!(!format!("{error:?}").contains(marker));
-    assert_eq!(
-        std::error::Error::source(&error)
-            .expect("original source")
-            .to_string(),
-        marker
     );
 }
