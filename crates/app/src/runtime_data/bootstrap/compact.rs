@@ -31,7 +31,7 @@ impl RuntimeProjectData {
             "Hull is shutting down. Reopen the project to compact context.".to_owned()
         })?;
         let runtime = self.runtime.clone();
-        let result = self
+        self
             .executor
             .spawn(async move {
                 let _guard = guard;
