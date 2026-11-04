@@ -112,8 +112,15 @@ impl HullConversationView {
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let has_load_retry = self.history_load == HistoryLoad::Failed;
         let stop_pending = self.sending && self.stop_requested_for.is_some();
+        let submission_notice = self
+            .submission_notice
+            .as_deref()
+            .filter(|notice| {
+                *notice != BLOCKED_SEND_NOTICE || !self.editor.read(cx).value().trim().is_empty()
+            })
+            .map(str::to_owned);
         if self.draft_save_error.is_none()
-            && self.submission_notice.is_none()
+            && submission_notice.is_none()
             && !has_load_retry
             && !stop_pending
             && self.stop_failure_for.is_none()
@@ -162,9 +169,11 @@ impl HullConversationView {
                             .child(text),
                     )
                 })
-                .when_some(self.submission_notice.clone(), |this, text| {
+                .when_some(submission_notice, |this, text| {
                     this.child(
                         div()
+                            .id("hull-chat-submission-notice")
+                            .debug_selector(|| "hull-chat-submission-notice".to_owned())
                             .text_size(px(META_SIZE))
                             .text_color(theme.status_error)
                             .child(text),

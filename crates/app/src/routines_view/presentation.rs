@@ -1153,7 +1153,6 @@ fn render_schedule_and_seat(
         .child(
             div()
                 .id(format!("routine-schedule-{routine_id}"))
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(META_SIZE))
@@ -1170,7 +1169,6 @@ fn render_schedule_and_seat(
         .child(
             div()
                 .id(format!("routine-seat-{routine_id}"))
-                .flex_1()
                 .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
                 .min_w_0()
                 .truncate()

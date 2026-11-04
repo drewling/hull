@@ -14,6 +14,8 @@ Running evidence (3 Nov 2026, debug build of `4a5f7982` with offscreen capture, 
 
 ## Current evidence
 
+On 4 Nov 2026, the seat composer now expands submitted slash-prefixed messages through the existing project command registry, preserving the labeled expansion and original invocation as separate user-message blocks. The focused App test covers slash detection and block ordering. This is source and unit-test evidence only, not a running-App acceptance run; Home host-chat is unchanged, and the Slice 01 proof contract remains open.
+
 The CLI `seat send` regression now records that an admitted custom command's labelled expansion and original text remain in the durable task-input artifact. Malformed command content is rejected before provider dispatch, and a follow-up request contains the authored message ID once. The focused Runtime test passes. This does not verify that the message appears in the durable transcript page or prove the App path; the Slice 01 proof contract remains open.
 
 ## Open gaps

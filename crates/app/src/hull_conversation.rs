@@ -52,6 +52,7 @@ const DRAFT_SAVE_WARNING: &str =
     "Hull could not save this draft. Keep a copy before closing the app.";
 const UNADMITTED_SEND_NOTICE: &str =
     "This message was not sent. Its text is saved in the conversation.";
+const BLOCKED_SEND_NOTICE: &str = "A reply was already running. This message was not sent, and your draft is still here. Send it when you're ready.";
 const CHANGED_DRAFT_NOTICE: &str =
     "The original message remains above. Your current draft was kept.";
 const UNADMITTED_TURN_FAILURE: &str = "This message was not sent.";
@@ -531,10 +532,14 @@ impl HullConversationView {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
-        if self.sending
-            || self.streaming_command.is_some()
-            || self.history_load != HistoryLoad::Ready
-        {
+        if self.sending || self.streaming_command.is_some() {
+            if !self.editor.read(cx).value().trim().is_empty() {
+                self.submission_notice = Some(BLOCKED_SEND_NOTICE.to_owned());
+                cx.notify();
+            }
+            return;
+        }
+        if self.history_load != HistoryLoad::Ready {
             return;
         }
         let submitted_draft = self.editor.read(cx).value().clone();
@@ -2138,7 +2143,7 @@ mod tests {
         });
         let cancellation = CancellationToken::new();
 
-        window.update(|_, cx| {
+        window.update(|window, cx| {
             let entity = host.read(cx).view.clone();
             entity.update(cx, |view, cx| {
                 drop(view.load_task.take());
@@ -2147,6 +2152,11 @@ mod tests {
                 view.streaming_command = Some(command);
                 view.sending = true;
                 view.cancellation = Some(cancellation.clone());
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("keep this draft", window, editor_cx);
+                });
+                view.submitted_draft = Some("keep this draft".to_owned());
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 view.turns.push(pending_turn(command));
                 view.list.splice(0..0, 1);
                 view.stop(cx);
@@ -2183,9 +2193,47 @@ mod tests {
                 && view.stop_requested_for.is_none()
                 && view.stop_failure_for.is_none()
                 && view.turns[0].state == HostConversationTurnState::Uncertain
+                && view.editor.read(cx).value() == "keep this draft"
         }));
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert!(window.debug_bounds("hull-chat-stopping").is_none());
+        assert!(window.debug_bounds("hull-unconfirmed-status").is_some());
+    }
+
+    #[gpui::test]
+    fn send_while_reply_runs_keeps_draft_and_shows_notice(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                drop(view.load_task.take());
+                view.history_load = HistoryLoad::Ready;
+                view.stream_generation = 1;
+                view.streaming_command = Some(command);
+                view.turns.push(pending_turn(command));
+                view.list.splice(0..0, 1);
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("second message", window, editor_cx);
+                });
+
+                view.submit(cx);
+
+                assert!(!view.sending);
+                assert!(view.send_task.is_none());
+                assert_eq!(view.turns.len(), 1);
+                assert_eq!(view.editor.read(cx).value(), "second message");
+                assert_eq!(view.submission_notice.as_deref(), Some(BLOCKED_SEND_NOTICE));
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("hull-chat-submission-notice").is_some());
     }
 
     #[gpui::test]
