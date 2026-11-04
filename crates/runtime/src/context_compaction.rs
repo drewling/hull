@@ -179,6 +179,18 @@ pub(super) fn select_checkpoint_candidate(
     (valid.len() == 1).then(|| valid.remove(0))
 }
 
+fn without_transcript_summaries(
+    mut candidates: Vec<CheckpointCandidate>,
+    history: &[Message],
+) -> Vec<CheckpointCandidate> {
+    candidates.retain(|candidate| {
+        !history
+            .iter()
+            .any(|message| message.id() == candidate.checkpoint.summary.id())
+    });
+    candidates
+}
+
 fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
     let bytes = serde_json::to_vec(messages).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
     Ok(ContentHash::sha256(&bytes))
@@ -716,6 +728,7 @@ impl Runtime {
                         .collect::<Vec<_>>();
                     self.append_manual_checkpoint_candidates(&mut candidates, manual_admissions)
                         .await?;
+                    let candidates = without_transcript_summaries(candidates, &history);
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
                     });
@@ -1216,7 +1229,7 @@ mod tests {
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
         count_request_input, covered_summary_projection, latest_checkpoint_tip,
         prune_old_tool_outputs, read_admitted_summary_candidates, select_checkpoint_candidate,
-        split_at_complete_tool_groups, split_for_compaction,
+        split_at_complete_tool_groups, split_for_compaction, without_transcript_summaries,
     };
     use crate::{ContextSourceCause, RuntimeError};
     use futures_util::stream;
@@ -1354,6 +1367,44 @@ mod tests {
                 text: text.to_owned(),
             }],
         )
+    }
+
+    #[test]
+    fn transcript_summary_suppresses_only_its_matching_checkpoint_candidate() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let covered = text_message("covered source");
+        let transcript_summary = text_message("summary").with_covered_up_to(covered.id());
+        let legacy_summary = text_message("legacy summary").with_covered_up_to(covered.id());
+        let make_candidate = |summary: Message| {
+            let prefix = vec![covered.clone()];
+            let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
+                project,
+                seat,
+                source_run: RunId::new(),
+                source_attempt: AttemptId::new(),
+                source_high_water: None,
+                source_transcript_fingerprint: ContentHash::sha256(b"transcript"),
+                owner_generation: Generation::FIRST,
+                source_prefix: &prefix,
+                parent_checkpoint_hash: None,
+                model: "fixture-model".to_owned(),
+                summary,
+                summary_usage: None,
+            })
+            .unwrap();
+            CheckpointCandidate {
+                checkpoint,
+                content_hash: ContentHash::sha256(b"checkpoint"),
+            }
+        };
+        let duplicate = make_candidate(transcript_summary.clone());
+        let legacy = make_candidate(legacy_summary.clone());
+        let retained =
+            without_transcript_summaries(vec![duplicate, legacy], &[covered, transcript_summary]);
+
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].checkpoint.summary.id(), legacy_summary.id());
     }
 
     #[test]
