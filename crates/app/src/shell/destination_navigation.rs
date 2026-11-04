@@ -133,17 +133,22 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let provider_data = self.runtime_data.clone().map(|data| data.host_data());
+        let provider_data = self
+            .runtime_host
+            .as_ref()
+            .map(|host| host.data())
+            .or_else(|| self.runtime_data.clone().map(|data| data.host_data()));
+        let shell = cx.entity().downgrade();
         if self.shortcuts_view.is_none() {
             self.shortcuts_view =
-                Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(window, cx)));
+                Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(shell, window, cx)));
         }
         self.set_destination(AppDestination::Settings, cx);
         self.selected_index = None;
         self.seat_view_target = None;
         if let Some(view) = &self.shortcuts_view {
             view.update(cx, |view, cx| {
-                view.set_provider_data(provider_data, cx);
+                view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
             });
         }
         cx.notify();
