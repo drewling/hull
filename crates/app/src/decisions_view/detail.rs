@@ -235,9 +235,21 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let show_selection_hint = self.state.selected().is_none()
+        let has_visible_rows = self.state.visible_rows().next().is_some();
+        let no_decision_selected = self.state.selected().is_none() && self.state.selected.is_none();
+        let detail_hint = if no_decision_selected
             && self.state.status == InboxStatus::Ready
-            && self.state.visible_rows().next().is_some();
+            && has_visible_rows
+        {
+            Some("Select a question to see its details.")
+        } else if no_decision_selected
+            && self.state.status == InboxStatus::Ready
+            && !has_visible_rows
+        {
+            Some("When a question needs your attention, its details will appear here.")
+        } else {
+            None
+        };
         let mut content = div()
             .id("inbox-detail-content")
             .w_full()
@@ -245,7 +257,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .when(show_selection_hint, |content| {
+            .when_some(detail_hint, |content, message| {
                 content.flex_1().min_h_0().justify_center().child(
                     div()
                         .w_full()
@@ -254,7 +266,7 @@ impl DecisionsView {
                         .text_center()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Select a question to see its details."),
+                        .child(message),
                 )
             });
         if let Some(snapshot) = self.state.selected().cloned() {

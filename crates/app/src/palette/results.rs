@@ -20,7 +20,6 @@ pub enum PaletteCommandId {
     ReviewHeldMessages,
     StopWork,
     NextSeatNeedingYou,
-    SwitchProject,
     OpenProjectSwitcher,
     OpenProject,
     ClearSearch,
@@ -75,9 +74,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
         };
         let action = match command {
             PaletteCommandId::ToggleSidebar => Some(ActionId::ToggleSidebar),
-            PaletteCommandId::SwitchProject | PaletteCommandId::OpenProjectSwitcher => {
-                Some(ActionId::SwitchProject)
-            }
+            PaletteCommandId::OpenProjectSwitcher => Some(ActionId::SwitchProject),
             PaletteCommandId::TakeControl | PaletteCommandId::HandBackControl => {
                 Some(ActionId::SeatControl)
             }
@@ -143,9 +140,9 @@ pub(crate) fn app_palette_results_with_control(
         Availability::Unavailable(if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
             "No seats in this project".to_owned()
         } else {
-            "No seat selected".to_owned()
+            "Select a seat first".to_owned()
         });
-    let runtime_unavailable = Availability::Unavailable("Actions are not available yet".to_owned());
+    let runtime_unavailable = Availability::Unavailable("Connect Hull to use actions".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
@@ -154,7 +151,7 @@ pub(crate) fn app_palette_results_with_control(
         disconnected,
         control_state,
     );
-    results.extend(project_actions(snapshot));
+    results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
         selected_seat_exists,
@@ -465,31 +462,16 @@ fn hand_back_control_availability(
     }
 }
 
-fn project_actions(snapshot: &AppSnapshot) -> Vec<PaletteResult> {
-    vec![
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::SwitchProject),
-            "Projects",
-            "Switch project".to_owned(),
-            "Choose another project".to_owned(),
-            &["change project"],
-            None,
-            Availability::Unavailable(if snapshot.recent_projects.is_empty() {
-                "No other projects are available".to_owned()
-            } else {
-                "Project switching is not available yet".to_owned()
-            }),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::OpenProject),
-            "Projects",
-            "Open project…".to_owned(),
-            "Choose a project folder".to_owned(),
-            &["browse", "folder"],
-            None,
-            Availability::Available,
-        ),
-    ]
+fn project_actions() -> Vec<PaletteResult> {
+    vec![PaletteResult::new(
+        PaletteResultId::Command(PaletteCommandId::OpenProject),
+        "Projects",
+        "Open project…".to_owned(),
+        "Choose a project folder".to_owned(),
+        &["browse", "folder"],
+        None,
+        Availability::Available,
+    )]
 }
 
 fn navigation_actions(
@@ -583,7 +565,7 @@ fn navigation_actions(
             } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
                 Availability::Unavailable("No seats in this project".to_owned())
             } else {
-                Availability::Unavailable("No seat selected".to_owned())
+                Availability::Unavailable("Select a seat first".to_owned())
             },
         ),
     ];
@@ -809,7 +791,6 @@ pub(super) fn visible_results(
             PaletteCommandId::OpenSelectedSeat,
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::ToggleSidebar,
-            PaletteCommandId::SwitchProject,
             PaletteCommandId::OpenProjectSwitcher,
         ];
         let defaults = priority

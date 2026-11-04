@@ -294,13 +294,18 @@ impl Store {
             if request.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let current = request.current_hop.ok_or(StoreError::InvalidDecision)? as usize;
+            let current_hop = request.current_hop.ok_or(StoreError::InvalidDecision)?;
+            let current = usize::try_from(current_hop).map_err(|_| StoreError::InvalidDecision)?;
+            let current_route_hop = request
+                .route
+                .get(current)
+                .ok_or(StoreError::InvalidDecision)?;
+            let current_holder = current_route_hop.holder;
             let next = current.checked_add(1).ok_or(StoreError::InvalidDecision)?;
             let next_hop = *request
                 .route
                 .get(next)
                 .ok_or(StoreError::InvalidTransition)?;
-            let current_holder = request.route[current].holder;
             let is_override = input.actor == Actor::User && current_holder != Actor::User;
             if input.actor == current_holder {
                 match (input.actor, input.fence) {
