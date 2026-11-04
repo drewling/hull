@@ -654,10 +654,22 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
-    let undo = runtime
-        .undo_latest_project_turn(project, seat, project_root.clone())
-        .await
-        .unwrap();
+    let undo = crate::cli::execute(
+        &runtime,
+        project,
+        &project_root,
+        &crate::cli::CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: "/undo".into(),
+            route: None,
+            source: None,
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await
+    .unwrap();
+    let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
     assert_eq!(
         undo.restored_paths,
         vec![
@@ -666,6 +678,7 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         ],
         "undo result: {undo:?}"
     );
+    assert_eq!(undo.seat, seat);
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
 }

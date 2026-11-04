@@ -83,9 +83,6 @@ pub enum CliCommand {
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },
-    SeatUndo {
-        seat: String,
-    },
     SeatTurnLimit {
         seat: String,
         limit: Option<SeatTurnLimit>,
@@ -339,7 +336,6 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::SeatUndo { seat } => undo(runtime, project, artifact_root, seat).await,
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
