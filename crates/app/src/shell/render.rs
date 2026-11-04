@@ -726,9 +726,13 @@ impl AppShell {
                 };
                 if let Some(started) = self
                     .pending_run_stream
-                    .take_if(|run| run.project == target.project && run.owner == target.seat)
+                    .take_if(|pending| {
+                        pending.run.project == target.project && pending.run.owner == target.seat
+                    })
                 {
-                    view.update(cx, |view, cx| view.attach_started_run(started, cx));
+                    view.update(cx, |view, cx| {
+                        view.attach_started_run(started.run, started.authored_message, cx);
+                    });
                 }
                 self.seat_view_theme_key = Some(theme_key);
                 self.seat_view_dto = Some(runtime_seat);

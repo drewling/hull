@@ -94,6 +94,7 @@ impl WorkDraft {
 pub(crate) struct StartedWork {
     pub project_name: String,
     pub run: StartedRun,
+    pub authored_message: Option<hull_core::Message>,
 }
 
 pub(crate) struct QueuedRoutineIntent {
