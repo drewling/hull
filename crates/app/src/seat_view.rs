@@ -2105,21 +2105,6 @@ mod tests {
         });
     }
 
-    fn usage_with_cost(coverage: UsageCoverage) -> ViewAvailability<SeatUsage> {
-        ViewAvailability::Available(SeatUsage {
-            status: hull_core::UsageStatus::ProviderReported,
-            token_coverage: UsageCoverage::Unknown,
-            tokens: None,
-            total_tokens: None,
-            cost_coverage: coverage,
-            costs: vec![hull_core::CostAmount {
-                micros: 1_250_000,
-                currency: hull_core::CurrencyCode::new("USD").unwrap(),
-            }],
-            catalog_revisions: Vec::new(),
-        })
-    }
-
     fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
         use hull_core::{
             DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,

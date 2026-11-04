@@ -626,18 +626,6 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) fn hold_event_projection_for_test(
-        &self,
-        started: mpsc::Sender<()>,
-        release: Arc<Notify>,
-    ) {
-        *self
-            .event_projection_barrier
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
-    }
-
-    #[cfg(test)]
     pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
         let barrier = self
             .event_projection_barrier
