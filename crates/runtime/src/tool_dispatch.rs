@@ -560,15 +560,6 @@ impl Runtime {
                         .ok_or(RuntimeError::InvalidToolArguments)
                 })
                 .transpose()?;
-            let cursor = arguments
-                .get("cursor")
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or(RuntimeError::InvalidToolArguments)
-                })
-                .transpose()?;
             skill_tool::dispatch(
                 cancellation.clone(),
                 self.blocking_call(move || {
@@ -576,7 +567,6 @@ impl Runtime {
                         project_root.as_deref(),
                         user_root.as_deref(),
                         name.as_deref(),
-                        cursor.as_deref(),
                     ))
                 }),
             )
