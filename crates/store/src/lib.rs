@@ -37,7 +37,6 @@ mod generation_admission;
 mod host_conversation;
 mod human_control;
 mod lifecycle;
-mod manual_compact_caller;
 mod manual_context_compaction;
 mod mission_usage;
 mod persistence;
@@ -105,7 +104,6 @@ pub use host_conversation::{
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
