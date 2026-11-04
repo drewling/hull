@@ -529,7 +529,7 @@ impl AppShell {
                 || {
                     empty_state(
                         "Shortcuts unavailable",
-                        "Settings could not be opened.",
+                        "Settings could not be opened. Reopen Hull to try again.",
                         theme,
                     )
                     .into_any_element()
