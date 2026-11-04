@@ -65,10 +65,10 @@ fn built_in_slash_commands_and_path_like_text_skip_prompt_expansion() {
 #[test]
 fn available_seat_without_live_generation_keeps_followup_send_eligible() {
     assert_eq!(
-        super::seat_message::generation_precondition(ViewAvailability::Available(None)),
+        super::seat_message::generation_precondition(&ViewAvailability::Available(None)),
         Ok(None)
     );
-    assert!(super::seat_message::generation_precondition(ViewAvailability::Unavailable).is_err());
+    assert!(super::seat_message::generation_precondition(&ViewAvailability::Unavailable).is_err());
 }
 
 #[test]
