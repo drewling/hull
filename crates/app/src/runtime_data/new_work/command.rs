@@ -148,7 +148,11 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let picker = self.model_picker.read(cx);
+        if let Some(reason) = picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+        {
             self.status.error = Some(reason.to_owned());
             cx.notify();
             return;
