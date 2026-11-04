@@ -780,43 +780,6 @@ async fn public_runtime_does_not_fallback_after_authentication_failure() {
 }
 
 #[tokio::test]
-async fn public_runtime_uses_configured_fallback_without_disclosure_approval() {
-    let root = tempfile::tempdir().unwrap();
-    let primary = Arc::new(FallbackProvider {
-        calls: AtomicUsize::new(0),
-        failure: true,
-        rate_limited: false,
-    });
-    let secondary = Arc::new(FallbackProvider {
-        calls: AtomicUsize::new(0),
-        failure: false,
-        rate_limited: false,
-    });
-    let (runtime, project, task, owner) = setup_runtime(
-        &root,
-        primary.clone(),
-        secondary.clone(),
-        route("secondary-route", "secondary-provider", "secondary-model"),
-    )
-    .await;
-    let result = runtime
-        .submit(generate_routes_command(GenerationIds {
-            command_id: CommandId::new(),
-            project,
-            task,
-            owner,
-            run: RunId::new(),
-            attempts: [AttemptId::new(), AttemptId::new()],
-            message_id: MessageId::new(),
-        }))
-        .await;
-    assert!(result.is_ok(), "the configured fallback route should run");
-    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

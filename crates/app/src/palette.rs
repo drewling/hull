@@ -474,6 +474,27 @@ mod tests {
     }
 
     #[test]
+    fn open_project_palette_action_is_executable() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
+        palette.set_query("Open project");
+        palette.open();
+
+        let open_project = palette
+            .results()
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+            .expect("Open project remains discoverable");
+        assert_eq!(open_project.availability, Availability::Available);
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
+                PaletteCommandId::OpenProject
+            )))
+        );
+    }
+
+    #[test]
     fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         let selected_id = snapshot.seats[0].id.clone();

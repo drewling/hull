@@ -7,15 +7,14 @@
 mod ask_user;
 pub mod auth;
 mod auto_seat;
-mod blocked_run_continuity;
 mod bounded_process;
 pub mod cli;
 mod command_submission;
 pub mod commands;
-mod compact_caller_recovery;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
+mod dispatch_certainty;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -117,9 +116,6 @@ pub use hull_providers::{
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
 };
-pub use hull_store::{
-    BlockedRunResumeEligibility, BlockedRunResumeStatus, BlockedRunResumeUnavailableReason,
-};
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
@@ -161,9 +157,8 @@ pub use tool_activity::{
     ToolCallActivityOutcome, ToolCallActivityStage,
 };
 pub use user_model::{
-    AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
-    ManualAnswerLearningRegistration, ManualAnswerLearningStatus, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
+    AnswerDecisionSubmission, BehaviorIngestionProgress, ManualAnswerLearningRegistration,
+    ManualAnswerLearningStatus, RewriteUserModelInput, RewriteUserModelOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -175,7 +170,6 @@ mod wake_runtime;
 /// Runtime derives the transcription frame budget from this value so capture
 /// and transcription remain bounded by the same selected limit.
 pub const MAX_VOICE_RECORDING_DURATION: std::time::Duration = std::time::Duration::from_secs(60);
-pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
     AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
@@ -267,7 +261,7 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
     matches!(
         provider_error.failure_kind(),
         hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
-    ) || matches!(provider_error, ProviderError::MaxTokens)
+    ) || matches!(provider_error, ProviderError::MaxTokens { .. })
 }
 
 #[cfg(test)]
@@ -1537,11 +1531,11 @@ impl Runtime {
                                     effort,
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
-                                    dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                                    dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                                         project,
                                         seat: owner,
                                         fence: lease.fence,
-                                        certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+                                        certainty: crate::dispatch_certainty::DispatchCertainty::Track,
                                     },
                                 })
                                 .await;
@@ -1650,9 +1644,9 @@ impl Runtime {
                         }
                     }
                     let dispatch_certainty = completed_landing.map_or(
-                        crate::blocked_run_continuity::DispatchCertainty::Track,
+                        crate::dispatch_certainty::DispatchCertainty::Track,
                         |(completion_command_id, outcome_revision)| {
-                            crate::blocked_run_continuity::DispatchCertainty::CompletedWorkLanding {
+                            crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
                                 completion_command_id,
                                 outcome_revision,
                             }
@@ -1674,7 +1668,7 @@ impl Runtime {
                             effort,
                             cancellation.clone(),
                             true,
-                            crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                            crate::dispatch_certainty::ProviderDispatchContext::Store {
                                 project,
                                 seat: owner,
                                 fence: lease.fence,
@@ -2112,7 +2106,7 @@ impl Runtime {
                         if completed_work_tool_succeeded {
                             let task = context.task;
                             let Some(outcome_revision) =
-                                crate::blocked_run_continuity::completed_work_outcome_revision(
+                                crate::dispatch_certainty::completed_work_outcome_revision(
                                     self, project, task, run, attempt, owner,
                                 )
                                 .await?
@@ -2215,9 +2209,9 @@ impl Runtime {
             let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let effect_uncertain =
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
-            let blocked_predispatch_failure = provider_error
+            let predispatch_failure = provider_error
                 .as_ref()
-                .is_some_and(crate::blocked_run_continuity::is_pre_dispatch_failure);
+                .is_some_and(crate::dispatch_certainty::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed =
@@ -2397,7 +2391,7 @@ impl Runtime {
                 TerminalReason::Cancelled
             } else if effect_uncertain
                 || (loop_stop_requested && !awaiting_user_answer)
-                || blocked_predispatch_failure
+                || predispatch_failure
             {
                 TerminalReason::Interrupted
             } else if completed {
@@ -2449,7 +2443,7 @@ impl Runtime {
                 && !effect_uncertain
                 && !loop_stop_requested
                 && !max_turns_stop_requested
-                && !blocked_predispatch_failure
+                && !predispatch_failure
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some(evidence) = final_assistant_artifact
@@ -2505,19 +2499,6 @@ impl Runtime {
                         finalization_error.get_or_insert(error);
                     }
                 }
-            } else if blocked_predispatch_failure {
-                if let Err(error) = crate::blocked_run_continuity::block_interrupted_run(
-                    self,
-                    run,
-                    attempt,
-                    lease.fence,
-                )
-                .await
-                {
-                    finalization_error.get_or_insert(error);
-                } else {
-                    active_run.terminal_persisted.store(true, Ordering::Release);
-                }
             } else if let Some(error) = generation_finalization::persist_terminal_state(
                 self,
                 generation_finalization::TerminalStateInput {
@@ -2540,7 +2521,7 @@ impl Runtime {
                         generation_finalization::TerminalTransition::AttemptAndRun {
                             attempt: if was_cancelled {
                                 AttemptState::Cancelled
-                            } else if effect_uncertain {
+                            } else if effect_uncertain || predispatch_failure {
                                 AttemptState::Interrupted
                             } else if completed {
                                 AttemptState::Completed
@@ -2551,6 +2532,8 @@ impl Runtime {
                                 RunState::Cancelled
                             } else if effect_uncertain {
                                 RunState::Uncertain
+                            } else if predispatch_failure {
+                                RunState::Interrupted
                             } else if completed && finalization_error.is_none() {
                                 RunState::Completed
                             } else {
@@ -2573,7 +2556,7 @@ impl Runtime {
                 && !effect_uncertain
                 && !loop_stop_requested
                 && !max_turns_stop_requested
-                && !blocked_predispatch_failure
+                && !predispatch_failure
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some((item, evidence)) = source_work_item

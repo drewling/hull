@@ -662,7 +662,12 @@ async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
         .expect("HTTP response accepted");
     let events = stream.collect::<Vec<_>>().await;
     server.join().expect("fixture server joined");
-    assert!(matches!(events.last(), Some(Err(ProviderError::MaxTokens))));
+    assert!(matches!(
+        events.last(),
+        Some(Err(ProviderError::MaxTokens {
+            max_output_tokens: 128
+        }))
+    ));
     assert!(events.iter().any(|event| matches!(
         event,
         Ok(ProviderEvent::Usage(usage)) if usage.input == 5 && usage.output == 128

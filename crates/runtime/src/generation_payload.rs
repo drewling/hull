@@ -1,9 +1,8 @@
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
-use hull_core::{AttemptId, ContentHash, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
+use hull_core::{AttemptId, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{
-    GeneratePayloadHashV1, HeldGenerateAdmission, SeatMessageAdmissionInput, SeatModelAdmission,
-    WakeGenerateAdmission,
+    HeldGenerateAdmission, SeatMessageAdmissionInput, SeatModelAdmission, WakeGenerateAdmission,
 };
 
 pub(super) struct GenerateInnerInput {
@@ -20,7 +19,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
-    pub(super) safe_blocked_resume: bool,
     pub(super) decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     pub(super) route_plan: Option<Vec<(AttemptId, RouteId)>>,
     pub(super) held_submission: Option<HeldGenerateAdmission>,
@@ -35,25 +33,6 @@ pub(super) struct GenerateInnerInput {
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
-    if input.safe_blocked_resume
-        && (!input.retry_interrupted
-            || input.decision_retry.is_some()
-            || input.route_plan.is_some()
-            || input.held_submission.is_some()
-            || input.wake_admission.is_some()
-            || input.seat_message.is_some()
-            || input.use_seat_model_selection
-            || input.tool_dispatch == ToolDispatchMode::Disabled)
-    {
-        return Err(RuntimeError::InvalidRouteSet);
-    }
-    if input.safe_blocked_resume {
-        return encode_blocked_resume_payload(
-            &input.messages,
-            input.max_output_tokens,
-            input.effort,
-        );
-    }
     if let Some(pin) = input.decision_retry.as_ref() {
         if !input.retry_interrupted
             || pin.run != input.run
@@ -119,29 +98,6 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
     };
     let payload = payload.map_err(RuntimeError::CommandPayloadEncodingCause)?;
     Ok(payload)
-}
-
-pub(super) fn blocked_resume_payload_hash(
-    messages: &[Message],
-    max_output_tokens: Option<u32>,
-    effort: Option<ProviderEffort>,
-) -> Result<GeneratePayloadHashV1, RuntimeError> {
-    let payload = encode_blocked_resume_payload(messages, max_output_tokens, effort)?;
-    Ok(GeneratePayloadHashV1(ContentHash::sha256(&payload)))
-}
-
-fn encode_blocked_resume_payload(
-    messages: &[Message],
-    max_output_tokens: Option<u32>,
-    effort: Option<ProviderEffort>,
-) -> Result<Vec<u8>, RuntimeError> {
-    serde_json::to_vec(&(
-        "resume_blocked_generate_v1",
-        messages,
-        max_output_tokens,
-        effort.map(ProviderEffort::as_str),
-    ))
-    .map_err(RuntimeError::CommandPayloadEncodingCause)
 }
 
 pub(super) fn encode_decision_retry(
@@ -343,9 +299,9 @@ mod tests {
     use hull_core::{ContentBlock, ContentHash, MessageId, ProjectRelativePath, Role};
 
     #[test]
-    fn legacy_payload_shape_is_stable_and_blocked_resume_hash_uses_user_inputs() {
+    fn legacy_payload_shape_is_stable_and_() {
         let project = hull_core::ProjectId::new();
-        let mut input = GenerateInnerInput {
+        let input = GenerateInnerInput {
             command_id: hull_core::CommandId::new(),
             run: RunId::new(),
             attempt: AttemptId::new(),
@@ -369,7 +325,6 @@ mod tests {
             effort: None,
             decision_retry: None,
             retry_interrupted: false,
-            safe_blocked_resume: false,
             route_plan: None,
             held_submission: None,
             wake_admission: None,
@@ -395,29 +350,5 @@ mod tests {
         .unwrap();
 
         assert_eq!(encode(&input).unwrap(), expected);
-
-        input.retry_interrupted = true;
-        input.safe_blocked_resume = true;
-        let safe_resume = encode(&input).unwrap();
-        assert_ne!(safe_resume, expected);
-        let expected_safe_resume = serde_json::to_vec(&(
-            "resume_blocked_generate_v1",
-            &input.messages,
-            input.max_output_tokens,
-            input.effort.map(ProviderEffort::as_str),
-        ))
-        .unwrap();
-        assert_eq!(safe_resume, expected_safe_resume);
-        let safe_hash =
-            blocked_resume_payload_hash(&input.messages, input.max_output_tokens, input.effort)
-                .unwrap();
-        input.route_id = RouteId::from("changed-route");
-        input.run = RunId::new();
-        input.attempt = AttemptId::new();
-        assert_eq!(
-            blocked_resume_payload_hash(&input.messages, input.max_output_tokens, input.effort,)
-                .unwrap(),
-            safe_hash
-        );
     }
 }

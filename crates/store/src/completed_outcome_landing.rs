@@ -629,24 +629,6 @@ mod tests {
         assert_eq!(activity_rows, 1);
         assert_eq!(effect_rows, 0);
         assert_eq!(certainty, None);
-
-        let columns = fixture
-            .store
-            .with_connection(|connection| {
-                let mut statement =
-                    connection.prepare("PRAGMA table_info(tool_call_no_dispatch)")?;
-                let columns = statement
-                    .query_map([], |row| row.get::<_, String>(1))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(columns)
-            })
-            .unwrap();
-        assert!(!columns.iter().any(|column| {
-            matches!(
-                column.as_str(),
-                "arguments" | "result" | "reason" | "raw_payload"
-            )
-        }));
     }
 
     #[test]

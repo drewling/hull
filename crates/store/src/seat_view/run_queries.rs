@@ -1,17 +1,16 @@
 use super::validate_project_seat;
-use crate::run_state::project_blocked_run_state;
 use crate::{RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run_state};
 use hull_core::{ProjectId, RunId, SeatId, TaskId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
 fn decode_run_record(
-    row: Option<(String, String, bool)>,
+    row: Option<(String, String)>,
     project: ProjectId,
     expected_run: Option<RunId>,
     expected_task: Option<TaskId>,
 ) -> Result<Option<RunRecord>, StoreError> {
-    row.map(|(context_json, state, has_blocked_marker)| {
+    row.map(|(context_json, state)| {
         let context: hull_core::RunContext = serde_json::from_str(&context_json)?;
         if context.scope.project() != project
             || expected_run.is_some_and(|run| context.run != run)
@@ -19,7 +18,7 @@ fn decode_run_record(
         {
             return Err(StoreError::MalformedRecord);
         }
-        let state = project_blocked_run_state(parse_run_state(&state)?, has_blocked_marker);
+        let state = parse_run_state(&state)?;
         Ok(RunRecord { context, state })
     })
     .transpose()
@@ -85,13 +84,12 @@ impl Store {
         run: RunId,
     ) -> Result<Option<RunRecord>, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(String, String, bool)> = connection
+            let row: Option<(String, String)> = connection
                 .query_row(
-                    "SELECT context_json,state,
-                        EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+                    "SELECT context_json,state
                      FROM runs WHERE project_id=?1 AND id=?2",
                     params![project.to_string(), run.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
             decode_run_record(row, project, Some(run), None)
@@ -108,14 +106,13 @@ impl Store {
         task: TaskId,
     ) -> Result<Option<RunRecord>, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(String, String, bool)> = connection
+            let row: Option<(String, String)> = connection
                 .query_row(
-                    "SELECT context_json,state,
-                        EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+                    "SELECT context_json,state
                      FROM runs
                      WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1",
                     params![project.to_string(), task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
             decode_run_record(row, project, None, Some(task))
@@ -140,8 +137,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let mut statement = transaction.prepare(
-                "SELECT task_id,context_json,state,
-                    EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+                "SELECT task_id,context_json,state
                  FROM runs
                  WHERE project_id=?1 ORDER BY rowid DESC",
             )?;
@@ -155,7 +151,7 @@ impl Store {
                 let task = parse_id::<TaskId>(&row.get::<_, String>(0)?)?;
                 if remaining.remove(&task) {
                     let record = decode_run_record(
-                        Some((row.get(1)?, row.get(2)?, row.get(3)?)),
+                        Some((row.get(1)?, row.get(2)?)),
                         project,
                         None,
                         Some(task),
