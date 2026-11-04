@@ -13,7 +13,6 @@ use hull_store::{
     CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
     ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
 };
-use std::cell::RefCell;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -25,7 +24,6 @@ struct Fixture {
     answer_command: CommandId,
     origin_event: hull_core::EventId,
     non_choice_event: hull_core::EventId,
-    operations: RefCell<Vec<hull_store::ProjectOperationPermit>>,
 }
 
 #[allow(
@@ -176,7 +174,6 @@ fn fixture() -> Fixture {
         answer_command,
         origin_event,
         non_choice_event,
-        operations: RefCell::new(Vec::new()),
     }
 }
 
@@ -497,7 +494,6 @@ fn user_behavior_cursor_and_unknown_dispatch_survive_store_reopen() {
     assert!(cursor_before.enable_cursor.get() > 0);
     let (run, attempt) = completed_generation(&fixture);
     let database = fixture.database.clone();
-    drop(fixture.operations.into_inner());
     drop(fixture.store);
 
     let reopened = Store::open(&database).unwrap();
@@ -578,7 +574,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     .unwrap()
     .fence;
     let run = RunId::new();
-    let operation = fixture.store.begin_project_operation(project).unwrap();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("generation/instructions.md").unwrap(),
         ContentHash::sha256(b"generation instructions"),
@@ -594,7 +589,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 fence,
                 vec![source_revision.clone()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -612,7 +606,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     fixture
@@ -623,20 +616,12 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             attempt,
             AttemptState::Completed,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     fixture
         .store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Completed, fence)
         .unwrap();
-    fixture.operations.borrow_mut().push(operation);
     (run, attempt)
 }
 

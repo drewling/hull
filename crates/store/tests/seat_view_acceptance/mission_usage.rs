@@ -7,7 +7,7 @@ fn scoped_attempt(
     scope: Scope,
     seat: SeatId,
     fence: OwnerFence,
-) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+) -> (RunId, AttemptId) {
     scoped_attempt_for_provider(store, scope, seat, fence, "anthropic")
 }
 
@@ -17,7 +17,7 @@ fn scoped_attempt_for_provider(
     seat: SeatId,
     fence: OwnerFence,
     provider: &str,
-) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
         .create_work(CreateWorkInput {
@@ -37,12 +37,10 @@ fn scoped_attempt_for_provider(
         ContentHash::sha256(b"test"),
     );
     let run = RunId::new();
-    let operation = store.begin_project_operation(scope.project()).unwrap();
     store
         .begin_run(
             CommandId::new(),
             RunContext::new(run, task, scope, fence, vec![source.clone()]),
-            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -59,10 +57,9 @@ fn scoped_attempt_for_provider(
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt, operation)
+    (run, attempt)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -73,7 +70,6 @@ fn report_provider_tokens(
     fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
-    operation: &hull_store::ProjectOperationPermit,
     provider: &str,
     tokens: TokenUsage,
 ) {
@@ -104,7 +100,6 @@ fn report(
     fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
-    operation: &hull_store::ProjectOperationPermit,
     currency: &str,
     micros: u64,
 ) {
@@ -175,7 +170,6 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
     let empty = store.mission_usage(project, mission).unwrap();
     assert_eq!(empty.cost_coverage, UsageCoverage::Unknown);
     assert_eq!(empty.costs, Vec::<CostAmount>::new());
-    let mut operations = Vec::new();
     for (scope, currency, amount) in [
         (
             Scope::new(project, Some(mission), None).unwrap(),
@@ -195,11 +189,8 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
         (Scope::new(project, Some(other), None).unwrap(), "USD", 999),
         (Scope::new(project, None, None).unwrap(), "USD", 999),
     ] {
-        let (run, attempt, operation) = scoped_attempt(&store, scope, seat, fence);
-        report(
-            &store, scope, seat, fence, run, attempt, &operation, currency, amount,
-        );
-        operations.push(operation);
+        let (run, attempt) = scoped_attempt(&store, scope, seat, fence);
+        report(&store, scope, seat, fence, run, attempt, currency, amount);
     }
     let complete = store.mission_usage(project, mission).unwrap();
     assert_eq!(complete.cost_coverage, UsageCoverage::Complete);
@@ -216,13 +207,12 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
             }
         ]
     );
-    let (_, _, missing) = scoped_attempt(
+    let (_, _missing) = scoped_attempt(
         &store,
         Scope::new(project, Some(mission), Some(slice)).unwrap(),
         seat,
         fence,
     );
-    operations.push(missing);
     let partial = store.mission_usage(project, mission).unwrap();
     assert_eq!(partial.cost_coverage, UsageCoverage::Partial);
     assert_eq!(partial.costs, complete.costs);
@@ -230,7 +220,6 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
         store.mission_usage(ProjectId::new(), mission),
         Err(StoreError::MissionNotFound)
     ));
-    drop(operations);
 }
 
 #[test]
@@ -264,7 +253,6 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
             .unwrap();
     }
 
-    let mut operations = Vec::new();
     for (provider, tokens) in [
         (
             "anthropic",
@@ -288,12 +276,8 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
         ),
     ] {
         let scope = Scope::new(project, Some(mission), None).unwrap();
-        let (run, attempt, operation) =
-            scoped_attempt_for_provider(&store, scope, seat, fence, provider);
-        report_provider_tokens(
-            &store, scope, seat, fence, run, attempt, &operation, provider, tokens,
-        );
-        operations.push(operation);
+        let (run, attempt) = scoped_attempt_for_provider(&store, scope, seat, fence, provider);
+        report_provider_tokens(&store, scope, seat, fence, run, attempt, provider, tokens);
     }
 
     let complete = store.mission_usage(project, mission).unwrap();
@@ -308,7 +292,7 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
     assert_eq!(complete.total_tokens, Some(145));
 
     let incomplete_scope = Scope::new(project, Some(incomplete_mission), None).unwrap();
-    let (run, attempt, operation) =
+    let (run, attempt) =
         scoped_attempt_for_provider(&store, incomplete_scope, seat, fence, "anthropic");
     report_provider_tokens(
         &store,
@@ -317,7 +301,6 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
         fence,
         run,
         attempt,
-        &operation,
         "anthropic",
         TokenUsage {
             input: 10,
@@ -325,7 +308,6 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
             ..Default::default()
         },
     );
-    operations.push(operation);
     assert_eq!(
         store
             .mission_usage(project, incomplete_mission)
@@ -333,5 +315,4 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
             .total_tokens,
         None
     );
-    drop(operations);
 }
