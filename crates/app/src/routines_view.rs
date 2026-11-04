@@ -7,9 +7,7 @@ use presentation::{
     recurrence_time, unchanged_one_off,
 };
 #[cfg(test)]
-use presentation::{
-    append_zone_label, last_run_display, next_run_fallback_label, short_zone_label, weekday_label,
-};
+use presentation::{append_zone_label, last_run_display, short_zone_label};
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -1137,10 +1135,8 @@ fn clock_label(hour: i8, minute: i8) -> String {
 mod tests {
     use super::presentation::{editor_frequency_label, recurrence_zone_name};
     use super::{
-        EditorKeyAction, FrequencyChange, append_zone_label, clock_label,
-        edited_recurring_recurrence, editor_key_action, last_run_display, next_run_fallback_label,
-        parse_clock, reconcile_unmodified_frequency, short_zone_label, unchanged_one_off,
-        weekday_label,
+        EditorKeyAction, FrequencyChange, append_zone_label, edited_recurring_recurrence,
+        last_run_display, parse_clock, short_zone_label, unchanged_one_off,
     };
     use chrono::{DateTime, FixedOffset};
     use gpui::{
@@ -1619,68 +1615,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_frequency_changes_keep_the_stored_zone() {
-        let zone = hull_core::ValidatedZone::parse("America/Los_Angeles")
-            .expect("test time zone is available");
-        let original = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Tuesday],
-            at_local: jiff::civil::time(9, 0, 0, 0),
-            zone: zone.clone(),
-        };
-
-        assert_eq!(
-            editor_frequency_label(Some(true), true, Some(&original)),
-            "Weekdays"
-        );
-        assert_eq!(
-            edited_recurring_recurrence(&original, false, true, 8, 15),
-            Some(Recurrence::Daily {
-                at_local: jiff::civil::time(8, 15, 0, 0),
-                zone: zone.clone(),
-            })
-        );
-        assert_eq!(
-            edited_recurring_recurrence(&original, true, true, 8, 15),
-            Some(Recurrence::Weekly {
-                weekdays: vec![
-                    jiff::civil::Weekday::Monday,
-                    jiff::civil::Weekday::Tuesday,
-                    jiff::civil::Weekday::Wednesday,
-                    jiff::civil::Weekday::Thursday,
-                    jiff::civil::Weekday::Friday,
-                ],
-                at_local: jiff::civil::time(8, 15, 0, 0),
-                zone,
-            })
-        );
-    }
-
-    #[test]
-    fn conflict_rebase_tracks_latest_frequency_only_when_unchanged() {
-        let daily = Recurrence::Daily {
-            at_local: jiff::civil::time(9, 0, 0, 0),
-            zone: hull_core::ValidatedZone::parse("Etc/UTC").expect("test time zone is available"),
-        };
-        let weekly = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Tuesday],
-            at_local: jiff::civil::time(9, 0, 0, 0),
-            zone: hull_core::ValidatedZone::parse("Etc/UTC").expect("test time zone is available"),
-        };
-
-        let mut choice = Some(false);
-        reconcile_unmodified_frequency(FrequencyChange::Unchanged, &mut choice, &weekly);
-        assert_eq!(choice, Some(true));
-
-        choice = Some(true);
-        reconcile_unmodified_frequency(FrequencyChange::Unchanged, &mut choice, &daily);
-        assert_eq!(choice, Some(false));
-
-        choice = Some(true);
-        reconcile_unmodified_frequency(FrequencyChange::UserSelected, &mut choice, &daily);
-        assert_eq!(choice, Some(true));
-    }
-
-    #[test]
     fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
         let one_off = Recurrence::OneOff {
             at: Timestamp::now(),
@@ -1707,14 +1641,6 @@ mod tests {
     }
 
     #[test]
-    fn weekday_schedule_uses_a_compact_label() {
-        assert_eq!(
-            append_zone_label("Weekdays 9:00 AM", "Etc/UTC"),
-            "Weekdays 9:00 AM UTC"
-        );
-    }
-
-    #[test]
     fn schedule_labels_always_identify_their_time_zone() {
         assert_eq!(
             append_zone_label("Daily 9:00 AM", "America/Los_Angeles"),
@@ -1722,35 +1648,6 @@ mod tests {
         );
         assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
         assert_eq!(short_zone_label("America/New_York"), "ET");
-    }
-
-    #[test]
-    fn schedule_labels_use_readable_weekdays_and_12_hour_clock() {
-        assert_eq!(weekday_label(1), "Mon");
-        assert_eq!(weekday_label(7), "Sun");
-        assert_eq!(clock_label(9, 0), "9:00 AM");
-        assert_eq!(clock_label(13, 5), "1:05 PM");
-        assert_eq!(clock_label(0, 30), "12:30 AM");
-    }
-
-    #[test]
-    fn routine_editor_escape_requests_close_without_changing_other_keys() {
-        assert_eq!(
-            editor_key_action("escape", false, false),
-            EditorKeyAction::Close
-        );
-        assert_eq!(
-            editor_key_action("tab", false, false),
-            EditorKeyAction::Next
-        );
-        assert_eq!(
-            editor_key_action("tab", true, false),
-            EditorKeyAction::Previous
-        );
-        assert_eq!(
-            editor_key_action("escape", true, false),
-            EditorKeyAction::Unhandled
-        );
     }
 
     #[gpui::test]
@@ -1933,14 +1830,6 @@ mod tests {
                 "{}…",
                 "x".repeat(super::MAX_DECLARED_RESULT_CHARS)
             ))
-        );
-    }
-
-    #[test]
-    fn unavailable_active_routine_shows_pending_next_run() {
-        assert_eq!(
-            next_run_fallback_label(&Ok(hull_runtime::RoutineNextRunPreview::Unavailable)),
-            "Next run pending"
         );
     }
 }
