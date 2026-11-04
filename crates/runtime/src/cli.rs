@@ -203,8 +203,17 @@ async fn open_runtime_inner(
     // Dropping this future does not stop an already-started blocking task. Workspace setup may
     // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
     let (project, launch_root) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&setup_data_dir)
-            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+        fs::create_dir_all(&setup_data_dir).map_err(|error| {
+            let reason = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                "permission denied".to_owned()
+            } else {
+                error.to_string()
+            };
+            CliError(format!(
+                "Hull could not create its data folder at {} ({reason}). Set HULL_DATA_DIR to a writable folder.",
+                setup_data_dir.display()
+            ))
+        })?;
         let project = load_or_create_project_id(&setup_data_dir)?;
         let launch_root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
