@@ -55,32 +55,12 @@ impl AnthropicAdapter {
         base_url: impl Into<String>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Self {
-        Self::with_timeouts(
-            provider_id,
-            base_url,
-            credentials,
-            DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_IDLE_TIMEOUT,
-        )
-    }
-
-    /// Creates an adapter with an optional per-read idle timeout.
-    ///
-    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
-    /// remain active.
-    #[must_use]
-    pub fn new_with_idle_timeout(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: Arc<dyn CredentialSource>,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
         Self::with_optional_oauth_timeouts(
             provider_id,
             base_url,
             AnthropicCredentials::ApiKey(credentials),
             DEFAULT_CONNECT_TIMEOUT,
-            idle_timeout,
+            Some(DEFAULT_IDLE_TIMEOUT),
         )
     }
 
@@ -99,22 +79,6 @@ impl AnthropicAdapter {
             AnthropicCredentials::ApiKey(credentials),
             connect_timeout,
             idle_timeout,
-        )
-    }
-
-    pub(super) fn with_timeouts(
-        provider_id: ProviderId,
-        base_url: impl Into<String>,
-        credentials: Arc<dyn CredentialSource>,
-        connect_timeout: Duration,
-        idle_timeout: Duration,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            base_url,
-            AnthropicCredentials::ApiKey(credentials),
-            connect_timeout,
-            Some(idle_timeout),
         )
     }
 
