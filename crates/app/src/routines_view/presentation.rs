@@ -1219,7 +1219,7 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
         hull_core::Recurrence::OneOff { at } => {
             let at_utc = at.as_utc();
             format!(
-                "Once · {} {}",
+                "One-time · {} {}",
                 at_utc.with_timezone(&chrono::Local).format("%a %-I:%M %p"),
                 local_zone_label_at(at_utc)
             )

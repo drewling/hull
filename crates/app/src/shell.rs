@@ -1304,7 +1304,7 @@ impl AppShell {
                 composer.open_for_project(project, project_name, window, cx);
             });
         } else {
-            self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
+            self.new_work_notice = Some("Open a project to start work".to_owned());
             cx.notify();
         }
     }
