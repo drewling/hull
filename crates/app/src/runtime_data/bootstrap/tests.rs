@@ -556,6 +556,18 @@ fn completed_new_work_closes_only_its_project_obligation() {
         assert!(completed.obligations.iter().any(|obligation| {
             obligation.id == item && obligation.state == hull_runtime::QueueItemState::Completed
         }));
+        let active_work = fixture
+            .runtime
+            .project_active_work_snapshot(fixture.project)
+            .await
+            .unwrap();
+        assert!(
+            active_work
+                .items
+                .iter()
+                .all(|candidate| candidate.task != task)
+        );
+
         let unchanged = fixture
             .runtime
             .work_snapshot(other_project, other_task, 10)
@@ -563,6 +575,18 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .unwrap();
         assert!(unchanged.obligations.iter().any(|obligation| {
             obligation.id == other_item && obligation.state == hull_runtime::QueueItemState::Pending
+        }));
+        let other_active_work = fixture
+            .runtime
+            .project_active_work_snapshot(other_project)
+            .await
+            .unwrap();
+        assert!(other_active_work.items.iter().any(|candidate| {
+            candidate.task == other_task
+                && matches!(
+                    &candidate.pending_obligations,
+                    ViewAvailability::Available(pending) if pending.count == 1
+                )
         }));
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
