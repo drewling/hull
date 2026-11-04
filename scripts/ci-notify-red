@@ -1,33 +1,18 @@
 #!/bin/sh
-# Red staging run: file one rig queue item per author seat of the PRs merged
-# since main. The seat is the head-branch prefix when it names a seat; the rest
-# go to main-lead. Usage: ci-notify-red <sha> <run-url>
+# Red staging run: file one rig queue item to main-lead with the run URL, the
+# head commit author and the failing tests. Main-lead routes it.
+# Usage: ci-notify-red <sha> <run-url> [test-log]
 set -u
 sha=$1
 url=$2
+log=${3:-}
 export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
 
-seats=$(rig ps --nodes --json 2>/dev/null | grep -o '"[a-z0-9-]*@hull"' | tr -d '"' | sort -u | awk '{print length, $0}' | sort -rn | cut -d' ' -f2)
-prs=$(git log --merges --format=%s "origin/main..$sha" | sed -n 's/^Merge pull request #\([0-9]*\) .*/\1/p')
-[ -n "$prs" ] || prs=none
+author=$(git log -1 --format='%an' "$sha")
+failed=
+[ -n "$log" ] && [ -f "$log" ] && failed=$(grep -E '^test .* FAILED' "$log" | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
+[ -n "$failed" ] || failed="none found in the test log (fmt, Clippy or build failed)"
 
-targets=
-for pr in $prs; do
-    seat=main-lead@hull
-    if [ "$pr" != none ]; then
-        branch=$(gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null || true)
-        for s in $seats; do
-            name=${s%@hull}
-            case "$branch" in "$name"-*|*/"$name"-*) seat=$s; break ;; esac
-        done
-    fi
-    targets="$targets $seat:$pr"
-done
-
-for seat in $(printf '%s\n' $targets | cut -d: -f1 | sort -u); do
-    mine=$(printf '%s\n' $targets | grep "^$seat:" | cut -d: -f2 | sed 's/^/#/' | tr '\n' ' ')
-    rig queue create --source review-reviewer@hull --destination "$seat" \
-        --summary "Staging is red after your merge" \
-        --body "Staging run on ${sha} failed: ${url}. PRs merged since main that may be yours: ${mine}. Fix with a normal PR to staging. Main stays at its last green commit until a run passes." \
-        || echo "could not queue for $seat"
-done
+rig queue create --source review-reviewer@hull --destination main-lead@hull \
+    --summary "Staging is red at ${sha%"${sha#????????}"}" \
+    --body "Staging run on ${sha} failed: ${url}. Head commit author: ${author}. Failing tests: ${failed}. Main stays at its last green commit until a run passes."

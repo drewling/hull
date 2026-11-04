@@ -18,6 +18,12 @@ STAMP="$TARGET/release/hull-app.sha"
 case "${1:-}" in
 build)
   cd "$ROOT"
+  # The launchd disk sweep deletes deps files older than 30 to 90 minutes, even mid-build. Refresh them first.
+  # It leaves fingerprints behind, so a swept dep fails the build. Keep deps fresh while building.
+  (while sleep 300; do find "$TARGET/release/deps" -type f -mmin +5 -exec touch {} + 2>/dev/null; done) &
+  KEEP=$!
+  trap 'kill $KEEP 2>/dev/null || true' EXIT
+  find "$TARGET/release/deps" -type f -exec touch {} + 2>/dev/null || true
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=2 cargo build -j2 --release -p hull-app --features offscreen-capture
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") $(stat -f %Sm "$BIN")"
