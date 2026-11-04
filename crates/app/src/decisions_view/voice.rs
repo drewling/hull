@@ -1,43 +1,23 @@
-use std::time::{Duration, Instant};
-use std::{ops::Range, rc::Rc};
+use std::{rc::Rc, time::Instant};
 
-use gpui::{AppContext, Context, Window, div, prelude::*};
-use hull_core::{
-    DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUpdate,
-};
+use gpui::{AnyWindowHandle, Context, Window, div, prelude::*};
+use gpui_component::input::TextareaState;
+use hull_core::{DraftRevision, VoiceTarget, VoiceTargetId};
 
 use super::DecisionsView;
 use crate::{
     composer_pill::Listener,
     keymap::{ActionId, KeymapState},
+    shell::runtime_data::RuntimeProjectData,
     theme::Theme,
+    voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
 };
 
-const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
-
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) enum VoiceState {
-    #[default]
-    Idle,
-    Starting,
-    CancellingStart,
-    Recording {
-        session: VoiceSessionId,
-        started: Instant,
-    },
-    Transcribing {
-        session: VoiceSessionId,
-    },
-    Draft,
-    Failed,
-}
-
 pub(super) struct InboxVoice {
-    pub(super) state: VoiceState,
+    pub(super) capture: VoiceCapture,
     pub(super) target_id: VoiceTargetId,
     pub(super) revision: DraftRevision,
-    context: Option<VoiceContext>,
     pub(super) dictate_pending: bool,
     pub(super) dictate_hold_active: bool,
     pub(super) dictate_generation: u64,
@@ -46,24 +26,14 @@ pub(super) struct InboxVoice {
 impl Default for InboxVoice {
     fn default() -> Self {
         Self {
-            state: VoiceState::Idle,
+            capture: VoiceCapture::default(),
             target_id: VoiceTargetId::new(),
-            revision: DraftRevision::new(0),
-            context: None,
+            revision: DraftRevision::default(),
             dictate_pending: false,
             dictate_hold_active: false,
             dictate_generation: 0,
         }
     }
-}
-
-#[derive(Clone)]
-pub(super) struct VoiceContext {
-    attempt: VoiceTargetId,
-    target: VoiceTarget,
-    cancellation: VoiceCancellation,
-    selection: Range<usize>,
-    previous_text: String,
 }
 
 impl DecisionsView {
@@ -145,50 +115,22 @@ impl DecisionsView {
     }
 
     fn toggle_answer_recording(&mut self, cx: &mut Context<Self>) {
-        match self.inbox_voice.state {
-            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed => self.record_answer(cx),
-            VoiceState::Starting | VoiceState::CancellingStart => self.cancel_answer_recording(cx),
-            VoiceState::Recording { .. } => self.stop_answer_recording(cx),
-            VoiceState::Transcribing { .. } => {}
-        }
+        self.toggle_voice_capture(cx);
     }
 
     fn answer_voice_control_status(&self) -> (VoiceControlState, Option<String>) {
-        match self.inbox_voice.state {
-            VoiceState::Idle | VoiceState::Draft => (VoiceControlState::Ready, None),
-            VoiceState::Failed => (VoiceControlState::Failed, None),
-            VoiceState::Starting => (
-                VoiceControlState::Starting,
-                Some("Preparing microphone…".to_owned()),
-            ),
-            VoiceState::CancellingStart => (
-                VoiceControlState::Cancelling,
-                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
-            ),
-            VoiceState::Recording { started, .. } => {
-                let seconds = started
-                    .elapsed()
-                    .as_secs()
-                    .min(hull_runtime::MAX_VOICE_RECORDING_DURATION.as_secs());
-                let status = if self.inbox_voice.dictate_hold_active {
-                    let remaining = hull_runtime::MAX_VOICE_RECORDING_DURATION
-                        .as_secs()
-                        .saturating_sub(seconds);
-                    if remaining <= 5 {
-                        format!("Listening. {remaining}s left")
-                    } else {
-                        "Listening. Release to insert.".to_owned()
-                    }
+        let holding = self.inbox_voice.dictate_hold_active;
+        self.inbox_voice
+            .capture
+            .state
+            .live_presentation(holding)
+            .unwrap_or(
+                if matches!(self.inbox_voice.capture.state, VoiceState::Failed) {
+                    (VoiceControlState::Failed, None)
                 } else {
-                    "Listening. Click to stop.".to_owned()
-                };
-                (VoiceControlState::Recording, Some(status))
-            }
-            VoiceState::Transcribing { .. } => (
-                VoiceControlState::Transcribing,
-                Some("Transcribing…".to_owned()),
-            ),
-        }
+                    (VoiceControlState::Ready, None)
+                },
+            )
     }
 
     pub(super) fn render_answer_voice_controls(
@@ -285,324 +227,28 @@ impl DecisionsView {
     }
 
     pub(super) fn record_answer(&mut self, cx: &mut Context<Self>) {
-        if !matches!(
-            self.inbox_voice.state,
-            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed
-        ) {
-            return;
-        }
-        let Some(snapshot) = self.state.selected() else {
-            return;
-        };
-        if !self.state.can_answer() || self.editor_decision != Some(snapshot.request.id) {
-            return;
-        }
-        let attempt = VoiceTargetId::new();
-        let target = VoiceTarget::decision_answer(
-            snapshot.request.scope.project(),
-            None,
-            None,
-            self.inbox_voice.target_id,
-            self.inbox_voice.revision,
-            snapshot.request.id,
-            snapshot.request.revision,
-        );
-        let cancellation = VoiceCancellation::new();
-        let context = VoiceContext {
-            attempt,
-            target: target.clone(),
-            cancellation: cancellation.clone(),
-            selection: self.editor.read(cx).selected_range(),
-            previous_text: self.editor.read(cx).value().to_string(),
-        };
-        self.inbox_voice.context = Some(context);
-        self.inbox_voice.state = VoiceState::Starting;
-        let data = self.data.clone();
-        let window = self.window_handle;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = data
-                .begin_voice_capture(
-                    target,
-                    cancellation,
-                    crate::voice_controls::capture_fixture_active(),
-                )
-                .await;
-            match result {
-                Ok(session) => {
-                    let accepted = this
-                        .update(cx, |this, cx| {
-                            let current = voice_start_attempt_is_current(
-                                attempt,
-                                this.inbox_voice
-                                    .context
-                                    .as_ref()
-                                    .map(|context| context.attempt),
-                                this.inbox_voice.state,
-                            );
-                            if !current {
-                                return false;
-                            }
-                            this.inbox_voice.state = VoiceState::Recording {
-                                session,
-                                started: Instant::now(),
-                            };
-                            Self::monitor(attempt, session, window, cx);
-                            cx.notify();
-                            true
-                        })
-                        .unwrap_or(false);
-                    if !accepted {
-                        let _ = data.cancel_voice_capture(session).await;
-                        let _ = this.update(cx, |this, cx| {
-                            let cancelled = this.voice_attempt_matches(attempt)
-                                && matches!(this.inbox_voice.state, VoiceState::CancellingStart);
-                            if cancelled {
-                                this.inbox_voice.context = None;
-                                this.inbox_voice.state = VoiceState::Idle;
-                                cx.notify();
-                            }
-                        });
-                    }
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.finish_answer_capture_start_error(attempt, &error, cx);
-                    });
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn finish_answer_capture_start_error(
-        &mut self,
-        attempt: VoiceTargetId,
-        error: &crate::shell::runtime_data::VoiceTaskError,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .inbox_voice
-            .context
-            .as_ref()
-            .is_none_or(|context| context.attempt != attempt)
-        {
-            return;
-        }
-        self.inbox_voice.context = None;
-        if matches!(self.inbox_voice.state, VoiceState::CancellingStart)
-            || error.is_simulated_preview()
-        {
-            self.inbox_voice.state = VoiceState::Idle;
-        } else {
-            self.inbox_voice.state = VoiceState::Failed;
-            self.state.answer_status = Some(crate::voice_controls::voice_error_message(
-                error,
-                "answer draft",
-            ));
-        }
-        cx.notify();
-    }
-
-    fn monitor(
-        attempt: VoiceTargetId,
-        session: VoiceSessionId,
-        window: gpui::AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(MONITOR_INTERVAL).await;
-                let keep_going = cx.update_window(window, |_, _, app| {
-                    this.update(app, |this, app| {
-                        let started = match this.inbox_voice.state {
-                            VoiceState::Recording {
-                                session: active,
-                                started,
-                            } if active == session && this.voice_attempt_matches(attempt) => {
-                                started
-                            }
-                            _ => return false,
-                        };
-                        if started.elapsed() >= hull_runtime::MAX_VOICE_RECORDING_DURATION {
-                            this.stop_answer_recording(app);
-                            return false;
-                        }
-                        app.notify();
-                        true
-                    })
-                });
-                if !matches!(keep_going, Ok(Ok(true))) {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.begin_voice_capture(cx);
     }
 
     pub(super) fn stop_answer_recording(&mut self, cx: &mut Context<Self>) {
-        let VoiceState::Recording { session, .. } = self.inbox_voice.state else {
-            return;
-        };
-        let Some(attempt) = self
-            .inbox_voice
-            .context
-            .as_ref()
-            .map(|context| context.attempt)
-        else {
-            return;
-        };
-        self.inbox_voice.dictate_hold_active = false;
-        self.inbox_voice.state = VoiceState::Transcribing { session };
-        let data = self.data.clone();
-        let window = self.window_handle;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = data.stop_voice_capture(session).await;
-            let _ = cx.update_window(window, |_, window, app| {
-                let _ = this.update(app, |this, app| {
-                    this.finish_answer_transcription(attempt, session, result, window, app);
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn finish_answer_transcription(
-        &mut self,
-        attempt: VoiceTargetId,
-        session: VoiceSessionId,
-        result: Result<VoiceUpdate, crate::shell::runtime_data::VoiceTaskError>,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(context) = self.inbox_voice.context.clone() else {
-            return;
-        };
-        if !transcription_attempt_is_current(
-            attempt,
-            session,
-            context.attempt,
-            self.inbox_voice.state,
-        ) {
-            return;
-        }
-        let decision_pin = context.target.decision();
-        let current = self.state.can_answer()
-            && decision_pin.is_some_and(|(id, revision)| {
-                self.state.selected().is_some_and(|snapshot| {
-                    snapshot.request.id == id && snapshot.request.revision == revision
-                })
-            })
-            && self.editor_decision == decision_pin.map(|(id, _)| id)
-            && self.inbox_voice.target_id == context.target.target_id()
-            && self.inbox_voice.revision == context.target.draft_revision();
-        if !current {
-            self.inbox_voice.context = None;
-            self.inbox_voice.state = VoiceState::Failed;
-            self.state.answer_status = Some("The answer changed during recording. The transcript was not inserted. Record again.".to_owned());
-            cx.notify();
-            return;
-        }
-        match result {
-            Ok(VoiceUpdate::Draft {
-                target,
-                text,
-                reached_duration_limit,
-                ..
-            }) if target == context.target => {
-                if let Some((replacement, cursor)) =
-                    replace_at_selection(&context.previous_text, context.selection, text.as_str())
-                {
-                    self.inbox_voice.context = None;
-                    self.inbox_voice.state = VoiceState::Draft;
-                    self.state.draft.clone_from(&replacement);
-                    self.state.answer_status = Some(
-                        "Transcript added to the editable answer. Review it before answering."
-                            .to_owned(),
-                    );
-                    self.editor.update(cx, |editor, cx| {
-                        editor.replace_all(replacement, window, cx);
-                        editor.set_selected_range(cursor..cursor, cx);
-                    });
-                    if reached_duration_limit {
-                        self.notices.confirm_action(
-                            crate::voice_controls::duration_limit_notice(),
-                            Instant::now(),
-                        );
-                    }
-                } else {
-                    self.inbox_voice.context = None;
-                    self.inbox_voice.state = VoiceState::Failed;
-                    self.state.answer_status = Some(
-                        "The answer selection changed. The transcript was not inserted.".to_owned(),
-                    );
-                }
-            }
-            Ok(_) => {
-                self.inbox_voice.context = None;
-                self.inbox_voice.state = VoiceState::Failed;
-                self.state.answer_status =
-                    Some("No transcript was produced. You can record again.".to_owned());
-            }
-            Err(error) => {
-                self.inbox_voice.context = None;
-                self.inbox_voice.state = VoiceState::Failed;
-                self.state.answer_status = Some(crate::voice_controls::voice_error_message(
-                    &error,
-                    "answer draft",
-                ));
-            }
-        }
-        cx.notify();
+        self.stop_voice_capture(cx);
     }
 
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
-        let Some(context) = self.inbox_voice.context.clone() else {
-            return;
-        };
-        context.cancellation.cancel();
-        let session = match self.inbox_voice.state {
-            VoiceState::Recording { session, .. } | VoiceState::Transcribing { session } => {
-                Some(session)
-            }
-            _ => None,
-        };
-        let wait_for_start = matches!(self.inbox_voice.state, VoiceState::Starting)
-            && context.cancellation.capture_start_was_admitted();
-        if wait_for_start {
-            self.inbox_voice.state = VoiceState::CancellingStart;
-        } else {
-            self.inbox_voice.context = None;
-            self.inbox_voice.state = VoiceState::Idle;
+        if self.inbox_voice.capture.context.is_some() {
+            self.cancel_voice_capture(cx);
         }
-        self.state.answer_status =
-            Some("Recording cancelled. Your answer draft is unchanged.".to_owned());
-        if let Some(session) = session {
-            let data = self.data.clone();
-            cx.spawn(async move |_, _| {
-                let _ = data.cancel_voice_capture(session).await;
-            })
-            .detach();
-        }
-        cx.notify();
     }
 
     pub(super) fn invalidate_answer_voice(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.inbox_voice.state, VoiceState::CancellingStart) {
+        if matches!(self.inbox_voice.capture.state, VoiceState::CancellingStart) {
             self.advance_voice_revision();
             return;
         }
-        if matches!(
-            self.inbox_voice.state,
-            VoiceState::Starting
-                | VoiceState::CancellingStart
-                | VoiceState::Recording { .. }
-                | VoiceState::Transcribing { .. }
-        ) {
+        if self.inbox_voice.capture.state.is_active() {
             self.cancel_answer_recording(cx);
-            if !matches!(self.inbox_voice.state, VoiceState::CancellingStart) {
-                self.inbox_voice.state = VoiceState::Failed;
+            if !matches!(self.inbox_voice.capture.state, VoiceState::CancellingStart) {
+                self.inbox_voice.capture.state = VoiceState::Failed;
                 self.state.answer_status = Some(
                     "Recording cancelled because the answer changed. Record again when ready."
                         .to_owned(),
@@ -618,57 +264,95 @@ impl DecisionsView {
             DraftRevision::new(0)
         });
     }
+}
 
-    fn voice_attempt_matches(&self, attempt: VoiceTargetId) -> bool {
-        self.inbox_voice
-            .context
-            .as_ref()
-            .is_some_and(|context| context.attempt == attempt)
+impl VoiceHost for DecisionsView {
+    const VOICE_DRAFT: &'static str = "answer draft";
+    const VOICE_NOUN: &'static str = "answer";
+
+    fn voice(&self) -> &VoiceCapture {
+        &self.inbox_voice.capture
     }
-}
-
-fn voice_start_attempt_is_current(
-    attempt: VoiceTargetId,
-    context_attempt: Option<VoiceTargetId>,
-    state: VoiceState,
-) -> bool {
-    context_attempt == Some(attempt) && matches!(state, VoiceState::Starting)
-}
-
-fn transcription_attempt_is_current(
-    completed_attempt: VoiceTargetId,
-    completed_session: VoiceSessionId,
-    current_attempt: VoiceTargetId,
-    state: VoiceState,
-) -> bool {
-    completed_attempt == current_attempt
-        && matches!(state, VoiceState::Transcribing { session } if session == completed_session)
-}
-
-fn replace_at_selection(
-    previous: &str,
-    selection: Range<usize>,
-    transcript: &str,
-) -> Option<(String, usize)> {
-    if selection.start > selection.end
-        || selection.end > previous.len()
-        || !previous.is_char_boundary(selection.start)
-        || !previous.is_char_boundary(selection.end)
-    {
-        return None;
+    fn voice_mut(&mut self) -> &mut VoiceCapture {
+        &mut self.inbox_voice.capture
     }
-    let cursor = selection.start + transcript.len();
-    let mut replacement = previous.to_owned();
-    replacement.replace_range(selection, transcript);
-    Some((replacement, cursor))
+    fn voice_data(&self) -> &RuntimeProjectData {
+        &self.data
+    }
+    fn voice_window(&self) -> AnyWindowHandle {
+        self.window_handle
+    }
+    fn voice_editor(&self) -> &gpui::Entity<TextareaState> {
+        &self.editor
+    }
+
+    /// An inserted draft does not block recording again.
+    fn voice_control_state(&self) -> VoiceControlState {
+        match self.inbox_voice.capture.state {
+            VoiceState::Draft => VoiceControlState::Ready,
+            state => state.control_state(),
+        }
+    }
+
+    fn prepare_voice(&mut self, _cx: &mut Context<Self>) -> Option<VoiceTarget> {
+        let snapshot = self.state.selected()?;
+        if !self.state.can_answer() || self.editor_decision != Some(snapshot.request.id) {
+            return None;
+        }
+        Some(VoiceTarget::decision_answer(
+            snapshot.request.scope.project(),
+            None,
+            None,
+            self.inbox_voice.target_id,
+            self.inbox_voice.revision,
+            snapshot.request.id,
+            snapshot.request.revision,
+        ))
+    }
+
+    fn voice_target_matches(&self, target: &VoiceTarget) -> bool {
+        let pin = target.decision();
+        self.state.can_answer()
+            && pin.is_some_and(|(id, revision)| {
+                self.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.id == id && snapshot.request.revision == revision
+                })
+            })
+            && self.editor_decision == pin.map(|(id, _)| id)
+            && self.inbox_voice.target_id == target.target_id()
+            && self.inbox_voice.revision == target.draft_revision()
+    }
+
+    fn set_voice_message(&mut self, message: Option<String>) {
+        self.state.answer_status = message;
+    }
+
+    fn voice_inserted(&mut self, text: &str, reached_limit: bool, _cx: &mut Context<Self>) {
+        text.clone_into(&mut self.state.draft);
+        self.state.answer_status =
+            Some("Transcript added to the editable answer. Review it before answering.".to_owned());
+        if reached_limit {
+            self.notices.confirm_action(
+                crate::voice_controls::duration_limit_notice(),
+                Instant::now(),
+            );
+        }
+    }
+
+    fn voice_stopped(&mut self) {
+        self.inbox_voice.dictate_hold_active = false;
+    }
+
+    fn voice_cancelled(&mut self) {
+        self.state.answer_status =
+            Some("Recording cancelled. Your answer draft is unchanged.".to_owned());
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        VoiceState, replace_at_selection, transcription_attempt_is_current,
-        voice_start_attempt_is_current,
-    };
+    use super::VoiceHost;
+    use crate::voice_capture::{VoiceContext, VoiceState};
     use hull_core::VoiceSessionId;
 
     impl super::DecisionsView {
@@ -681,8 +365,8 @@ mod tests {
         ) -> hull_core::VoiceCancellation {
             let cancellation = hull_core::VoiceCancellation::new();
             self.detail_open = false;
-            self.inbox_voice.context = Some(super::VoiceContext {
-                attempt: hull_core::VoiceTargetId::new(),
+            self.inbox_voice.capture.context = Some(VoiceContext {
+                attempt: 1_000,
                 target: hull_core::VoiceTarget::decision_answer(
                     project,
                     None,
@@ -696,7 +380,7 @@ mod tests {
                 selection: 0..0,
                 previous_text: String::new(),
             });
-            self.inbox_voice.state = if recording {
+            self.inbox_voice.capture.state = if recording {
                 VoiceState::Recording {
                     session: VoiceSessionId::new(),
                     started: std::time::Instant::now(),
@@ -805,8 +489,8 @@ mod tests {
                 assert!(view.state.select(Some(decision)));
                 view.detail_open = true;
                 view.editor_decision = Some(decision);
-                view.inbox_voice.state = VoiceState::Idle;
-                view.inbox_voice.context = None;
+                view.inbox_voice.capture.state = VoiceState::Idle;
+                view.inbox_voice.capture.context = None;
                 cx.notify();
             });
             window.draw(cx).clear(cx);
@@ -830,8 +514,8 @@ mod tests {
         let unchanged = window.update(|_, cx| {
             let view = view.read(cx);
             (
-                view.inbox_voice.state,
-                view.inbox_voice.context.is_none(),
+                view.inbox_voice.capture.state,
+                view.inbox_voice.capture.context.is_none(),
                 view.state.draft.is_empty(),
                 view.answer_task.is_none(),
             )
@@ -940,9 +624,9 @@ mod tests {
                     decision,
                     snapshot.request.revision,
                 );
-                let old_attempt = hull_core::VoiceTargetId::new();
+                let old_attempt = 1_001;
                 let old_session = VoiceSessionId::new();
-                view.inbox_voice.context = Some(super::VoiceContext {
+                view.inbox_voice.capture.context = Some(VoiceContext {
                     attempt: old_attempt,
                     target: target.clone(),
                     cancellation: VoiceCancellation::new(),
@@ -951,7 +635,7 @@ mod tests {
                 });
                 view.inbox_voice.target_id = target_id;
                 view.inbox_voice.revision = revision;
-                view.inbox_voice.state = VoiceState::Transcribing {
+                view.inbox_voice.capture.state = VoiceState::Transcribing {
                     session: old_session,
                 };
 
@@ -962,7 +646,7 @@ mod tests {
                     };
                     let _ = cx.update_window(window_handle, |_, window, app| {
                         let _ = this.update(app, |this, app| {
-                            this.finish_answer_transcription(
+                            this.finish_transcription(
                                 old_attempt,
                                 old_session,
                                 result,
@@ -975,16 +659,16 @@ mod tests {
                 .detach();
 
                 view.cancel_answer_recording(cx);
-                let new_attempt = hull_core::VoiceTargetId::new();
+                let new_attempt = 1_002;
                 let new_session = VoiceSessionId::new();
-                view.inbox_voice.context = Some(super::VoiceContext {
+                view.inbox_voice.capture.context = Some(VoiceContext {
                     attempt: new_attempt,
                     target: target.clone(),
                     cancellation: VoiceCancellation::new(),
                     selection: 7..13,
                     previous_text,
                 });
-                view.inbox_voice.state = VoiceState::Transcribing {
+                view.inbox_voice.capture.state = VoiceState::Transcribing {
                     session: new_session,
                 };
                 (new_attempt, new_session, target)
@@ -1002,10 +686,11 @@ mod tests {
             let view = view.read(cx);
             (
                 view.inbox_voice
+                    .capture
                     .context
                     .as_ref()
                     .map(|context| context.attempt),
-                view.inbox_voice.state,
+                view.inbox_voice.capture.state,
                 view.state.answer_status.clone(),
                 view.notices.toast.as_ref().map(|toast| toast.text.clone()),
             )
@@ -1026,7 +711,7 @@ mod tests {
         let transcript = TranscriptText::new("spoken words", 64).expect("valid transcript");
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.finish_answer_transcription(
+                view.finish_transcription(
                     new_attempt,
                     new_session,
                     Ok(VoiceUpdate::Draft {
@@ -1048,7 +733,7 @@ mod tests {
                 view.state.draft.clone(),
                 editor.value().to_string(),
                 editor.selected_range(),
-                view.inbox_voice.state,
+                view.inbox_voice.capture.state,
                 view.state.answer_status.clone(),
                 view.answer_task.is_none(),
                 view.confirmation.is_none(),
@@ -1075,60 +760,5 @@ mod tests {
             inserted.7.as_deref(),
             Some("Stopped at 60 seconds. Dictate again to continue.")
         );
-    }
-
-    #[test]
-    fn delayed_start_after_selection_change_cannot_adopt_the_new_attempt() {
-        let old_attempt = hull_core::VoiceTargetId::new();
-        let new_attempt = hull_core::VoiceTargetId::new();
-        let state = VoiceState::Starting;
-
-        assert!(!voice_start_attempt_is_current(
-            old_attempt,
-            Some(new_attempt),
-            state,
-        ));
-        assert!(voice_start_attempt_is_current(
-            new_attempt,
-            Some(new_attempt),
-            state,
-        ));
-    }
-
-    #[test]
-    fn delayed_transcription_after_cancel_and_restart_cannot_claim_new_session() {
-        let cancelled_attempt = hull_core::VoiceTargetId::new();
-        let restarted_attempt = hull_core::VoiceTargetId::new();
-        let cancelled_session = VoiceSessionId::new();
-        let restarted_session = VoiceSessionId::new();
-        let restarted_state = VoiceState::Transcribing {
-            session: restarted_session,
-        };
-
-        assert!(!transcription_attempt_is_current(
-            cancelled_attempt,
-            cancelled_session,
-            restarted_attempt,
-            restarted_state,
-        ));
-        assert!(transcription_attempt_is_current(
-            restarted_attempt,
-            restarted_session,
-            restarted_attempt,
-            restarted_state,
-        ));
-    }
-
-    #[test]
-    fn transcript_replaces_only_the_pinned_answer_selection() {
-        assert_eq!(
-            replace_at_selection("Plan old for Friday", 5..8, "new"),
-            Some(("Plan new for Friday".to_owned(), 8))
-        );
-    }
-
-    #[test]
-    fn transcript_rejects_a_selection_inside_a_utf8_character() {
-        assert_eq!(replace_at_selection("café", 3..4, "x"), None);
     }
 }
