@@ -7,7 +7,9 @@ use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
     MessageId, Role, RunContext, RunState, SourceRevision,
 };
-use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease};
+use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectLeadState};
+
+const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Inspect the project's roster and active work before deciding whether another seat is useful. When useful, create and instruct a seat with a clear role and bounded outcome, delegate real work through the existing team tools, and verify and report the observed result. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 
 fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
     let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
@@ -39,6 +41,30 @@ pub(super) struct PreparedGenerationAdmission {
     pub(super) transcript_history: Vec<hull_core::Message>,
     pub(super) prior_chat_history: Vec<hull_core::Message>,
     pub(super) prior_transcript_sequence: u64,
+}
+
+async fn add_operator_instructions(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+) -> Result<(), RuntimeError> {
+    let project = input.scope.project();
+    let designation = runtime.project_lead_designation(project).await?;
+    if designation.state != ProjectLeadState::Designated || designation.seat != Some(input.owner) {
+        return Ok(());
+    }
+
+    let identity = format!("{project}:{}:{}", input.owner, input.run);
+    input.messages.insert(
+        0,
+        Message::new(
+            stable_synthetic_message_id("operator-instructions", &identity),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: OPERATOR_INSTRUCTIONS.to_owned(),
+            }],
+        ),
+    );
+    Ok(())
 }
 
 struct AdmissionState {
@@ -124,6 +150,7 @@ pub(super) async fn prepare(
 ) -> Result<AdmissionResult, RuntimeError> {
     let authored_effort = input.effort;
     let authored_max_output_tokens = input.max_output_tokens;
+    add_operator_instructions(runtime, &mut input).await?;
     let payload_bytes = match encode_generation_payload(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
