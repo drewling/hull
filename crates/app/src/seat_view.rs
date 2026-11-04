@@ -933,11 +933,7 @@ impl SeatView {
             cx.notify();
             return;
         }
-        if let Some(reason) = self
-            .model_picker
-            .read(cx)
-            .submission_blocker()
-        {
+        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
             return;
