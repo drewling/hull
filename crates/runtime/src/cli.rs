@@ -113,7 +113,7 @@ pub enum CliCommand {
 }
 
 mod args;
-pub use args::{parse_args, usage};
+pub use args::{is_usage_error, parse_args, usage};
 mod compact;
 mod help;
 pub use help::{is_help_request, open_help_runtime};
