@@ -24,8 +24,11 @@ fn main() -> ExitCode {
 
 #[tokio::main]
 async fn tokio_main() -> ExitCode {
-    hull_runtime::diagnostics::init();
-    match Box::pin(run()).await {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    let pipe_mode = args.first().is_some_and(|arg| arg == "-p");
+    let verbose = pipe_mode && args.iter().any(|arg| arg == "-v");
+    hull_runtime::diagnostics::init_for_cli(pipe_mode, verbose);
+    match Box::pin(run(args)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {
             if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")
@@ -50,8 +53,7 @@ async fn tokio_main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), (String, bool)> {
-    let args = env::args().skip(1).collect::<Vec<_>>();
+async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     let json_output = args.iter().any(|arg| arg == "--json");
     if args.first().is_some_and(|arg| arg == "auth") {
         let auth_args = args
@@ -88,9 +90,10 @@ async fn run() -> Result<(), (String, bool)> {
     if let CliCommand::Pipe {
         prompt,
         output_format,
+        verbose,
     } = &request.command
     {
-        return run_pipe(&data_dir, prompt.as_deref(), *output_format).await;
+        return run_pipe(&data_dir, prompt.as_deref(), *output_format, *verbose).await;
     }
     let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
         .map_err(|error| (error.to_string(), json_output))?;

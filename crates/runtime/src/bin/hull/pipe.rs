@@ -10,6 +10,7 @@ pub(super) async fn run_pipe(
     data_dir: &Path,
     prompt: Option<&str>,
     output_format: cli::PipeOutputFormat,
+    verbose: bool,
 ) -> Result<(), (String, bool)> {
     let json_output = false;
     let _lock =
@@ -35,7 +36,7 @@ pub(super) async fn run_pipe(
         cli::open_runtime(data_dir).await
     };
     let (runtime, project) = opened.map_err(|error| (error.to_string(), json_output))?;
-    if !local_help {
+    if !local_help && verbose {
         eprintln!("Running one task on the Hull CLI seat...");
     }
     let result = cli::run_pipe_prompt(&runtime, project, data_dir, &artifact_root, &prompt)
@@ -53,13 +54,15 @@ pub(super) async fn run_pipe(
             );
         }
     } else {
-        for event in result["events"].as_array().into_iter().flatten() {
-            if event["type"] == "tool_call" {
-                eprintln!(
-                    "{}",
-                    cli::render_stream_event(event)
-                        .map_err(|error| (error.to_string(), json_output))?
-                );
+        if verbose {
+            for event in result["events"].as_array().into_iter().flatten() {
+                if event["type"] == "tool_call" {
+                    eprintln!(
+                        "{}",
+                        cli::render_stream_event(event)
+                            .map_err(|error| (error.to_string(), json_output))?
+                    );
+                }
             }
         }
         println!("{}", result["answer"].as_str().unwrap_or_default());
