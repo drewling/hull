@@ -91,9 +91,6 @@ impl Runtime {
             return Ok(());
         }
 
-        if snapshot.pending_project_mutation_snapshots {
-            return Err(RuntimeError::StartupReconciliationRequired);
-        }
         let now = chrono::Utc::now();
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
         if !snapshot.staged_writes.is_empty() {

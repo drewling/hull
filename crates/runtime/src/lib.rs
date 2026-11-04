@@ -1335,8 +1335,9 @@ impl Runtime {
                         .cloned(),
                 );
                 let mut todo_nudge = None;
-                // Manual /compact still writes legacy checkpoint artifacts in PR 1.
-                // Keep reading them until PR 2 migrates that command to transcript summaries.
+                // Older manual /compact receipts have checkpoint artifacts but no transcript
+                // summary. Keep that fallback for them; current summaries are projected from the
+                // transcript below and are excluded from checkpoint reload when already present.
                 let legacy_checkpoint = self
                     .load_summary_candidate_for_generation(
                         context_compaction::LoadSummaryCandidateRequest {

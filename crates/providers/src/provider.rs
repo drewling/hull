@@ -312,41 +312,55 @@ pub enum ProviderEvent {
 #[derive(Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProviderError {
-    #[error("provider authentication failed")]
+    #[error(
+        "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
+    )]
     Authentication,
     #[error(
-        "no saved sign-in profile for this OAuth route; use hull auth login with its provider and route, or connect it in Settings, then retry"
+        "No provider sign-in is saved. Run `hull auth login PROVIDER [--route ID]` or connect the provider in Settings, then try again."
     )]
     MissingOAuthProfile,
-    #[error("provider credential state is unavailable")]
+    #[error(
+        "Hull could not read the saved provider sign-in. Reconnect the provider in Settings, then try again."
+    )]
     CredentialStateUnavailable,
     #[error(
-        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+        "Hull cannot access your saved sign-in. Unlock Keychain or allow Hull access, then try again."
     )]
     KeychainAccessDenied,
-    #[error("provider rate limited the request")]
+    #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
-    #[error("provider request failed temporarily")]
+    #[error("The provider could not complete the request. Try again in a moment.")]
     Transient,
-    #[error("provider rejected the request")]
+    #[error(
+        "The provider could not accept this request. Check your provider settings, then try again."
+    )]
     InvalidRequest,
-    #[error("provider input exceeds the model context window")]
+    #[error(
+        "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests."
+    )]
     ContextWindowExceeded,
-    #[error("provider route does not support a requested capability")]
+    #[error(
+        "The selected model does not support this action. Choose a model that does, then try again."
+    )]
     UnsupportedCapability,
-    #[error("provider request was cancelled")]
+    #[error("The provider request was canceled.")]
     Cancelled,
-    #[error("provider output truncated at max_tokens ({max_output_tokens})")]
+    #[error(
+        "The response reached its {max_output_tokens}-token limit. Increase the output limit or ask for a shorter response."
+    )]
     MaxTokens { max_output_tokens: u32 },
-    #[error("provider returned an invalid response")]
+    #[error("The provider returned an unexpected response. Try again in a moment.")]
     Protocol,
-    #[error("{diagnostic}")]
+    #[error("The provider returned an unexpected response. Try again in a moment.")]
     ProtocolDiagnostic {
         diagnostic: Box<ProviderProtocolDiagnostic>,
         #[source]
         source: Option<Box<ProviderErrorSource>>,
     },
-    #[error("provider returned HTTP {status} ({error_type}){message}")]
+    #[error(
+        "The provider could not complete the request. Check your provider connection, then try again."
+    )]
     HttpResponse {
         status: u16,
         error_type: &'static str,
@@ -409,20 +423,7 @@ pub enum AnthropicToolNameMatch {
 
 impl fmt::Display for ProviderProtocolDiagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "provider response protocol error at http_status={:?}, error_type={:?}, event={}, block={:?}, delta={:?}, events={:?}, open_tool_blocks={}, stop_reason={:?}, stop_seen={}, anthropic_tool_use_start={:?}",
-            self.http_status,
-            self.error_type,
-            self.event_type,
-            self.block_type,
-            self.delta_type,
-            self.event_types,
-            self.open_tool_blocks,
-            self.stop_reason,
-            self.stop_seen,
-            self.anthropic_tool_use_start
-        )
+        formatter.write_str("The provider returned an unexpected response.")
     }
 }
 
@@ -458,14 +459,20 @@ pub enum ProviderErrorClass {
 impl fmt::Display for ProviderErrorClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::Authentication => "provider authentication failed",
-            Self::CredentialStateUnavailable => "provider credential state is unavailable",
-            Self::KeychainAccessDenied => {
-                "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+            Self::Authentication => {
+                "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
             }
-            Self::InvalidRequest => "provider rejected the request",
-            Self::Protocol => "provider returned an invalid response",
-            Self::Transient => "provider request failed temporarily",
+            Self::CredentialStateUnavailable => {
+                "Hull could not read the saved provider sign-in. Reconnect the provider in Settings, then try again."
+            }
+            Self::KeychainAccessDenied => {
+                "Hull cannot access your saved sign-in. Unlock Keychain or allow Hull access, then try again."
+            }
+            Self::InvalidRequest => {
+                "The provider could not accept this request. Check your provider settings, then try again."
+            }
+            Self::Protocol => "The provider returned an unexpected response. Try again in a moment.",
+            Self::Transient => "The provider could not complete the request. Try again in a moment.",
         })
     }
 }
@@ -915,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn boxed_protocol_diagnostic_keeps_its_display_and_debug_text() {
+    fn protocol_diagnostics_stay_out_of_user_visible_error_text() {
         let error = ProviderError::ProtocolDiagnostic {
             diagnostic: Box::new(ProviderProtocolDiagnostic {
                 http_status: Some(200),
@@ -934,7 +941,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "provider response protocol error at http_status=Some(200), error_type=None, event=message_stop, block=Some(\"tool_use\"), delta=None, events=[\"message_start\", \"message_stop\"], open_tool_blocks=1, stop_reason=Some(\"tool_use\"), stop_seen=true, anthropic_tool_use_start=None"
+            "The provider returned an unexpected response. Try again in a moment."
         );
         assert_eq!(
             format!("{error:?}"),
@@ -954,7 +961,7 @@ mod tests {
         );
         assert_eq!(
             ProviderError::Authentication.to_string(),
-            "provider authentication failed"
+            "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
         );
         assert_eq!(
             ProviderError::Authentication.failure_kind(),
@@ -981,7 +988,7 @@ mod tests {
         );
         assert_eq!(
             ProviderError::ContextWindowExceeded.to_string(),
-            "provider input exceeds the model context window"
+            "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests."
         );
         assert_eq!(
             format!("{:?}", ProviderError::ContextWindowExceeded),
@@ -1005,8 +1012,35 @@ mod tests {
         assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
         assert_eq!(
             ProviderError::Protocol.to_string(),
-            "provider returned an invalid response"
+            "The provider returned an unexpected response. Try again in a moment."
         );
+        assert_eq!(
+            ProviderError::MaxTokens {
+                max_output_tokens: 256,
+            }
+            .to_string(),
+            "The response reached its 256-token limit. Increase the output limit or ask for a shorter response."
+        );
+    }
+
+    #[test]
+    fn http_errors_hide_status_codes_and_provider_field_details() {
+        let error = ProviderError::HttpResponse {
+            status: 400,
+            error_type: "invalid_request_error",
+            message: SafeProviderHttpErrorMessage::from_untrusted(Some(
+                "messages.0.content.2.type: extra inputs are not permitted",
+            )),
+            source: Box::new(ProviderError::InvalidRequest),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "The provider could not complete the request. Check your provider connection, then try again."
+        );
+        assert!(!error.to_string().contains("HTTP 400"));
+        assert!(!error.to_string().contains("messages.0.content.2.type"));
+        assert!(StdError::source(&error).is_some());
     }
 
     #[test]
@@ -1018,7 +1052,10 @@ mod tests {
 
         assert_eq!(error, ProviderError::Protocol);
         assert_eq!(error.failure_kind(), FailureKind::Other);
-        assert_eq!(error.to_string(), "provider returned an invalid response");
+        assert_eq!(
+            error.to_string(),
+            "The provider returned an unexpected response. Try again in a moment."
+        );
         assert!(!format!("{error:?}").contains("secret provider response marker"));
 
         let source = StdError::source(&error).expect("the typed error source is retained");
