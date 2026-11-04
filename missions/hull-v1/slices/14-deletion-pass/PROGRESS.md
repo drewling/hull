@@ -1,6 +1,21 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active. Target: 50k+ lines removed. Measured 22:30Z from `gh`: refactor/test/perf PRs merged 2026-11-03 total about −29.8k net (−18,439 by 10:00Z, −7,317 10:00Z to 14:00Z, then 31 PRs, +774 −4,856, net −4,082 to 22:30Z). Rust lines on staging: 266,578 (`git ls-files 'crates/*.rs' | xargs cat | wc -l`), from about 289k at start. It is up 2.7k since 14:00Z (263,923) because feature and fix PRs landed alongside. Deletion pace slowed after 14:00Z. Still queued: recovery gate (Area 5 B), item 20, CLI command cuts, Chat Find, routine editor 7b, Recently done detail simplify. Biggest so far: #1227 −3,073, #1224 −1,419, #1263 −1,414, #1277 −1,437, #1226 −1,389, #1251 −1,523. Record deleted lines per PR below.
+Status: active. Target: 50k+ Rust lines removed.
+
+## Current Rust line measurement (2026-11-04 01:57Z)
+
+Slice 14's start commit is `f57d9d66` (reachable from `main`). Counting `.rs` blobs under `crates/` with `git ls-tree -r` and per-blob `wc -l` gives 287,218 lines at start and 257,924 at `origin/staging` `8a9ffaf2`, a net reduction of 29,294 lines. `git diff --numstat` independently reports 40,141 deletions and 10,847 additions, also net 29,294. No builds or tests were run.
+
+| Bucket | Start | Current | Net change |
+|---|---:|---:|---:|
+| App | 71,953 | 65,365 | 6,588 fewer |
+| Runtime | 69,478 | 62,857 | 6,621 fewer |
+| Store | 48,239 | 39,956 | 8,283 fewer |
+| Providers | 8,033 | 8,211 | 178 more |
+| Test-only files | 78,785 | 71,540 | 7,245 fewer |
+| Other crates | 10,730 | 9,995 | 735 fewer |
+
+Buckets are non-overlapping and sum to the total. The tests bucket includes files under `tests/`, files named `tests.rs` or `*_tests.rs`, and the two `#[cfg(test)]`-only helpers `focus_test_support.rs` and `runtime_data/bootstrap/test_support.rs`. Inline test modules in other source files remain in their owning crate bucket.
 
 ## Dependency audit (2026-11-03)
 
