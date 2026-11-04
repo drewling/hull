@@ -4,6 +4,7 @@ mod anthropic;
 mod anthropic_oauth;
 mod credentials;
 mod keychain;
+mod oauth_callback;
 mod oauth_file_lock;
 mod openai;
 mod openai_siwc;
