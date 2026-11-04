@@ -3,10 +3,10 @@ use super::{
     AttemptId, AttemptRecord, ContentHash, EffectRecord, EffectState, EventCursor, Generation,
     GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, PendingStagedWrite,
     ProjectId, ProjectRelativePath, QueueItemSnapshot, RunContext, RunId, RunRecord,
-    SeatLifecycleRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp,
-    WakeIntent, current_cursor, load_unsettled_effects, parse_attempt_state, parse_effect_state,
-    parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp, parse_wake_failure,
-    parse_wake_state, parse_wake_stop_reason,
+    SeatLifecycleRecord, StartupRecoveryOwner, StartupRecoverySnapshot, StartupSnapshot, Store,
+    StoreError, Timestamp, WakeIntent, current_cursor, load_unsettled_effects, parse_attempt_state,
+    parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp,
+    parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
@@ -822,9 +822,9 @@ fn load_unsettled_effect_runs(
 fn load_recovery_owners(
     transaction: &Transaction<'_>,
     project_text: &str,
-) -> Result<Vec<OwnerLease>, StoreError> {
+) -> Result<Vec<StartupRecoveryOwner>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT seat_id,generation,expires_at FROM owner_leases
+        "SELECT seat_id,generation,holder,expires_at FROM owner_leases
          WHERE seat_id IN (
              SELECT owner_seat FROM runs WHERE project_id=?1 AND state='running'
          ) ORDER BY seat_id",
@@ -834,12 +834,14 @@ fn load_recovery_owners(
             row.get::<_, String>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
         ))
     })?;
     rows.map(|row| {
-        let (seat, generation, expiry) = row?;
-        Ok(OwnerLease {
+        let (seat, generation, holder, expiry) = row?;
+        Ok(StartupRecoveryOwner {
             fence: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            holder,
             expires_at: parse_timestamp(&expiry)?,
         })
     })
