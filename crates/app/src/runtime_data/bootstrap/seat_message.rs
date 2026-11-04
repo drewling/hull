@@ -39,7 +39,7 @@ impl RuntimeProjectData {
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let generation = generation_precondition(seat.generation)?;
+        let generation = generation_precondition(&seat.generation)?;
         let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
         else {
             return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
@@ -120,10 +120,10 @@ impl RuntimeProjectData {
 }
 
 pub(super) fn generation_precondition(
-    generation: ViewAvailability<Option<Generation>>,
+    generation: &ViewAvailability<Option<Generation>>,
 ) -> Result<Option<Generation>, String> {
     match generation {
-        ViewAvailability::Available(generation) => Ok(generation),
+        ViewAvailability::Available(generation) => Ok(*generation),
         _ => Err("Seat generation is unavailable. Refresh and try again.".to_owned()),
     }
 }
