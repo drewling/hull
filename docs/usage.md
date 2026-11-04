@@ -2,6 +2,101 @@
 
 Hull is pre-alpha software. Screens and workflows are still changing, so treat the details here as a guide to the current build rather than a promise that every path is complete.
 
+## Project and runtime configuration
+
+Hull reads user configuration from its data directory and project configuration from the active project folder. On macOS, the default data directory is `~/Library/Application Support/Hull`. The `hull` CLI accepts `HULL_DATA_DIR` to use another directory. The desktop app uses its platform default and does not currently read this override. Files below the data directory are user-wide. Project files are scoped to the project root.
+
+### Hooks
+
+Hull reads `hooks.json` from the data directory and project root, plus the supported `hooks` section of `~/.claude/settings.json` and the project's `.claude/settings.json`. It applies user files before project files. The supported events are `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`. A matcher group can contain command handlers with an optional timeout in seconds. Unsupported events and handler types are ignored with diagnostics.
+
+For example, a project `hooks.json` can contain:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "project.write_file",
+        "hooks": [
+          { "type": "command", "command": "./scripts/check-write.sh", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The timeout defaults to 60 seconds and must be between 1 second and 24 hours.
+
+### Web search
+
+`web-search.json` belongs in the data directory. It lists up to two providers, in fallback order. Hull supports `exa` and `tavily`; each entry names the environment variable that holds its API key:
+
+```json
+{
+  "providers": [
+    { "provider": "exa", "api_key_env": "EXA_API_KEY" },
+    { "provider": "tavily", "api_key_env": "TAVILY_API_KEY" }
+  ]
+}
+```
+
+Set those keys in the environment of the Hull process. If the file is absent, Hull uses the same Exa and Tavily defaults. Do not put API key values in this file.
+
+### Project MCP servers
+
+A project's `.mcp.json` uses an `mcpServers` object. Each named server is either a local `stdio` process or a Streamable HTTP server. `type` defaults to `stdio`:
+
+```json
+{
+  "mcpServers": {
+    "local-tools": {
+      "type": "stdio",
+      "command": "my-mcp-server",
+      "args": ["--stdio"],
+      "env": { "MODE": "local" }
+    },
+    "remote-tools": {
+      "type": "http",
+      "url": "https://mcp.example.com/tools"
+    }
+  }
+}
+```
+
+HTTP entries may include one `authorization` header with a `Bearer` value. Hull does not expand host secrets such as `${OPENAI_API_KEY}` in `.mcp.json`; avoid committing credentials in project configuration.
+
+### Importing a project folder
+
+When importing a folder, Hull reads `.hull/project.json` if it exists. Version 1 requires a project ID and name, a lead seat ID, and at least one seat. The lead ID must match a seat, and each seat's `instructions` path must point to a file in the project folder. `pods` and `missions` are optional. Without this manifest, the folder can still be used as an ordinary project.
+
+```json
+{
+  "version": 1,
+  "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Example" },
+  "project_lead_seat_id": "00000000-0000-4000-8000-000000000002",
+  "seats": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Lead",
+      "role": "lead",
+      "instructions": "roles/lead.md"
+    }
+  ]
+}
+```
+
+Use stable UUIDs for project, seat, pod, mission and slice IDs so re-imports refer to the same definitions.
+
+### Environment keys
+
+- `HULL_DATA_DIR` selects the data directory for the `hull` CLI. The desktop app uses its platform default and does not currently read this override. On macOS, that default is `~/Library/Application Support/Hull`.
+- `EXA_API_KEY` and `TAVILY_API_KEY` provide the optional web-search credentials named in `web-search.json`.
+- `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` disables the OpenAI sign-in-with-ChatGPT Keychain adapter when this variable is present, regardless of its value. Routes using `auth: "openai_siwc"` cannot retrieve Keychain credentials while it is set.
+
+The `hull` CLI can also read `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API_KEY` from a repository `.env` file during development. Inherited environment values take precedence. OpenRouter route setup is described below.
+
 ## Find actions, commands and skills
 
 Press **⌘K** to open the command palette. Search for a seat, app action, project command or skill, then press Enter to select it. App actions show their keyboard shortcuts in the results.
