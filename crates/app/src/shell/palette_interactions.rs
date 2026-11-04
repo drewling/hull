@@ -315,8 +315,7 @@ impl AppShell {
                 );
             });
         } else {
-            self.new_work_notice =
-                Some("Connect Hull before using project commands".to_owned());
+            self.new_work_notice = Some("Connect Hull before using project commands".to_owned());
             cx.notify();
         }
     }

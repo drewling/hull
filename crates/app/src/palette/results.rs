@@ -145,8 +145,7 @@ pub(crate) fn app_palette_results_with_control(
         } else {
             "No seat selected".to_owned()
         });
-    let runtime_unavailable =
-        Availability::Unavailable("Actions are not available yet".to_owned());
+    let runtime_unavailable = Availability::Unavailable("Actions are not available yet".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
