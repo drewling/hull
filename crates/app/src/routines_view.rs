@@ -1116,6 +1116,10 @@ impl RoutinesView {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps command dispatch and matching completion handling together."
+    )]
     fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
         if !self.can_submit_command(command.command_id()) {
             return;
