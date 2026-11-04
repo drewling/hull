@@ -572,7 +572,7 @@ pub(super) fn sidebar_seat_roster(
 
 pub(super) fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
     div()
-        .px(px(16.))
+        .px(px(crate::theme::SIDEBAR_HEADER_INSET_X))
         .py(px(8.))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
@@ -661,7 +661,7 @@ pub(super) fn inbox_row(
     };
     HullRow::new("sidebar-inbox", theme)
         .selected(active)
-        .h(px(28.))
+        .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
         .px(px(crate::sidebar::ROW_PAD_X))
@@ -677,7 +677,7 @@ pub(super) fn inbox_row(
         })
         .child(
             h_flex()
-                .h(px(28.))
+                .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
                 .gap(px(crate::sidebar::STATUS_GAP))
                 .child(
                     div()
@@ -1119,11 +1119,24 @@ pub(super) fn main_region(
         .child(
             Button::new("empty-open-folder")
                 .label("Open folder")
+                .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                    button.child(Kbd::new(shortcut))
+                })
                 .primary()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.create_project_from_picker(cx);
                 })),
         )
+        .child({
+            let settings = cx.entity().downgrade();
+            Button::new("empty-provider-settings")
+                .label("Sign in to a provider")
+                .ghost()
+                .text_color(theme.accent)
+                .on_click(move |_, window, cx| {
+                    let _ = settings.update(cx, |shell, cx| shell.open_settings(window, cx));
+                })
+        })
         .when_some(project_notice, |state, notice| {
             state.child(
                 div()
@@ -1318,7 +1331,7 @@ pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(spacing::XS))
+        .gap(px(spacing::MD))
         .child(
             div()
                 .text_size(px(TITLE_SIZE))

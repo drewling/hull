@@ -17,7 +17,7 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 
 ## Mini-requirements
 
-1. **Make every screen feel finished.** Check the sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette and onboarding against the closest reference where useful. Fix visible gaps in spacing, type, density, motion, empty and error states, and keyboard feel.
+1. **Make every screen feel finished.** Check the sidebar, Hull chat, project home, seat view, New Work, Inbox, What Hull has learned, Routines, Settings, palette, onboarding and model picker against the closest reference where useful. Fix visible gaps in spacing, type, density, motion, empty and error states, and keyboard feel.
 2. **Fix the biggest gaps first.** Prioritize what hurts first use. Small consistency fixes ride along with the affected screen.
 3. **Keep interaction usable.** Check light and dark, compact and wide windows, mouse and keyboard as relevant to the change. Captures are window-only, never full-screen.
 
