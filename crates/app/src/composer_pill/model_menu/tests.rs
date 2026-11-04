@@ -1,6 +1,7 @@
 use super::super::*;
 use gpui::{
-    Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, WindowAppearance,
+    Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, WindowAppearance, div,
+    prelude::*,
 };
 
 fn explicit_target() -> SeatModelTarget {
@@ -20,30 +21,39 @@ fn explicit_target() -> SeatModelTarget {
 struct ModelMenuHarness {
     props: ComposerPillProps,
     selected: Option<SeatModelTarget>,
+    provider_settings_opened: bool,
 }
 
 impl Render for ModelMenuHarness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.props.theme;
-        ComposerPill::new(self.props.clone())
-            .handlers(ComposerPillHandlers {
-                model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
-                    this.props.model_menu_open = *open;
-                    if !open {
-                        *this.props.model_menu.borrow_mut() = None;
-                    }
+        let pill = ComposerPill::new(self.props.clone()).handlers(ComposerPillHandlers {
+            model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
+                this.props.model_menu_open = *open;
+                if !open {
+                    *this.props.model_menu.borrow_mut() = None;
+                }
+                cx.notify();
+            }))),
+            model_choice: Some(Rc::new(cx.listener(
+                |this, target: &SeatModelTarget, _, cx| {
+                    this.selected = Some(target.clone());
+                    this.props.model_menu_open = false;
                     cx.notify();
-                }))),
-                model_choice: Some(Rc::new(cx.listener(
-                    |this, target: &SeatModelTarget, _, cx| {
-                        this.selected = Some(target.clone());
-                        this.props.model_menu_open = false;
-                        cx.notify();
-                    },
-                ))),
-                ..ComposerPillHandlers::default()
-            })
-            .model_chip(window, &theme)
+                },
+            ))),
+            open_provider_settings: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.provider_settings_opened = true;
+                cx.notify();
+            }))),
+            ..ComposerPillHandlers::default()
+        });
+        let chip = pill.model_chip(window, &theme);
+        div()
+            .flex()
+            .flex_col()
+            .child(chip)
+            .children(pill.status_messages(window, &theme))
     }
 }
 
@@ -51,6 +61,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     let focus = cx.focus_handle();
     ModelMenuHarness {
         selected: None,
+        provider_settings_opened: false,
         props: ComposerPillProps {
             id_prefix: "model-menu-test".to_owned(),
             editor: cx.new(|cx| TextareaState::new(window, cx)),
@@ -64,6 +75,9 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             project: Some("Project".to_owned()),
             seat: Some("Seat".to_owned()),
             model: "Auto".to_owned(),
+            model_chip_state: ModelChipState::Ready,
+            model_status: None,
+            reserve_model_status_line: false,
             model_choices: vec![
                 ModelPickerChoice {
                     label: "Unavailable route".to_owned(),
@@ -106,6 +120,8 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: focus,
+                provider_settings: cx.focus_handle(),
+                model_chip_state: Rc::new(std::cell::Cell::new(ModelChipState::Ready)),
                 voice: cx.focus_handle(),
                 voice_cancel: cx.focus_handle(),
                 voice_stop: cx.focus_handle(),
@@ -116,6 +132,77 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             focus_mode: ComposerFocusMode::Inline,
         },
     }
+}
+
+#[gpui::test]
+fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.model_chip_state = ModelChipState::Loading;
+            this.props.model_status = Some("Loading saved model selection…".to_owned());
+            this.props.reserve_model_status_line = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let loading_chip = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("loading chip is rendered");
+    let loading_row = window
+        .debug_bounds("model-status-row")
+        .expect("reserved loading status row is rendered");
+    window.simulate_click(loading_chip.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(!view.read(cx).props.model_menu_open);
+        assert!(!view.read(cx).provider_settings_opened);
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.model_chip_state = ModelChipState::Unavailable;
+            this.props.model_status = Some("The saved model route is unavailable.".to_owned());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let unavailable_chip = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("unavailable chip is rendered");
+    let unavailable_row = window
+        .debug_bounds("model-status-row")
+        .expect("reserved unavailable status row is rendered");
+    assert_eq!(loading_chip.size.width, unavailable_chip.size.width);
+    assert_eq!(loading_chip.size.height, unavailable_chip.size.height);
+    assert_eq!(loading_row.size.height, unavailable_row.size.height);
+    window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(!view.read(cx).props.model_menu_open);
+        let focus = view.read(cx).props.focus_handles.provider_settings.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).provider_settings_opened));
 }
 
 fn assert_navigation_skips_disabled_routes(

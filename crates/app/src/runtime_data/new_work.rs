@@ -39,7 +39,7 @@ use hull_runtime::ProjectListItem;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps,
+        ComposerPillProps, ModelChipState,
     },
     keymap::KeymapState,
     shell::{
@@ -388,7 +388,9 @@ impl NewWorkComposer {
             },
         );
         let model_picker = model_picker::create(data.clone(), cx);
+        model_picker.update(cx, |picker, _| picker.set_close_when_unavailable(true));
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
+        let model_focus = cx.focus_handle();
         let mut composer = Self {
             data,
             shell,
@@ -398,7 +400,9 @@ impl NewWorkComposer {
             focus_handles: ComposerPillFocusHandles {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
-                model: cx.focus_handle(),
+                model: model_focus.clone(),
+                provider_settings: model_focus,
+                model_chip_state: Rc::new(std::cell::Cell::new(ModelChipState::Ready)),
                 voice: cx.focus_handle(),
                 voice_cancel: cx.focus_handle(),
                 voice_stop: cx.focus_handle(),
@@ -561,6 +565,9 @@ impl NewWorkComposer {
             model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
                 this.set_model_menu_open(*open, cx);
             }))),
+            open_provider_settings: Some(Rc::new(cx.listener(|_, _, window, cx| {
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+            }))),
             schedule: None,
             schedule_key: None,
             routine: Some(Rc::new(
@@ -641,6 +648,17 @@ impl Render for NewWorkComposer {
         let presentation = self.presentation();
         let handlers = Self::render_handlers(cx);
         let model_picker = self.model_picker.read(cx);
+        let model_chip_state = model_picker.chip_state();
+        let model_status = match model_chip_state {
+            ModelChipState::Loading => Some(
+                model_picker
+                    .status
+                    .clone()
+                    .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
+            ),
+            ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
+            ModelChipState::Ready | ModelChipState::Disabled => model_picker.notice(),
+        };
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
@@ -658,6 +676,9 @@ impl Render for NewWorkComposer {
                 .is_some_and(|draft| draft.routine_intent),
             seat: Some(presentation.seat_label),
             model: model_picker.label(),
+            model_chip_state,
+            model_status,
+            reserve_model_status_line: true,
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
@@ -668,9 +689,7 @@ impl Render for NewWorkComposer {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
-            notice: model_picker
-                .notice()
-                .or_else(|| self.status.routine_notice.clone()),
+            notice: self.status.routine_notice.clone(),
             send_disabled_reason: model_picker
                 .submission_blocker()
                 .map(str::to_owned)
