@@ -73,8 +73,10 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           set -o pipefail
-          { cargo test --locked --workspace --all-targets
-            cargo test --locked --workspace --doc; } 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # Two test threads, as seats run them: at machine load 40+ process-spawn
+          # and timing tests starve and flake with the default of one per core.
+          { cargo test --locked --workspace --all-targets -- --test-threads=2
+            cargo test --locked --workspace --doc -- --test-threads=2; } 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       - name: Promote main to the tested commit
         if: github.event_name == 'push'
