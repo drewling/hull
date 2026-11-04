@@ -926,7 +926,13 @@ impl SeatView {
             cx.notify();
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let model_picker = self.model_picker.read(cx);
+        let model_blocker = model_picker.submission_blocker().or_else(|| {
+            (!compact_recovery::is_explicit_recovery(&message))
+                .then(|| model_picker.first_load_blocker())
+                .flatten()
+        });
+        if let Some(reason) = model_blocker {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
             return;
@@ -1223,6 +1229,66 @@ mod tests {
                 assert!(!view.composer_sending);
                 assert!(view.message_task.is_none());
             });
+        });
+
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let data = view.data.clone();
+                let seat = view.target.seat;
+                view.model_picker.update(cx, |picker, cx| {
+                    picker.set_target(data, Some(seat), cx);
+                });
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("keep this draft", window, editor_cx);
+                });
+
+                assert_eq!(
+                    view.model_picker.read(cx).first_load_blocker(),
+                    Some("Waiting for the model to load.")
+                );
+                view.send_message(cx);
+
+                assert_eq!(view.editor.read(cx).value(), "keep this draft");
+                assert!(!view.composer_sending);
+                assert!(view.message_task.is_none());
+            });
+
+            window.draw(cx).clear(cx);
+            let send_disabled = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot
+                            .label()
+                            .is_some_and(|label| label.starts_with("Send message unavailable:"))
+                })
+                .map(|snapshot| snapshot.disabled());
+            assert_eq!(send_disabled, Some(Some(true)));
         });
 
         executor

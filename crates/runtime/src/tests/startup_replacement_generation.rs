@@ -46,7 +46,7 @@ async fn create_running_attempt_fixture(
         .acquire_owner(
             project,
             seat,
-            format!("hull-runtime:{run}"),
+            format!("hull-runtime:pid:{}:{run}", std::process::id()),
             Timestamp::from_utc(now.as_utc() + lease_duration),
         )
         .await
