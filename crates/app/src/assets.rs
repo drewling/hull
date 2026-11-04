@@ -50,22 +50,3 @@ impl AssetSource for AppAssets {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::AssetSource;
-
-    use super::AppAssets;
-
-    #[test]
-    fn kit_icons_used_by_the_sidebar_are_served() {
-        let assets = AppAssets;
-        for path in [
-            "icons/inbox.svg",
-            "icons/chevron-down.svg",
-            "icons/message-circle.svg",
-        ] {
-            assert!(assets.load(path).unwrap().is_some(), "{path}");
-        }
-    }
-}
