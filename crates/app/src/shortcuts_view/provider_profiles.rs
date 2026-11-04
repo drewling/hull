@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::spinner::Spinner;
-use gpui_component::{Disableable, Sizable, tooltip::Tooltip};
+use gpui_component::{Disableable, Sizable, h_flex, tooltip::Tooltip};
 
 use super::ShortcutsView;
 use crate::{
@@ -163,9 +163,43 @@ impl ProviderProfiles {
         true
     }
 
+    fn render_runtime_unavailable(
+        theme: &Theme,
+        runtime_starting: bool,
+        cx: &mut Context<ShortcutsView>,
+    ) -> impl gpui::IntoElement {
+        h_flex()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(if runtime_starting {
+                        "Connecting to Runtime…"
+                    } else {
+                        "Runtime is not connected."
+                    }),
+            )
+            .child(
+                Button::new("settings-provider-runtime-retry")
+                    .label(if runtime_starting {
+                        "Connecting…"
+                    } else {
+                        "Retry Runtime"
+                    })
+                    .small()
+                    .outline()
+                    .disabled(runtime_starting)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_runtime(cx))),
+            )
+    }
+
     pub(super) fn render(
         &self,
         theme: &Theme,
+        runtime_starting: bool,
         cx: &mut Context<ShortcutsView>,
     ) -> impl gpui::IntoElement {
         let mut section = div()
@@ -185,12 +219,11 @@ impl ProviderProfiles {
             );
 
         if self.data.is_none() {
-            section = section.child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Connect to Runtime to view provider profiles."),
-            );
+            section = section.child(Self::render_runtime_unavailable(
+                theme,
+                runtime_starting,
+                cx,
+            ));
         } else if self.load_error {
             section = section.child(
                 div()
