@@ -86,6 +86,8 @@ mod scheduler_clock;
 mod seat_credentials;
 #[path = "tests/seat_model.rs"]
 mod seat_model;
+#[path = "tests/second_send_role_order.rs"]
+mod second_send_role_order;
 #[path = "tests/skill_tool_fallback_root.rs"]
 mod skill_tool_fallback_root;
 #[path = "tests/startup_replacement_generation.rs"]
