@@ -30,7 +30,7 @@ pub(super) fn choices(
         selected: selected.is_some_and(|selected| *selected == SeatModelTarget::HostDefault),
         disabled_reason: default
             .is_none()
-            .then(|| "No host default route configured".to_owned()),
+            .then(|| "No default model yet. Sign in under Settings, then pick one".to_owned()),
     }];
 
     for route in &settings.route_summaries {
@@ -50,7 +50,7 @@ pub(super) fn choices(
             disabled_reason: settings
                 .route_source
                 .is_none()
-                .then(|| "Provider route configuration is unavailable".to_owned()),
+                .then(|| "Model setup could not load. Reopen Hull to retry".to_owned()),
         });
     }
 
