@@ -1,5 +1,5 @@
 use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
-use super::{Secret, oauth_callback::wait_for_callback};
+use super::{Secret, oauth_callback::wait_for_callback, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -12,7 +12,7 @@ use std::{
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use thiserror::Error;
 use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
@@ -903,13 +903,6 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OpenAiSiwcErro
         return Err(OpenAiSiwcError::Other);
     }
     require_plan_scopes(&profile.scopes.iter().cloned().collect())
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 #[cfg(test)]
