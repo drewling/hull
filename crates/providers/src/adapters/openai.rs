@@ -1,5 +1,5 @@
 use super::{
-    AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager,
+    AuthError, CredentialSource, OpenAiSiwcSessionManager,
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
@@ -152,16 +152,6 @@ impl OpenAiAdapter {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
         }
-    }
-
-    /// Creates a development adapter for the configured provider id using `OPENAI_API_KEY`.
-    #[must_use]
-    pub fn from_env(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
-        Self::new(
-            provider_id,
-            base_url,
-            Arc::new(EnvCredentialSource::openai()),
-        )
     }
 
     fn responses_url(&self) -> String {
