@@ -88,10 +88,10 @@ impl RuntimeProjectData {
                 Box::pin(execute_user_model_update(runtime, request)).await
             })
             .await
-            .map_err(|_| "The Runtime stopped before the model update finished.".to_owned())
+            .map_err(|_| "Hull stopped before the model update finished.".to_owned())
             .unwrap_or((
                 None,
-                Err("The Runtime stopped before the model update finished.".to_owned()),
+                Err("Hull stopped before the model update finished.".to_owned()),
             ));
         UserModelUpdateOutcome {
             task: result.0,
