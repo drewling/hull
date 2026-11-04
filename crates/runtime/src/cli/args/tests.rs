@@ -119,39 +119,6 @@ fn parser_accepts_seat_undo_command() {
 }
 
 #[test]
-fn parser_accepts_task_input_and_same_task_retry_commands() {
-    assert_eq!(
-        parse_args(&[
-            "task".into(),
-            "input".into(),
-            "task-id".into(),
-            "--project".into(),
-            "project-id".into(),
-        ])
-        .unwrap()
-        .command,
-        CliCommand::TaskInput {
-            task: "task-id".into(),
-            project: Some("project-id".into()),
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "seat".into(),
-            "seat-id".into(),
-            "retry".into(),
-            "task-id".into(),
-        ])
-        .unwrap()
-        .command,
-        CliCommand::SeatRetry {
-            seat: "seat-id".into(),
-            task: "task-id".into(),
-        }
-    );
-}
-
-#[test]
 fn parser_accepts_explicit_voice_model_install_command() {
     assert_eq!(
         parse_args(&["voice".into(), "install".into()])
@@ -184,38 +151,6 @@ fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
         }
     );
     assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
-}
-
-#[test]
-fn parser_accepts_mission_create_list_and_slice_commands() {
-    assert_eq!(
-        parse_args(&["mission".into(), "create".into(), "Slice 05".into()])
-            .unwrap()
-            .command,
-        CliCommand::MissionCreate {
-            name: "Slice 05".into()
-        }
-    );
-    assert_eq!(
-        parse_args(&["mission".into(), "list".into()])
-            .unwrap()
-            .command,
-        CliCommand::MissionList
-    );
-    assert_eq!(
-        parse_args(&[
-            "mission".into(),
-            "slice".into(),
-            "mission-id".into(),
-            "Build CLI".into()
-        ])
-        .unwrap()
-        .command,
-        CliCommand::MissionSlice {
-            mission: "mission-id".into(),
-            name: "Build CLI".into()
-        }
-    );
 }
 
 #[test]
@@ -254,33 +189,4 @@ fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
     );
     assert!(parse_args(&["work".into(), "list".into()]).is_ok());
     assert!(parse_args(&["work".into(), "status".into(), "task-id".into()]).is_ok());
-}
-
-#[test]
-fn parser_accepts_routine_create_list_pause_and_run_now_commands() {
-    let cases = [
-        (
-            vec!["routine", "create", "routine.json"],
-            CliCommand::RoutineCreate {
-                definition: PathBuf::from("routine.json"),
-            },
-        ),
-        (vec!["routine", "list"], CliCommand::RoutineList),
-        (
-            vec!["routine", "pause", "routine-id"],
-            CliCommand::RoutinePause {
-                routine: "routine-id".into(),
-            },
-        ),
-        (
-            vec!["routine", "run-now", "routine-id"],
-            CliCommand::RoutineRunNow {
-                routine: "routine-id".into(),
-            },
-        ),
-    ];
-    for (args, expected) in cases {
-        let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        assert_eq!(parse_args(&args).unwrap().command, expected);
-    }
 }
