@@ -716,23 +716,6 @@ mod tests {
         (project, cursor)
     }
 
-    fn add_test_seat(
-        executor: &tokio::runtime::Runtime,
-        runtime: &Runtime,
-        project: ProjectId,
-        name: &str,
-    ) {
-        executor
-            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project,
-                seat: SeatId::new(),
-                name: name.to_owned(),
-                role: "implementer".to_owned(),
-            }))
-            .expect("test seat is created");
-    }
-
     fn create_routed_decision(
         executor: &tokio::runtime::Runtime,
         runtime: &Runtime,
@@ -918,48 +901,6 @@ mod tests {
                 },
             )))
             .expect("inbox count fixture decision is routed to the user");
-    }
-
-    fn seat_view(
-        executor: &tokio::runtime::Runtime,
-        runtime: &Runtime,
-        project: ProjectId,
-    ) -> hull_core::SeatViewSnapshot {
-        executor
-            .block_on(runtime.seat_view_snapshot(project, 100))
-            .expect("project seat view loads")
-    }
-
-    fn app_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(String, String)> {
-        shell
-            .snapshot
-            .seats
-            .iter()
-            .map(|seat| (seat.id.clone(), seat.name.clone()))
-            .collect()
-    }
-
-    fn runtime_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
-        shell
-            .runtime_seats
-            .iter()
-            .map(|seat| (seat.seat, seat.display_name.clone()))
-            .collect()
-    }
-
-    fn home_seat_fingerprint(shell: &super::super::AppShell) -> Vec<(SeatId, String)> {
-        shell
-            .project_home
-            .as_ref()
-            .and_then(|home| match &home.seats {
-                crate::project_home::ProjectHomeSection::Ready(seats) => Some(seats.as_slice()),
-                crate::project_home::ProjectHomeSection::Loading
-                | crate::project_home::ProjectHomeSection::Failed(_) => None,
-            })
-            .into_iter()
-            .flatten()
-            .map(|seat| (seat.view.seat, seat.view.display_name.clone()))
-            .collect()
     }
 
     fn shell_harness_view(

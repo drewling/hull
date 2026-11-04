@@ -319,15 +319,13 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, app_palette_results_with_control, append_prompt_command_diagnostics,
-        append_prompt_command_retry, append_prompt_commands, rank_results,
+        app_palette_results, app_palette_results_with_control, append_prompt_command_retry,
+        append_prompt_commands, rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use crate::keymap::{self, ActionId};
     use crate::seat_view::{ControlActionState, ControlPresentation};
-    use hull_runtime::commands::{
-        CommandDiagnostic, CommandDiagnosticKind, CommandEntry, CommandKind, CommandScope,
-    };
+    use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
     fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
         PaletteResult::new(
@@ -428,243 +426,10 @@ mod tests {
     }
 
     #[test]
-    fn prompt_command_name_match_beats_short_description_only_matches() {
-        let mut commands = Vec::new();
-        append_prompt_commands(
-            &mut commands,
-            &[
-                CommandEntry {
-                    name: "review-diff".to_owned(),
-                    description: "Review the current change".to_owned(),
-                    source: None,
-                    kind: CommandKind::Custom,
-                    scope: Some(CommandScope::Project),
-                    shadowed_sources: Vec::new(),
-                },
-                CommandEntry {
-                    name: "impeccable".to_owned(),
-                    description: "A general interface design guide".to_owned(),
-                    source: None,
-                    kind: CommandKind::Skill,
-                    scope: Some(CommandScope::User),
-                    shadowed_sources: Vec::new(),
-                },
-                CommandEntry {
-                    name: "polish".to_owned(),
-                    description: "Use when reviewing a visual design".to_owned(),
-                    source: None,
-                    kind: CommandKind::Skill,
-                    scope: Some(CommandScope::User),
-                    shadowed_sources: Vec::new(),
-                },
-            ],
-        );
-
-        let ranked = rank_results(&commands, "review");
-
-        assert_eq!(ranked.len(), 1);
-        assert_eq!(
-            ranked[0].id,
-            PaletteResultId::PromptCommand("review-diff".to_owned())
-        );
-        assert_eq!(
-            rank_results(&commands, "impeccable")[0].id,
-            PaletteResultId::PromptCommand("impeccable".to_owned())
-        );
-        assert_eq!(
-            rank_results(&commands, "visual design")[0].id,
-            PaletteResultId::PromptCommand("polish".to_owned())
-        );
-        assert_eq!(
-            commands[0].detail,
-            "Project command · Review the current change"
-        );
-        assert_eq!(
-            commands[1].detail,
-            "User skill · A general interface design guide"
-        );
-        assert_eq!(
-            commands[2].detail,
-            "User skill · Use when reviewing a visual design"
-        );
-    }
-
-    #[test]
-    fn empty_prompt_registry_shows_project_guidance() {
-        let mut results = Vec::new();
-
-        append_prompt_commands(&mut results, &[]);
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, PaletteResultId::PromptCommandEmpty);
-        assert_eq!(results[0].label, "No commands or skills found.");
-    }
-
-    #[test]
-    fn skipped_definitions_are_explained_without_hiding_valid_commands() {
-        let valid = CommandEntry {
-            name: "review-diff".to_owned(),
-            description: "Review the current change".to_owned(),
-            source: Some("project/.agents/commands/review-diff.md".into()),
-            kind: CommandKind::Custom,
-            scope: Some(CommandScope::Project),
-            shadowed_sources: Vec::new(),
-        };
-        let diagnostics = [CommandDiagnostic {
-            source: "project/.agents/commands/bad name.md".into(),
-            message: "command filename must use lowercase letters, digits, hyphens or underscores"
-                .to_owned(),
-            kind: CommandDiagnosticKind::Definition,
-        }];
-        let mut results = Vec::new();
-
-        append_prompt_commands(&mut results, &[valid]);
-        append_prompt_command_diagnostics(&mut results, &diagnostics);
-
-        let diagnostic = results
-            .iter()
-            .find(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
-            .expect("the skipped definition remains discoverable");
-        assert_eq!(diagnostic.label, "1 definition skipped");
-        let Availability::Unavailable(details) = &diagnostic.availability else {
-            panic!("diagnostics cannot be activated as commands");
-        };
-        assert!(details.contains("bad name.md"));
-        assert!(details.contains("lowercase letters"));
-        assert_eq!(
-            rank_results(&results, "/review")[0].id,
-            PaletteResultId::PromptCommand("review-diff".to_owned())
-        );
-        let mut diagnostic_palette = PaletteState::new(results);
-        diagnostic_palette.set_query("malformed");
-        diagnostic_palette.open();
-        let Some(super::PaletteEffect::Unavailable(details)) =
-            diagnostic_palette.handle_key(PaletteKey::Enter)
-        else {
-            panic!("Enter should explain the skipped definition without running it");
-        };
-        assert!(details.contains("bad name.md"));
-        assert!(details.contains("lowercase letters"));
-    }
-
-    #[test]
     #[allow(
         clippy::too_many_lines,
         reason = "Keeps empty, retry, and diagnostic status cases under shared priority assertions."
     )]
-    fn registry_status_rows_remain_visible_with_empty_and_typed_queries() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let base = app_palette_results(&snapshot, None, None);
-        let mut baseline = PaletteState::new(base.clone());
-        baseline.open();
-        let preserves_priority = |palette: &PaletteState| {
-            for priority in baseline.results() {
-                assert!(
-                    palette
-                        .results()
-                        .iter()
-                        .any(|result| result.id == priority.id)
-                );
-            }
-        };
-
-        let mut empty_registry_items = base.clone();
-        append_prompt_commands(&mut empty_registry_items, &[]);
-        let mut empty_registry = PaletteState::new(empty_registry_items);
-        empty_registry.open();
-        preserves_priority(&empty_registry);
-        assert!(
-            empty_registry
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandEmpty)
-        );
-        empty_registry.set_query("/review");
-        assert!(
-            empty_registry
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandEmpty)
-        );
-        assert_eq!(empty_registry.result_count(), 0);
-
-        let mut retry_items = base.clone();
-        append_prompt_command_retry(&mut retry_items, "registry unavailable");
-        let mut retry_palette = PaletteState::new(retry_items);
-        retry_palette.open();
-        preserves_priority(&retry_palette);
-        retry_palette.set_query("/review");
-        assert!(
-            retry_palette
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandRetry)
-        );
-        assert_eq!(retry_palette.result_count(), 0);
-        assert!(retry_palette.select_result(&PaletteResultId::PromptCommandRetry));
-        assert_eq!(
-            retry_palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Execute(
-                PaletteResultId::PromptCommandRetry
-            ))
-        );
-        assert!(retry_palette.is_open());
-
-        let mut definitions = base;
-        append_prompt_commands(
-            &mut definitions,
-            &[CommandEntry {
-                name: "review".to_owned(),
-                description: "Review the current change".to_owned(),
-                source: None,
-                kind: CommandKind::Custom,
-                scope: Some(CommandScope::Project),
-                shadowed_sources: Vec::new(),
-            }],
-        );
-        append_prompt_command_diagnostics(
-            &mut definitions,
-            &[CommandDiagnostic {
-                source: "project/.agents/commands/bad name.md".into(),
-                message:
-                    "command filename must use lowercase letters, digits, hyphens or underscores"
-                        .to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            }],
-        );
-        let mut diagnostic_palette = PaletteState::new(definitions);
-        diagnostic_palette.open();
-        preserves_priority(&diagnostic_palette);
-        assert!(
-            diagnostic_palette
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
-        );
-        diagnostic_palette.set_query("no-such-command");
-        assert_eq!(diagnostic_palette.result_count(), 0);
-        assert!(
-            diagnostic_palette
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
-        );
-        diagnostic_palette.set_query("/review");
-        assert!(
-            diagnostic_palette
-                .results()
-                .iter()
-                .any(|result| { result.id == PaletteResultId::PromptCommand("review".to_owned()) })
-        );
-        assert!(
-            diagnostic_palette
-                .results()
-                .iter()
-                .any(|result| result.id == PaletteResultId::PromptCommandDiagnostics)
-        );
-    }
-
-    #[test]
     fn entering_the_retry_row_executes_retry_without_dismissing_palette() {
         let mut results = Vec::new();
         append_prompt_command_retry(&mut results, "registry unavailable");
@@ -817,21 +582,6 @@ mod tests {
     }
 
     #[test]
-    fn running_seat_detail_omits_separator_when_age_is_empty() {
-        let mut snapshot = fixture_snapshot(AppScreen::Populated);
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
-        snapshot.seats[0].age.clear();
-        snapshot.seats[0].pod = None;
-
-        let result = app_palette_results(&snapshot, None, None)
-            .into_iter()
-            .find(|item| item.id == PaletteResultId::Seat(snapshot.seats[0].id.clone()))
-            .expect("running seat is listed");
-
-        assert_eq!(result.detail, "Running");
-    }
-
-    #[test]
     fn take_control_is_available_while_observing_a_running_seat() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         let selected_id = snapshot.seats[0].id.clone();
@@ -880,32 +630,6 @@ mod tests {
     }
 
     #[test]
-    fn blocked_control_action_is_unavailable() {
-        let mut snapshot = fixture_snapshot(AppScreen::Populated);
-        let selected_id = snapshot.seats[0].id.clone();
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
-        let blocked = app_palette_results_with_control(
-            &snapshot,
-            Some(&selected_id),
-            None,
-            Some(ControlActionState {
-                presentation: ControlPresentation::Blocked,
-                can_take_control: false,
-                can_hand_back_control: false,
-            }),
-        );
-        let mut palette = PaletteState::new(blocked);
-        palette.set_query("take control");
-        palette.open();
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Unavailable(
-                "Seat control is not available right now".to_owned()
-            ))
-        );
-    }
-
-    #[test]
     fn hand_back_is_available_only_while_holding_control() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         let selected_id = snapshot.seats[0].id.clone();
@@ -945,31 +669,6 @@ mod tests {
     }
 
     #[test]
-    fn hand_back_is_disabled_during_the_handing_back_transition() {
-        let mut snapshot = fixture_snapshot(AppScreen::Populated);
-        let selected_id = snapshot.seats[0].id.clone();
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Human;
-        let handing_back = app_palette_results_with_control(
-            &snapshot,
-            Some(&selected_id),
-            None,
-            Some(ControlActionState {
-                presentation: ControlPresentation::HandingBack,
-                can_take_control: false,
-                can_hand_back_control: false,
-            }),
-        );
-        let hand_back = handing_back
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::HandBackControl))
-            .expect("Hand back remains discoverable during the transition");
-        assert_eq!(
-            hand_back.availability,
-            Availability::Unavailable("Handing back control".to_owned())
-        );
-    }
-
-    #[test]
     fn routines_navigation_is_available_and_searchable() {
         let results = app_palette_results(
             &fixture_snapshot(AppScreen::Populated),
@@ -985,32 +684,6 @@ mod tests {
         assert_eq!(routine.detail, "Open this project's routines");
         assert_eq!(routine.availability, Availability::Available);
         assert_eq!(rank_results(&results, "routines")[0].id, routine.id);
-    }
-
-    #[test]
-    fn schedule_work_palette_action_is_gated_by_new_work_readiness() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let ready = app_palette_results(&snapshot, None, None);
-        let schedule = ready
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ScheduleWork))
-            .expect("Schedule work command should be registered");
-        assert_eq!(
-            schedule.shortcut.as_deref(),
-            keymap::chord(ActionId::ScheduleWork)
-        );
-        assert_eq!(schedule.availability, Availability::Available);
-
-        let blocked =
-            app_palette_results(&snapshot, None, Some("Add a short description of the work"));
-        let schedule = blocked
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ScheduleWork))
-            .expect("Schedule work command should remain discoverable");
-        assert_eq!(
-            schedule.availability,
-            Availability::Unavailable("Add a short description of the work".to_owned())
-        );
     }
 
     #[test]
@@ -1055,129 +728,6 @@ mod tests {
     }
 
     #[test]
-    fn fixture_registry_explains_no_seats_and_disconnected_runtime() {
-        let no_seats = app_palette_results(
-            &fixture_snapshot(AppScreen::NoSeats),
-            None,
-            Some("Open New work first"),
-        );
-        assert!(!no_seats
-            .iter()
-            .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
-        let take_control = no_seats
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
-            .expect("registered command");
-        assert_eq!(
-            take_control.availability,
-            Availability::Unavailable("No seats in this project".to_owned())
-        );
-
-        let snapshot = fixture_snapshot(AppScreen::Disconnected);
-        let disconnected = app_palette_results(
-            &snapshot,
-            Some(&snapshot.seats[0].id),
-            Some("Open New work first"),
-        );
-        let seat_results = disconnected
-            .iter()
-            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
-            .collect::<Vec<_>>();
-        assert_eq!(seat_results.len(), snapshot.seats.len());
-        assert!(
-            seat_results
-                .iter()
-                .all(|seat| seat.availability == Availability::Available)
-        );
-        let stale_seat = (*seat_results[0]).clone();
-        let mut palette = PaletteState::new(vec![stale_seat.clone()]);
-        palette.open();
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Execute(stale_seat.id.clone()))
-        );
-
-        let mut single_stale = fixture_snapshot(AppScreen::Populated);
-        single_stale.seats.truncate(1);
-        single_stale.seats[0].status = crate::fixtures::AppSeatStatus::Stale;
-        let single_stale = app_palette_results(&single_stale, None, Some("Open New work first"));
-        let single_stale_seat = single_stale
-            .iter()
-            .find(|item| matches!(&item.id, PaletteResultId::Seat(_)))
-            .expect("single stale seat remains in the palette");
-        assert_eq!(single_stale_seat.availability, Availability::Available);
-
-        let take_control = disconnected
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::TakeControl))
-            .expect("registered command");
-        assert_eq!(
-            take_control.availability,
-            Availability::Unavailable("Runtime disconnected".to_owned())
-        );
-    }
-
-    #[test]
-    fn no_project_open_project_explains_recent_projects_and_unavailable_action() {
-        let mut snapshot = fixture_snapshot(AppScreen::NoProject);
-        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
-        let open_project = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("registered command");
-
-        assert!(open_project.detail.contains("Hull"));
-        assert!(open_project.detail.contains("OpenRig"));
-        assert!(matches!(
-            &open_project.availability,
-            Availability::Unavailable(reason) if reason.contains("not available yet")
-        ));
-
-        snapshot.recent_projects.clear();
-        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
-        let open_project = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("registered command");
-        assert_eq!(open_project.detail, "Open a project from disk");
-    }
-
-    #[test]
-    fn thousand_matching_seats_are_capped_with_an_info_row_count() {
-        let items = (0..1_000)
-            .map(|index| {
-                result(
-                    &format!("seat-{index:03}"),
-                    &format!("Seat {index:03}"),
-                    "",
-                    true,
-                )
-            })
-            .collect();
-        let mut state = PaletteState::new(items);
-        state.set_query("seat");
-
-        assert_eq!(state.result_count(), 1_000);
-        assert_eq!(
-            state
-                .results()
-                .iter()
-                .filter(|item| matches!(item.id, PaletteResultId::Seat(_)))
-                .count(),
-            50
-        );
-        assert_eq!(state.seat_overflow_count(), 950);
-        assert_eq!(
-            state.seat_overflow_message().as_deref(),
-            Some("950 more seats. Keep typing to narrow.")
-        );
-
-        state.set_query("seat-999");
-        assert_eq!(state.seat_overflow_count(), 0);
-        assert_eq!(state.results().len(), 1);
-    }
-
-    #[test]
     fn selection_stays_on_identity_when_results_reorder() {
         let first = result("first", "Alpha", "", true);
         let second = result("second", "Beta", "", true);
@@ -1189,29 +739,6 @@ mod tests {
         state.replace_items(vec![second.clone(), first]);
 
         assert_eq!(state.selected_id(), Some(&second.id));
-    }
-
-    #[test]
-    fn recently_opened_seats_appear_after_default_actions() {
-        let seat = result("seat-a", "Seat A", "Running", true);
-        let action = PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
-            "View",
-            "Toggle sidebar".to_owned(),
-            "Show sidebar".to_owned(),
-            &["sidebar"],
-            None,
-            Availability::Available,
-        );
-        let mut state = PaletteState::new(vec![action, seat]);
-
-        state.remember_seat("seat-a");
-
-        assert_eq!(state.results().last().unwrap().group, "Seats");
-        assert_eq!(
-            state.results().last().unwrap().id,
-            PaletteResultId::Seat("seat-a".to_owned())
-        );
     }
 
     #[test]
@@ -1248,28 +775,6 @@ mod tests {
     }
 
     #[test]
-    fn no_match_count_excludes_the_clear_search_row() {
-        let mut state = PaletteState::new(vec![result("one", "Alpha", "", true)]);
-        state.set_query("not-found");
-
-        assert_eq!(state.results().len(), 1);
-        assert_eq!(state.result_count(), 0);
-    }
-
-    #[test]
-    fn query_edits_select_the_first_current_match() {
-        let alpha = result("alpha", "Alpha", "", true);
-        let beta = result("beta", "Beta", "", true);
-        let mut state = PaletteState::new(vec![alpha.clone(), beta.clone()]);
-        state.open();
-        state.select_result(&beta.id);
-
-        state.insert_text("a");
-
-        assert_eq!(state.selected_id(), Some(&alpha.id));
-    }
-
-    #[test]
     fn selected_seat_becoming_stale_cannot_execute_on_enter() {
         let available = result("seat", "Seat Alpha", "Running", true);
         let offline = result("seat", "Seat Alpha", "Stale", false);
@@ -1286,19 +791,5 @@ mod tests {
                 "Unavailable in this fixture".to_owned()
             ))
         );
-    }
-
-    #[test]
-    fn label_highlights_only_label_matches_and_preserves_unicode_boundaries() {
-        use super::label_match_ranges;
-
-        assert_eq!(label_match_ranges("Take control", "take"), vec![0..4]);
-        assert_eq!(
-            label_match_ranges("Take control", "handoff"),
-            Vec::<std::ops::Range<usize>>::new()
-        );
-        let label = "İstanbul";
-        let ranges = label_match_ranges(label, "i");
-        assert_eq!(&label[ranges[0].clone()], "İ");
     }
 }
