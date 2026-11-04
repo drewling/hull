@@ -9,6 +9,7 @@ use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
+use gpui_component::{Sizable, button::Button};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -25,7 +26,7 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
                 "Active work",
-                empty_state_note("Nothing active right now", theme),
+                project_home_active_work_empty(theme, shell),
                 theme,
             )
             .into_any_element()
@@ -557,4 +558,28 @@ mod tests {
             "at least 1 locally active seat"
         );
     }
+}
+
+fn project_home_active_work_empty(
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let shell = shell.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(empty_state_note(
+            "Nothing active right now. Describe the work and a seat will pick it up.",
+            theme,
+        ))
+        .child(
+            Button::new("project-home-empty-new-work")
+                .label("New work")
+                .small()
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.open_new_work(window, cx));
+                }),
+        )
 }
