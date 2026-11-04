@@ -53,6 +53,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # PRs only prove the workspace compiles; Clippy and tests run on staging.
+      - name: Check the workspace compiles
+        if: github.event_name == 'pull_request'
+        run: cargo check --locked --workspace --all-targets
+
       - name: Run Clippy
         if: github.event_name != 'pull_request'
         run: |
