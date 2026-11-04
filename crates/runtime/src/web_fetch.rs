@@ -18,8 +18,7 @@ mod target;
 use target::{TargetError, TargetScope};
 
 const MAX_URL_BYTES: usize = 4096;
-const MAX_DNS_ERROR_MESSAGE_BYTES: usize = 4096;
-const MAX_DNS_ORIGIN_CONTEXT_BYTES: usize = 280;
+const MAX_ORIGIN_BYTES: usize = 280;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 80 * 1024;
 const MAX_HTML_NESTING_DEPTH: usize = 200;
@@ -250,7 +249,7 @@ where
     F: Fn(&reqwest::Client, &Url, &CancellationToken) -> SendFuture + Copy,
 {
     let mut current = original.clone();
-    let initial_addresses = resolve_checked(resolver, &current, original, &[]).await?;
+    let initial_addresses = resolve_checked(resolver, &current).await?;
     let scope = TargetScope::initial(&current, &initial_addresses)
         .map_err(|error| FetchFailure::target_stopped(error, original, &current, &[]))?;
     let mut visited = vec![current.as_str().to_owned()];
@@ -262,7 +261,7 @@ where
         let addresses = if redirects.is_empty() {
             initial_addresses.clone()
         } else {
-            resolve_checked(resolver, &current, original, &redirects).await?
+            resolve_checked(resolver, &current).await?
         };
         scope
             .validate_hop(&current, &addresses)
@@ -426,18 +425,10 @@ fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
 async fn resolve_checked(
     resolver: &dyn AddressResolver,
     url: &Url,
-    original: &Url,
-    redirects: &[RedirectRecord],
 ) -> Result<Vec<SocketAddr>, FetchFailure> {
-    let addresses = resolver.resolve(url).await.map_err(|failure| {
-        if failure.code == "address_unavailable" {
-            FetchFailure::resolve_failed(original, url, redirects)
-        } else {
-            failure
-        }
-    })?;
+    let addresses = resolver.resolve(url).await?;
     if addresses.is_empty() {
-        return Err(FetchFailure::resolve_failed(original, url, redirects));
+        return Err(FetchFailure::address_unavailable());
     }
     Ok(addresses)
 }
@@ -507,31 +498,7 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> (String, bool) {
 
 fn bounded_origin(url: &Url) -> String {
     let origin = url.origin().ascii_serialization();
-    truncate_utf8(&origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0
-}
-
-fn resolution_error_message(
-    original_origin: &str,
-    failed_origin: &str,
-    redirects: &[RedirectRecord],
-) -> String {
-    let original_origin = truncate_utf8(original_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
-    let failed_origin = truncate_utf8(failed_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
-    let redirect_context = redirects
-        .iter()
-        .map(|redirect| {
-            format!(
-                "{}>{}",
-                redirect.status,
-                truncate_utf8(&redirect.destination_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let message = format!(
-        "The target address could not be resolved. Original: {original_origin}; redirects: {redirect_context}; failed: {failed_origin}."
-    );
-    truncate_utf8(&message, MAX_DNS_ERROR_MESSAGE_BYTES).0
+    truncate_utf8(&origin, MAX_ORIGIN_BYTES).0
 }
 
 fn is_redirect(status: reqwest::StatusCode) -> bool {
@@ -610,16 +577,6 @@ impl FetchFailure {
         Self {
             code: "address_unavailable",
             message: "The target address could not be resolved.".to_owned(),
-        }
-    }
-    fn resolve_failed(original: &Url, failed: &Url, redirects: &[RedirectRecord]) -> Self {
-        Self {
-            code: "address_unavailable",
-            message: resolution_error_message(
-                &bounded_origin(original),
-                &bounded_origin(failed),
-                redirects,
-            ),
         }
     }
     fn request_failed() -> Self {
@@ -712,20 +669,9 @@ mod tests {
         urls: Mutex<Vec<String>>,
     }
 
-    struct FailingResolver;
     struct FailingAfterFirstResolver {
         first_address: SocketAddr,
         urls: Mutex<Vec<String>>,
-    }
-
-    impl AddressResolver for FailingResolver {
-        fn resolve<'a>(
-            &'a self,
-            _url: &'a Url,
-        ) -> Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, FetchFailure>> + Send + 'a>>
-        {
-            Box::pin(async { Err(FetchFailure::address_unavailable()) })
-        }
     }
 
     impl AddressResolver for FailingAfterFirstResolver {
@@ -783,49 +729,6 @@ mod tests {
             redact_url(&bare_secret),
             "https://example.test/page?REDACTED"
         );
-    }
-
-    #[tokio::test]
-    async fn dns_resolution_errors_include_bounded_redacted_origin_context() {
-        let path = "private-path-segment".repeat(90);
-        let token = "secret-query-value".repeat(90);
-        let url = Url::parse(&format!("https://example.test/{path}?token={token}")).unwrap();
-        let cancellation = CancellationToken::new();
-
-        let resolver_error = super::fetch(&url, &FailingResolver, &cancellation)
-            .await
-            .unwrap_err();
-        let empty_result = RecordingResolver {
-            answers: vec![vec![]],
-            urls: Mutex::new(Vec::new()),
-        };
-        let empty_error = super::fetch(&url, &empty_result, &cancellation)
-            .await
-            .unwrap_err();
-
-        for error in [resolver_error, empty_error] {
-            assert_eq!(error.code, "address_unavailable");
-            assert!(error.message.contains("https://example.test"));
-            assert!(!error.message.contains(&path));
-            assert!(!error.message.contains(&token));
-            assert!(!error.message.contains("token"));
-            assert!(error.message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
-        }
-        let oversized_origin = "a".repeat(super::MAX_DNS_ERROR_MESSAGE_BYTES * 2);
-        let redirects = (0..super::MAX_REDIRECTS)
-            .map(|_| super::RedirectRecord {
-                url: "https://source.test".to_owned(),
-                status: 302,
-                destination_origin: oversized_origin.clone(),
-            })
-            .collect::<Vec<_>>();
-        let message =
-            super::resolution_error_message(&oversized_origin, &oversized_origin, &redirects);
-        assert!(message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
-        assert!(message.contains("Original:"));
-        assert!(message.contains("redirects:"));
-        assert!(message.contains("failed:"));
-        assert_eq!(message.matches("302>").count(), super::MAX_REDIRECTS);
     }
 
     #[test]
@@ -892,7 +795,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redirected_dns_failure_keeps_hop_context_without_sending_to_failed_destination() {
+    async fn redirected_dns_failure_stops_without_sending_to_failed_destination() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -940,22 +843,7 @@ mod tests {
         let resolutions = resolver.urls.lock().unwrap();
 
         assert_eq!(error.code, "address_unavailable");
-        assert!(
-            error
-                .message
-                .contains(&format!("http://start.test:{}", address.port()))
-        );
-        assert!(
-            error
-                .message
-                .contains(&format!("302>http://failed.test:{}", address.port()))
-        );
-        assert!(error.message.contains("failed: http://failed.test:"));
-        assert!(!error.message.contains("private-start-path"));
-        assert!(!error.message.contains("private-next-path"));
-        assert!(!error.message.contains("first-secret"));
-        assert!(!error.message.contains("next-secret"));
-        assert!(error.message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
+        assert!(!error.message.contains("secret"));
         assert_eq!(resolutions.len(), 2);
         assert!(resolutions[1].contains("failed.test"));
         assert_eq!(send_count.load(Ordering::Relaxed), 1);
