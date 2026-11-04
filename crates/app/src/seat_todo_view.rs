@@ -428,11 +428,11 @@ fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoEleme
 
 fn todo_load_error(error: &ProjectLoadError) -> &'static str {
     match error {
-        ProjectLoadError::Busy => "Runtime is busy. Try again shortly.",
+        ProjectLoadError::Busy => "Hull is busy. Try again shortly.",
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "The saved plan could not be read."
         }
-        ProjectLoadError::ExecutorStopped => "Runtime is stopping. Reopen the project to retry.",
+        ProjectLoadError::ExecutorStopped => "Hull is stopping. Reopen the project to retry.",
     }
 }
 
