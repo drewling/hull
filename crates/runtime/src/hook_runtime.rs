@@ -818,10 +818,7 @@ impl Runtime {
                     },
                     &mut sequence,
                     cancellation.clone(),
-                    |outcome| {
-                        hooks::session_start_context(outcome)
-                            .map(|context| context.map(|text| hooks::redact_sensitive_text(&text)))
-                    },
+                    hooks::session_start_context,
                 )
                 .await?;
             transcript.extend(messages);
@@ -860,7 +857,7 @@ impl Runtime {
                     MessageId::new(),
                     Role::System,
                     vec![ContentBlock::Text {
-                        text: additional_context,
+                        text: format!("{}{additional_context}", hooks::SESSION_START_CONTEXT_LABEL),
                     }],
                 );
                 sequence = sequence.saturating_add(1);
