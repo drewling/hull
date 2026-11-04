@@ -2,9 +2,25 @@
 
 use hull_runtime::cli;
 use std::{
-    io::{IsTerminal, Read},
+    io::{self, IsTerminal, Read},
     path::Path,
 };
+
+const MAX_PIPE_STDIN_BYTES: usize = 1024 * 1024;
+
+fn read_pipe_stdin(input: impl Read) -> io::Result<String> {
+    let mut bytes = Vec::with_capacity(MAX_PIPE_STDIN_BYTES + 1);
+    input
+        .take((MAX_PIPE_STDIN_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_PIPE_STDIN_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stdin exceeds the 1 MiB limit",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
 
 pub(super) async fn run_pipe(
     data_dir: &Path,
@@ -17,8 +33,7 @@ pub(super) async fn run_pipe(
         cli::PipeRunLock::acquire(data_dir).map_err(|error| (error.to_string(), json_output))?;
     let mut stdin = String::new();
     if prompt.is_none() && !std::io::stdin().is_terminal() {
-        std::io::stdin()
-            .read_to_string(&mut stdin)
+        stdin = read_pipe_stdin(std::io::stdin())
             .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
     }
     let prompt = cli::resolve_pipe_input(prompt, &stdin)
@@ -68,4 +83,24 @@ pub(super) async fn run_pipe(
         println!("{}", result["answer"].as_str().unwrap_or_default());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PIPE_STDIN_BYTES, read_pipe_stdin};
+
+    #[test]
+    fn pipe_stdin_accepts_exactly_one_mebibyte() {
+        let input = "x".repeat(MAX_PIPE_STDIN_BYTES);
+
+        assert_eq!(read_pipe_stdin(input.as_bytes()).unwrap(), input);
+    }
+
+    #[test]
+    fn pipe_stdin_rejects_generated_two_mebibytes() {
+        let input = "x".repeat(2 * MAX_PIPE_STDIN_BYTES);
+
+        let error = read_pipe_stdin(input.as_bytes()).expect_err("oversized stdin is rejected");
+        assert_eq!(error.to_string(), "stdin exceeds the 1 MiB limit");
+    }
 }
