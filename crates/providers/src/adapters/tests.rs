@@ -844,10 +844,11 @@ async fn malformed_open_tool_input_at_message_stop_reports_bounded_context() {
 async fn anthropic_idle_read_timeout_maps_to_transient_error() {
     let start = event(&json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}));
     let (endpoint, finish, server) = stalled_stream_fixture(&start);
-    let adapter = AnthropicAdapter::new_with_idle_timeout(
+    let adapter = AnthropicAdapter::new_with_timeouts(
         ProviderId::from("anthropic"),
         endpoint.clone(),
         Arc::new(FixtureCredentials),
+        Duration::from_secs(10),
         Some(Duration::from_millis(250)),
     );
     let stream = adapter
