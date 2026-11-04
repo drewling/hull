@@ -853,9 +853,9 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     let delayed_result = || {
-        Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+        Ok(Some(
             url::Url::parse("https://example.test/after-navigation").expect("test URL is valid"),
-        )))
+        ))
     };
     window.update(|_, cx| {
         let inbox = harness

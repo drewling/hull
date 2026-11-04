@@ -49,10 +49,10 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT,
-        INBOX_DETAIL_BREAKPOINT, INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH,
-        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE,
-        PAGE_TITLE_LINE, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
+        INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
+        INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE, Theme,
+        spacing,
     },
 };
 
@@ -69,21 +69,6 @@ enum ConfirmationFocusState {
     Idle,
     InitialCancelPending,
     Active,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ReviewLinkPreview {
-    Text {
-        label: String,
-        file_name: String,
-        media_type: Option<String>,
-        content: String,
-    },
-    Binary {
-        label: String,
-        file_name: String,
-        media_type: Option<String>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +105,6 @@ pub(crate) struct DecisionsView {
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
-    review_link_preview: Option<(DecisionId, ReviewLinkPreview)>,
     review_link_activation_pending: Option<DecisionId>,
     review_link_activation_request_id: u64,
     confirmation: Option<AnswerDecisionInput>,
@@ -306,7 +290,6 @@ impl DecisionsView {
             history_for: None,
             history_task: None,
             notices: Notices::default(),
-            review_link_preview: None,
             review_link_activation_pending: None,
             review_link_activation_request_id: 0,
             confirmation: None,
@@ -926,7 +909,6 @@ impl DecisionsView {
     pub(crate) fn invalidate_review_link_activation(&mut self) {
         self.review_link_activation_request_id =
             self.review_link_activation_request_id.wrapping_add(1);
-        self.review_link_preview = None;
         self.review_link_activation_pending = None;
     }
 
