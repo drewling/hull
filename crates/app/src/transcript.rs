@@ -123,6 +123,39 @@ enum TranscriptRowKind {
     Block(TranscriptMessageBlock),
 }
 
+fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
+    run: RunId,
+    existing_rows: &[TranscriptRow],
+    blocks: Vec<TranscriptMessageBlock>,
+) -> Vec<TranscriptMessageBlock> {
+    let mut seen = existing_rows
+        .iter()
+        .filter(|row| row.run == run)
+        .filter_map(|row| match &row.kind {
+            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Block(block) => hook_configuration_diagnostic(&block.message),
+        })
+        .collect::<HashSet<_>>();
+
+    blocks
+        .into_iter()
+        .filter(|block| {
+            hook_configuration_diagnostic(&block.message)
+                .is_none_or(|diagnostic| seen.insert(diagnostic))
+        })
+        .collect()
+}
+
+fn hook_configuration_diagnostic(message: &Message) -> Option<String> {
+    if message.role() != Role::System {
+        return None;
+    }
+
+    let text = message_text(message);
+    text.starts_with("Hook configuration diagnostic from ")
+        .then_some(text)
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum TranscriptMessageKey {
     Prompt {
@@ -1083,17 +1116,23 @@ impl TranscriptView {
         {
             return false;
         }
-        let count = page.blocks.len();
-        self.prepare_code_scroll_controls(page.run, &page.blocks, cx);
-        let rows = page
-            .blocks
+        let run = page.run;
+        let next_cursor = page.next_cursor;
+        let blocks = transcript_blocks_without_repeated_hook_configuration_diagnostics(
+            run,
+            &self.rows,
+            page.blocks,
+        );
+        let count = blocks.len();
+        self.prepare_code_scroll_controls(run, &blocks, cx);
+        let rows = blocks
             .into_iter()
             .map(|block| TranscriptRow {
-                run: page.run,
+                run,
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
-        let start = self.row_end_for_run(page.run);
+        let start = self.row_end_for_run(run);
         self.rows.splice(start..start, rows);
         if count > 0 {
             self.list.splice(start..start, count);
@@ -1101,9 +1140,9 @@ impl TranscriptView {
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
-            .find(|loaded| loaded.metadata.run == page.run)
+            .find(|loaded| loaded.metadata.run == run)
         {
-            loaded.next_cursor = page.next_cursor;
+            loaded.next_cursor = next_cursor;
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
         true
@@ -2461,17 +2500,93 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptSegment,
-        TranscriptView, append_provisional_output, apply_activity_attempt_change, message_text,
-        research_result_for_message, research_result_from_json, role_label, safe_result_origin,
-        should_show_active_run_waiting, transcript_segments, transcript_truncation_notice,
+        ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
+        TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
+        apply_activity_attempt_change, message_text, research_result_for_message,
+        research_result_from_json, role_label, safe_result_origin, should_show_active_run_waiting,
+        transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
+        transcript_truncation_notice,
     };
     use hull_core::{
-        AttemptId, ContentBlock, Message, MessageId, Role, ToolCallId, ToolOutcome, ToolResult,
+        AttemptId, ContentBlock, Message, MessageId, Role, RunId, ToolCallId, ToolOutcome,
+        ToolResult,
     };
+    use hull_runtime::TranscriptMessageBlock;
 
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
+    }
+
+    fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
+        TranscriptMessageBlock {
+            sequence,
+            artifact: hull_core::ArtifactRef {
+                path: hull_core::ProjectRelativePath::new(format!("transcript/{sequence}.json"))
+                    .expect("valid transcript test path"),
+                content_hash: hull_core::ContentHash::sha256(text.as_bytes()),
+                media_type: Some("application/json".to_owned()),
+            },
+            message: Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+            ),
+        }
+    }
+
+    #[test]
+    fn transcript_pages_deduplicate_config_warnings_per_run_without_hiding_hook_events() {
+        let run = RunId::new();
+        let other_run = RunId::new();
+        let repeated = "Hook configuration diagnostic from project hooks.json: unsupported SessionStart matcher was ignored";
+        let other_diagnostic =
+            "Hook configuration diagnostic from user hooks.json: invalid command was ignored";
+        let hook_event = "Hook diagnostic from project hooks.json: command failed";
+        let existing_rows = vec![TranscriptRow {
+            run: other_run,
+            kind: TranscriptRowKind::Block(transcript_block(1, repeated)),
+        }];
+
+        let page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
+            run,
+            &existing_rows,
+            vec![
+                transcript_block(2, repeated),
+                transcript_block(3, repeated),
+                transcript_block(4, other_diagnostic),
+                transcript_block(5, hook_event),
+                transcript_block(6, hook_event),
+            ],
+        );
+        let visible = page
+            .iter()
+            .map(|block| message_text(&block.message))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible,
+            vec![
+                repeated.to_owned(),
+                other_diagnostic.to_owned(),
+                hook_event.to_owned(),
+                hook_event.to_owned(),
+            ]
+        );
+
+        let loaded_rows = existing_rows
+            .into_iter()
+            .chain(page.into_iter().map(|block| TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(block),
+            }))
+            .collect::<Vec<_>>();
+        let next_page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
+            run,
+            &loaded_rows,
+            vec![transcript_block(7, repeated)],
+        );
+        assert_eq!(next_page, Vec::new());
     }
 
     #[test]
