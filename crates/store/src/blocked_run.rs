@@ -960,7 +960,6 @@ mod tests {
             attempt,
             ..
         } = running;
-        drop(operation);
         drop(store);
 
         let store = Store::open(&database).unwrap();
