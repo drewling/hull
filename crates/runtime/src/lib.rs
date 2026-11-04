@@ -93,7 +93,6 @@ mod web_fetch;
 mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
-pub use context_compaction::ContextCheckpointReference;
 pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
@@ -693,8 +692,6 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     #[cfg(target_os = "macos")]
     voice: voice::VoiceRuntime,
-    #[cfg(test)]
-    checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
@@ -2745,9 +2742,10 @@ impl Runtime {
     }
 }
 
+pub(crate) use transcript_artifacts::write_artifact;
+#[cfg(test)]
 pub(crate) use transcript_artifacts::{
-    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, verify_private_artifact_beneath,
-    write_artifact, write_private_artifact_beneath,
+    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
 };
 
 fn has_hook_completion(messages: &[Message]) -> bool {
