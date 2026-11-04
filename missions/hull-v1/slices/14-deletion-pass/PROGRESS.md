@@ -97,6 +97,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Open PRs
 
+- Item 40 Store-side startup recovery (this PR): replaces historical paging and decoding in three recovery loaders with active-run, running-attempt, and unsettled-effect SQL filters, all read in the same SQLite transaction. Pending staged writes remain independently bounded; owner/fence projection and effect validation are retained. The Runtime callers now use the simplified snapshot API. No tests were removed; `startup_and_generation_snapshots_handle_long_history_and_retry_state` passed (1/1), and `cargo check -p hull-runtime` passed. Strict Store Clippy and PR CI are run on the PR head. `wake_claims` remains unchanged because it has multiple consumers. This completes the Store-side query change; the Runtime reconciliation simplification remains coordinated with core-runtime-split.
+
 - PR #1515 removes the final alpha migration path and two unused table definitions. Fresh stores still bootstrap from the current schema; mismatched schemas return the fresh-data-dir error. Store check, fmt, strict Clippy, and full Store tests passed (310 tests, doc tests clean).
 - PR #1461 (Area 5B, recovery-gate cut): removes process-local Runtime/Store recovery permits and migrates Runtime fixtures to owner APIs while retaining durable startup reconciliation and project-scoped owner fencing. Compact-retry usage is recorded against the immutable source-attempt fence. Diff against staging: 106 files, 1,014 insertions and 5,563 deletions. `cargo fmt --all -- --check`, strict Runtime Clippy, and all Runtime lib/test targets passed (573 unit tests plus integration targets).
 
