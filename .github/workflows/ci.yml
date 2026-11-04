@@ -18,7 +18,7 @@ concurrency:
   # PRs: a newer push replaces the old run. Staging pushes share one group with
   # cancel-in-progress off: a started run always finishes, and GitHub replaces
   # older PENDING runs with the newest, so main promotes the newest green SHA.
-  group: ${{ github.event_name == 'push' && 'staging-push' || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
+  group: ${{ github.event_name == 'push' && 'staging-push-2' || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
