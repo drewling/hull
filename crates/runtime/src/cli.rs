@@ -5,8 +5,8 @@ use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
-    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, SeatId, SourceRevision,
-    TaskId, Timestamp, ViewAvailability, WakeId,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{AnswerDecisionInput, HeldDeliveryInput};

@@ -399,7 +399,7 @@ pub(super) fn read_work_execution_input(
 
 enum ExecutionInputJson {
     V1(WorkExecutionInputV1),
-    V2(CliTaskExecutionInputV2),
+    V2(WorkExecutionInputV1),
 }
 
 fn read_execution_input_json(
