@@ -21,6 +21,14 @@ Tayo, 2026-10-30: the bar is whether Hull is on the level of ChatGPT, Claude Cod
 2. **Fix the biggest gaps first.** Prioritize what hurts first use. Small consistency fixes ride along with the affected screen.
 3. **Keep interaction usable.** Check light and dark, compact and wide windows, mouse and keyboard as relevant to the change. Captures are window-only, never full-screen.
 
+## How to judge
+
+1. Judge each screen side by side against the reference apps (`~/.openrig/workspace/reference`, Claude Code, ChatGPT), not against our old version.
+2. Each polish PR attaches an annotated before and after image: arrows and one-line labels.
+3. Score 1 to 10 for hierarchy, type, color and contrast, spacing, consistency and radius. Use a cheap model first and a stronger one only after it passes. Stop at about 9.
+4. Do not tell the judge the target. Rerun a disagreement once.
+5. Watch for inconsistent radius, fonts or labels, weak text hierarchy, washed-out light contrast, an over-grey palette, and buttons that do not look like buttons.
+
 ## Proof contract
 
 - [ ] OPEN: the polish bar. Every screen is usable and polished in light and dark, at compact and wide window sizes, by mouse and keyboard. Fix remaining user-visible gaps.
