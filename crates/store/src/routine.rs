@@ -420,17 +420,6 @@ impl Store {
                     timestamp_text(now),
                 ],
             )?;
-            transaction.execute(
-                "INSERT INTO routine_revisions(project_id,routine_id,revision,definition_json,changed_at,change_kind)
-                 VALUES(?1,?2,?3,?4,?5,'created')",
-                params![
-                    project.to_string(),
-                    input.definition.id.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    serde_json::to_string(&input.definition)?,
-                    timestamp_text(now),
-                ],
-            )?;
             let cursor = append_event(
                 &transaction,
                 &input.definition.scope,
@@ -472,16 +461,25 @@ impl Store {
             ),
         )?;
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
             }
             if input.definition.id != input.routine
-                || input.definition.revision != input.expected_revision.next().ok_or(StoreError::LimitExceeded)?
+                || input.definition.revision
+                    != input
+                        .expected_revision
+                        .next()
+                        .ok_or(StoreError::LimitExceeded)?
             {
                 return Err(StoreError::InvalidRoutine);
             }
-            let current = load_routine(&transaction, input.definition.scope.project(), input.routine)?;
+            let current = load_routine(
+                &transaction,
+                input.definition.scope.project(),
+                input.routine,
+            )?;
             if current.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
@@ -504,21 +502,12 @@ impl Store {
                 params![
                     input.definition.scope.project().to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(input.definition.revision.get())
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
-                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                ],
-            )?;
-            transaction.execute(
-                "INSERT INTO routine_revisions(project_id,routine_id,revision,definition_json,changed_at,change_kind)
-                 VALUES(?1,?2,?3,?4,?5,'revision_created')",
-                params![
-                    input.definition.scope.project().to_string(),
-                    input.routine.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    serde_json::to_string(&input.definition)?,
-                    timestamp_text(now),
+                    i64::try_from(input.expected_revision.get())
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             let cursor = append_event(

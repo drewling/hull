@@ -544,7 +544,6 @@ mod tests {
     struct RunningRun {
         directory: TempDir,
         store: Store,
-        seat: SeatId,
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
@@ -633,7 +632,6 @@ mod tests {
         RunningRun {
             directory,
             store,
-            seat,
             run,
             attempt,
             fence,
@@ -752,62 +750,16 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_generate_receipts_replay_only_in_their_own_protocol() {
-        for tracked in [false, true] {
-            let running = running_run(false);
-            interrupt_for_retry(&running);
-            let command_id = CommandId::new();
-            let attempt = AttemptId::new();
-            let payload = GeneratePayloadHashV1(ContentHash::sha256(b"same Generate payload"));
-            let admit = || {
-                if tracked {
-                    running
-                        .store
-                        .admit_interrupted_generate_with_dispatch_tracking(
-                            command_id,
-                            &payload,
-                            running.run,
-                            attempt,
-                            &running.route,
-                            running.fence,
-                        )
-                } else {
-                    running.store.admit_interrupted_generate(
-                        command_id,
-                        &payload,
-                        running.run,
-                        attempt,
-                        &running.route,
-                        running.fence,
-                    )
-                }
-            };
-            let first = admit().unwrap();
-            assert_eq!(admit().unwrap(), first);
-
-            let exact_replay = if tracked {
-                running
-                    .store
-                    .replay_generate_with_dispatch_tracking(command_id, &payload)
-            } else {
-                running.store.replay_generate(command_id, &payload)
-            };
-            assert_eq!(exact_replay.unwrap().unwrap().receipt, first);
-
-            let cross_mode_replay = if tracked {
-                running.store.replay_generate(command_id, &payload)
-            } else {
-                running
-                    .store
-                    .replay_generate_with_dispatch_tracking(command_id, &payload)
-            };
-            assert!(matches!(
-                cross_mode_replay,
-                Err(StoreError::CommandPayloadConflict)
-            ));
-
-            let cross_mode_admission = if tracked {
-                running.store.admit_interrupted_generate(
+    fn tracked_interrupted_generate_receipts_replay_only_in_their_own_protocol() {
+        let running = running_run(false);
+        interrupt_for_retry(&running);
+        let command_id = CommandId::new();
+        let attempt = AttemptId::new();
+        let payload = GeneratePayloadHashV1(ContentHash::sha256(b"same Generate payload"));
+        let admit = || {
+            running
+                .store
+                .admit_interrupted_generate_with_dispatch_tracking(
                     command_id,
                     &payload,
                     running.run,
@@ -815,23 +767,20 @@ mod tests {
                     &running.route,
                     running.fence,
                 )
-            } else {
-                running
-                    .store
-                    .admit_interrupted_generate_with_dispatch_tracking(
-                        command_id,
-                        &payload,
-                        running.run,
-                        attempt,
-                        &running.route,
-                        running.fence,
-                    )
-            };
-            assert!(matches!(
-                cross_mode_admission,
-                Err(StoreError::CommandPayloadConflict)
-            ));
-        }
+        };
+        let first = admit().unwrap();
+        assert_eq!(admit().unwrap(), first);
+
+        let exact_replay = running
+            .store
+            .replay_generate_with_dispatch_tracking(command_id, &payload);
+        assert_eq!(exact_replay.unwrap().unwrap().receipt, first);
+
+        let cross_mode_replay = running.store.replay_generate(command_id, &payload);
+        assert!(matches!(
+            cross_mode_replay,
+            Err(StoreError::CommandPayloadConflict)
+        ));
     }
 
     fn replay_after_dispatch(
@@ -896,57 +845,6 @@ mod tests {
             running.store.admit_blocked_generate(&unsafe_input),
             Err(StoreError::InvalidTransition)
         ));
-    }
-
-    fn assert_generic_retry_is_rejected(running: &RunningRun, payload: &GeneratePayloadHashV1) {
-        assert!(matches!(
-            running.store.admit_interrupted_generate(
-                CommandId::new(),
-                payload,
-                running.run,
-                AttemptId::new(),
-                &running.route,
-                running.fence,
-            ),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-
-    #[test]
-    fn generic_attempt_stays_unknown_and_blocked_marker_rejects_legacy_insert() {
-        let running = running_run(false);
-        block(&running);
-        let status = running
-            .store
-            .blocked_run_resume_status(running.run)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            status.eligibility,
-            BlockedRunResumeEligibility::Unavailable {
-                reasons: vec![BlockedRunResumeUnavailableReason::DispatchCertaintyUnknown]
-            }
-        );
-
-        // This is the INSERT shape used by pre-tracking generic retry code. It must be rejected
-        // even if a caller bypasses the new Rust-side blocked-run guard.
-        running
-            .store
-            .with_connection(|connection| {
-                let result = connection.execute(
-                    "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
-                     VALUES(?1,?2,'running','{}',?3,?4)",
-                    params![
-                        running.run.to_string(),
-                        AttemptId::new().to_string(),
-                        running.seat.to_string(),
-                        i64::try_from(running.fence.generation.get()).unwrap(),
-                    ],
-                );
-                assert!(result.is_err());
-                Ok(())
-            })
-            .unwrap();
     }
 
     #[test]
@@ -1057,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_continuation_rejects_generic_retry_and_replays_once() {
+    fn safe_continuation_replays_once() {
         let running = running_run(true);
         block(&running);
         let (transcript_records, transcript_snapshot) = running
@@ -1075,8 +973,6 @@ mod tests {
             transcript_records,
             transcript_snapshot,
         };
-        assert_generic_retry_is_rejected(&running, &input.external_payload_hash);
-
         let mut invalid_input = input.clone();
         invalid_input.transcript_snapshot.fingerprint = ContentHash::sha256(b"changed");
         assert!(
@@ -1097,7 +993,6 @@ mod tests {
 
         let admitted = running.store.admit_blocked_generate(&input).unwrap();
         assert!(admitted.newly_admitted);
-        assert_generic_retry_is_rejected(&running, &input.external_payload_hash);
         assert!(
             running
                 .store

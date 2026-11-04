@@ -24,48 +24,14 @@ fn retry_receipt_hash(
 }
 
 impl Store {
-    /// Atomically admits a fresh Generate command as a retry of an interrupted run.
-    ///
-    /// The caller must acquire a fresh owner generation first. The retry command is recorded with
-    /// the external Generate payload hash and its own `(run, attempt)` association, so it cannot
-    /// conflict with the original Generate command or a `start_attempt` receipt.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is already bound to a
-    /// different payload, [`StoreError::InvalidTransition`] if the run is not retryable, or a
-    /// fence/database error if the retry cannot be committed.
-    #[allow(clippy::too_many_arguments)]
-    pub fn admit_interrupted_generate(
-        &self,
-        command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
-        run: RunId,
-        attempt: AttemptId,
-        route: &AttemptRouteSnapshot,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.admit_interrupted_generate_pinned(
-            command_id,
-            external_payload_hash,
-            run,
-            attempt,
-            route,
-            fence,
-            None,
-            false,
-        )
-    }
-
     /// Atomically admits a Runtime-instrumented retry of an interrupted run.
     ///
     /// This creates the attempt with `not_dispatched` in the admission transaction. Runtime must
-    /// durably mark possible dispatch before every provider stream. Generic callers should use
-    /// [`Self::admit_interrupted_generate`], which leaves certainty unknown.
+    /// durably mark possible dispatch before every provider stream.
     ///
     /// # Errors
-    /// Returns the same command, run-state, owner-fence, route, and persistence errors as
-    /// [`Self::admit_interrupted_generate`].
+    /// Returns a payload conflict for changed replay inputs, an invalid transition when the run is
+    /// not retryable, or an owner-fence/database error.
     #[allow(clippy::too_many_arguments)]
     pub fn admit_interrupted_generate_with_dispatch_tracking(
         &self,
@@ -84,45 +50,14 @@ impl Store {
             route,
             fence,
             None,
-            true,
-        )
-    }
-
-    /// Retries only the exact interrupted attempt associated with the supplied decision pin.
-    ///
-    /// The complete immutable pin is bound to the command receipt. Replays precede current-stop
-    /// validation; first admission validates the pin and starts the attempt in one transaction.
-    ///
-    /// # Errors
-    /// Returns a payload conflict for changed replay inputs, or an invalid transition for a stale
-    /// or mismatched decision pin. Fence and database errors are returned unchanged.
-    #[allow(clippy::too_many_arguments)]
-    pub fn admit_interrupted_generate_for_decision(
-        &self,
-        command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
-        pin: &InterruptedRunDecisionLink,
-        attempt: AttemptId,
-        route: &AttemptRouteSnapshot,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.admit_interrupted_generate_pinned(
-            command_id,
-            external_payload_hash,
-            pin.run,
-            attempt,
-            route,
-            fence,
-            Some(pin),
-            false,
         )
     }
 
     /// Decision-pinned interrupted retry for Runtime's dispatch-instrumented provider path.
     ///
     /// # Errors
-    /// Returns the same decision-pin, command, run-state, owner-fence, and persistence errors as
-    /// [`Self::admit_interrupted_generate_for_decision`].
+    /// Returns a payload conflict for changed replay inputs, an invalid transition for a stale
+    /// or mismatched decision pin, or a fence/database error.
     #[allow(clippy::too_many_arguments)]
     pub fn admit_interrupted_generate_for_decision_with_dispatch_tracking(
         &self,
@@ -141,7 +76,6 @@ impl Store {
             route,
             fence,
             Some(pin),
-            true,
         )
     }
 
@@ -155,9 +89,8 @@ impl Store {
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
         pin: Option<&InterruptedRunDecisionLink>,
-        dispatch_tracking: bool,
     ) -> Result<CommitReceipt, StoreError> {
-        let receipt_hash = retry_receipt_hash(external_payload_hash, pin, dispatch_tracking)?;
+        let receipt_hash = retry_receipt_hash(external_payload_hash, pin, true)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -200,7 +133,7 @@ impl Store {
                 route,
                 AttemptAdmission {
                     fence,
-                    initial_dispatch_certainty: dispatch_tracking.then_some("not_dispatched"),
+                    initial_dispatch_certainty: Some("not_dispatched"),
                 },
                 &receipt_hash,
             )?;
