@@ -122,6 +122,10 @@ fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock
         .collect()
 }
 
+fn is_prompt_command(text: &str) -> bool {
+    text.trim_start().starts_with('/')
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSelection {
     project: ProjectId,
@@ -818,7 +822,12 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
     ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_instruction(seat, text, None)
+        let instruction = if is_prompt_command(&text) {
+            Some(self.expand_prompt_command(&text).await?.instruction_layer)
+        } else {
+            None
+        };
+        self.send_seat_message_with_instruction(seat, text, instruction)
             .await
     }
 

@@ -2,7 +2,7 @@ use self::fixtures::ComposerStartFixture;
 use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, RuntimeHost,
-    routine_target_guidance,
+    is_prompt_command, message_blocks, routine_target_guidance,
 };
 use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
@@ -19,6 +19,28 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+#[test]
+fn seat_prompt_command_expansion_precedes_the_preserved_invocation() {
+    let invocation = "  /review src/main.rs";
+    assert!(is_prompt_command(invocation));
+    assert!(!is_prompt_command("Please review src/main.rs"));
+
+    assert_eq!(
+        message_blocks(
+            Some("<hull-command name=\"/review\">Review this file</hull-command>".into()),
+            invocation.to_owned(),
+        ),
+        vec![
+            ContentBlock::Text {
+                text: "<hull-command name=\"/review\">Review this file</hull-command>".into(),
+            },
+            ContentBlock::Text {
+                text: invocation.to_owned(),
+            },
+        ]
+    );
+}
 
 #[path = "fixtures.rs"]
 mod fixtures;
