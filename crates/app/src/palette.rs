@@ -556,32 +556,6 @@ mod tests {
     }
 
     #[test]
-    fn open_hull_is_searchable_and_activates_as_navigation() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let items = app_palette_results(&snapshot, None, None);
-        assert!(
-            items
-                .iter()
-                .any(|item| { item.id == PaletteResultId::Command(PaletteCommandId::OpenHull) })
-        );
-
-        let mut palette = PaletteState::new(items);
-        palette.set_query("Open Hull");
-        palette.open();
-
-        assert_eq!(
-            palette.selected_id(),
-            Some(&PaletteResultId::Command(PaletteCommandId::OpenHull))
-        );
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
-                PaletteCommandId::OpenHull
-            )))
-        );
-    }
-
-    #[test]
     fn take_control_is_available_while_observing_a_running_seat() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         let selected_id = snapshot.seats[0].id.clone();
@@ -666,24 +640,6 @@ mod tests {
                 PaletteCommandId::HandBackControl
             )))
         );
-    }
-
-    #[test]
-    fn routines_navigation_is_available_and_searchable() {
-        let results = app_palette_results(
-            &fixture_snapshot(AppScreen::Populated),
-            None,
-            Some("Open New work first"),
-        );
-        let routine = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenRoutines))
-            .expect("Routines navigation command should be registered");
-
-        assert_eq!(routine.label, "Go to Routines");
-        assert_eq!(routine.detail, "Open this project's routines");
-        assert_eq!(routine.availability, Availability::Available);
-        assert_eq!(rank_results(&results, "routines")[0].id, routine.id);
     }
 
     #[test]

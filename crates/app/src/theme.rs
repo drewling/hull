@@ -446,17 +446,13 @@ mod tests {
     }
 
     #[test]
-    fn dark_titlebar_text_token_has_readable_contrast_on_both_surfaces() {
+    fn dark_text_tokens_meet_minimum_contrast_on_all_surfaces() {
         let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-
-        assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
-        assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
-    }
-
-    #[test]
-    fn dark_faint_and_accent_text_meet_minimum_contrast_on_all_surfaces() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-        let text_tokens = [("faint text", dark.text_faint), ("accent", dark.accent)];
+        let text_tokens = [
+            ("text", dark.text),
+            ("faint text", dark.text_faint),
+            ("accent", dark.accent),
+        ];
         let surfaces = [
             ("background", dark.bg),
             ("surface", dark.surface),
