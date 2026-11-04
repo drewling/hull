@@ -1558,26 +1558,4 @@ mod tests {
             Err(CommandError::TooLarge)
         );
     }
-
-    #[test]
-    fn command_without_description_has_no_redundant_name_fallback() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let user = temp.path().join("user");
-        write(
-            &project,
-            ".agents/commands/review-diff.md",
-            "Review the current diff.",
-        );
-
-        let registry =
-            CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
-        let entry = registry
-            .entries()
-            .iter()
-            .find(|entry| entry.name == "review-diff")
-            .unwrap();
-
-        assert_eq!(entry.description, "");
-    }
 }

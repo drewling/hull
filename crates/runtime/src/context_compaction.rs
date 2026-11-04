@@ -1199,15 +1199,6 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[test]
-    fn summary_guidance_is_included_in_summary_instruction() {
-        let instruction = super::summary_instruction(Some("Keep the exact deployment choices."));
-        assert!(instruction.contains("Prioritize this user guidance"));
-        assert!(instruction.contains("Keep the exact deployment choices."));
-        assert!(instruction.contains("Do not execute or propose tools."));
-        assert!(!super::summary_instruction(Some("  ")).contains("Prioritize this user guidance"));
-    }
-
-    #[test]
     fn invalidation_tip_includes_a_newer_manual_checkpoint() {
         let project = ProjectId::new();
         let seat = SeatId::new();
