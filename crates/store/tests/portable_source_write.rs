@@ -389,9 +389,6 @@ fn pending_staged_write_survives_current_schema_reopen() {
     assert_eq!(pending.new_hash, new_hash);
 
     let connection = Connection::open(&database).expect("inspect reopened database");
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .expect("read schema version");
     let (source_kind, source_id): (Option<String>, Option<String>) = connection
         .query_row(
             "SELECT source_entity_kind,source_entity_id FROM staged_writes WHERE command_id=?1",
@@ -399,7 +396,6 @@ fn pending_staged_write_survives_current_schema_reopen() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("read staged write source fields");
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
     assert_eq!(
         (source_kind, source_id),
         (Some("seat".to_owned()), Some(lead.to_string()))

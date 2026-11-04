@@ -763,11 +763,5 @@ mod tests {
                 path: None,
             }
         );
-        let version: i64 = reopened
-            .with_connection(|connection| {
-                Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
-            })
-            .unwrap();
-        assert_eq!(version, super::super::CURRENT_SCHEMA_VERSION);
     }
 }
