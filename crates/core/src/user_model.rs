@@ -236,29 +236,10 @@ mod tests {
         let mut input = episode_input();
         input.trust = EvidenceTrust::AgentInference;
         assert!(EvidenceEpisode::new(input).is_err());
-        let mut input = episode_input();
-        input.trust = EvidenceTrust::ImportedAttributed;
-        assert!(EvidenceEpisode::new(input).is_err());
         let episode = EvidenceEpisode::new(episode_input()).unwrap();
         let mut encoded = serde_json::to_value(episode).unwrap();
         encoded["situation"] = serde_json::Value::String(String::new());
         assert!(serde_json::from_value::<EvidenceEpisode>(encoded).is_err());
-    }
-
-    #[test]
-    fn imported_attributed_episodes_remain_readable() {
-        let mut input = episode_input();
-        input.actor = Actor::System;
-        input.trust = EvidenceTrust::ImportedAttributed;
-        input.origin_event = None;
-        let episode = EvidenceEpisode::new_imported_attributed(input).unwrap();
-
-        let encoded = serde_json::to_value(&episode).unwrap();
-        assert_eq!(encoded["trust"], "ImportedAttributed");
-        assert_eq!(
-            serde_json::from_value::<EvidenceEpisode>(encoded).unwrap(),
-            episode
-        );
     }
 
     #[test]

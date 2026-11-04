@@ -86,7 +86,6 @@ struct RewriteEvidence<'a> {
 enum EvidenceTrustName {
     ExplicitUser,
     ObservedUserChoice,
-    ImportedAttributed,
     AgentInference,
 }
 
@@ -431,9 +430,6 @@ fn encode_evidence(episodes: &[EvidenceEpisode]) -> Result<String, RuntimeError>
                 hull_core::EvidenceTrust::ExplicitUser => EvidenceTrustName::ExplicitUser,
                 hull_core::EvidenceTrust::ObservedUserChoice => {
                     EvidenceTrustName::ObservedUserChoice
-                }
-                hull_core::EvidenceTrust::ImportedAttributed => {
-                    EvidenceTrustName::ImportedAttributed
                 }
                 hull_core::EvidenceTrust::AgentInference => EvidenceTrustName::AgentInference,
             },
