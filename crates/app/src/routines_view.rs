@@ -1112,6 +1112,7 @@ impl RoutinesView {
                     definition,
                 };
                 view.pending_author = None;
+                view.mutation_busy = false;
                 view.submit_command(PendingCommand::Create(input), cx);
             });
         })
@@ -1283,9 +1284,21 @@ mod tests {
             if idle {
                 return;
             }
+            let status = window.update(|_, cx| {
+                let view = view.read(cx);
+                format!(
+                    "loading={}, mutation_busy={}, pending_author={}, pending_command={}, rows={}, load_error={}",
+                    view.state.loading,
+                    view.mutation_busy,
+                    view.pending_author.is_some(),
+                    view.pending_command.is_some(),
+                    view.state.rows.len(),
+                    view.state.error,
+                )
+            });
             assert!(
                 std::time::Instant::now() < deadline,
-                "routine view did not finish its load and mutation"
+                "routine view did not finish: {status}"
             );
         }
     }
@@ -1357,6 +1370,113 @@ mod tests {
             run_now_blocked_reason(false, true),
             Some("A Run now request is already queued for this routine.")
         );
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
+    )]
+    fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
+        use std::collections::HashMap;
+
+        use hull_core::{CommandId, ProjectId, SeatId};
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+        let root = tempfile::tempdir().expect("test data directory");
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("routines-fresh.sqlite")).expect("fresh test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Fresh routine test".to_owned(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Worker".to_owned(),
+                role: "worker".to_owned(),
+            }))
+            .expect("test seat");
+
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Fresh routine test",
+        );
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            let shell = cx.new(|cx| {
+                crate::shell::AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::AppSnapshot::loading(
+                            "Fresh routine test".to_owned(),
+                        )),
+                        capture_decision: None,
+                        capture_answered: false,
+                    },
+                )
+            });
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                shell.downgrade(),
+                window,
+                cx,
+            )
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        wait_for_routine_view_idle(&executor, window, &view);
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_editor(None, window, cx);
+                view.outcome_input.update(cx, |input, cx| {
+                    input.set_value("Daily check-in", window, cx);
+                });
+                view.instruction_input.update(cx, |input, cx| {
+                    input.set_value("Review the team's progress", window, cx);
+                });
+                view.time_input.update(cx, |input, cx| {
+                    input.set_value("09:00", window, cx);
+                });
+                view.weekly = Some(false);
+                view.begin_save(window, cx);
+            });
+        });
+
+        wait_for_routine_view_idle(&executor, window, &view);
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.state.rows.len(), 1);
+            assert_eq!(view.state.rows[0].work.outcome, "Daily check-in");
+            assert!(view.pending_command.is_none());
+            assert!(view.pending_author.is_none());
+            assert!(view.mutation_error.is_none());
+        });
     }
 
     #[gpui::test]
