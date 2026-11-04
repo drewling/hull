@@ -20,7 +20,7 @@ The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can st
 ## Mini-requirements
 
 1. New `hull` binary (crate `hull-cli`, or a bin in `hull-runtime`, whichever adds fewer dependencies) that calls the same command and query facade the app uses. No logic duplicated from the app.
-2. Commands: `hull run` (start the runtime headless, honor idle shutdown and wake), `hull seats` (list with live status), `hull seat <id> [transcript|send|stop]`, `hull projects`, `hull inbox` (list and answer), `hull status`. `--json` on every command.
+2. Commands: `hull run` (start the runtime headless, honor idle shutdown and wake), `hull seats` (list with live status), `hull seat <id> [transcript|send]`, `hull projects`, `hull inbox` (list and answer), `hull status`. `--json` on every command.
 3. Respects the typing guard: `send` into a seat a human is operating is held, same as automatic messages.
 4. Same persistence and resume as the app: kill -9 `hull run`, restart, seats resume.
 5. At least one end-to-end test drives a seat through the CLI against the fake provider, and the app and CLI share the facade tests.
