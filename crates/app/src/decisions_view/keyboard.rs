@@ -77,11 +77,6 @@ impl DecisionsView {
                 let context = InboxKeyContext {
                     detail_open: self.detail_open,
                     can_snooze: self.state.can_answer(),
-                    proposal_action: if self.current_proposal_is_actionable() {
-                        InboxActionAvailability::Available
-                    } else {
-                        InboxActionAvailability::Unavailable
-                    },
                 };
                 let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
                     InboxKeyAction::Unhandled
@@ -222,7 +217,6 @@ pub(super) enum InboxKeyAction {
     Dictate,
     AcceptSelected,
     AnswerSelected,
-    RejectSelected,
     Retry,
     Unhandled,
 }
@@ -282,7 +276,6 @@ pub(super) struct InboxKeyRoutingContext {
     pub(super) input_state: InboxKeyInputState,
     pub(super) detail_open: bool,
     pub(super) answer_action: InboxActionAvailability,
-    pub(super) proposal_action: InboxActionAvailability,
     pub(super) retry_action: InboxActionAvailability,
     pub(super) choice_key: InboxChoiceKey,
 }
@@ -294,7 +287,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
         input_state,
         detail_open,
         answer_action,
-        proposal_action,
         retry_action,
         choice_key,
     } = context;
@@ -307,12 +299,7 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
         }
         return InboxKeyRoute::PassThrough;
     }
-    if input_state == InboxKeyInputState::Held
-        && matches!(
-            named_action,
-            Some(InboxKeyAction::RejectSelected | InboxKeyAction::Retry)
-        )
-    {
+    if input_state == InboxKeyInputState::Held && named_action == Some(InboxKeyAction::Retry) {
         return InboxKeyRoute::PassThrough;
     }
     if input_state == InboxKeyInputState::Plain
@@ -357,13 +344,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
                 InboxKeyRoute::PassThrough
             };
         }
-        Some(InboxKeyAction::RejectSelected) => {
-            return if proposal_action == InboxActionAvailability::Available {
-                InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
-            } else {
-                InboxKeyRoute::PassThrough
-            };
-        }
         Some(InboxKeyAction::Retry) => {
             return if retry_action == InboxActionAvailability::Available {
                 InboxKeyRoute::Action(InboxKeyAction::Retry)
@@ -397,7 +377,6 @@ pub(super) enum InboxActionAvailability {
 pub(super) struct InboxKeyContext {
     pub(super) detail_open: bool,
     pub(super) can_snooze: bool,
-    pub(super) proposal_action: InboxActionAvailability,
 }
 
 pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
@@ -406,9 +385,6 @@ pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyA
         "j" | "down" => InboxKeyAction::MoveSelection(1),
         "k" | "up" => InboxKeyAction::MoveSelection(-1),
         "h" if context.can_snooze => InboxKeyAction::Snooze,
-        "enter" if context.proposal_action == InboxActionAvailability::Available => {
-            InboxKeyAction::AcceptSelected
-        }
         _ => InboxKeyAction::Unhandled,
     }
 }
@@ -453,20 +429,8 @@ pub(super) fn named_inbox_key_action(
         ),
         (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
         (crate::keymap::ActionId::Dictate, InboxKeyAction::Dictate),
-        (
-            crate::keymap::ActionId::RejectInbox,
-            InboxKeyAction::RejectSelected,
-        ),
         (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
     ]
     .into_iter()
     .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
-}
-
-pub(super) fn proposal_action_is_available(
-    can_answer: bool,
-    transition_pending: bool,
-    transition_in_flight: bool,
-) -> bool {
-    can_answer && !transition_pending && !transition_in_flight
 }

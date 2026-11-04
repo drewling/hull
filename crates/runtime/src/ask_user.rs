@@ -1005,7 +1005,6 @@ mod tests {
                         value: hull_core::DecisionValue::Text("Apply".to_owned()),
                     },
                     proposal: None,
-                    model_proposal: None,
                     note: None,
                 },
                 fence: None,

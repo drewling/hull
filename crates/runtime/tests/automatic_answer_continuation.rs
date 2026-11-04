@@ -392,7 +392,6 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
                 answer: "Use the reversible option and continue".into(),
             },
             proposal: None,
-            model_proposal: None,
             note: Some("Routine work, reversible action, no external side effect".into()),
         },
         fence: None,

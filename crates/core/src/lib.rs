@@ -34,7 +34,7 @@ pub use ids::{
     EventCursor, EventId, EvidenceEpisodeId, Generation, HeldDeliveryId, InvalidGeneration,
     InvalidProviderCallId, MessageId, MissionId, ModelSourceId, OccurrenceId, PodId, ProjectId,
     ProviderCallId, QueueItemId, RigId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp,
-    TodoItemId, ToolCallId, UserModelId, UserModelProposalId, UserModelRevisionId, WakeId,
+    TodoItemId, ToolCallId, UserModelId, UserModelRevisionId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -70,12 +70,9 @@ pub use usage::{
 };
 pub use user_model::{
     BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, EvidenceEpisode,
-    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelProposalAnswer,
-    ModelProposalConfidence, ModelProposalContent, ModelProposalInput, ModelProposalPin,
-    ModelProposalReplayKey, ModelProposalRevision, ModelProposalStatus, ModelRevision, ModelScope,
-    ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
-    UserModelEvent, UserModelProposal, UserModelRevision, UserModelRevisionInput,
-    UserModelValueError,
+    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension, ModelRevision,
+    ModelScope, ModelSource, ModelStateRevision, SourcePermissions, SourceStatus, UserModelChange,
+    UserModelEvent, UserModelRevision, UserModelRevisionInput, UserModelValueError,
 };
 pub use voice::{
     AudioDisclosure, DraftRevision, InvalidTranscriptText, PcmChunk, PcmFormat, TranscribeError,

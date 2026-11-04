@@ -91,11 +91,9 @@ pub use context_compaction::{
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
     CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
-    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt,
-    DecisionNotification, DecisionNotificationEligibility, DecisionNotificationKind,
-    DecisionOutboxCursor, DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink,
-    ProposalTerminalTransition, RecordDecisionModelProposalInput, StopRunWithDecisionInput,
-    TransitionDecisionModelProposalInput,
+    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionNotification,
+    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
+    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
 pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,

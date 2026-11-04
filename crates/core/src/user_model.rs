@@ -4,9 +4,8 @@
 //! provenance verification belong to later Store/Runtime seams.
 
 use crate::{
-    Actor, AttemptId, CommandId, DecisionId, DecisionOptionId, DecisionResponsePayload,
-    DecisionRevision, EventId, EvidenceEpisodeId, ModelSourceId, ProjectId, RunId, SourceRevision,
-    Timestamp, UserModelId, UserModelProposalId, UserModelRevisionId,
+    Actor, AttemptId, CommandId, EventId, EvidenceEpisodeId, ModelSourceId, ProjectId, RunId,
+    SourceRevision, Timestamp, UserModelId, UserModelRevisionId,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
@@ -22,9 +21,6 @@ const MAX_CONDITION_BYTES: usize = 512;
 const MAX_EVIDENCE_REFS: usize = 32;
 const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 const SUPPORTED_COUNTING_REVISION: u32 = 1;
-const MAX_PROPOSAL_BASIS_BYTES: usize = 2048;
-const MAX_PROPOSAL_SOURCES: usize = 100;
-const MAX_PROPOSAL_EVIDENCE: usize = 32;
 
 /// A model's owner-global or project-specific boundary.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -65,22 +61,18 @@ pub enum UserModelValueError {
 }
 
 mod belief_revision;
+mod controls;
 mod events;
 mod evidence;
-mod proposal;
 mod source;
 
 pub use belief_revision::{
     BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceCursor, ModelDimension,
     ModelRevision, ModelStateRevision, UserModelRevision, UserModelRevisionInput,
 };
+pub use controls::LearningControls;
 pub use events::{UserModelChange, UserModelEvent};
 pub use evidence::{EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust};
-pub use proposal::{
-    InvalidModelProposalRevision, LearningControls, ModelProposalAnswer, ModelProposalConfidence,
-    ModelProposalContent, ModelProposalInput, ModelProposalPin, ModelProposalReplayKey,
-    ModelProposalRevision, ModelProposalStatus, UserModelProposal,
-};
 pub use source::{ModelSource, SourcePermissions, SourceStatus};
 
 fn validate_text(

@@ -960,7 +960,6 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
                     value: DecisionValue::Text("Continue".into()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,

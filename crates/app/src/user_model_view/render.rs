@@ -343,8 +343,8 @@ impl UserModelView {
             ),
             switch(
                 "user-model-suggest",
-                "Suggest answers",
-                "Use this model to suggest Inbox answers.",
+                "Use model",
+                "Let Hull rebuild and use what it has learned.",
                 false,
                 &self.suggest_focus,
                 cx,
