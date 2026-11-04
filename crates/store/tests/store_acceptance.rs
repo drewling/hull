@@ -4,7 +4,7 @@ use hull_core::{
 };
 use hull_store::{
     AcquireSeatControlInput, CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    OwnerLease, RecoveryStart, ReleaseSeatControlInput, RequestSeatControlInput, Store, StoreError,
+    OwnerLease, ReleaseSeatControlInput, RequestSeatControlInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -24,10 +24,7 @@ fn test_acquire_owner(
     expires_at: Timestamp,
 ) -> Result<OwnerLease, StoreError> {
     ensure_test_seat(store, project, seat)?;
-    let permit = store.begin_project_operation(project)?;
-    let lease = store.acquire_owner(seat, holder, expires_at, &permit.as_ref())?;
-    permit.complete_without_generation(store)?;
-    Ok(lease)
+    store.acquire_owner(project, seat, holder, expires_at)
 }
 
 fn test_release_owner(
@@ -36,9 +33,7 @@ fn test_release_owner(
     fence: hull_core::OwnerFence,
     holder: &str,
 ) -> Result<(), StoreError> {
-    let permit = store.begin_project_operation(project)?;
-    store.release_owner(fence, holder, &permit.as_ref())?;
-    permit.complete_without_generation(store)
+    store.release_owner(project, fence, holder)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -53,8 +48,7 @@ fn test_set_seat_lifecycle(
     source_revision: hull_core::SourceRevision,
     fence: hull_core::OwnerFence,
 ) -> Result<CommitReceipt, StoreError> {
-    let operation = store.begin_project_operation(project)?;
-    let result = store.set_seat_lifecycle(
+    store.set_seat_lifecycle(
         command_id,
         project,
         seat,
@@ -63,10 +57,7 @@ fn test_set_seat_lifecycle(
         last_activity_utc,
         source_revision,
         fence,
-        &operation.as_ref(),
-    );
-    operation.complete_without_generation(store)?;
-    result
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -82,8 +73,7 @@ fn test_set_seat_lifecycle_checked(
     fence: hull_core::OwnerFence,
     preconditions: hull_store::LifecyclePreconditions,
 ) -> Result<CommitReceipt, StoreError> {
-    let operation = store.begin_project_operation(project)?;
-    let result = store.set_seat_lifecycle_checked(
+    store.set_seat_lifecycle_checked(
         command_id,
         project,
         seat,
@@ -93,10 +83,7 @@ fn test_set_seat_lifecycle_checked(
         source_revision,
         fence,
         preconditions,
-        &operation.as_ref(),
-    );
-    operation.complete_without_generation(store)?;
-    result
+    )
 }
 
 fn test_defer_wake(
@@ -108,18 +95,14 @@ fn test_defer_wake(
     next_attempt_at: Timestamp,
     failure: hull_store::WakeFailure,
 ) -> Result<CommitReceipt, StoreError> {
-    let operation = store.begin_project_operation(project)?;
-    let result = store.defer_wake(
+    store.defer_wake(
         command_id,
         project,
         wake,
         expected_revision,
         next_attempt_at,
         failure,
-        &operation.as_ref(),
-    );
-    operation.complete_without_generation(store)?;
-    result
+    )
 }
 
 fn test_stop_wake(
@@ -130,28 +113,15 @@ fn test_stop_wake(
     expected_revision: u64,
     reason: hull_store::WakeStopReason,
 ) -> Result<CommitReceipt, StoreError> {
-    let operation = store.begin_project_operation(project)?;
-    let result = store.stop_wake(
-        command_id,
-        project,
-        wake,
-        expected_revision,
-        reason,
-        &operation.as_ref(),
-    );
-    operation.complete_without_generation(store)?;
-    result
+    store.stop_wake(command_id, project, wake, expected_revision, reason)
 }
 
 fn test_mark_wake_delivered(
     store: &Store,
     wake: hull_core::WakeId,
-    project: ProjectId,
+    _project: ProjectId,
 ) -> Result<(), StoreError> {
-    let operation = store.begin_project_operation(project)?;
-    let result = store.mark_wake_delivered(wake, &operation.as_ref());
-    operation.complete_without_generation(store)?;
-    result
+    store.mark_wake_delivered(wake)
 }
 
 fn test_claim_wake(
@@ -163,29 +133,7 @@ fn test_claim_wake(
     now: Timestamp,
     expires_at: Timestamp,
 ) -> Result<hull_store::WakeClaim, StoreError> {
-    if let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project)? {
-        store.finish_project_recovery(recovery)?;
-    }
-    let operation = store.begin_project_operation(project)?;
-    let result = store.claim_wake(
-        command_id,
-        project,
-        wake,
-        holder,
-        now,
-        expires_at,
-        &operation.as_ref(),
-    );
-    match result {
-        Ok(claim) => {
-            operation.complete_without_generation(store)?;
-            Ok(claim)
-        }
-        Err(error) => {
-            operation.complete_without_generation(store)?;
-            Err(error)
-        }
-    }
+    store.claim_wake(command_id, project, wake, holder, now, expires_at)
 }
 
 fn test_set_human_control_lease(
@@ -196,276 +144,7 @@ fn test_set_human_control_lease(
     expected_revision: u64,
     lease: Option<HumanControlLease>,
 ) -> Result<CommitReceipt, StoreError> {
-    if let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project)? {
-        store.finish_project_recovery(recovery)?;
-    }
-    let operation = store.begin_project_operation(project)?;
-    let receipt = store.set_human_control_lease(
-        command_id,
-        project,
-        seat,
-        expected_revision,
-        lease,
-        &operation.as_ref(),
-    )?;
-    operation.complete_without_generation(store)?;
-    Ok(receipt)
-}
-
-#[test]
-fn owner_lease_mutations_reject_a_permit_from_another_project() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project_a = ProjectId::new();
-    let project_b = ProjectId::new();
-    let seat_b = SeatId::new();
-    store
-        .create_project(CommandId::new(), project_a, "Project A")
-        .unwrap();
-    store
-        .create_project(CommandId::new(), project_b, "Project B")
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project_b, seat_b, "Seat B", "worker")
-        .unwrap();
-
-    let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-    let owner_lease = test_acquire_owner(&store, project_b, seat_b, "owner-b", expiry).unwrap();
-    let permit_a = store.begin_project_operation(project_a).unwrap();
-    let operation_a = permit_a.as_ref();
-    assert!(matches!(
-        store.acquire_owner(seat_b, "wrong-project", expiry, &operation_a),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    assert!(matches!(
-        store.renew_owner(owner_lease.fence, "owner-b", expiry, &operation_a),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    assert!(matches!(
-        store.release_owner(owner_lease.fence, "owner-b", &operation_a),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-
-    // A failed scoped mutation leaves the original project permit usable for its owner cleanup.
-    permit_a.complete_without_generation(&store).unwrap();
-    test_release_owner(&store, project_b, owner_lease.fence, "owner-b").unwrap();
-}
-
-#[test]
-fn human_control_receipts_cannot_be_replayed_with_another_project_permit() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project_a = ProjectId::new();
-    let project_b = ProjectId::new();
-    let seat_b = SeatId::new();
-    store
-        .create_project(CommandId::new(), project_a, "Project A")
-        .unwrap();
-    store
-        .create_project(CommandId::new(), project_b, "Project B")
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project_b, seat_b, "Seat B", "worker")
-        .unwrap();
-
-    let owner = test_acquire_owner(
-        &store,
-        project_b,
-        seat_b,
-        "owner-b",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap();
-    let command_id = CommandId::new();
-    let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-    let lease = HumanControlLease {
-        project: project_b,
-        seat: seat_b,
-        generation: owner.fence.generation,
-        control_revision: 1,
-        expires_at: expiry,
-    };
-    test_set_human_control_lease(
-        &store,
-        command_id,
-        project_b,
-        seat_b,
-        0,
-        Some(lease.clone()),
-    )
-    .unwrap();
-
-    let permit_a = store.begin_project_operation(project_a).unwrap();
-    assert!(matches!(
-        store.set_human_control_lease(
-            command_id,
-            project_b,
-            seat_b,
-            0,
-            Some(lease),
-            &permit_a.as_ref(),
-        ),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    permit_a.complete_without_generation(&store).unwrap();
-}
-
-#[test]
-fn human_control_revocation_cannot_reopen_automatic_work_during_recovery() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("human-control-close.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    store
-        .create_project(CommandId::new(), project, "Human control close")
-        .unwrap();
-    ensure_test_seat(&store, project, seat).unwrap();
-    let owner = test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "human-control-owner",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap();
-
-    let lease = HumanControlLease {
-        project,
-        seat,
-        generation: owner.fence.generation,
-        control_revision: 1,
-        expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    };
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_ref = operation.as_ref();
-    store
-        .set_human_control_lease(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            Some(lease.clone()),
-            &operation_ref,
-        )
-        .expect("an active operation may add a pause marker");
-
-    drop(operation);
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("abandoned permit should leave a retryable recovery close");
-    };
-    let revoke_command = CommandId::new();
-    assert!(matches!(
-        store.set_human_control_lease(revoke_command, project, seat, 1, None, &operation_ref,),
-        Err(StoreError::RecoveryInProgress)
-    ));
-    assert_eq!(
-        store
-            .human_control_lease(project, seat, Timestamp::now())
-            .unwrap(),
-        Some(lease)
-    );
-
-    recovery.finish(&store).unwrap();
-
-    let retry = store.begin_project_operation(project).unwrap();
-    store
-        .set_human_control_lease(revoke_command, project, seat, 1, None, &retry.as_ref())
-        .expect("the denied command must not have left a receipt");
-    retry.complete_without_generation(&store).unwrap();
-    assert!(
-        store
-            .human_control_lease(project, seat, Timestamp::now())
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[test]
-fn wake_claim_receipts_cannot_be_replayed_with_another_project_permit() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project_a = ProjectId::new();
-    let project_b = ProjectId::new();
-    let source_seat = SeatId::new();
-    let target_seat = SeatId::new();
-    store
-        .create_project(CommandId::new(), project_a, "Project A")
-        .unwrap();
-    store
-        .create_project(CommandId::new(), project_b, "Project B")
-        .unwrap();
-    store
-        .create_seat(
-            CommandId::new(),
-            project_b,
-            source_seat,
-            "Source B",
-            "worker",
-        )
-        .unwrap();
-    store
-        .create_seat(
-            CommandId::new(),
-            project_b,
-            target_seat,
-            "Target B",
-            "worker",
-        )
-        .unwrap();
-    let task = hull_core::TaskId::new();
-    let source_item = hull_core::QueueItemId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project_b,
-            task,
-            "Wake replay task",
-            source_item,
-            source_seat,
-        )
-        .unwrap();
-    let owner = test_acquire_owner(
-        &store,
-        project_b,
-        source_seat,
-        "owner-b",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap();
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            source_item,
-            hull_core::QueueItemId::new(),
-            source_seat,
-            target_seat,
-            owner.fence,
-        )
-        .unwrap();
-    let wake = store.pending_wakes(project_b).unwrap()[0].id;
-    let command_id = CommandId::new();
-    let now = Timestamp::now();
-    let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
-    test_claim_wake(
-        &store, command_id, project_b, wake, "target-b", now, expires_at,
-    )
-    .unwrap();
-
-    let permit_a = store.begin_project_operation(project_a).unwrap();
-    assert!(matches!(
-        store.claim_wake(
-            command_id,
-            project_b,
-            wake,
-            "target-b",
-            now,
-            expires_at,
-            &permit_a.as_ref(),
-        ),
-        Err(StoreError::InvalidOperationPermit)
-    ));
-    permit_a.complete_without_generation(&store).unwrap();
+    store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
 }
 
 fn create_control_seat(store: &Store) -> (ProjectId, SeatId) {
