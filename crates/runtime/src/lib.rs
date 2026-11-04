@@ -192,11 +192,11 @@ pub use hull_store::{
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
-    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    QueueItemState, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -2200,6 +2200,8 @@ impl Runtime {
             let mut completed =
                 provider_error.is_none() && (!loop_stop_requested || awaiting_user_answer);
             let mut finalization_error = None;
+            let mut final_assistant_artifact = None;
+            let mut source_work_item = None;
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
@@ -2329,7 +2331,7 @@ impl Runtime {
                         text: final_text.clone(),
                     }],
                 );
-                if let Err(error) = self
+                match self
                     .persist_transcript(
                         project,
                         run,
@@ -2341,8 +2343,11 @@ impl Runtime {
                     )
                     .await
                 {
-                    completed = false;
-                    finalization_error = Some(error);
+                    Ok(artifact) => final_assistant_artifact = Some(artifact),
+                    Err(error) => {
+                        completed = false;
+                        finalization_error = Some(error);
+                    }
                 }
             }
             if completed
@@ -2410,6 +2415,37 @@ impl Runtime {
                 {
                     completed = false;
                     finalization_error.get_or_insert(error);
+                }
+            }
+
+            if completed
+                && finalization_error.is_none()
+                && final_assistant_artifact.is_some()
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+                && !loop_stop_requested
+                && !max_turns_stop_requested
+                && !blocked_predispatch_failure
+                && !awaiting_user_answer
+                && !cancellation.is_cancelled()
+                && let Some(evidence) = final_assistant_artifact
+            {
+                match generation_finalization::source_work_to_complete(
+                    self,
+                    project,
+                    context.task,
+                    run,
+                    attempt,
+                    lease.fence,
+                )
+                .await
+                {
+                    Ok(item) => source_work_item = item.map(|item| (item, evidence)),
+                    Err(error) => {
+                        completed = false;
+                        finalization_error.get_or_insert(error);
+                    }
                 }
             }
 
@@ -2503,6 +2539,30 @@ impl Runtime {
                 &active_run,
             )
             .await
+            {
+                finalization_error.get_or_insert(error);
+            }
+            if active_run.terminal_persisted.load(Ordering::Acquire)
+                && completed
+                && finalization_error.is_none()
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+                && !loop_stop_requested
+                && !max_turns_stop_requested
+                && !blocked_predispatch_failure
+                && !awaiting_user_answer
+                && !cancellation.is_cancelled()
+                && let Some((item, evidence)) = source_work_item
+                && let Err(error) = generation_finalization::complete_source_work(
+                    self,
+                    project,
+                    context.task,
+                    item,
+                    lease.fence,
+                    evidence,
+                )
+                .await
             {
                 finalization_error.get_or_insert(error);
             }

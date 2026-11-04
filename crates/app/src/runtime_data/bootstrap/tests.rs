@@ -8,7 +8,7 @@ use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
     ModelStateRevision, ProjectId, Scope, SeatId, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
-use hull_runtime::{ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
+use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
 use std::{
     fs,
     future::Future,
@@ -481,6 +481,92 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
+}
+
+#[test]
+fn completed_new_work_closes_only_its_project_obligation() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let other_project = ProjectId::new();
+        let other_owner = SeatId::new();
+        let other_task = TaskId::new();
+        let other_item = hull_core::QueueItemId::new();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: other_project,
+                name: "Other project".into(),
+                root: None,
+            })
+            .await
+            .unwrap();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: other_project,
+                seat: other_owner,
+                name: "Other owner".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateWork {
+                input: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task: other_task,
+                    scope: Scope::new(other_project, None, None).unwrap(),
+                    title: "Unrelated task".into(),
+                    outcome: "Remain pending".into(),
+                    done_condition: "Not run".into(),
+                    first_obligation: other_item,
+                    owner: other_owner,
+                    source_revision: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let plan = fixture.plan("Create todo.txt");
+        let task = plan.create.task;
+        let item = plan.create.first_obligation;
+        let started = match fixture
+            .data
+            .start_work_with_outcome(plan, None)
+            .await
+            .unwrap()
+        {
+            super::super::WorkStartOutcome::Started(started) => started,
+            super::super::WorkStartOutcome::Queued { .. } => panic!("work should start"),
+        };
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the provider run starts");
+        fixture.provider_release.notify_one();
+        started.completion.await.unwrap().unwrap();
+
+        let completed = fixture
+            .runtime
+            .work_snapshot(fixture.project, task, 10)
+            .await
+            .unwrap();
+        assert!(completed.obligations.iter().any(|obligation| {
+            obligation.id == item && obligation.state == hull_runtime::QueueItemState::Completed
+        }));
+        let unchanged = fixture
+            .runtime
+            .work_snapshot(other_project, other_task, 10)
+            .await
+            .unwrap();
+        assert!(unchanged.obligations.iter().any(|obligation| {
+            obligation.id == other_item && obligation.state == hull_runtime::QueueItemState::Pending
+        }));
+
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
 }
 
 #[test]

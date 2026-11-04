@@ -1,5 +1,8 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
-use hull_core::{AttemptId, AttemptState, CommandId, OwnerFence, RunId, RunState};
+use hull_core::{
+    ArtifactRef, AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, TaskId,
+};
+use hull_store::QueueItemState;
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
@@ -61,4 +64,84 @@ pub(super) async fn persist_terminal_state(
                 .store(true, std::sync::atomic::Ordering::Release);
         })
         .err()
+}
+
+pub(super) async fn source_work_to_complete(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+    fence: OwnerFence,
+) -> Result<Option<hull_core::QueueItemId>, RuntimeError> {
+    let snapshot = runtime.work_snapshot(project, task, 500).await?;
+    if snapshot.task != task
+        || snapshot.scope.project() != project
+        || snapshot.cancellation.is_some()
+        || snapshot.obligations.len() != 1
+    {
+        return Ok(None);
+    }
+    let Some(obligation) = snapshot.obligations.first() else {
+        return Ok(None);
+    };
+    if obligation.state != QueueItemState::Pending
+        || obligation.owner != fence.seat
+        || obligation.blocked_reason.is_some()
+    {
+        return Ok(None);
+    }
+
+    let source_item = match runtime
+        .store_call(move |store| store.run_source_obligation(run, attempt, fence))
+        .await
+    {
+        Ok(item) => item,
+        Err(RuntimeError::Store(hull_store::StoreError::WrongOwner)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(source_item.filter(|item| *item == obligation.id))
+}
+
+pub(super) async fn complete_source_work(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    item: hull_core::QueueItemId,
+    fence: OwnerFence,
+    evidence: ArtifactRef,
+) -> Result<(), RuntimeError> {
+    let snapshot = runtime.work_snapshot(project, task, 500).await?;
+    if snapshot.task != task
+        || snapshot.scope.project() != project
+        || snapshot.cancellation.is_some()
+        || snapshot.obligations.len() != 1
+    {
+        return Ok(());
+    }
+    let Some(obligation) = snapshot.obligations.iter().find(|entry| entry.id == item) else {
+        return Ok(());
+    };
+    if obligation.state == QueueItemState::Completed {
+        return Ok(());
+    }
+    if obligation.state != QueueItemState::Pending
+        || obligation.owner != fence.seat
+        || obligation.blocked_reason.is_some()
+    {
+        return Ok(());
+    }
+
+    runtime
+        .complete_work_with_evidence(
+            CommandId::new(),
+            project,
+            task,
+            item,
+            snapshot.revision,
+            fence,
+            vec![evidence],
+        )
+        .await?;
+    Ok(())
 }
