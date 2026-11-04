@@ -316,7 +316,7 @@ impl AppShell {
             });
         } else {
             self.new_work_notice =
-                Some("Connect to Runtime before using project commands".to_owned());
+                Some("Connect Hull before using project commands".to_owned());
             cx.notify();
         }
     }
