@@ -2,7 +2,8 @@ name: Rust CI
 
 # PRs get a fast fmt check. Every push to staging runs fmt, Clippy and tests on
 # the new head. Red files a rig queue item to the author seat of each PR that
-# landed since main. Green fast-forwards main to the exact SHA that was tested.
+# landed since main. Green fast-forwards main to the exact SHA that was tested; every push is queued
+# and tested, so main lands on the newest SHA that passed.
 # workflow_dispatch reruns the full check by hand (no promotion).
 on:
   pull_request:
@@ -14,9 +15,10 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # A newer PR push replaces the old PR run. Staging runs wait their turn so a
-  # busy day never cancels the run that would promote main.
+  # A newer PR push replaces the old PR run. Each staging push gets its own group
+  # (keyed by SHA) because GitHub keeps only one pending run per group and would
+  # drop the middle ones. The single runner then works through every push in turn.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,6 +55,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # PRs only prove the workspace compiles; Clippy and tests run on staging.
+      - name: Check the workspace compiles
+        if: github.event_name == 'pull_request'
+        run: cargo check --locked --workspace --all-targets
+
       - name: Run Clippy
         if: github.event_name != 'pull_request'
         run: |
@@ -70,6 +77,11 @@ jobs:
         if: github.event_name == 'push'
         run: |
           git fetch origin main
+          # A newer green run may already have moved main past this commit.
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "main already contains $GITHUB_SHA"
+            exit 0
+          fi
           git merge-base --is-ancestor origin/main "$GITHUB_SHA"
           git push origin "$GITHUB_SHA:refs/heads/main"
           rm -f "$HOME/.hull-ci-last-red"

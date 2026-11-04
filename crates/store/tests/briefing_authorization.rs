@@ -34,8 +34,6 @@ fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_st
         interval,
         actor: Actor::User,
         authorized_projects: Vec::new(),
-        cursor: None,
-        limit: 1,
     });
     assert!(matches!(empty, Err(StoreError::LimitExceeded)));
     assert_eq!(store.away_policy().unwrap(), policy_before);
@@ -50,8 +48,6 @@ fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_st
                 interval,
                 actor: Actor::User,
                 authorized_projects,
-                cursor: None,
-                limit: 1,
             })
             .unwrap();
         assert_eq!(page.items, Vec::new());
@@ -61,8 +57,6 @@ fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_st
         interval,
         actor: Actor::User,
         authorized_projects: (0..10_001).map(|_| ProjectId::new()).collect(),
-        cursor: None,
-        limit: 1,
     });
     assert!(matches!(over_limit, Err(StoreError::LimitExceeded)));
     assert_eq!(store.away_policy().unwrap(), policy_before);

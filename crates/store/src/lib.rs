@@ -48,13 +48,11 @@ mod project_lead_work;
 mod project_list_events;
 mod project_mutation;
 mod project_reads;
-mod project_recently_done;
 mod project_tree;
 mod project_work;
 mod receipts;
 mod routine;
 mod run_state;
-mod schema_migration;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
@@ -135,10 +133,6 @@ pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChan
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
-};
-pub use project_recently_done::{
-    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
-    ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -224,6 +218,8 @@ pub enum StoreError {
     StaleUsageCursor,
     #[error("database coordinator is already running")]
     CoordinatorAlreadyRunning,
+    #[error("This store is from a different Hull version, start a fresh data dir")]
+    SchemaVersionMismatch,
     #[error("linked SQLite {found} is below required version 3.51.3")]
     SqliteTooOld { found: String },
     #[error("database operation failed: {0}")]
@@ -426,8 +422,6 @@ pub enum StoreError {
     AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("briefing cursor is invalid for this interval and authorization")]
-    InvalidBriefingCursor,
     #[error("briefings require the user actor")]
     BriefingNotAuthorized,
     #[error("user-model mutation is not authorized for this actor or fence")]
@@ -947,10 +941,6 @@ impl Store {
         })?;
         operation(&mut connection)
     }
-}
-
-fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    schema_migration::migrate(connection)
 }
 
 fn validate_project_exists(

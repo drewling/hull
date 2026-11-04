@@ -277,15 +277,11 @@ fn briefing(
     store: &Store,
     interval: AwayIntervalId,
     projects: Vec<ProjectId>,
-    cursor: Option<hull_core::BriefingCursor>,
-    limit: usize,
 ) -> Result<hull_core::BriefingPage, StoreError> {
     store.briefing_page(BriefingPageInput {
         interval,
         actor: Actor::User,
         authorized_projects: projects,
-        cursor,
-        limit,
     })
 }
 
@@ -513,32 +509,23 @@ fn assert_briefing_history_pages(
     interval: AwayIntervalId,
     expected: &[(BriefingKind, RunId)],
 ) {
-    let mut cursor = None;
-    for (index, (kind, run)) in expected.iter().enumerate() {
-        let page = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor,
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(&page.items[0].kind, kind);
-        assert_eq!(page.items[0].run.as_ref(), Some(run));
-
-        cursor = page.next;
-        if index + 1 < expected.len() {
-            assert!(cursor.is_some());
-        } else {
-            assert!(cursor.is_none());
-        }
-    }
+    let page = store
+        .briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    let actual: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| (item.kind, item.run.unwrap()))
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[test]
-fn public_store_briefing_pages_blocked_history_and_legacy_interruption_conservatively() {
+fn public_store_briefing_lists_blocked_history_and_legacy_interruption_conservatively() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("blocked-briefing.sqlite3")).unwrap();
     let project = create_project(&store, "Blocked briefing history");
@@ -731,14 +718,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         "excluded",
     );
 
-    let page = briefing(
-        &store,
-        interval,
-        vec![authorized, authorized_second],
-        None,
-        20,
-    )
-    .unwrap();
+    let page = briefing(&store, interval, vec![authorized, authorized_second]).unwrap();
     assert_eq!(page.high_water, excluded_receipt.last_cursor.unwrap());
     let find = |kind| page.items.iter().find(|item| item.kind == kind).unwrap();
     let completed = find(BriefingKind::WorkCompleted);
@@ -787,78 +767,8 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    let reopened_page = briefing(
-        &reopened,
-        interval,
-        vec![authorized, authorized_second],
-        None,
-        20,
-    )
-    .unwrap();
+    let reopened_page = briefing(&reopened, interval, vec![authorized, authorized_second]).unwrap();
     assert_eq!(reopened_page, page);
-}
-
-#[test]
-fn public_store_briefing_cursor_pins_open_interval_high_water_across_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("briefing-cursor.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Cursor project");
-    let owner = SeatId::new();
-    create_seat(&store, project, owner);
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
-
-    let (first_task, first_item) = create_work(&store, project, owner);
-    let fence = acquire_fence(&store, project, owner);
-    complete_work(&store, first_task, first_item, fence, "first");
-    let (second_task, second_item) = create_work(&store, project, owner);
-    complete_work(&store, second_task, second_item, fence, "second");
-    let first_page = briefing(&store, interval, vec![project], None, 1).unwrap();
-    assert_eq!(first_page.items.len(), 1);
-    let continuation = first_page
-        .next
-        .clone()
-        .expect("second item has a next page");
-    let pinned_high_water = first_page.high_water;
-
-    let (later_task, later_item) = create_work(&store, project, owner);
-    complete_work(&store, later_task, later_item, fence, "later");
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let second_page = briefing(
-        &reopened,
-        interval,
-        vec![project],
-        Some(continuation.clone()),
-        1,
-    )
-    .unwrap();
-    assert_eq!(second_page.high_water, pinned_high_water);
-    assert_eq!(second_page.items.len(), 1);
-    assert_ne!(second_page.items[0].task, Some(later_task));
-    assert_eq!(
-        briefing(&reopened, interval, vec![project], Some(continuation), 1).unwrap(),
-        second_page,
-        "replaying an opaque page cursor is stable"
-    );
-    let fresh = briefing(&reopened, interval, vec![project], None, 10).unwrap();
-    assert!(fresh.items.iter().any(|item| item.task == Some(later_task)));
-
-    let tampered = hull_core::BriefingCursor::from_encoded("not-a-valid-cursor".to_owned());
-    assert!(matches!(
-        briefing(&reopened, interval, vec![project], Some(tampered), 1),
-        Err(error) if error.is_kind(&StoreError::InvalidBriefingCursor)
-    ));
 }
 
 #[test]
@@ -1003,21 +913,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let recently_done = reopened.project_recently_done(project).unwrap();
-    let projected = recently_done
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .expect("accepted work remains in Recently done");
-    let completion = projected
-        .completion
-        .as_ref()
-        .expect("the exact accepted completion is projected");
-    assert_eq!(completion.revision, 3);
-    assert_eq!(completion.result, "Implemented and verified the result");
-    assert_eq!(completion.actor, Actor::Seat(owner));
-    assert!(completion.current);
-
     let replay = |caller, result| {
         reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
             command_id: declaration,
@@ -1046,10 +941,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             [task.to_string()],
         )
         .unwrap();
-    assert!(matches!(
-        reopened.project_recently_done(project),
-        Err(StoreError::MalformedRecord)
-    ));
     assert_eq!(
         replay(fence, "Implemented and verified the result").unwrap(),
         Some(receipt.clone()),

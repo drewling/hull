@@ -46,7 +46,6 @@ mod project_list_dir;
 mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
-mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
@@ -107,10 +106,10 @@ pub use host_conversation::{
     HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
 };
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
-    EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
-    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
-    SetPresenceInput, UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
+    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
@@ -128,7 +127,6 @@ pub use project_definition::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
-pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
@@ -193,8 +191,7 @@ pub use hull_store::{
     ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecentlyDoneCompletion,
-    ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProposalTerminalTransition, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
     RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,

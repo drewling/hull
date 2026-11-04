@@ -9,6 +9,7 @@ pub(crate) enum ActionId {
     OpenCommandPalette,
     ToggleSidebar,
     OpenSettings,
+    OpenProjectFolder,
     SwitchProject,
     NewWork,
     StartWork,
@@ -25,7 +26,6 @@ pub(crate) enum ActionId {
     RetryStoppedRun,
     OpenInbox,
     OpenAwayBriefing,
-    BackToRecentlyDone,
     FindInChat,
 }
 
@@ -35,6 +35,7 @@ impl ActionId {
             Self::OpenCommandPalette => "open_command_palette",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::OpenSettings => "open_settings",
+            Self::OpenProjectFolder => "open_project_folder",
             Self::SwitchProject => "switch_project",
             Self::NewWork => "new_work",
             Self::StartWork => "start_work",
@@ -51,7 +52,6 @@ impl ActionId {
             Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
-            Self::BackToRecentlyDone => "back_to_recently_done",
             Self::FindInChat => "find_in_chat",
         }
     }
@@ -89,6 +89,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Settings",
         section: "General",
         chord: "secondary-,",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::OpenProjectFolder,
+        label: "Open project folder",
+        section: "General",
+        chord: "secondary-o",
         context: "Anywhere",
     },
     ActionBinding {
@@ -188,13 +195,6 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Navigation",
         chord: "f1",
         context: "Anywhere",
-    },
-    ActionBinding {
-        id: ActionId::BackToRecentlyDone,
-        label: "Back to Recently done",
-        section: "Navigation",
-        chord: "secondary-[",
-        context: "Recently done detail",
     },
     ActionBinding {
         id: ActionId::RetryStoppedRun,
@@ -523,14 +523,6 @@ mod tests {
                 binding(action).unwrap().context
             ));
         }
-    }
-
-    #[test]
-    fn recently_done_back_shortcut_is_contextual_and_editable() {
-        let binding = binding(ActionId::BackToRecentlyDone).expect("registered action");
-        assert_eq!(binding.chord, "secondary-[");
-        assert_eq!(binding.section, "Navigation");
-        assert_eq!(binding.context, "Recently done detail");
     }
 
     #[test]

@@ -62,6 +62,7 @@ pub enum CliCommand {
     Pipe {
         prompt: Option<String>,
         output_format: PipeOutputFormat,
+        verbose: bool,
     },
     Run {
         idle_after_seconds: Option<u64>,
@@ -141,29 +142,6 @@ pub use pipe::{
     PipeRunLock, render_output, render_stream_event, resolve_pipe_input, run_foreground,
     run_pipe_prompt,
 };
-#[cfg(test)]
-pub(crate) async fn process_foreground_tick_for_test(
-    runtime: &Runtime,
-    project: ProjectId,
-    host_routes: &crate::HostProviderRoutes,
-    holder: &str,
-    source_revision: &SourceRevision,
-    wake_retry_after: &mut std::collections::HashMap<WakeId, tokio::time::Instant>,
-) -> Result<(), CliError> {
-    pipe::process_foreground_tick(
-        runtime,
-        project,
-        host_routes,
-        holder,
-        source_revision,
-        crate::lifecycle::IdlePolicy {
-            enabled: false,
-            idle_after: chrono::Duration::zero(),
-        },
-        wake_retry_after,
-    )
-    .await
-}
 #[cfg(test)]
 use seat_send::message_for_send;
 use seat_send::send;
