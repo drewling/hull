@@ -378,6 +378,10 @@ impl SeatView {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: cx.focus_handle(),
+                provider_settings: cx.focus_handle(),
+                model_chip_state: std::rc::Rc::new(std::cell::Cell::new(
+                    crate::composer_pill::ModelChipState::Ready,
+                )),
                 voice: cx.focus_handle(),
                 voice_cancel: cx.focus_handle(),
                 voice_stop: cx.focus_handle(),
