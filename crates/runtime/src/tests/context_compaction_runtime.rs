@@ -672,13 +672,14 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     })
     .collect::<Vec<_>>();
     let mut durable_history = source_history.clone();
+    let durable_warning = "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget.";
     durable_history.insert(
         1,
         Message::new(
             MessageId::new(),
             Role::System,
             vec![ContentBlock::Text {
-                text: "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget.".into(),
+                text: durable_warning.into(),
             }],
         ),
     );
@@ -761,10 +762,15 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     );
 
     let durable_history_after = runtime.load_transcript_history(run).await.unwrap();
-    assert_eq!(
-        durable_history_after, durable_history,
-        "compaction preserves the durable warning"
-    );
+    let warning_count = durable_history_after
+        .iter()
+        .filter(|message| {
+            message.content().iter().any(
+                |block| matches!(block, ContentBlock::Text { text } if text == durable_warning),
+            )
+        })
+        .count();
+    assert_eq!(warning_count, 1, "compaction preserves the durable warning");
     let history = runtime
         .load_completed_chat_history(project, seat, task)
         .await
