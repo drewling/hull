@@ -30,29 +30,6 @@ pub struct ContextCheckpointAdmission {
     pub summary_version: u32,
 }
 
-/// Store-side compare-and-admit request for an immutable context checkpoint.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdmitContextCheckpointInput {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub authority_run: RunId,
-    pub authority_attempt: AttemptId,
-    pub source_run: RunId,
-    pub source_attempt: AttemptId,
-    pub owner: OwnerFence,
-    pub expected_revision: u64,
-    pub expected_parent: Option<ContentHash>,
-    pub checkpoint_hash: ContentHash,
-    pub source_high_water: Option<u64>,
-    pub source_transcript_fingerprint: ContentHash,
-    pub covered_message_count: u64,
-    pub covered_through: Option<MessageId>,
-    pub source_prefix_hash: ContentHash,
-    pub format_version: u32,
-    pub summary_version: u32,
-    pub now: Timestamp,
-}
-
 /// Stable fingerprint of one run's committed transcript snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextTranscriptSnapshot {
@@ -328,94 +305,6 @@ impl Store {
             Ok(receipt)
         })
     }
-
-    /// Atomically admits a durable immutable summary after validating its source and owner fences.
-    ///
-    /// The caller writes and verifies the content-addressed artifact before calling this method.
-    /// The immediate transaction serializes admission with owner/control changes, cancellation,
-    /// attempt finalization, and transcript writes.
-    ///
-    /// # Errors
-    /// Returns a conflict for a stale revision, source high-water, or fence, and an
-    /// invalid-transition error when the run or attempt is no longer active.
-    pub fn admit_context_checkpoint(
-        &self,
-        input: AdmitContextCheckpointInput,
-    ) -> Result<ContextCheckpointAdmission, StoreError> {
-        if input.owner.seat != input.seat
-            || input.covered_message_count == 0
-            || input.covered_message_count > i64::MAX as u64
-            || input.covered_through.is_none()
-            || input.format_version == 0
-            || input.summary_version == 0
-        {
-            return Err(StoreError::InvalidTransition);
-        }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_fence(&transaction, input.owner)?;
-            super::seat_view::ensure_automatic_admission(
-                &transaction,
-                input.project,
-                input.seat,
-                input.now,
-            )?;
-            let seat_belongs: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
-                params![input.seat.to_string(), input.project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !seat_belongs {
-                return Err(StoreError::SeatNotFound);
-            }
-            validate_checkpoint_authority_and_source(&transaction, &input)?;
-            let current_revision = validate_checkpoint_revision(&transaction, &input)?;
-            let revision = current_revision
-                .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
-            let scope =
-                Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
-            let aggregate_version =
-                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::Seat(input.seat),
-                aggregate_version,
-                CommandId::new(),
-                Actor::System,
-                DomainEvent::ContextCheckpointAutomaticallyAdmitted {
-                    revision,
-                    checkpoint_hash: input.checkpoint_hash.clone(),
-                    parent_hash: input.expected_parent.clone(),
-                    source_run: input.source_run,
-                    source_attempt: input.source_attempt,
-                },
-            )?;
-            insert_checkpoint_row(&transaction, &input, revision)?;
-            transaction.commit()?;
-            Ok(ContextCheckpointAdmission {
-                project: input.project,
-                seat: input.seat,
-                revision,
-                checkpoint_hash: input.checkpoint_hash.clone(),
-                parent_hash: input.expected_parent.clone(),
-                authority_run: input.authority_run,
-                authority_attempt: input.authority_attempt,
-                source_run: input.source_run,
-                source_attempt: input.source_attempt,
-                source_high_water: input.source_high_water,
-                source_transcript_fingerprint: input.source_transcript_fingerprint,
-                covered_message_count: input.covered_message_count,
-                covered_through: input.covered_through,
-                source_prefix_hash: input.source_prefix_hash.clone(),
-                owner_generation: input.owner.generation,
-                format_version: input.format_version,
-                summary_version: input.summary_version,
-            })
-        })
-    }
 }
 
 fn invalidate_checkpoint_in_transaction(
@@ -582,145 +471,6 @@ fn invalidation_reason_text(reason: CheckpointInvalidationReason) -> &'static st
     }
 }
 
-fn validate_checkpoint_authority_and_source(
-    transaction: &Transaction<'_>,
-    input: &AdmitContextCheckpointInput,
-) -> Result<(), StoreError> {
-    let authority: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT project_id,state FROM runs WHERE id=?1",
-            [input.authority_run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((run_project, run_state)) = authority else {
-        return Err(StoreError::RunNotFound);
-    };
-    if parse_id::<ProjectId>(&run_project)? != input.project || run_state != "running" {
-        return Err(StoreError::InvalidTransition);
-    }
-
-    let attempt: Option<(String, i64, String)> = transaction
-        .query_row(
-            "SELECT state,owner_generation,owner_seat FROM attempts
-              WHERE run_id=?1 AND attempt_id=?2",
-            params![
-                input.authority_run.to_string(),
-                input.authority_attempt.to_string()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((attempt_state, attempt_generation, attempt_seat)) = attempt else {
-        return Err(StoreError::AttemptNotFound);
-    };
-    if attempt_state != "running"
-        || positive_u64(attempt_generation)? != input.owner.generation.get()
-        || parse_id::<SeatId>(&attempt_seat)? != input.seat
-    {
-        return Err(StoreError::InvalidTransition);
-    }
-
-    let source: Option<(String, String, String, String)> = transaction
-        .query_row(
-            "SELECT r.project_id,r.state,a.owner_seat,a.state
-               FROM runs r JOIN attempts a ON a.run_id=r.id
-              WHERE r.id=?1 AND a.attempt_id=?2",
-            params![
-                input.source_run.to_string(),
-                input.source_attempt.to_string()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
-    let Some((source_project, source_run_state, source_seat, source_attempt_state)) = source else {
-        return Err(StoreError::AttemptNotFound);
-    };
-    if parse_id::<ProjectId>(&source_project)? != input.project
-        || parse_id::<SeatId>(&source_seat)? != input.seat
-        || if input.source_run == input.authority_run
-            && input.source_attempt == input.authority_attempt
-        {
-            source_run_state != "running" || source_attempt_state != "running"
-        } else {
-            source_run_state != "completed" || source_attempt_state != "completed"
-        }
-    {
-        return Err(StoreError::InvalidTransition);
-    }
-
-    let (_, transcript_snapshot) = load_transcript_source(transaction, input.source_run)?;
-    if transcript_snapshot.high_water != input.source_high_water
-        || transcript_snapshot.fingerprint != input.source_transcript_fingerprint
-    {
-        return Err(StoreError::RevisionConflict);
-    }
-    Ok(())
-}
-
-fn validate_checkpoint_revision(
-    transaction: &Transaction<'_>,
-    input: &AdmitContextCheckpointInput,
-) -> Result<u64, StoreError> {
-    let current_revision: Option<i64> = transaction.query_row(
-        "SELECT MAX(revision) FROM context_compaction_checkpoints
-          WHERE project_id=?1 AND seat_id=?2",
-        params![input.project.to_string(), input.seat.to_string()],
-        |row| row.get(0),
-    )?;
-    let current_revision = current_revision.map(positive_u64).transpose()?.unwrap_or(0);
-    if current_revision != input.expected_revision {
-        return Err(StoreError::RevisionConflict);
-    }
-    Ok(current_revision)
-}
-
-fn insert_checkpoint_row(
-    transaction: &Transaction<'_>,
-    input: &AdmitContextCheckpointInput,
-    revision: u64,
-) -> Result<(), StoreError> {
-    let db_revision = i64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let db_generation = i64::try_from(input.owner.generation.get())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let high_water = input
-        .source_high_water
-        .map(i64::try_from)
-        .transpose()
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    transaction.execute(
-        "INSERT INTO context_compaction_checkpoints(
-             project_id,seat_id,revision,checkpoint_hash,parent_hash,
-             authority_run,authority_attempt,source_run,source_attempt,
-             source_high_water,source_transcript_fingerprint,
-             covered_message_count,covered_through,
-             source_prefix_hash,owner_generation,format_version,summary_version
-         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
-        params![
-            input.project.to_string(),
-            input.seat.to_string(),
-            db_revision,
-            input.checkpoint_hash.to_string(),
-            input.expected_parent.as_ref().map(ToString::to_string),
-            input.authority_run.to_string(),
-            input.authority_attempt.to_string(),
-            input.source_run.to_string(),
-            input.source_attempt.to_string(),
-            high_water,
-            input.source_transcript_fingerprint.to_string(),
-            i64::try_from(input.covered_message_count)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            input.covered_through.map(|id| id.to_string()),
-            input.source_prefix_hash.to_string(),
-            db_generation,
-            i64::from(input.format_version),
-            i64::from(input.summary_version),
-        ],
-    )?;
-    Ok(())
-}
-
 fn parse_content_hash(value: String) -> Result<ContentHash, StoreError> {
     ContentHash::new(value)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
@@ -791,11 +541,11 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError};
+    use super::{InvalidateContextCheckpointInput, Store, StoreError};
     use hull_core::{
-        Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-        CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, OwnerFence,
-        ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
+        Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot,
+        CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, MessageId,
+        OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId,
         SourceRevision, TaskId, Timestamp,
     };
     use tempfile::TempDir;
@@ -885,40 +635,6 @@ mod tests {
         }
     }
 
-    fn admission_input(
-        running: &RunningRun,
-        expected_revision: u64,
-        snapshot: &super::ContextTranscriptSnapshot,
-    ) -> AdmitContextCheckpointInput {
-        AdmitContextCheckpointInput {
-            project: running.project,
-            seat: running.seat,
-            authority_run: running.run,
-            authority_attempt: running.attempt,
-            source_run: running.run,
-            source_attempt: running.attempt,
-            owner: running.fence,
-            expected_revision,
-            expected_parent: None,
-            checkpoint_hash: ContentHash::sha256(b"summary artifact"),
-            source_high_water: snapshot.high_water,
-            source_transcript_fingerprint: snapshot.fingerprint.clone(),
-            covered_message_count: 1,
-            covered_through: Some(hull_core::MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"source prefix"),
-            format_version: 1,
-            summary_version: 1,
-            now: Timestamp::from_utc(chrono::Utc::now()),
-        }
-    }
-
-    fn admit_checkpoint(
-        running: &RunningRun,
-        input: AdmitContextCheckpointInput,
-    ) -> Result<super::ContextCheckpointAdmission, StoreError> {
-        running.store.admit_context_checkpoint(input)
-    }
-
     fn invalidate_checkpoint(
         running: &RunningRun,
         input: &InvalidateContextCheckpointInput,
@@ -950,275 +666,79 @@ mod tests {
         }
     }
 
-    fn terminal_source_run(
+    // Rows admitted by an older Runtime remain readable and invalidatable. Seed that persisted
+    // shape directly because the automatic writer no longer has a production caller.
+    fn seed_legacy_checkpoint(
         running: &RunningRun,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> (RunId, AttemptId) {
-        source_run_with_state(
-            running,
-            project,
-            seat,
-            AttemptState::Completed,
-            RunState::Completed,
-        )
-    }
-
-    fn source_run_with_state(
-        running: &RunningRun,
-        project: ProjectId,
-        seat: SeatId,
-        attempt_state: AttemptState,
-        run_state: RunState,
-    ) -> (RunId, AttemptId) {
-        let task = TaskId::new();
-        running
-            .store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Source history",
-                QueueItemId::new(),
-                seat,
-            )
-            .unwrap();
-        let source_fence = if project == running.project && seat == running.seat {
-            running.fence
-        } else {
-            running
-                .store
-                .acquire_owner(
-                    project,
-                    seat,
-                    "checkpoint-source-test",
-                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                )
-                .unwrap()
-                .fence
-        };
-        let revision = SourceRevision::new(
-            ProjectRelativePath::new("source.md").unwrap(),
-            ContentHash::sha256(b"source"),
-        );
-        let run = RunId::new();
-        running
-            .store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    source_fence,
-                    vec![revision.clone()],
-                ),
-            )
-            .unwrap();
-        let attempt = AttemptId::new();
-        running
-            .store
-            .start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision: revision,
-                    credential_ref: None,
-                },
-                source_fence,
-            )
-            .unwrap();
-        running
-            .store
-            .transition_attempt(CommandId::new(), run, attempt, attempt_state, source_fence)
-            .unwrap();
-        running
-            .store
-            .transition_run(CommandId::new(), run, run_state, source_fence)
-            .unwrap();
-        (run, attempt)
-    }
-
-    #[test]
-    fn checkpoint_admission_rechecks_transcript_snapshot_and_revision() {
-        let running = running_run();
-        let stale_snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        running
-            .store
-            .commit_transcript(
-                CommandId::new(),
-                running.run,
-                ArtifactRef {
-                    path: ProjectRelativePath::new("transcript/one.json").unwrap(),
-                    content_hash: ContentHash::sha256(b"transcript one"),
-                    media_type: Some("application/json".to_owned()),
-                },
-                1,
-                running.fence,
-            )
-            .unwrap();
-
-        let stale_result =
-            admit_checkpoint(&running, admission_input(&running, 0, &stale_snapshot));
-        assert!(
-            matches!(stale_result, Err(StoreError::RevisionConflict)),
-            "unexpected stale-snapshot admission result: {stale_result:?}"
-        );
-
-        let current_snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        let admitted =
-            admit_checkpoint(&running, admission_input(&running, 0, &current_snapshot)).unwrap();
-        assert_eq!(admitted.revision, 1);
-        assert_eq!(
-            running
-                .store
-                .context_checkpoint_admissions(running.project, running.seat)
-                .unwrap(),
-            vec![admitted.clone()]
-        );
-
-        assert!(matches!(
-            admit_checkpoint(&running, admission_input(&running, 0, &current_snapshot,)),
-            Err(StoreError::RevisionConflict)
-        ));
-        let mut independent = admission_input(&running, 1, &current_snapshot);
-        independent.checkpoint_hash = ContentHash::sha256(b"independent checkpoint");
-        independent.covered_message_count = 2;
-        let second = admit_checkpoint(&running, independent.clone()).unwrap();
-        assert_eq!(second.revision, 2);
-        assert_eq!(second.parent_hash, None);
-        assert!(matches!(
-            admit_checkpoint(&running, independent),
-            Err(StoreError::RevisionConflict)
-        ));
-    }
-
-    #[test]
-    fn automatic_checkpoint_admission_emits_one_atomic_durable_event() {
-        let running = running_run();
+        revision: u64,
+        checkpoint_hash: ContentHash,
+        parent_hash: Option<ContentHash>,
+    ) -> super::ContextCheckpointAdmission {
         let snapshot = running
             .store
             .context_transcripts_with_snapshot(running.run)
             .unwrap()
             .1;
-        let input = admission_input(&running, 0, &snapshot);
-        let admitted = admit_checkpoint(&running, input.clone()).unwrap();
-        let events = running
-            .store
-            .events_after(running.project, EventCursor::ZERO, 10_000)
+        let covered_through = MessageId::new();
+        let source_prefix_hash = ContentHash::sha256(b"legacy source prefix");
+        let connection = running.store.inner.connection.lock().unwrap();
+        connection
+            .execute(
+                "INSERT INTO context_compaction_checkpoints(
+                     project_id,seat_id,revision,checkpoint_hash,parent_hash,
+                     authority_run,authority_attempt,source_run,source_attempt,
+                     source_high_water,source_transcript_fingerprint,
+                     covered_message_count,covered_through,source_prefix_hash,
+                     owner_generation,format_version,summary_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?6,?7,?8,?9,1,?10,?11,?12,1,1)",
+                rusqlite::params![
+                    running.project.to_string(),
+                    running.seat.to_string(),
+                    i64::try_from(revision).unwrap(),
+                    checkpoint_hash.to_string(),
+                    parent_hash.as_ref().map(ToString::to_string),
+                    running.run.to_string(),
+                    running.attempt.to_string(),
+                    snapshot.high_water.map(i64::try_from).transpose().unwrap(),
+                    snapshot.fingerprint.to_string(),
+                    covered_through.to_string(),
+                    source_prefix_hash.to_string(),
+                    i64::try_from(running.fence.generation.get()).unwrap(),
+                ],
+            )
             .unwrap();
-        let admissions: Vec<_> = events
-            .events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.event,
-                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
-                )
-            })
-            .collect();
-        assert_eq!(admissions.len(), 1);
-        let event = admissions[0];
-        assert_eq!(event.aggregate, AggregateId::Seat(running.seat));
-        assert_eq!(event.actor, Actor::System);
-        assert_eq!(event.scope.project(), Some(running.project));
-        assert!(matches!(
-            &event.event,
-            DomainEvent::ContextCheckpointAutomaticallyAdmitted {
-                revision: 1,
-                checkpoint_hash,
-                parent_hash: None,
-                source_run,
-                source_attempt,
-            } if checkpoint_hash == &admitted.checkpoint_hash
-                && *source_run == running.run
-                && *source_attempt == running.attempt
-        ));
-
-        let event_cursor = event.cursor;
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::RevisionConflict)
-        ));
-        let mut duplicate_hash = admission_input(&running, 1, &snapshot);
-        duplicate_hash.expected_parent = Some(admitted.checkpoint_hash.clone());
-        duplicate_hash.covered_message_count = 2;
-        assert!(admit_checkpoint(&running, duplicate_hash).is_err());
-        let events_after_retries = running
-            .store
-            .events_after(running.project, EventCursor::ZERO, 10_000)
-            .unwrap();
-        assert_eq!(
-            events_after_retries
-                .events
-                .iter()
-                .filter(|event| matches!(
-                    event.event,
-                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
-                ))
-                .count(),
-            1,
-            "failed or replayed admissions must not append another divider"
-        );
-
-        let RunningRun {
-            _directory: directory,
-            store,
-            project,
-            seat,
-            ..
-        } = running;
-        drop(store);
-        let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-        assert_eq!(
-            reopened
-                .context_checkpoint_admissions(project, seat)
-                .unwrap(),
-            vec![admitted]
-        );
-        let reopened_events = reopened
-            .events_after(project, EventCursor::ZERO, 10_000)
-            .unwrap();
-        let admitted_events = reopened_events
-            .events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.event,
-                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(admitted_events.len(), 1);
-        assert_eq!(admitted_events[0].cursor, event_cursor);
+        super::ContextCheckpointAdmission {
+            project: running.project,
+            seat: running.seat,
+            revision,
+            checkpoint_hash,
+            parent_hash,
+            authority_run: running.run,
+            authority_attempt: running.attempt,
+            source_run: running.run,
+            source_attempt: running.attempt,
+            source_high_water: snapshot.high_water,
+            source_transcript_fingerprint: snapshot.fingerprint,
+            covered_message_count: 1,
+            covered_through: Some(covered_through),
+            source_prefix_hash,
+            owner_generation: running.fence.generation,
+            format_version: 1,
+            summary_version: 1,
+        }
     }
 
     #[test]
     fn invalidation_is_row_local_and_replays_its_event_receipt_once() {
         let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
-        let mut second_input = admission_input(&running, 1, &snapshot);
-        second_input.expected_parent = Some(first.checkpoint_hash.clone());
-        second_input.checkpoint_hash = ContentHash::sha256(b"second summary");
-        second_input.covered_message_count = 2;
-        let second = admit_checkpoint(&running, second_input).unwrap();
+        let first =
+            seed_legacy_checkpoint(&running, 1, ContentHash::sha256(b"first summary"), None);
+        let second = seed_legacy_checkpoint(
+            &running,
+            2,
+            ContentHash::sha256(b"second summary"),
+            Some(first.checkpoint_hash.clone()),
+        );
         let command_id = CommandId::new();
         let input = invalidation_input(
             &running,
@@ -1295,14 +815,10 @@ mod tests {
     }
 
     #[test]
-    fn invalidation_rejects_stale_tip_and_admission_after_invalidation_uses_new_root() {
+    fn invalidation_rejects_stale_tip_and_preserves_historical_revision() {
         let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
+        let first =
+            seed_legacy_checkpoint(&running, 1, ContentHash::sha256(b"first summary"), None);
         let mut stale = invalidation_input(
             &running,
             1,
@@ -1346,199 +862,21 @@ mod tests {
             1,
             "a fresh command cannot emit a second event for an invalidated root"
         );
-        let mut fresh = admission_input(&running, 1, &snapshot);
-        fresh.expected_parent = None;
-        fresh.checkpoint_hash = ContentHash::sha256(b"replacement root");
-        fresh.covered_message_count = 1;
-        let replacement = admit_checkpoint(&running, fresh).unwrap();
-        assert_eq!(replacement.revision, 2);
-        assert_eq!(replacement.parent_hash, None);
         assert_eq!(
             running
                 .store
                 .context_checkpoint_admissions(running.project, running.seat)
                 .unwrap(),
-            vec![replacement]
+            Vec::new()
         );
-    }
-
-    #[test]
-    fn checkpoint_admission_separates_authority_from_same_seat_source_history() {
-        let running = running_run();
-        let (source_run, source_attempt) =
-            terminal_source_run(&running, running.project, running.seat);
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(source_run)
-            .unwrap()
-            .1;
-        let mut input = admission_input(&running, 0, &snapshot);
-        input.source_run = source_run;
-        input.source_attempt = source_attempt;
-
-        let admitted = admit_checkpoint(&running, input).unwrap();
-
-        assert_eq!(admitted.authority_run, running.run);
-        assert_eq!(admitted.authority_attempt, running.attempt);
-        assert_eq!(admitted.source_run, source_run);
-        assert_eq!(admitted.source_attempt, source_attempt);
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_non_completed_distinct_source_history() {
-        let running = running_run();
-        for (attempt_state, run_state) in [
-            (AttemptState::Interrupted, RunState::Interrupted),
-            (AttemptState::Cancelled, RunState::Cancelled),
-            (AttemptState::Failed, RunState::Failed),
-            (AttemptState::Failed, RunState::Uncertain),
-        ] {
-            let (source_run, source_attempt) = source_run_with_state(
-                &running,
-                running.project,
-                running.seat,
-                attempt_state,
-                run_state,
-            );
-            let snapshot = running
+        assert_eq!(
+            running
                 .store
-                .context_transcripts_with_snapshot(source_run)
-                .unwrap()
-                .1;
-            let mut input = admission_input(&running, 0, &snapshot);
-            input.source_run = source_run;
-            input.source_attempt = source_attempt;
-
-            assert!(matches!(
-                admit_checkpoint(&running, input),
-                Err(StoreError::InvalidTransition)
-            ));
-        }
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_source_history_owned_by_another_seat() {
-        let running = running_run();
-        let other_seat = SeatId::new();
-        running
-            .store
-            .create_seat(
-                CommandId::new(),
-                running.project,
-                other_seat,
-                "Other seat",
-                "worker",
-            )
-            .unwrap();
-        let (source_run, source_attempt) =
-            terminal_source_run(&running, running.project, other_seat);
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(source_run)
-            .unwrap()
-            .1;
-        let mut input = admission_input(&running, 0, &snapshot);
-        input.source_run = source_run;
-        input.source_attempt = source_attempt;
-
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_source_history_from_another_project() {
-        let running = running_run();
-        let other_project = ProjectId::new();
-        let other_seat = SeatId::new();
-        running
-            .store
-            .create_project(CommandId::new(), other_project, "Other project")
-            .unwrap();
-        running
-            .store
-            .create_seat(
-                CommandId::new(),
-                other_project,
-                other_seat,
-                "Other project seat",
-                "worker",
-            )
-            .unwrap();
-        let (source_run, source_attempt) = terminal_source_run(&running, other_project, other_seat);
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(source_run)
-            .unwrap()
-            .1;
-        let mut input = admission_input(&running, 0, &snapshot);
-        input.source_run = source_run;
-        input.source_attempt = source_attempt;
-
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_cancelled_authority_attempt() {
-        let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        let input = admission_input(&running, 0, &snapshot);
-        running
-            .store
-            .cancel_run_attempt(
-                CommandId::new(),
-                running.run,
-                running.attempt,
-                running.fence,
-            )
-            .unwrap();
-
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-
-    #[test]
-    fn checkpoint_admission_rejects_superseded_authority_fence() {
-        let running = running_run();
-        let snapshot = running
-            .store
-            .context_transcripts_with_snapshot(running.run)
-            .unwrap()
-            .1;
-        let input = admission_input(&running, 0, &snapshot);
-        {
-            let connection = running.store.inner.connection.lock().unwrap();
-            connection
-                .execute(
-                    "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
-                    rusqlite::params![chrono::Utc::now().to_rfc3339(), running.seat.to_string()],
-                )
-                .unwrap();
-        }
-        running
-            .store
-            .acquire_owner(
-                running.project,
-                running.seat,
-                "replacement-owner",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap();
-
-        assert!(matches!(
-            admit_checkpoint(&running, input),
-            Err(StoreError::StaleFence)
-        ));
+                .context_checkpoint_revision(running.project, running.seat)
+                .unwrap(),
+            1,
+            "invalidation must preserve the historical revision"
+        );
     }
 
     #[test]
