@@ -868,9 +868,7 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move { runtime.ensure_default_project_lead(project).await })
             .await
-            .map_err(|_| {
-                "The Runtime stopped before the project lead could be prepared.".to_owned()
-            })?
+            .map_err(|_| "Hull stopped before the project lead could be prepared.".to_owned())?
             .map_err(|_| {
                 "The project lead could not be prepared. Keep this draft and retry.".to_owned()
             })?;
@@ -879,7 +877,7 @@ impl RuntimeProjectData {
             .executor
             .spawn(async move { runtime.project_lead_designation(project).await })
             .await
-            .map_err(|_| "The Runtime stopped before the project lead could be found.".to_owned())?
+            .map_err(|_| "Hull stopped before the project lead could be found.".to_owned())?
             .map_err(|_| {
                 "The project's lead could not be loaded. Keep this draft and retry.".to_owned()
             })?;
@@ -900,7 +898,7 @@ impl RuntimeProjectData {
                     .await
             })
             .await
-            .map_err(|_| "The Runtime stopped before the project lead could be loaded.".to_owned())?
+            .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?
             .map_err(|_| {
                 "The project lead could not be loaded. Keep this draft and retry.".to_owned()
             })?;
@@ -1010,9 +1008,9 @@ impl RuntimeProjectData {
     ) -> Result<hull_runtime::commands::CommandRegistry, String> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err("Runtime is busy. Try searching again.".to_owned()),
+            ReadAdmission::Busy => return Err("Hull is busy. Try searching again.".to_owned()),
             ReadAdmission::Closed => {
-                return Err("Runtime stopped. Reopen the project and try again.".to_owned());
+                return Err("Hull stopped. Reopen the project and try again.".to_owned());
             }
         };
         let runtime = self.runtime.clone();
@@ -1029,7 +1027,7 @@ impl RuntimeProjectData {
                     })
             })
             .await
-            .map_err(|_| "Runtime stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
     }
 
     pub(crate) async fn expand_prompt_command(
@@ -1092,14 +1090,14 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move { contexts.ensure(project).await })
             .await
-            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
+            .map_err(|_| "Hull stopped before opening the project context.".to_owned())?
     }
 
     pub(crate) async fn ensure_project_context(&self) -> Result<(), String> {
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or_else(|| "The Runtime stopped before opening the project context.".to_owned())?;
+            .ok_or_else(|| "Hull stopped before opening the project context.".to_owned())?;
         let contexts = self.project_contexts.clone();
         let project = self.project;
         self.executor
@@ -1108,7 +1106,7 @@ impl RuntimeProjectData {
                 contexts.ensure(project).await.map(|_| ())
             })
             .await
-            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
+            .map_err(|_| "Hull stopped before opening the project context.".to_owned())?
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
@@ -1312,7 +1310,7 @@ impl RuntimeProjectData {
             &self.executor,
             "prepare_seat",
             "A seat could not be prepared for this work. Retry the same request.",
-            "The Runtime stopped before checking project seats. Retry the same request.",
+            "Hull stopped before checking project seats. Retry the same request.",
             async move {
                 runtime_for_seat
                     .ensure_native_seat_for_start(ensure_seat)
@@ -1329,7 +1327,7 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             WorkStartError::safe(
                 "admit_start",
-                "The Runtime is shutting down. Reopen the project to retry.",
+                "Hull is shutting down. Reopen the project to retry.",
             )
         })?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
@@ -1444,7 +1442,7 @@ impl RuntimeProjectData {
             &self.executor,
             "save_work",
             "The work could not be saved. Retry to check the same request.",
-            "The Runtime stopped before saving this work.",
+            "Hull stopped before saving this work.",
             async move {
                 runtime_for_create
                     .submit(RuntimeCommand::CreateWork { input: create })
@@ -1561,7 +1559,7 @@ impl RuntimeProjectData {
                         Ok(result) => result,
                         Err(error) => return Err(WorkStartError::completion_channel(
                             "confirm_run",
-                            "The Runtime stopped before the run could be confirmed.",
+                            "Hull stopped before the run could be confirmed.",
                             error,
                         )),
                     };

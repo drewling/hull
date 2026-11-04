@@ -627,7 +627,7 @@ impl AppShell {
             return;
         }
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Runtime is not connected".to_owned());
+            self.project_notice = Some("Hull is not connected".to_owned());
             cx.notify();
             return;
         };
@@ -815,7 +815,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Runtime is not connected".to_owned());
+            self.project_notice = Some("Hull is not connected".to_owned());
             cx.notify();
             return;
         };
@@ -1304,7 +1304,7 @@ impl AppShell {
                 composer.open_for_project(project, project_name, window, cx);
             });
         } else {
-            self.new_work_notice = Some("Connect to Runtime before starting work".to_owned());
+            self.new_work_notice = Some("Reconnect to Hull before starting work".to_owned());
             cx.notify();
         }
     }

@@ -202,7 +202,7 @@ impl Runtime {
             max_output_tokens,
         } = command
         else {
-            unreachable!("only GenerateRoutes commands are dispatched here")
+            return Err(RuntimeError::InvalidCommandDispatch);
         };
         self.generate_routes(
             command_id,
@@ -415,5 +415,27 @@ impl Runtime {
         .await;
         self.inner.shell_tasks.finish_run(run).await;
         result
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use crate::RuntimeCommand;
+    use hull_core::{CommandId, RunId};
+
+    #[tokio::test]
+    async fn generation_dispatch_rejects_a_command_for_another_dispatcher() {
+        let root = tempfile::tempdir().expect("scratch directory is available");
+        let runtime = crate::tests::test_runtime(root.path());
+
+        let result = runtime
+            .submit_generate_routes(RuntimeCommand::Cancel {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+            })
+            .await;
+
+        assert!(matches!(result, Err(RuntimeError::InvalidCommandDispatch)));
     }
 }

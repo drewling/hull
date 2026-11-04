@@ -761,7 +761,13 @@ impl RoutinesView {
                             .outline()
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
                     )
-                    .child(Input::new(&self.time_input).w(px(110.)))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Time"),
+                    )
+                    .child(Input::new(&self.time_input).aria_label("Time").w(px(110.)))
                     .when(zone_name.is_none(), |row| {
                         row.child(
                             div()
