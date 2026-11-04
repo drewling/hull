@@ -74,6 +74,26 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 
 Batches 1 to 3 total about 75k est. The remaining 25k comes from a measured pass after batch 1 lands and real ratios are known.
 
+## Ranked areas, batch 4 (app and runtime, 01:05Z 11-04, rg and wc only)
+
+Staging `origin/staging` at 01:05Z. Pools: app prod 54.0k, inline tests 14.1k, test files 9.7k. Runtime prod 44.5k, inline tests 17.6k, test files 39.5k. Tests are 58% of both crates, so most of the lever is tests. Still open from earlier: recovery gate (`store/recovery_gate.rs` 1,486, Area 5 B), item 20, CLI cuts, Chat Find, routine editor 7b. Estimates are judgment, owners report real lines. Each PR is one area, no size cap, lists kept send, draft, restart-replay, redaction and traversal tests.
+
+| # | Area | Measured | Est. removed | Owner |
+|---|------|----------|--------------|-------|
+| 21 | Runtime acceptance files: `tests/user_model_facade` 1,647, `seat_view_facade` 1,435, `work_routing_acceptance` 1,214, `route_fallback` 1,172, `mcp_stdio_acceptance` 1,079, `cli_acceptance` 983, `process_tool_acceptance` 963. Keep one case per behavior | ~8.5k | 3k | core-impl-3 |
+| 22 | Runtime `src/tests.rs` 4,709 plus `tests/hooks` 939, `team_composition` 913, `control_replay` 809, `wake_scheduling` 788, `prompt_context` 736, `portable_instruction_retry` 718 | ~9.6k | 3k | core-impl-2 |
+| 23 | Compaction runtime: `tests/context_compaction_runtime` 2,005, inline `context_compaction` tests 625, `compact_caller_recovery` 280, `manual_compaction` | ~3.3k | 2k | core-runtime-split |
+| 24 | App inline tests: `project_home` 1,285, `shell/project_events` 1,285, `seat_view` 1,157, `hull_conversation` 1,135, `palette` 988, `routines_view` 812 | ~6.7k | 2.5k | ui-impl |
+| 25 | App test files: `shell/tests.rs` 2,414, `decisions_view/tests.rs` 1,968, `runtime_data/bootstrap/tests.rs` 1,277 | ~5.7k | 2k | ui-impl-2 |
+| 26 | Runtime `lib.rs` inline tests 2,587 (shutdown, admission, mirror checks) | 2.6k | 1.5k | core-runtime-split |
+| 27 | Runtime `todo.rs` 2,155 (1,580 inline tests) and `web_fetch.rs` inline 773, `ask_user` inline 733 | ~3.1k tests | 1.5k | core-impl |
+| 28 | App `transcript.rs` 2,925: research result parsers and renderers (lines 1744 to 2130) and 425 inline test lines. Keep source links and truncation | ~0.8k | 0.5k | core-app-split |
+| 29 | App scaffolding: `fixtures` 329, `capture_fixtures` 116, `offscreen_capture` 448, `bootstrap/fixtures` 240. Keep what `scripts/ui-capture` calls | ~1.1k | 0.6k | core-qa |
+| 30 | App loader animation: `loader_two` 168, `loader_motion` 154, `waiting_mark` 87. Replace with the existing gpui-component spinner | ~0.4k | 0.3k | ui-impl-2 |
+| 31 | Runtime small modules audit: `lifecycle.rs` 355 (idle and wake policy), `runtime_lifecycle` 352, `portable_instruction_update` 338, `startup_reconciliation` 320 (goes with the recovery gate), `voice_model_install` 550 and `voice.rs` 502 overlap with `crates/voice` | ~2.8k | 0.8k | core-runtime-split |
+
+Batch 4 total about 17.7k est. Production-first order still applies, so do 31 and 28 before the tests that cover them.
+
 ## Test-cut guard (items 1 to 3 and any test removal)
 
 Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
