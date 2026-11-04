@@ -454,13 +454,12 @@ mod tests {
             })
             .unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "working-directory-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-                &operation.as_ref(),
             )
             .unwrap()
             .fence;
@@ -479,7 +478,6 @@ mod tests {
                     fence,
                     vec![source.clone()],
                 ),
-                &operation.as_ref(),
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -496,7 +494,6 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
 

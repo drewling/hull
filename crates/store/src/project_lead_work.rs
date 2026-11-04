@@ -244,7 +244,6 @@ fn validate_project_lead_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProjectOperationPermit;
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
         TaskId, Timestamp,
@@ -279,7 +278,7 @@ mod tests {
             )
             .unwrap();
 
-        let (run, fence, operation) = start_lead_run(&store, project, lead, lead_task);
+        let (run, fence) = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -340,7 +339,6 @@ mod tests {
             Err(StoreError::ProjectLeadUnavailable)
         ));
 
-        drop(operation);
         drop(store);
         let reopened = Store::open(&database).unwrap();
         let reopened_snapshot = reopened.work_snapshot(project, task, 8).unwrap();
@@ -357,15 +355,13 @@ mod tests {
         project: ProjectId,
         lead: SeatId,
         task: TaskId,
-    ) -> (RunId, OwnerFence, ProjectOperationPermit) {
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
+    ) -> (RunId, OwnerFence) {
         let fence = store
             .acquire_owner(
+                project,
                 lead,
                 "lead-delegation-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -384,9 +380,8 @@ mod tests {
                     fence,
                     vec![source_revision],
                 ),
-                &operation_ref,
             )
             .unwrap();
-        (run, fence, operation)
+        (run, fence)
     }
 }
