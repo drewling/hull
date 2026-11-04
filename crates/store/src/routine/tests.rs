@@ -11,6 +11,7 @@ struct Fixture {
     _directory: tempfile::TempDir,
     database: PathBuf,
     store: Store,
+    project: ProjectId,
     payload: ArtifactRef,
     input: RunRoutineNowInput,
 }
@@ -107,6 +108,7 @@ fn fixture() -> Fixture {
         _directory: directory,
         database,
         store,
+        project,
         payload,
         input,
     }
@@ -114,14 +116,14 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn run_now(&self, input: RunRoutineNowInput) -> Result<RunRoutineNowOutcome, StoreError> {
-        self.store.run_routine_now(input)
+        self.store.run_routine_now(input, self.project)
     }
 
     fn admit_scheduled(
         &self,
         input: AdmitScheduledOccurrenceInput,
     ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
-        self.store.admit_scheduled_occurrence(input)
+        self.store.admit_scheduled_occurrence(input, self.project)
     }
 }
 
@@ -135,7 +137,7 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
         .1;
     fixture
         .store
-        .mark_wake_delivered(outcome.occurrence.wake.unwrap())
+        .mark_wake_delivered(fixture.project, outcome.occurrence.wake.unwrap())
         .unwrap();
     let expires_at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
     let owner = fixture
@@ -728,7 +730,9 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
 
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    let replay = reopened.run_routine_now(fixture.input.clone()).unwrap();
+    let replay = reopened
+        .run_routine_now(fixture.input.clone(), fixture.project)
+        .unwrap();
     assert!(!replay.newly_created);
     assert_eq!(replay.occurrence.run, Some(run));
     assert_eq!(
@@ -739,7 +743,9 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     assert!(replay.occurrence.started_at.is_some());
     assert!(replay.occurrence.finished_at.is_none());
 
-    let held = reopened.admit_scheduled_occurrence(scheduled).unwrap();
+    let held = reopened
+        .admit_scheduled_occurrence(scheduled, fixture.project)
+        .unwrap();
     assert_eq!(
         held.occurrence.disposition,
         OccurrenceDisposition::Held {
@@ -1073,7 +1079,9 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
         .unwrap()
         .unwrap()
         .0;
-    let replayed = reopened.run_routine_now(fixture.input.clone()).unwrap();
+    let replayed = reopened
+        .run_routine_now(fixture.input.clone(), project)
+        .unwrap();
     assert!(!replayed.newly_created);
     assert_eq!(replayed.receipt, original.receipt);
     assert_eq!(replayed.occurrence, original.occurrence);
