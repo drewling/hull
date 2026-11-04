@@ -378,6 +378,9 @@ mod tests {
             format!("{redacted_source:?}"),
             "ProviderErrorSource([REDACTED])"
         );
-        assert_eq!(error.to_string(), "provider returned an invalid response");
+        assert_eq!(
+            error.to_string(),
+            "The provider returned an unexpected response. Try again in a moment."
+        );
     }
 }
