@@ -16,15 +16,9 @@ pub struct SeatControlRequest {
 
 impl RuntimeProjectData {
     pub async fn cancel_run(&self, command: CommandId, run: RunId) -> Result<(), ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
-                let _guard = guard;
                 runtime
                     .submit(RuntimeCommand::Cancel {
                         command_id: command,

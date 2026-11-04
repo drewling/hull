@@ -1916,6 +1916,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn slash_suggestions_open_above_composer_within_seat_view(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let (host, window) = test_cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+        window.simulate_resize(gpui::size(px(1000.), px(800.)));
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                drop(view.load_task.take());
+                view.history_load = HistoryLoad::Ready;
+                view.turns.push(pending_turn(CommandId::new()));
+                view.list.splice(0..0, 1);
+                view.command_suggestion_state = CommandSuggestionState::Unavailable(
+                    "Select a project to discover its commands and skills.".to_owned(),
+                );
+                view.editor
+                    .update(cx, |editor, cx| editor.set_value("/p", window, cx));
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        let suggestions = window
+            .debug_bounds("hull-command-suggestions")
+            .expect("slash suggestions should render");
+        let composer = window
+            .debug_bounds("hull-chat-composer")
+            .expect("composer should render");
+        let viewport = window.update(|window, _| window.bounds());
+        let suggestions_right = suggestions.origin.x + suggestions.size.width;
+        let suggestions_bottom = suggestions.origin.y + suggestions.size.height;
+        let viewport_right = viewport.origin.x + viewport.size.width;
+        let viewport_bottom = viewport.origin.y + viewport.size.height;
+
+        assert!(
+            suggestions.origin.x >= viewport.origin.x
+                && suggestions_right <= viewport_right
+                && suggestions.origin.y >= viewport.origin.y
+                && suggestions_bottom <= viewport_bottom,
+            "slash suggestions should remain inside the seat view"
+        );
+        assert!(
+            suggestions_bottom <= composer.origin.y,
+            "slash suggestions should open above the bottom composer"
+        );
+    }
+
+    #[gpui::test]
     fn draft_typed_during_startup_load_survives_runtime_restart(
         test_cx: &mut gpui::TestAppContext,
     ) {

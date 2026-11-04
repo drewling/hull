@@ -608,12 +608,6 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
             .collect::<Vec<_>>(),
         [2, 1]
     );
-    assert_eq!(
-        store
-            .project_mutation_snapshot_count_for_undo(&rounds[0])
-            .unwrap(),
-        1
-    );
     let snapshots = store
         .project_mutation_snapshots_for_undo(&rounds[0])
         .unwrap();

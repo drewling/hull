@@ -31,8 +31,13 @@ impl HullConversationView {
             .when_some(self.render_composer_status(theme, cx), |content, status| {
                 content.child(status)
             })
+            .when_some(
+                self.render_command_suggestions(theme, cx),
+                gpui::ParentElement::child,
+            )
             .child(
                 div()
+                    .debug_selector(|| "hull-chat-composer".to_owned())
                     .w_full()
                     .border_1()
                     .border_color(theme.border)
@@ -52,10 +57,6 @@ impl HullConversationView {
                     )
                     .child(self.render_composer_actions(theme, action_disabled, cx)),
             )
-            .when_some(
-                self.render_command_suggestions(theme, cx),
-                gpui::ParentElement::child,
-            )
     }
 
     fn render_command_suggestions(
@@ -71,7 +72,6 @@ impl HullConversationView {
         let query = slash_command_query(editor_text.as_ref())?.to_lowercase();
         let panel = div()
             .w_full()
-            .mt(px(spacing::SM))
             .border_1()
             .border_color(theme.border)
             .rounded(px(SURFACE_RADIUS))
@@ -102,7 +102,11 @@ impl HullConversationView {
             ),
         };
 
-        Some(panel.child(suggestion_footer(theme)))
+        Some(
+            panel
+                .child(suggestion_footer(theme))
+                .debug_selector(|| "hull-command-suggestions".to_owned()),
+        )
     }
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {

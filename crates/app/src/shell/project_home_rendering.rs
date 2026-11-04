@@ -6,6 +6,7 @@ use gpui_component::FocusableExt;
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
+    pub(super) project_id: Option<ProjectId>,
 }
 
 pub(super) fn project_home_view(
@@ -19,6 +20,7 @@ pub(super) fn project_home_view(
     let ProjectHomeViewInput {
         model,
         fallback_project_name,
+        project_id,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -38,6 +40,7 @@ pub(super) fn project_home_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(
             project_name,
+            project_id,
             model,
             theme,
             shell,
@@ -302,6 +305,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
 
 fn project_home_header(
     project_name: &str,
+    project_id: Option<ProjectId>,
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
@@ -331,7 +335,21 @@ fn project_home_header(
                         .truncate()
                         .track_focus(project_home_title_focus)
                         .tab_stop(true)
-                        .focusable(),
+                        .focusable()
+                        .on_click({
+                            let weak = weak.clone();
+                            move |event, window, cx| {
+                                if event.click_count() != 2 {
+                                    return;
+                                }
+                                let Some(project) = project_id else {
+                                    return;
+                                };
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.rename_project(project, window, cx);
+                                });
+                            }
+                        }),
                 )
                 .child(
                     h_flex()
