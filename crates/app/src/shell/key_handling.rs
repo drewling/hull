@@ -417,7 +417,9 @@ impl AppShell {
             "d" | "shift" | "cmd" | "meta" | "super"
         ) && let Some(composer) = self.new_work.as_ref()
             && composer.read(cx).is_open()
-            && composer.update(cx, super::NewWorkComposer::handle_dictate_key_up)
+            && composer.update(cx, |composer, cx| {
+                composer.handle_dictate_key_up(&event.keystroke.key, cx)
+            })
         {
             window.prevent_default();
             cx.stop_propagation();

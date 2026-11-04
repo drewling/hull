@@ -14,46 +14,13 @@ use crate::{
 pub(super) fn hold_press_handler(
     cx: &mut Context<NewWorkComposer>,
 ) -> crate::composer_pill::Listener {
-    Rc::new(cx.listener(|this, _, _, cx| {
-        if cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .is_none_or(|preferences| preferences.hold_to_talk)
-            && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
-        {
-            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
-            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-            let generation = this.dictate_key_generation;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending
-                        && this.dictate_key_generation == generation
-                    {
-                        this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Holding;
-                        this.begin_voice_capture(cx);
-                    }
-                });
-            })
-            .detach();
-        }
-    }))
+    Rc::new(cx.listener(|this, _, _, cx| this.hold_press(cx)))
 }
 
 pub(super) fn hold_release_handler(
     cx: &mut Context<NewWorkComposer>,
 ) -> crate::composer_pill::Listener {
-    Rc::new(cx.listener(|this, _, _, cx| {
-        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
-            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-        }
-        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
-            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            this.toggle_voice_capture(cx);
-        }
-    }))
+    Rc::new(cx.listener(|this, _, _, cx| this.hold_button_release(cx)))
 }
 
 impl VoiceHost for NewWorkComposer {
@@ -111,15 +78,11 @@ impl VoiceHost for NewWorkComposer {
             self.status.routine_notice = Some(crate::voice_controls::duration_limit_notice());
         }
     }
-
-    fn voice_stopped(&mut self) {
-        self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-    }
 }
 
 impl NewWorkComposer {
     pub(super) fn voice_control_presentation(&self) -> (VoiceControlState, Option<String>) {
-        let holding = self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding;
+        let holding = self.voice.hold_holding();
         if let Some(live) = self.voice.state.live_presentation(holding) {
             return live;
         }
