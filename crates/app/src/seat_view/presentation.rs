@@ -428,22 +428,20 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn composer_control_feedback(&self, recovery: bool) -> super::ControlSendFeedback {
+    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
         control_send_feedback(
             self.control,
             matches!(
                 &self.seat.current_task,
                 ViewAvailability::Available(Some(_))
             ),
-            super::unknown_run_blocks_send(&self.seat.current_run, recovery),
+            super::unknown_run_blocks_send(&self.seat.current_run),
             &self.seat.display_name,
         )
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
-        let editor_value = self.editor.read(cx).value();
-        let recovery = super::compact_recovery::is_explicit_recovery(editor_value.as_ref());
-        let feedback = self.composer_control_feedback(recovery);
+        let feedback = self.composer_control_feedback();
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         let (voice_state, voice_status) = self.voice_presentation(cx);
@@ -452,6 +450,8 @@ impl SeatView {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
+        let recovery =
+            super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),

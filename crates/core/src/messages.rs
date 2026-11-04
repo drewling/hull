@@ -163,12 +163,25 @@ pub struct Message {
     id: MessageId,
     role: Role,
     content: Vec<ContentBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    covered_up_to: Option<MessageId>,
 }
 
 impl Message {
     #[must_use]
     pub const fn new(id: MessageId, role: Role, content: Vec<ContentBlock>) -> Self {
-        Self { id, role, content }
+        Self {
+            id,
+            role,
+            content,
+            covered_up_to: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_covered_up_to(mut self, message: MessageId) -> Self {
+        self.covered_up_to = Some(message);
+        self
     }
 
     #[must_use]
@@ -179,6 +192,11 @@ impl Message {
     #[must_use]
     pub const fn role(&self) -> Role {
         self.role
+    }
+
+    #[must_use]
+    pub const fn covered_up_to(&self) -> Option<MessageId> {
+        self.covered_up_to
     }
 
     #[must_use]
