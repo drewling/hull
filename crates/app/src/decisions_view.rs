@@ -1128,7 +1128,8 @@ impl DecisionsView {
         };
         let continuation_wake = continuation_wake(
             &payload,
-            selected.blocker_pin.is_some() || selected.source_run.is_some(),
+            selected.blocker_pin.is_some()
+                || (selected.source_run.is_some() && selected.request.origin.task.is_some()),
         );
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
