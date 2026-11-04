@@ -23,7 +23,17 @@ Question, context and source, then the answer choice rows ("Choose an answer"), 
 
 Planned, not yet shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
 
-Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect. Links remain with the question across restart and do not change its answer, draft or continuation flow.
+Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect.
+
+Decided 2026-11-04 (designer, owner-selected Finder reveal):
+- **URL row:** shows the label and the host and path. Activating it shows a small confirm with the full destination ("Open example.com/x in your browser?", Open and Cancel). Only Open leaves the app.
+- **File and artifact rows:** show the label and a short path (relative to the project root, or the artifact's file name). Activating reveals the item in Finder. It never opens or runs it. Hull artifacts show the file name only.
+- **Never show hashes, ids or storage paths** on a row, tooltip or error. An artifact is identified by its label and file name.
+- **Missing or out of scope:** a plain inline line under that row, "File not found" or "Outside this project", muted, no dialog. The row stays and stays clickable only if it can still be revealed.
+- **Hover, pointer and focus fill only on rows that can act.** A row that cannot act is plain text.
+- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link".
+
+Links remain with the question across restart and do not change its answer, draft or continuation flow.
 
 ## States
 
