@@ -645,8 +645,8 @@ fn project_home_sections(
         ProjectHomeSection::Loading => {
             sections = sections.child(project_home_loading_section("Needs you", theme));
         }
-        ProjectHomeSection::Failed(error) => {
-            sections = sections.child(project_home_error_section("Needs you", error, theme, shell));
+        ProjectHomeSection::Failed(_) => {
+            sections = sections.child(project_home_error_section("Needs you", theme, shell));
         }
     }
 
@@ -673,7 +673,6 @@ pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -
 
 pub(super) fn project_home_error_section(
     title: &'static str,
-    error: &ProjectLoadError,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -682,7 +681,7 @@ pub(super) fn project_home_error_section(
         title,
         error_state(
             format!("retry-project-home-{title}"),
-            project_load_error_label(error),
+            "Couldn't load this project.",
             false,
             move |_, _, cx| {
                 let _ = weak.update(cx, AppShell::request_project_home_load);
