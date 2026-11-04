@@ -3,9 +3,7 @@ use gpui::{Context, Window};
 
 use super::NewWorkComposer;
 #[cfg(target_os = "macos")]
-use super::voice::VoiceState;
-#[cfg(target_os = "macos")]
-use crate::voice_controls::{VoiceControlState, VoiceToggleAction, voice_toggle_action};
+use crate::voice_capture::VoiceHost;
 
 pub(super) fn matches_start_work_press_enter(
     secondary: bool,
@@ -25,17 +23,6 @@ pub(super) fn matches_start_work_press_enter(
         && !modifiers.control
         && !modifiers.alt
         && !modifiers.function
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn voice_capture_active(state: VoiceState) -> bool {
-    matches!(
-        state,
-        VoiceState::Starting
-            | VoiceState::CancellingStart
-            | VoiceState::Recording { .. }
-            | VoiceState::Transcribing { .. }
-    )
 }
 
 impl NewWorkComposer {
@@ -65,25 +52,6 @@ impl NewWorkComposer {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
-        let control_state = match self.voice_state {
-            VoiceState::Idle => VoiceControlState::Ready,
-            VoiceState::Starting => VoiceControlState::Starting,
-            VoiceState::CancellingStart => VoiceControlState::Cancelling,
-            VoiceState::Recording { .. } => VoiceControlState::Recording,
-            VoiceState::Transcribing { .. } => VoiceControlState::Transcribing,
-            VoiceState::Draft => VoiceControlState::Draft,
-            VoiceState::Failed => VoiceControlState::Failed,
-        };
-        match voice_toggle_action(control_state) {
-            VoiceToggleAction::Start => self.begin_voice_capture(cx),
-            VoiceToggleAction::Cancel => self.cancel_voice_capture(cx),
-            VoiceToggleAction::Stop => self.stop_voice_capture(cx),
-            VoiceToggleAction::Ignore => {}
-        }
-    }
-
     fn handle_start_work_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -109,7 +77,7 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let voice_active = voice_capture_active(self.voice_state);
+        let voice_active = self.voice.state.is_active();
         let dictate = cx
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::Dictate, state));
@@ -178,35 +146,6 @@ impl NewWorkComposer {
             }
             window.prevent_default();
             cx.stop_propagation();
-        }
-    }
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use std::time::Instant;
-
-    use hull_core::VoiceSessionId;
-
-    use super::*;
-
-    #[test]
-    fn active_voice_capture_blocks_start_work_submission() {
-        for state in [
-            VoiceState::Starting,
-            VoiceState::CancellingStart,
-            VoiceState::Recording {
-                session: VoiceSessionId::new(),
-                started: Instant::now(),
-            },
-            VoiceState::Transcribing {
-                session: VoiceSessionId::new(),
-            },
-        ] {
-            assert!(voice_capture_active(state), "{state:?}");
-        }
-        for state in [VoiceState::Idle, VoiceState::Draft, VoiceState::Failed] {
-            assert!(!voice_capture_active(state), "{state:?}");
         }
     }
 }
