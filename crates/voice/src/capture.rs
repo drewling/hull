@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use super::MODEL_SAMPLE_RATE_HZ;
 use cpal::{
     FromSample, I24, Sample, SampleFormat, SizedSample, U24,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -26,7 +27,6 @@ use ringbuf::{
 };
 use thiserror::Error;
 
-const TRANSCRIBER_SAMPLE_RATE_HZ: u32 = 16_000;
 const MAX_DEVICE_SAMPLE_RATE_HZ: u32 = 192_000;
 const MAX_CHANNELS: u16 = 8;
 
@@ -44,12 +44,6 @@ impl CaptureOptions {
     #[must_use]
     pub const fn with_max_duration(max_duration: Duration) -> Self {
         Self { max_duration }
-    }
-
-    /// Returns the selected maximum recording duration.
-    #[must_use]
-    pub const fn max_duration(self) -> Duration {
-        self.max_duration
     }
 }
 
@@ -69,7 +63,7 @@ impl CapturedAudio {
     /// Returns the sample rate expected by the local Parakeet transcriber.
     #[must_use]
     pub const fn sample_rate_hz(&self) -> u32 {
-        TRANSCRIBER_SAMPLE_RATE_HZ
+        MODEL_SAMPLE_RATE_HZ
     }
 
     /// Returns whether capture stopped automatically at its selected duration limit.
@@ -179,11 +173,7 @@ impl CaptureSession {
             return Err(CaptureError::UnsupportedFormat);
         }
 
-        validate_capture_duration(
-            sample_rate_hz,
-            TRANSCRIBER_SAMPLE_RATE_HZ,
-            options.max_duration,
-        )?;
+        validate_capture_duration(sample_rate_hz, MODEL_SAMPLE_RATE_HZ, options.max_duration)?;
         let capacity = capture_capacity(sample_rate_hz, options.max_duration)?;
         let (producer, consumer) = capture_buffer(capacity)?;
         let limit_reached = Arc::new(AtomicBool::new(false));
@@ -224,7 +214,7 @@ impl CaptureSession {
         S: CaptureStreamControl,
         A: FnOnce() -> Result<(), CaptureError> + Send + 'static,
     {
-        validate_capture_duration(sample_rate_hz, TRANSCRIBER_SAMPLE_RATE_HZ, max_duration)?;
+        validate_capture_duration(sample_rate_hz, MODEL_SAMPLE_RATE_HZ, max_duration)?;
         let stop_requested = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_requested);
         let worker_limit = Arc::clone(&limit_reached);
@@ -315,7 +305,7 @@ impl CaptureSession {
             samples: resample_linear(
                 &samples,
                 self.sample_rate_hz,
-                TRANSCRIBER_SAMPLE_RATE_HZ,
+                MODEL_SAMPLE_RATE_HZ,
                 self.max_duration,
             )?,
             reached_duration_limit: self.limit_reached.load(Ordering::Acquire),
