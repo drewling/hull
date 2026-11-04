@@ -477,28 +477,6 @@ async fn rootless_project_prompt_keeps_environment_layer_without_project_instruc
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[test]
-fn cli_parses_seat_context_inspection_options() {
-    let request = cli::parse_args(&[
-        "seat".into(),
-        "seat-id".into(),
-        "context".into(),
-        "--system-prompt".into(),
-        "replacement".into(),
-        "--append-system-prompt".into(),
-        "extra".into(),
-    ])
-    .unwrap();
-    assert_eq!(
-        request.command,
-        cli::CliCommand::SeatContext {
-            seat: "seat-id".into(),
-            system_prompt: Some("replacement".into()),
-            append_system_prompt: Some("extra".into()),
-        }
-    );
-}
-
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn generation_persists_truncation_warnings_without_input_loss_or_prompt_reinjection() {

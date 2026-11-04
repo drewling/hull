@@ -13,9 +13,7 @@ use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
 const BRIEFING_CURSOR_SCHEMA: u32 = 2;
-const LEGACY_BRIEFING_CURSOR_SCHEMA: u32 = 1;
 const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
-const MAX_LEGACY_AUTHORIZED_PROJECTS: usize = 128;
 const MAX_BRIEFING_PAGE_LIMIT: usize = 100;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_BRIEFING_CURSOR_BYTES: usize = 16 * 1024;
@@ -104,20 +102,9 @@ impl Store {
             let (after, high_water) = match input.cursor.as_ref() {
                 Some(cursor) => {
                     let claims = decode_page_cursor(cursor)?;
-                    let project_scope_matches = match claims.schema {
-                        LEGACY_BRIEFING_CURSOR_SCHEMA => {
-                            claims.project_scope_hash.is_none()
-                                && claims.projects.as_ref().is_some_and(|claimed| {
-                                    claimed.len() <= MAX_LEGACY_AUTHORIZED_PROJECTS
-                                        && claimed == &projects
-                                })
-                        }
-                        BRIEFING_CURSOR_SCHEMA => {
-                            claims.projects.is_none()
-                                && claims.project_scope_hash == Some(project_scope_hash)
-                        }
-                        _ => false,
-                    };
+                    let project_scope_matches = claims.schema == BRIEFING_CURSOR_SCHEMA
+                        && claims.projects.is_none()
+                        && claims.project_scope_hash == Some(project_scope_hash);
                     if !project_scope_matches || claims.interval != input.interval
                         || claims.actor != input.actor
                         || claims.start_cursor != start
@@ -394,7 +381,6 @@ fn parse_task(value: &str) -> Result<TaskId, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CURRENT_SCHEMA_VERSION;
     use hull_core::{
         AggregateId, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, CommandId,
         ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption,
@@ -525,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn briefing_cursor_binds_scope_and_resumes_legacy_schema() {
+    fn briefing_cursor_binds_scope() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(
             directory
@@ -547,7 +533,7 @@ mod tests {
         let first_work = create_work(&store, project, owner);
         let second_work = create_work(&store, project, owner);
         let interval = AwayIntervalId::new();
-        let start_cursor = store
+        store
             .set_presence(hull_core::SetPresenceInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
@@ -555,8 +541,6 @@ mod tests {
                 mode: PresenceMode::Away,
                 interval: Some(interval),
             })
-            .unwrap()
-            .first_cursor
             .unwrap();
         complete_work(&store, first_work.0, first_work.1, owner, fence);
         complete_work(&store, second_work.0, second_work.1, owner, fence);
@@ -582,31 +566,6 @@ mod tests {
             changed_scope,
             Err(StoreError::InvalidBriefingCursor)
         ));
-
-        let legacy_cursor = encode_page_cursor(&BriefingCursorClaims {
-            schema: LEGACY_BRIEFING_CURSOR_SCHEMA,
-            interval,
-            actor: Actor::User,
-            projects: Some(vec![project]),
-            project_scope_hash: None,
-            start_cursor,
-            high_water: first_page.high_water,
-            last_cursor: first_page.items[0].cursor,
-        })
-        .unwrap();
-        let legacy_resume = store
-            .briefing_page(BriefingPageInput {
-                interval,
-                actor: Actor::User,
-                authorized_projects: vec![project],
-                cursor: Some(legacy_cursor),
-                limit: 1,
-            })
-            .unwrap();
-        assert_eq!(legacy_resume.high_water, first_page.high_water);
-        assert_eq!(legacy_resume.items.len(), 1);
-        assert_eq!(legacy_resume.items[0].project, project);
-        assert!(legacy_resume.next.is_none());
     }
 
     #[test]
@@ -1614,57 +1573,6 @@ mod tests {
         assert_eq!(sequence_after, sequence_before);
         assert_eq!(receipts_after, receipts_before);
         assert_eq!(evidence_cursor, expected_cursor);
-    }
-
-    #[test]
-    fn schema_19_opens_and_future_schema_is_rejected_without_mutation() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("schema-version.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "schema version fixture")
-            .unwrap();
-        drop(store);
-        drop(Store::open(&database).unwrap());
-
-        let connection = rusqlite::Connection::open(&database).unwrap();
-        let before_version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        let before_counts: (i64, i64) = connection
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM receipts)",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
-            .unwrap();
-        drop(connection);
-
-        assert!(matches!(
-            Store::open(&database),
-            Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery))
-        ));
-
-        let connection = rusqlite::Connection::open(&database).unwrap();
-        let after_version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        let after_counts: (i64, i64) = connection
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM receipts)",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(before_version, CURRENT_SCHEMA_VERSION);
-        assert!(before_counts.0 > 0);
-        assert!(before_counts.1 > 0);
-        assert_eq!(after_version, CURRENT_SCHEMA_VERSION + 1);
-        assert_eq!(after_counts, before_counts);
     }
 
     #[test]

@@ -54,14 +54,8 @@ fn source_revision() -> SourceRevision {
     )
 }
 
-fn begin_run(
-    store: &Store,
-    project: ProjectId,
-    task: TaskId,
-    fence: OwnerFence,
-) -> (RunId, hull_store::ProjectOperationPermit) {
+fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence) -> RunId {
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -72,18 +66,12 @@ fn begin_run(
                 fence,
                 vec![source_revision()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
-    (run, operation)
+    run
 }
 
-fn start_attempt(
-    store: &Store,
-    run: RunId,
-    fence: OwnerFence,
-    operation: &hull_store::ProjectOperationRef,
-) -> AttemptId {
+fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -98,7 +86,6 @@ fn start_attempt(
                 credential_ref: None,
             },
             fence,
-            operation,
         )
         .unwrap();
     attempt
@@ -619,8 +606,8 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, _seat, task, _item, fence) = project_and_owned_task(&store);
-    let (run, operation) = begin_run(&store, project, task, fence);
-    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
+    let run = begin_run(&store, project, task, fence);
+    let attempt = start_attempt(&store, run, fence);
     let baseline = store.startup_snapshot(project, 100).unwrap();
     let baseline_records = baseline.runs.len()
         + baseline.attempts.len()
@@ -658,7 +645,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, seat, task, _item, fence) = project_and_owned_task(&store);
-    let (run, operation) = begin_run(&store, project, task, fence);
+    let run = begin_run(&store, project, task, fence);
     super::test_set_human_control_lease(
         &store,
         CommandId::new(),
@@ -690,7 +677,6 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::HumanControlActive)
     ));
@@ -705,48 +691,8 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
         "rejected attempt admission leaves the event stream unchanged"
     );
 
-    super::test_set_human_control_lease(&store, CommandId::new(), project, seat, 1, None).unwrap();
-    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
-    let effect = EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            effect,
-            ToolCallId::new(),
-            "lifecycle-race-effect",
-            ContentHash::sha256(b"arguments"),
-            fence,
-        )
-        .unwrap();
-    super::test_set_human_control_lease(
-        &store,
-        CommandId::new(),
-        project,
-        seat,
-        2,
-        Some(HumanControlLease {
-            project,
-            seat,
-            generation: fence.generation,
-            control_revision: 3,
-            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        }),
-    )
-    .unwrap();
-
-    let cursor_before_dispatch = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
-        Err(StoreError::HumanControlActive)
+        super::test_set_human_control_lease(&store, CommandId::new(), project, seat, 1, None),
+        Err(StoreError::WorkBlocked)
     ));
-    let snapshot = store.recovery_snapshot(project).unwrap();
-    assert_eq!(snapshot.effects.len(), 1);
-    assert_eq!(snapshot.effects[0].state, hull_store::EffectState::Intent);
-    assert_eq!(
-        store.snapshot(project).unwrap().cursor,
-        cursor_before_dispatch,
-        "rejected dispatch leaves the event stream unchanged"
-    );
 }
