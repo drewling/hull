@@ -1,7 +1,5 @@
-mod content_pages;
-mod legacy_glob;
-mod paging;
-use legacy_glob::glob_sync;
+mod glob_newest;
+use glob_newest::glob_sync;
 
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
@@ -37,15 +35,6 @@ pub(super) async fn grep(
         };
     }
     let args = call.arguments();
-    if args.get("output_mode").and_then(serde_json::Value::as_str) == Some("content_page") {
-        return content_pages::execute(project, root, args.clone(), cancellation).await;
-    }
-    if args.get("cursor").is_some() {
-        return tool_error(
-            "grep_invalid_page",
-            "cursor requires output_mode=content_page",
-        );
-    }
     let pattern = args
         .get("pattern")
         .and_then(serde_json::Value::as_str)
@@ -121,46 +110,6 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
-    let order = args
-        .get("order")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("newest");
-    if order == "path" {
-        let cursor = args
-            .get("cursor")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        return match tokio::task::spawn_blocking(move || {
-            paging::glob_page(paging::GlobPageRequest {
-                project,
-                root: &root,
-                path: path_arg.as_deref(),
-                pattern: &pattern,
-                limit: limit.max(1),
-                scan_limit: MAX_VISITED_ENTRIES,
-                cursor: cursor.as_deref(),
-                cancellation: &cancellation,
-            })
-        })
-        .await
-        {
-            Ok(Ok(text)) => success(text),
-            Ok(Err(paging::PageError::StaleCursor)) => tool_error(
-                "glob_cursor_stale",
-                "glob cursor does not match this search; restart without a cursor",
-            ),
-            Ok(Err(paging::PageError::Cancelled)) => ToolOutcome::Unknown {
-                reason: "project glob was cancelled".into(),
-            },
-            _ => tool_error("glob_failed", "project glob could not be completed"),
-        };
-    }
-    if order != "newest" || args.get("cursor").is_some() {
-        return tool_error(
-            "glob_invalid_order",
-            "continuation requires order=path; newest ordering is unpaged",
-        );
-    }
     match tokio::task::spawn_blocking(move || {
         glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })

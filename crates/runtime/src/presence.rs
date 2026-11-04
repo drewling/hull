@@ -1,6 +1,4 @@
-use hull_core::{
-    Actor, AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingPage, SetPresenceInput,
-};
+use hull_core::{Actor, AwayInterval, AwayIntervalId, AwayPolicy, BriefingPage, SetPresenceInput};
 use hull_store::CommitReceipt;
 
 use crate::{DecisionReadContext, Runtime, RuntimeError};
@@ -50,22 +48,20 @@ impl Runtime {
             .await
     }
 
-    /// Reads one bounded briefing page for the host-authorized local-user project scope.
+    /// Reads the briefing for the host-authorized local-user project scope.
     ///
-    /// Store remains responsible for cursor validation, interval lookup, project authorization,
+    /// Store remains responsible for interval lookup, project authorization,
     /// and evidence boundaries.
     ///
     /// # Errors
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
-    /// if Store rejects the cursor or interval, or cannot read the requested page. If the scan
-    /// stops at an oversized event, the page carries the readable projection and an explicit
-    /// incomplete-scope marker without a continuation cursor.
+    /// if Store rejects the interval or cannot read the briefing. If the scan
+    /// stops at an oversized event, the briefing carries the readable projection and an explicit
+    /// incomplete-scope marker.
     pub async fn briefing_page(
         &self,
         context: &DecisionReadContext,
         interval: AwayIntervalId,
-        cursor: Option<BriefingCursor>,
-        limit: usize,
     ) -> Result<BriefingPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
@@ -74,8 +70,6 @@ impl Runtime {
                 interval,
                 actor: Actor::User,
                 authorized_projects: projects,
-                cursor,
-                limit,
             })
         })
         .await

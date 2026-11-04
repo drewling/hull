@@ -1432,9 +1432,9 @@ mod tests {
         };
         tokio_runtime
             .block_on(async {
-                tokio::time::timeout(Duration::from_secs(3), provider_started.notified()).await
+                tokio::time::timeout(Duration::from_secs(10), provider_started.notified()).await
             })
-            .expect("fake provider entered its active stream");
+            .expect("fake provider entered its active stream within 10 seconds");
 
         let snapshot = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))

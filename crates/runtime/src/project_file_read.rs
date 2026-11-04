@@ -3,6 +3,7 @@ use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
 use std::{
+    fmt::Write as _,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
@@ -10,8 +11,9 @@ use std::{
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
+const MAX_PREFIX_BYTES: usize = 64 * 1024;
+
 mod open;
-mod paging;
 pub(crate) use open::open as open_project_file;
 
 impl Runtime {
@@ -36,39 +38,24 @@ impl Runtime {
                 .to_owned(),
         )
         .map_err(|_| RuntimeError::InvalidToolArguments)?;
-        if ["offset", "max_bytes", "version"]
-            .iter()
-            .any(|field| call.arguments().get(field).is_some())
-        {
-            // A page never establishes whole-file edit authority, even after prior pages.
-            crate::project_edit::invalidate_read(
-                self,
-                project,
-                context.owner.seat,
-                context.run,
-                relative.as_str(),
-            );
-            let request = match paging::Request::parse(call.arguments()) {
-                Ok(request) => request,
-                Err(error) => return Ok(error.outcome()),
-            };
-            return tokio::task::spawn_blocking(move || {
-                paging::read(&root, &relative, &request, &cancellation)
-                    .unwrap_or_else(|error| error.outcome())
-            })
-            .await
-            .map_err(project_read_worker_failure);
-        }
         let read_path = relative.clone();
-        let read_cancellation = cancellation.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            read_project_text_or_first_page(&root, &read_path, &read_cancellation)
-        })
-        .await
-        .map_err(project_read_worker_failure)??;
+        let result =
+            tokio::task::spawn_blocking(move || read_project_text_or_prefix(&root, &read_path))
+                .await
+                .map_err(project_read_worker_failure)??;
         let text = match result {
             DefaultProjectRead::Full(text) => text,
-            DefaultProjectRead::Page(outcome) => return Ok(outcome),
+            DefaultProjectRead::Prefix(outcome) => {
+                // A truncated read never establishes whole-file edit authority.
+                crate::project_edit::invalidate_read(
+                    self,
+                    project,
+                    context.owner.seat,
+                    context.run,
+                    relative.as_str(),
+                );
+                return Ok(outcome);
+            }
         };
         crate::project_edit::record_read(
             self,
@@ -87,19 +74,36 @@ impl Runtime {
 
 enum DefaultProjectRead {
     Full(String),
-    Page(ToolOutcome),
+    Prefix(ToolOutcome),
 }
 
-fn read_project_text_or_first_page(
+/// Files over the size cap return their first 64 KiB plus a truncation note.
+fn read_project_text_or_prefix(
     root: &Path,
     relative: &ProjectRelativePath,
-    cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
     let file = open_project_file(root, relative)?;
-    if file.metadata().map_err(project_read_cause)?.len() > MAX_PROJECT_FILE_BYTES as u64 {
-        let outcome = paging::read(root, relative, &paging::Request::first_page(), cancellation)
-            .unwrap_or_else(|error| error.outcome());
-        return Ok(DefaultProjectRead::Page(outcome));
+    let total = file.metadata().map_err(project_read_cause)?.len();
+    if total > MAX_PROJECT_FILE_BYTES as u64 {
+        let mut bytes = Vec::new();
+        file.take(MAX_PREFIX_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .map_err(project_read_cause)?;
+        if let Err(error) = std::str::from_utf8(&bytes) {
+            if error.error_len().is_some() {
+                return Err(project_read_cause(error));
+            }
+            bytes.truncate(error.valid_up_to());
+        }
+        let mut text = String::from_utf8(bytes).map_err(project_read_cause)?;
+        let _ = write!(
+            text,
+            "\n[Truncated: showing the first {} of {total} bytes]",
+            text.len()
+        );
+        return Ok(DefaultProjectRead::Prefix(ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        }));
     }
     read_project_text(root, relative).map(DefaultProjectRead::Full)
 }
