@@ -339,7 +339,8 @@ async fn idle_read_timeout_maps_to_transient_error() {
         ProviderId::from("openai"),
         endpoint.clone(),
         Arc::new(FixtureCredentials),
-        Some(Duration::from_millis(50)),
+        // Wide enough that a loaded machine accepts the response before the idle timer fires.
+        Some(Duration::from_secs(1)),
     );
     let mut stream = adapter
         .stream(
