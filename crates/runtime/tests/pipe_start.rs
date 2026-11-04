@@ -34,7 +34,11 @@ async fn pipe_start_without_a_default_route_does_not_create_a_seat() {
     .await
     .unwrap_err();
 
-    assert!(error.to_string().contains("default route"));
+    assert!(
+        error
+            .to_string()
+            .contains("No provider route is configured")
+    );
     assert_eq!(
         runtime
             .seat_view_snapshot(project, 500)
