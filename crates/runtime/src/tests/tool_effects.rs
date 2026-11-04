@@ -227,7 +227,10 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     )));
 }
 
-struct UnknownToolProvider;
+struct UnknownToolProvider {
+    calls: Arc<AtomicUsize>,
+    saw_tool_error: Arc<AtomicBool>,
+}
 
 impl Provider for UnknownToolProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -238,10 +241,31 @@ impl Provider for UnknownToolProvider {
 
     fn stream(
         &self,
-        _request: ProviderRequest,
+        request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        let saw_tool_error = self.saw_tool_error.clone();
+        Box::pin(async move {
+            if call_index > 0 {
+                saw_tool_error.store(
+                    request.messages().iter().any(|message| {
+                        message.content().iter().any(|block| matches!(
+                            block,
+                            ContentBlock::ToolResult(result)
+                                if matches!(result.outcome(), ToolOutcome::Error { code, message }
+                                    if code == "tool_unavailable"
+                                        && message.contains("echo")
+                                        && !message.contains("unregistered_tool"))
+                        ))
+                    }),
+                    Ordering::SeqCst,
+                );
+                return Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("recovered".to_owned())),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream);
+            }
             let provider_call_id = ProviderCallId::new("unknown-tool-call").unwrap();
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::ToolCallStarted {
@@ -249,6 +273,7 @@ impl Provider for UnknownToolProvider {
                     provider_call_id: provider_call_id.clone(),
                     name: "unregistered_tool".to_owned(),
                 }),
+                Ok(ProviderEvent::ToolCallNotRequested { index: 0 }),
                 Ok(ProviderEvent::ToolCallArgumentsDelta {
                     index: 0,
                     fragment: "{}".to_owned(),
@@ -266,8 +291,10 @@ impl Provider for UnknownToolProvider {
 }
 
 #[tokio::test]
-async fn unknown_tool_call_is_recorded_without_an_effect_intent() {
+async fn unknown_tool_call_returns_error_and_continues_without_an_effect_intent() {
     let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_tool_error = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
         "type": "object",
@@ -277,7 +304,10 @@ async fn unknown_tool_call_is_recorded_without_an_effect_intent() {
     });
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(UnknownToolProvider),
+        Arc::new(UnknownToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_error: saw_tool_error.clone(),
+        }),
         vec![ToolRegistration::new(Arc::new(EchoTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -307,7 +337,9 @@ async fn unknown_tool_call_is_recorded_without_an_effect_intent() {
             Some(32),
         ))
         .await;
-    assert!(matches!(result, Err(RuntimeError::UnknownTool)));
+    assert!(result.is_ok());
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_tool_error.load(Ordering::SeqCst));
 
     let events = runtime
         .events_after(project, EventCursor::ZERO)

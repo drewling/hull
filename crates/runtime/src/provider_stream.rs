@@ -13,6 +13,7 @@ pub(super) struct ProviderTurn {
     pub(super) text: String,
     pub(super) tokens: Option<TokenUsage>,
     pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) unrequested_tool_calls: Vec<ToolCallId>,
     /// True once provider text or tool-call activity has begun, preventing an unsafe replay.
     pub(super) activity_started: bool,
 }
@@ -22,6 +23,7 @@ struct StartedToolCall {
     name: String,
     argument_fragments: String,
     complete: Option<ToolCall>,
+    not_requested: bool,
 }
 
 impl Runtime {
@@ -129,6 +131,7 @@ impl Runtime {
                                     name,
                                     argument_fragments: String::new(),
                                     complete: None,
+                                    not_requested: false,
                                 },
                             )
                             .is_some()
@@ -138,6 +141,21 @@ impl Runtime {
                             Box::new(turn),
                         ));
                     }
+                }
+                Some(Ok(ProviderEvent::ToolCallNotRequested { index })) => {
+                    let Some(started) = pending.get_mut(&index) else {
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
+                    };
+                    if started.not_requested || started.complete.is_some() {
+                        return Err((
+                            RuntimeError::Provider(ProviderError::Protocol),
+                            Box::new(turn),
+                        ));
+                    }
+                    started.not_requested = true;
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
                     turn.activity_started = true;
@@ -243,6 +261,9 @@ impl Runtime {
                         Box::new(turn),
                     ));
                 };
+                if started.not_requested {
+                    turn.unrequested_tool_calls.push(call.id());
+                }
                 turn.tool_calls.push(call);
             }
             Ok(turn)
@@ -260,6 +281,7 @@ fn empty_turn() -> ProviderTurn {
         text: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
+        unrequested_tool_calls: Vec::new(),
         activity_started: false,
     }
 }
