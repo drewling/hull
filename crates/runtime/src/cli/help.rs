@@ -26,8 +26,13 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
         let project = super::load_or_create_project_id(&data_dir)?;
         let root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        let store = hull_store::Store::open(data_dir.join("hull.sqlite"))
-            .map_err(|error| CliError(format!("open local Hull Store: {error}")))?;
+        let store = hull_store::Store::open(data_dir.join("hull.sqlite")).map_err(|error| {
+            if matches!(error, hull_store::StoreError::CoordinatorAlreadyRunning) {
+                CliError("another Hull is using this store".into())
+            } else {
+                CliError(format!("open local Hull Store: {error}"))
+            }
+        })?;
         Ok::<_, CliError>((store, project, root, data_dir.join("artifacts")))
     })
     .await
