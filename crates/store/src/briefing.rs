@@ -418,12 +418,8 @@ mod tests {
                 .create_seat(CommandId::new(), project, seat, "Briefing seat", "Worker")
                 .unwrap();
         }
-        let operation = store.begin_project_operation(project).unwrap();
         let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-        let lease = store
-            .acquire_owner(seat, holder, expiry, &operation.as_ref())
-            .unwrap();
-        operation.complete_without_generation(store).unwrap();
+        let lease = store.acquire_owner(project, seat, holder, expiry).unwrap();
         lease.fence
     }
 
@@ -717,14 +713,9 @@ mod tests {
         project: ProjectId,
         task: TaskId,
         fence: OwnerFence,
-    ) -> (
-        hull_core::RunId,
-        hull_core::AttemptId,
-        crate::ProjectOperationPermit,
-    ) {
+    ) -> (hull_core::RunId, hull_core::AttemptId) {
         let run = hull_core::RunId::new();
         let attempt = hull_core::AttemptId::new();
-        let operation = store.begin_project_operation(project).unwrap();
         let source_revision = hull_core::SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"pinned instructions"),
@@ -736,9 +727,7 @@ mod tests {
             fence,
             vec![source_revision.clone()],
         );
-        store
-            .begin_run(CommandId::new(), context, &operation.as_ref())
-            .unwrap();
+        store.begin_run(CommandId::new(), context).unwrap();
         store
             .start_attempt(
                 CommandId::new(),
@@ -752,10 +741,9 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
-        (run, attempt, operation)
+        (run, attempt)
     }
 
     fn record_activity_for_failed_run(
@@ -763,7 +751,6 @@ mod tests {
         run: hull_core::RunId,
         attempt: hull_core::AttemptId,
         fence: OwnerFence,
-        operation: &crate::ProjectOperationPermit,
     ) {
         store
             .record_tool_call_not_dispatched(crate::RecordToolCallNotDispatchedInput {
@@ -809,17 +796,10 @@ mod tests {
                 attempt,
                 hull_core::AttemptState::Failed,
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
         store
-            .transition_run(
-                CommandId::new(),
-                run,
-                RunState::Failed,
-                fence,
-                &operation.as_ref(),
-            )
+            .transition_run(CommandId::new(), run, RunState::Failed, fence)
             .unwrap();
     }
 
@@ -845,8 +825,8 @@ mod tests {
             })
             .unwrap();
 
-        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
-        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let (run, attempt) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence);
         let page = store
             .briefing_page(BriefingPageInput {
                 interval,
@@ -913,18 +893,10 @@ mod tests {
             })
             .unwrap();
 
-        let (first_run, first_attempt, first_operation) =
-            start_activity_run(&store, project, first_task, fence);
-        record_activity_for_failed_run(&store, first_run, first_attempt, fence, &first_operation);
-        let (second_run, second_attempt, second_operation) =
-            start_activity_run(&store, project, second_task, fence);
-        record_activity_for_failed_run(
-            &store,
-            second_run,
-            second_attempt,
-            fence,
-            &second_operation,
-        );
+        let (first_run, first_attempt) = start_activity_run(&store, project, first_task, fence);
+        record_activity_for_failed_run(&store, first_run, first_attempt, fence);
+        let (second_run, second_attempt) = start_activity_run(&store, project, second_task, fence);
+        record_activity_for_failed_run(&store, second_run, second_attempt, fence);
 
         let first_page = store
             .briefing_page(BriefingPageInput {
@@ -940,9 +912,8 @@ mod tests {
         let pinned_high_water = first_page.high_water;
         let continuation = first_page.next.expect("second run is on the next page");
 
-        let (later_run, later_attempt, later_operation) =
-            start_activity_run(&store, project, later_task, fence);
-        record_activity_for_failed_run(&store, later_run, later_attempt, fence, &later_operation);
+        let (later_run, later_attempt) = start_activity_run(&store, project, later_task, fence);
+        record_activity_for_failed_run(&store, later_run, later_attempt, fence);
 
         let second_page = store
             .briefing_page(BriefingPageInput {
@@ -993,8 +964,8 @@ mod tests {
             })
             .unwrap();
 
-        let (run, attempt, operation) = start_activity_run(&store, project, task, fence);
-        record_activity_for_failed_run(&store, run, attempt, fence, &operation);
+        let (run, attempt) = start_activity_run(&store, project, task, fence);
+        record_activity_for_failed_run(&store, run, attempt, fence);
         let scope = Scope::new(project, None, None).unwrap();
         store
             .with_connection(|connection| {
