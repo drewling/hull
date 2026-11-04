@@ -5,16 +5,11 @@ use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
-    MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
-    RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability,
-    WakeId,
+    MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{
-    AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput,
-    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput,
-};
+use hull_store::{AnswerDecisionInput, HeldDeliveryInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -77,16 +72,6 @@ pub enum CliCommand {
         seat: String,
         cursor: Option<hull_core::TranscriptCursor>,
     },
-    SeatUsage {
-        seat: String,
-        limit: usize,
-        after: Option<hull_store::SeatUsageCursor>,
-    },
-    SeatContext {
-        seat: String,
-        system_prompt: Option<String>,
-        append_system_prompt: Option<String>,
-    },
     SeatSend {
         seat: String,
         text: String,
@@ -106,14 +91,6 @@ pub enum CliCommand {
         limit: Option<SeatTurnLimit>,
     },
     Projects,
-    MissionCreate {
-        name: String,
-    },
-    MissionList,
-    MissionSlice {
-        mission: String,
-        name: String,
-    },
     WorkCreate {
         seat: Option<String>,
         project: Option<String>,
@@ -125,24 +102,6 @@ pub enum CliCommand {
     WorkStatus {
         task: String,
         project: Option<String>,
-    },
-    TaskInput {
-        task: String,
-        project: Option<String>,
-    },
-    SeatRetry {
-        seat: String,
-        task: String,
-    },
-    RoutineCreate {
-        definition: PathBuf,
-    },
-    RoutineList,
-    RoutinePause {
-        routine: String,
-    },
-    RoutineRunNow {
-        routine: String,
     },
     Inbox,
     InboxAnswer {
@@ -168,13 +127,11 @@ pub fn is_undo_request(text: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 mod headless_keychain;
-mod mission_history;
 mod pipe;
 #[cfg(test)]
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
 mod seat_send;
-mod seat_usage;
 pub use headless_keychain::{
     HeadlessKeychainGuard, suppress_keychain_prompts, suppress_keychain_prompts_for_command,
 };
@@ -376,10 +333,7 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        command @ (CliCommand::Seats
-        | CliCommand::SeatTranscript { .. }
-        | CliCommand::SeatUsage { .. }
-        | CliCommand::SeatContext { .. }) => {
+        command @ (CliCommand::Seats | CliCommand::SeatTranscript { .. }) => {
             execute_seat_read(runtime, project, command, cancellation).await
         }
         CliCommand::SeatSend {
@@ -410,13 +364,6 @@ pub async fn execute_with_cancellation(
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
         CliCommand::Projects => projects(runtime).await,
-        CliCommand::MissionCreate { name } => mission_create(runtime, project, name).await,
-        CliCommand::MissionList => {
-            mission_history::mission_list(runtime, project, cancellation).await
-        }
-        CliCommand::MissionSlice { mission, name } => {
-            mission_slice(runtime, project, mission, name).await
-        }
         CliCommand::WorkCreate {
             seat,
             project: selected,
@@ -439,13 +386,6 @@ pub async fn execute_with_cancellation(
             task,
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
-        command @ (CliCommand::TaskInput { .. } | CliCommand::SeatRetry { .. }) => {
-            execute_task_recovery(runtime, project, command).await
-        }
-        command @ (CliCommand::RoutineCreate { .. }
-        | CliCommand::RoutineList
-        | CliCommand::RoutinePause { .. }
-        | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
         command @ CliCommand::InboxAnswer { .. } => {
             execute_inbox_answer(runtime, project, command).await
@@ -491,45 +431,7 @@ async fn execute_seat_read(
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
-        CliCommand::SeatUsage { seat, limit, after } => {
-            seat_usage::inspect(runtime, project, seat, *limit, after.clone()).await
-        }
-        CliCommand::SeatContext {
-            seat,
-            system_prompt,
-            append_system_prompt,
-        } => {
-            let seat = parse_id::<SeatId>(seat, "seat")?;
-            let snapshot = runtime
-                .prompt_context(
-                    project,
-                    seat,
-                    crate::PromptContextOptions {
-                        system_prompt: system_prompt.clone(),
-                        append_system_prompt: append_system_prompt.clone(),
-                    },
-                )
-                .await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
         _ => Err(CliError("invalid seat inspection command".into())),
-    }
-}
-
-async fn execute_task_recovery(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::TaskInput {
-            task,
-            project: selected,
-        } => work::task_input(runtime, project, selected.as_deref(), task).await,
-        CliCommand::SeatRetry { seat, task } => {
-            Box::pin(seat_send::retry(runtime, project, seat, task)).await
-        }
-        _ => Err(CliError("invalid task recovery command".into())),
     }
 }
 
@@ -551,49 +453,6 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),
     }))
-}
-
-async fn mission_create(
-    runtime: &Runtime,
-    project: ProjectId,
-    name: &str,
-) -> Result<Value, CliError> {
-    let mission = MissionId::new();
-    runtime
-        .submit(RuntimeCommand::CreateMission {
-            input: CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission,
-                name: name.to_owned(),
-                goal: None,
-                done_condition: None,
-            },
-        })
-        .await?;
-    Ok(json!({"project": project, "mission": mission, "name": name}))
-}
-
-async fn mission_slice(
-    runtime: &Runtime,
-    project: ProjectId,
-    mission: &str,
-    name: &str,
-) -> Result<Value, CliError> {
-    let mission = parse_id::<MissionId>(mission, "mission")?;
-    let slice = SliceId::new();
-    runtime
-        .submit(RuntimeCommand::CreateSlice {
-            input: CreateSliceInput {
-                command_id: CommandId::new(),
-                parent: Scope::new(project, Some(mission), None)
-                    .map_err(|error| CliError(error.to_string()))?,
-                slice,
-                name: name.to_owned(),
-            },
-        })
-        .await?;
-    Ok(json!({"project": project, "mission": mission, "slice": slice, "name": name}))
 }
 
 async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
@@ -666,111 +525,6 @@ fn project_seat_cli_error(error: crate::RuntimeError) -> CliError {
             CliError("seat was not found in this project".into())
         }
         error => error.into(),
-    }
-}
-
-async fn execute_routine(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::RoutineCreate { definition } => {
-            let definition_display = definition.display().to_string();
-            let definition_path = definition.clone();
-            let bytes = runtime
-                .blocking_call(move || Ok(fs::read(definition_path)))
-                .await?
-                .map_err(|error| {
-                    CliError(format!(
-                        "read routine definition {definition_display}: {error}"
-                    ))
-                })?;
-            let definition: RoutineDefinition = serde_json::from_slice(&bytes)
-                .map_err(|error| CliError(format!("parse routine definition: {error}")))?;
-            if definition.scope.project() != project {
-                return Err(CliError(
-                    "routine definition belongs to a different project".into(),
-                ));
-            }
-            let routine = definition.id;
-            let scheduled_at = Timestamp::now();
-            runtime
-                .create_routine(CreateRoutineInput {
-                    command_id: CommandId::new(),
-                    scheduled_at,
-                    definition,
-                })
-                .await?;
-            Ok(json!({"project": project, "routine": routine, "created": true}))
-        }
-        CliCommand::RoutineList => {
-            let page = runtime.list_routines(project, 0, 200).await?;
-            serde_json::to_value(page).map_err(json_error)
-        }
-        CliCommand::RoutinePause { routine } => {
-            let routine = parse_id::<RoutineId>(routine, "routine")?;
-            let item = runtime
-                .routine(project, routine)
-                .await?
-                .ok_or_else(|| CliError("routine was not found in this project".into()))?;
-            if item.deleted_at.is_some() {
-                return Err(CliError("routine was deleted".into()));
-            }
-            runtime
-                .set_routine_paused(SetRoutinePausedInput {
-                    command_id: CommandId::new(),
-                    routine,
-                    expected_revision: item.definition.revision,
-                    paused_at: Timestamp::now(),
-                    paused: true,
-                })
-                .await?;
-            Ok(json!({"project": project, "routine": routine, "paused": true}))
-        }
-        CliCommand::RoutineRunNow { routine } => {
-            let routine = parse_id::<RoutineId>(routine, "routine")?;
-            let item = runtime
-                .routine(project, routine)
-                .await?
-                .ok_or_else(|| CliError("routine was not found in this project".into()))?;
-            if item.deleted_at.is_some() {
-                return Err(CliError("routine was deleted".into()));
-            }
-            let command_id = CommandId::new();
-            let requested_at = Timestamp::now();
-            let occurrence = Occurrence {
-                id: OccurrenceId::new(),
-                key: OccurrenceKey::RunNow {
-                    command: command_id,
-                },
-                routine,
-                routine_revision: item.definition.revision,
-                timing: OccurrenceTiming::RunNow { requested_at },
-                disposition: OccurrenceDisposition::Pending,
-                task: Some(TaskId::new()),
-                obligation: Some(QueueItemId::new()),
-                wake: Some(WakeId::new()),
-                run: None,
-                created_at: requested_at,
-                delivered_at: None,
-                started_at: None,
-                finished_at: None,
-                result: None,
-            };
-            let outcome = runtime
-                .run_routine_now(RunRoutineNowInput {
-                    command_id,
-                    routine,
-                    expected_revision: item.definition.revision,
-                    requested_at,
-                    occurrence,
-                    title: item.definition.work.outcome,
-                })
-                .await?;
-            serde_json::to_value(outcome).map_err(json_error)
-        }
-        _ => unreachable!("execute_routine only receives routine commands"),
     }
 }
 
@@ -1315,133 +1069,5 @@ mod tests {
         assert_eq!(delta["tokens"]["input"], 3);
         assert_eq!(delta["tokens"]["output"], 1);
         assert!(delta["tokens"].get("cache_read").is_none());
-    }
-
-    #[tokio::test]
-    async fn routine_commands_create_list_run_now_and_pause() {
-        use hull_core::{MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineRevision};
-
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            crate::host_provider_routes_path(directory.path()),
-            r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
-        )
-        .unwrap();
-        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-        let seat = SeatId::new();
-        runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project,
-                seat,
-                name: "Routine target".into(),
-                role: "assistant".into(),
-            })
-            .await
-            .unwrap();
-
-        let artifact_root = directory.path().join("artifacts");
-        let payload_path =
-            ProjectRelativePath::new(format!("{project}/routine-work.json")).unwrap();
-        let payload = br#"{"version":1,"messages":[{"role":"user","content":"hi"}]}"#;
-        let payload_file = artifact_root.join(payload_path.as_str());
-        fs::create_dir_all(payload_file.parent().unwrap()).unwrap();
-        fs::write(&payload_file, payload).unwrap();
-        let definition_path = directory.path().join("routine-definition.json");
-        let definition = RoutineDefinition {
-            id: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            scope: Scope::new(project, None, None).unwrap(),
-            target: seat,
-            work: PinnedRoutineWork {
-                outcome: "Check the project".into(),
-                done_condition: "Project is checked".into(),
-                payload: ArtifactRef {
-                    path: payload_path.clone(),
-                    content_hash: ContentHash::sha256(payload),
-                    media_type: Some("application/json".into()),
-                },
-                source_revision: SourceRevision::new(
-                    payload_path.clone(),
-                    ContentHash::sha256(payload),
-                ),
-            },
-            recurrence: Recurrence::OneOff {
-                at: Timestamp::now(),
-            },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        fs::write(&definition_path, serde_json::to_vec(&definition).unwrap()).unwrap();
-
-        let created = execute(
-            &runtime,
-            project,
-            &artifact_root,
-            &CliCommand::RoutineCreate {
-                definition: definition_path,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(created["routine"], definition.id.to_string());
-        let routine_id = definition.id.to_string();
-        let listed = execute(&runtime, project, &artifact_root, &CliCommand::RoutineList)
-            .await
-            .unwrap();
-        assert_eq!(listed["routines"][0]["definition"]["id"], routine_id);
-
-        let ran = execute(
-            &runtime,
-            project,
-            &artifact_root,
-            &CliCommand::RoutineRunNow {
-                routine: routine_id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(ran["newly_created"], true);
-        assert_eq!(ran["occurrence"]["routine"], routine_id);
-
-        let paused = execute(
-            &runtime,
-            project,
-            &artifact_root,
-            &CliCommand::RoutinePause {
-                routine: definition.id.to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(paused["paused"], true);
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn routine_create_preserves_definition_read_error_context() {
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-        let artifact_root = directory.path().join("artifacts");
-        let missing_definition = directory.path().join("missing-routine.json");
-
-        let error = execute(
-            &runtime,
-            project,
-            &artifact_root,
-            &CliCommand::RoutineCreate {
-                definition: missing_definition.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(error.0.starts_with(&format!(
-            "read routine definition {}:",
-            missing_definition.display()
-        )));
-
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
