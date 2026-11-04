@@ -1101,7 +1101,11 @@ mod tests {
             "Context from stdin:\ndiff\n\nreview this"
         );
         assert_eq!(resolve_pipe_input(None, " hi ").unwrap(), "hi");
-        assert!(resolve_pipe_input(Some("  "), "\n").is_err());
+        let error = resolve_pipe_input(Some("  "), "\n").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "pipe mode needs a non-empty prompt or stdin input"
+        );
     }
 
     #[test]
