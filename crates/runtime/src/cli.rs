@@ -83,9 +83,6 @@ pub enum CliCommand {
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },
-    SeatUndo {
-        seat: String,
-    },
     SeatTurnLimit {
         seat: String,
         limit: Option<SeatTurnLimit>,
@@ -203,8 +200,17 @@ async fn open_runtime_inner(
     // Dropping this future does not stop an already-started blocking task. Workspace setup may
     // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
     let (project, launch_root) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&setup_data_dir)
-            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+        fs::create_dir_all(&setup_data_dir).map_err(|error| {
+            let reason = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                "permission denied".to_owned()
+            } else {
+                error.to_string()
+            };
+            CliError(format!(
+                "Hull could not create its data folder at {} ({reason}). Set HULL_DATA_DIR to a writable folder.",
+                setup_data_dir.display()
+            ))
+        })?;
         let project = load_or_create_project_id(&setup_data_dir)?;
         let launch_root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
@@ -339,7 +345,6 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::SeatUndo { seat } => undo(runtime, project, artifact_root, seat).await,
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
@@ -1101,7 +1106,11 @@ mod tests {
             "Context from stdin:\ndiff\n\nreview this"
         );
         assert_eq!(resolve_pipe_input(None, " hi ").unwrap(), "hi");
-        assert!(resolve_pipe_input(Some("  "), "\n").is_err());
+        let error = resolve_pipe_input(Some("  "), "\n").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "pipe mode needs a non-empty prompt or stdin input"
+        );
     }
 
     #[test]

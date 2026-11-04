@@ -177,7 +177,6 @@ fn home_projection_covers_page(
         && outcome.active_work.as_ref().is_ok_and(|snapshot| {
             snapshot.project == project && snapshot.work_cursor >= page_cursor
         })
-        && outcome.todo_plans.is_ok()
         && outcome
             .needs_you
             .as_ref()
@@ -553,13 +552,7 @@ impl AppShell {
                 view.refresh_after_run_terminal_event(*project, cx);
             });
         }
-        self.apply_project_event_selected_seat(
-            projection,
-            *project,
-            projection_is_current,
-            window,
-            cx,
-        );
+        self.apply_project_event_selected_seat(projection, *project, window, cx);
         cx.notify();
         true
     }
@@ -568,7 +561,6 @@ impl AppShell {
         &mut self,
         projection: &ProjectEventProjection<'_>,
         project: ProjectId,
-        projection_is_current: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -607,13 +599,20 @@ impl AppShell {
                             view.apply_run_transition(target, *run, *state, cx);
                         }
                     }
-                    if projection_is_current
-                        && let Some(plan) =
-                            projection.home.todo_plans.as_ref().ok().and_then(|plans| {
-                                plans.iter().find(|plan| plan.seat == target.seat)
-                            })
-                    {
-                        view.apply_todo_plan(target, plan.plan.clone(), cx);
+                    // The plan strip loads its own plan on target change; later edits arrive
+                    // in the event itself.
+                    let replaced = projection.page.events.iter().rev().find_map(|envelope| {
+                        match &envelope.event {
+                            hull_core::DomainEvent::SeatTodoPlanReplaced { plan }
+                                if plan.seat == target.seat =>
+                            {
+                                Some(plan.clone())
+                            }
+                            _ => None,
+                        }
+                    });
+                    if let Some(plan) = replaced {
+                        view.apply_todo_plan(target, Ok(plan), cx);
                     }
                 });
             }

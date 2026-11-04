@@ -107,18 +107,6 @@ fn parser_rejects_zero_output_cap_and_unknown_effort() {
 }
 
 #[test]
-fn parser_accepts_seat_undo_command() {
-    assert_eq!(
-        parse_args(&["seat".into(), "seat-id".into(), "undo".into()])
-            .unwrap()
-            .command,
-        CliCommand::SeatUndo {
-            seat: "seat-id".into()
-        }
-    );
-}
-
-#[test]
 fn parser_accepts_explicit_voice_model_install_command() {
     assert_eq!(
         parse_args(&["voice".into(), "install".into()])

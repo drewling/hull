@@ -153,20 +153,6 @@ pub struct AcquireSeatControlInput {
     pub runtime_quiescent: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct UpdateSeatControlOutcomeInput {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub request: CommandId,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
-    pub outcome: SeatControlOutcome,
-    pub reason: Option<SeatControlReason>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseSeatControlInput {
     pub project: ProjectId,
