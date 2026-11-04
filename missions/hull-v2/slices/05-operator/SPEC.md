@@ -13,6 +13,8 @@ depends_on: ["OPR.99.0.18.4"]
 
 After 04. One operator is both staffing agent and Hull helper. It restarts the desktop app through the existing path (decision C: one host at a time, the Store lock stays, no second process on the Store). Reuse the same harness, not another service, queue or control plane.
 
+Decision: The operator runs in the app Runtime; headless `hull` takes the exclusive Store lock only when the app is closed, replacing two-host operation.
+
 Current bounded cut (PR #1097): startup preserves work under an unexpired persisted owner lease while the existing exclusive Store lock remains in place. This does not implement shared-Store two-host operation or satisfy any proof-contract box.
 
 ## Observable requirements
