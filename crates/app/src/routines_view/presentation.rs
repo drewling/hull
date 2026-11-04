@@ -86,11 +86,20 @@ impl RoutinesView {
             routine.id,
             last_run,
         );
+        let command_busy = self.commands_blocked();
+        let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let last_run =
             render_last_run(last_run, routine.id, compact, queued, theme).into_any_element();
         let expanded = detail.is_some();
-        let actions =
-            Self::render_routine_actions(routine, result_last_run, expanded, cx).into_any_element();
+        let actions = Self::render_routine_actions(
+            routine,
+            result_last_run,
+            expanded,
+            run_now_blocked_reason,
+            command_busy,
+            cx,
+        )
+        .into_any_element();
         let content = if compact {
             compact_routine_row_content(title, schedule, status, next, last_run, actions)
         } else {
@@ -303,6 +312,8 @@ impl RoutinesView {
         routine: &RoutineDefinition,
         last_run: Option<hull_runtime::RoutineLastRun>,
         expanded: bool,
+        run_now_blocked_reason: Option<&'static str>,
+        command_busy: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let routine_for_pause = routine.clone();
@@ -350,6 +361,10 @@ impl RoutinesView {
                     .small()
                     .h(px(CONTROL_HEIGHT_SM))
                     .secondary()
+                    .disabled(run_now_blocked_reason.is_some())
+                    .when_some(run_now_blocked_reason, |button, reason| {
+                        button.tooltip(reason)
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_now(&routine_for_run, cx);
                     })),
@@ -360,6 +375,7 @@ impl RoutinesView {
                     .small()
                     .h(px(CONTROL_HEIGHT_SM))
                     .outline()
+                    .disabled(command_busy)
                     .tooltip("Routine actions")
                     .accessibility_label("Routine actions")
                     .dropdown_menu(move |menu, _, _| {
@@ -417,6 +433,7 @@ impl RoutinesView {
                         Button::new("routines-new-empty")
                             .label("New routine")
                             .primary()
+                            .disabled(self.commands_blocked())
                             .debug_selector(|| "routines-new-empty".to_owned())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_editor(None, window, cx);
@@ -798,7 +815,7 @@ impl RoutinesView {
                     .small()
                     .primary()
                     .disabled(
-                        self.mutation_busy
+                        self.commands_blocked()
                             || self.selected_target.is_none()
                             || self.edit_base_state == super::EditBaseState::Stale,
                     )
@@ -871,6 +888,7 @@ impl RoutinesView {
                                 .label("New routine")
                                 .primary()
                                 .flex_shrink_0()
+                                .disabled(self.commands_blocked())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_editor(None, window, cx);
                                 })),
