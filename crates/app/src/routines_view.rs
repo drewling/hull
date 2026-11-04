@@ -295,6 +295,17 @@ impl RoutinesView {
         self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
     }
 
+    fn can_submit_command(&self, command_id: CommandId) -> bool {
+        command_submission_allowed(
+            self.mutation_busy,
+            self.pending_author.is_some(),
+            self.pending_command
+                .as_ref()
+                .map(PendingCommand::command_id),
+            command_id,
+        )
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         seat_names: HashMap<SeatId, String>,
@@ -1106,15 +1117,7 @@ impl RoutinesView {
     }
 
     fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
-        let command_id = command.command_id();
-        if !command_submission_allowed(
-            self.mutation_busy,
-            self.pending_author.is_some(),
-            self.pending_command
-                .as_ref()
-                .map(PendingCommand::command_id),
-            command_id,
-        ) {
+        if !self.can_submit_command(command.command_id()) {
             return;
         }
 
