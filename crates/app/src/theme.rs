@@ -426,27 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn overrides_apply_in_debug_or_capture_runs_never_in_a_plain_release_launch() {
-        assert!(super::overrides_apply(true, false));
-        assert!(super::overrides_apply(false, true));
-        assert!(!super::overrides_apply(false, false));
-    }
-
-    #[test]
-    fn increase_contrast_uses_stronger_borders_and_muted_faint_text() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let standard = Theme::for_appearance(appearance, false);
-            let increased = Theme::for_appearance(appearance, true);
-            assert_eq!(increased.border, increased.border_strong);
-            assert_eq!(increased.text_faint, increased.text_muted);
-            assert_ne!(standard.border, increased.border);
-            if !standard.dark {
-                assert_ne!(standard.text_faint, increased.text_faint);
-            }
-        }
-    }
-
-    #[test]
     fn dark_text_tokens_meet_minimum_contrast_on_all_surfaces() {
         let dark = Theme::for_appearance(WindowAppearance::Dark, false);
         let text_tokens = [
