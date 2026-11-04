@@ -487,6 +487,9 @@ fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
         })
         .ok_or("hook process returned no output")?;
     let stdout = process_stdout(text)?;
+    if stdout.trim().is_empty() {
+        return Ok(Value::Null);
+    }
     serde_json::from_str(stdout.trim()).map_err(|_| "hook process output was not valid JSON")
 }
 
@@ -578,6 +581,19 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
         redacted.push('\n');
     }
     redacted
+}
+
+pub(crate) const SESSION_START_CONTEXT_LABEL: &str = "Context from SessionStart hooks:\n";
+
+/// Returns the transcript-safe display copy of a `SessionStart` context message.
+/// The original message remains unchanged for provider input and persistence.
+#[must_use]
+pub fn session_start_context_display_copy(text: &str) -> Option<String> {
+    let context = text.strip_prefix(SESSION_START_CONTEXT_LABEL)?;
+    Some(format!(
+        "{SESSION_START_CONTEXT_LABEL}{}",
+        redact_sensitive_text(context)
+    ))
 }
 
 #[cfg(test)]
@@ -695,6 +711,37 @@ mod tests {
         );
         let framed_output = "stdout:\n{}\nstderr:\n";
         assert_eq!(redact_sensitive_text(framed_output), framed_output);
+        assert_eq!(
+            super::session_start_context_display_copy(
+                "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line"
+            )
+            .as_deref(),
+            Some(
+                "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
+            )
+        );
+    }
+
+    #[test]
+    fn empty_successful_stdout_is_no_output_but_nonempty_invalid_json_is_rejected() {
+        let empty = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\n\nstderr:\n".into(),
+            }],
+        };
+        assert_eq!(
+            user_prompt_submit_decision(&empty).unwrap(),
+            BeforeDispatchDecision::Continue {
+                additional_context: None
+            }
+        );
+
+        let invalid = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "stdout:\nnot-json\nstderr:\n".into(),
+            }],
+        };
+        assert!(user_prompt_submit_decision(&invalid).is_err());
     }
 
     #[test]

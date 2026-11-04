@@ -4,6 +4,7 @@ mod keyboard;
 mod loop_stop_retry;
 pub(crate) mod presentation;
 mod voice;
+use crate::voice_capture::VoiceHost;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
     InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_route,
@@ -766,34 +767,7 @@ impl DecisionsView {
                     window.prevent_default();
                     return true;
                 }
-                let control_state = match self.inbox_voice.state {
-                    voice::VoiceState::Idle | voice::VoiceState::Draft => {
-                        crate::voice_controls::VoiceControlState::Ready
-                    }
-                    voice::VoiceState::Starting => {
-                        crate::voice_controls::VoiceControlState::Starting
-                    }
-                    voice::VoiceState::CancellingStart => {
-                        crate::voice_controls::VoiceControlState::Cancelling
-                    }
-                    voice::VoiceState::Recording { .. } => {
-                        crate::voice_controls::VoiceControlState::Recording
-                    }
-                    voice::VoiceState::Transcribing { .. } => {
-                        crate::voice_controls::VoiceControlState::Transcribing
-                    }
-                    voice::VoiceState::Failed => crate::voice_controls::VoiceControlState::Failed,
-                };
-                match crate::voice_controls::voice_toggle_action(control_state) {
-                    crate::voice_controls::VoiceToggleAction::Start => self.record_answer(cx),
-                    crate::voice_controls::VoiceToggleAction::Cancel => {
-                        self.cancel_answer_recording(cx);
-                    }
-                    crate::voice_controls::VoiceToggleAction::Stop => {
-                        self.stop_answer_recording(cx);
-                    }
-                    crate::voice_controls::VoiceToggleAction::Ignore => {}
-                }
+                self.toggle_voice_capture(cx);
                 window.prevent_default();
                 true
             }
@@ -1107,11 +1081,7 @@ impl DecisionsView {
                                             .map_or("Answer", |option| option.label.as_str());
                                         return Some(format!(
                                             "Answered · {option} · {}",
-                                            event
-                                                .occurred_at
-                                                .as_utc()
-                                                .with_timezone(&chrono::Local)
-                                                .format("%b %e, %-I:%M %p")
+                                            crate::format::relative_age_since(event.occurred_at)
                                         ));
                                     }
                                     hull_core::DomainEvent::DecisionCancelled { .. } => {
@@ -1121,11 +1091,7 @@ impl DecisionsView {
                                 };
                                 Some(format!(
                                     "{label} · {}",
-                                    event
-                                        .occurred_at
-                                        .as_utc()
-                                        .with_timezone(&chrono::Local)
-                                        .format("%b %e, %-I:%M %p")
+                                    crate::format::relative_age_since(event.occurred_at)
                                 ))
                             })
                             .collect();
@@ -1356,7 +1322,7 @@ fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
             "Runtime disconnected. Reconnect before answering. Your draft is kept."
         }
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice."
+            "Couldn't confirm the result. Your draft is kept. Sending it again won't answer twice."
         }
     }
 }

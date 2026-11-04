@@ -9,6 +9,7 @@ use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
+use gpui_component::{Sizable, button::Button};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -25,7 +26,7 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
                 "Active work",
-                empty_state_note("Nothing active right now", theme),
+                project_home_active_work_empty(theme, shell),
                 theme,
             )
             .into_any_element()
@@ -167,7 +168,7 @@ fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
     const EMPTY: [&str; 4] = [
         "Scope unknown",
         "Scope unavailable",
-        "No pending obligations",
+        "Nothing queued",
         "No recorded running seats",
     ];
     [scope, pending, running]
@@ -307,20 +308,20 @@ fn pending_obligations_label(
 ) -> String {
     match availability {
         hull_core::ViewAvailability::Available(pending) if pending.count == 0 => {
-            "No pending obligations".to_owned()
+            "Nothing queued".to_owned()
         }
         hull_core::ViewAvailability::Available(pending) => format!(
-            "{} pending {}",
+            "{} {}",
             pending.count,
             if pending.count == 1 {
-                "obligation"
+                "queued request"
             } else {
-                "obligations"
+                "queued requests"
             }
         ),
-        hull_core::ViewAvailability::Unknown => "Pending obligations unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Pending obligations unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Pending obligations not supported".to_owned(),
+        hull_core::ViewAvailability::Unknown => "Queue unknown".to_owned(),
+        hull_core::ViewAvailability::Unavailable => "Queue unavailable".to_owned(),
+        hull_core::ViewAvailability::Unsupported => "Queue not supported".to_owned(),
     }
 }
 
@@ -374,6 +375,30 @@ fn running_seats_label(
     }
 }
 
+fn project_home_active_work_empty(
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let shell = shell.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(empty_state_note(
+            "Nothing active right now. Describe the work and a seat will pick it up.",
+            theme,
+        ))
+        .child(
+            Button::new("project-home-empty-new-work")
+                .label("New work")
+                .small()
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.open_new_work(window, cx));
+                }),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,15 +408,15 @@ mod tests {
         assert_eq!(
             active_work_meta(
                 "Scope unavailable",
-                "1 pending obligation",
+                "1 queued request",
                 "No recorded running seats"
             ),
-            "1 pending obligation"
+            "1 queued request"
         );
         assert_eq!(
             active_work_meta(
                 "Scope unknown",
-                "No pending obligations",
+                "Nothing queued",
                 "No recorded running seats"
             ),
             ""
@@ -520,7 +545,7 @@ mod tests {
         );
         assert_eq!(
             pending_obligations_label(&item.pending_obligations),
-            "1 pending obligation"
+            "1 queued request"
         );
         assert_eq!(
             running_seats_label(

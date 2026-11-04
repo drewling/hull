@@ -227,6 +227,7 @@ fn palette_result_row(
         && !matches!(
             &result.id,
             PaletteResultId::Command(PaletteCommandId::TakeControl)
+                | PaletteResultId::PromptCommandDiagnostics
         )
     {
         row = row.child(

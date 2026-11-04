@@ -95,6 +95,7 @@ mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use context_compaction::ContextCheckpointReference;
+pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
@@ -191,11 +192,11 @@ pub use hull_store::{
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
-    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    QueueItemState, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -701,7 +702,6 @@ struct RuntimeInner {
     #[cfg(test)]
     checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
-    checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
     #[cfg(test)]
@@ -1118,10 +1118,11 @@ impl Runtime {
         }
 
         let mut prompt_veto = None;
+        let mut pre_dispatch_error = None;
         if let Some(paths) = self.hook_paths_for_project(scope.project()) {
             let prompt = latest_user_prompt(&messages);
             if let Some(prompt) = prompt {
-                let (hook_messages, decision, next_sequence) = self
+                match self
                     .run_user_prompt_submit_hooks(
                         paths,
                         &context,
@@ -1131,32 +1132,39 @@ impl Runtime {
                         cancellation.clone(),
                         operation_ref,
                     )
-                    .await?;
-                prior_transcript_sequence = next_sequence;
-                transcript_history.extend(hook_messages);
-                if let Some(context_text) = decision.additional_context() {
-                    let message = Message::new(
-                        MessageId::new(),
-                        Role::System,
-                        vec![ContentBlock::Text {
-                            text: format!("Context from UserPromptSubmit hooks:\n{context_text}"),
-                        }],
-                    );
-                    prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
-                    self.persist_transcript(
-                        scope.project(),
-                        run,
-                        attempt,
-                        prior_transcript_sequence,
-                        message.clone(),
-                        lease.fence,
-                        operation_ref,
-                    )
-                    .await?;
-                    transcript_history.push(message);
-                }
-                if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
-                    prompt_veto = Some(reason);
+                    .await
+                {
+                    Ok((hook_messages, decision, next_sequence)) => {
+                        prior_transcript_sequence = next_sequence;
+                        transcript_history.extend(hook_messages);
+                        if let Some(context_text) = decision.additional_context() {
+                            let message = Message::new(
+                                MessageId::new(),
+                                Role::System,
+                                vec![ContentBlock::Text {
+                                    text: format!(
+                                        "Context from UserPromptSubmit hooks:\n{context_text}"
+                                    ),
+                                }],
+                            );
+                            prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
+                            self.persist_transcript(
+                                scope.project(),
+                                run,
+                                attempt,
+                                prior_transcript_sequence,
+                                message.clone(),
+                                lease.fence,
+                                operation_ref,
+                            )
+                            .await?;
+                            transcript_history.push(message);
+                        }
+                        if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
+                            prompt_veto = Some(reason);
+                        }
+                    }
+                    Err(error) => pre_dispatch_error = Some(error),
                 }
             }
         }
@@ -1194,7 +1202,8 @@ impl Runtime {
                                 })
                             })
                         }));
-            let project_lead_matches = if has_project_team_tools {
+            let mut pre_dispatch_error = pre_dispatch_error.take();
+            let project_lead_matches = if has_project_team_tools && pre_dispatch_error.is_none() {
                 self.active_project_lead_matches(project, lease.fence)
                     .await?
             } else {
@@ -1229,7 +1238,8 @@ impl Runtime {
                         .map(|registration| registration.schema().clone()),
                 );
             }
-            if has_tools
+            if pre_dispatch_error.is_none()
+                && has_tools
                 && !tool_schemas.iter().any(|schema| schema.name == "skill")
                 && let Some(registration) = self.project_skill_registration(project).await
             {
@@ -1264,7 +1274,7 @@ impl Runtime {
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-            let configured_limit = if seat_message.is_some() {
+            let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
                 self.store_call(move |store| store.seat_turn_limit(owner))
@@ -1292,7 +1302,12 @@ impl Runtime {
             let mut awaiting_user_answer = false;
             let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
-            let generation_result: Result<(), RuntimeError> = async {
+            let generation_result: Result<(), RuntimeError> = if let Some(error) =
+                pre_dispatch_error.take()
+            {
+                Err(error)
+            } else {
+                async {
                 conversation.insert(0, default_system_message.clone());
                 let mut transcript_ids = projected_transcript
                     .iter()
@@ -1449,6 +1464,8 @@ impl Runtime {
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
+                        &messages,
+                        &raw_projected_transcript,
                         todo_nudge.as_ref(),
                     );
                     conversation.clone_from(&full_projection);
@@ -1564,12 +1581,16 @@ impl Runtime {
                                 .map(Message::id)
                                 .ok_or(RuntimeError::ContextWindowExceeded)?;
                             let summary_message = summary.with_covered_up_to(covered_through);
-                            let mut compacted = protected_context.clone();
-                            compacted.push(summary_message.clone());
-                            compacted.extend(recent);
-                            if let Some(nudge) = &todo_nudge {
-                                compacted.push(nudge.clone());
-                            }
+                            let compacted_history = std::iter::once(summary_message.clone())
+                                .chain(recent)
+                                .collect::<Vec<_>>();
+                            let compacted = context_compaction::complete_projection(
+                                &protected_context,
+                                &compacted_history,
+                                &messages,
+                                &raw_projected_transcript,
+                                todo_nudge.as_ref(),
+                            );
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
@@ -2153,8 +2174,9 @@ impl Runtime {
                     turn_loop.record_tool_round();
                 }
                 Ok(())
-            }
-            .await;
+                }
+                .await
+            };
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
@@ -2183,6 +2205,8 @@ impl Runtime {
             let mut completed =
                 provider_error.is_none() && (!loop_stop_requested || awaiting_user_answer);
             let mut finalization_error = None;
+            let mut final_assistant_artifact = None;
+            let mut source_work_item = None;
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
@@ -2312,7 +2336,7 @@ impl Runtime {
                         text: final_text.clone(),
                     }],
                 );
-                if let Err(error) = self
+                match self
                     .persist_transcript(
                         project,
                         run,
@@ -2324,8 +2348,11 @@ impl Runtime {
                     )
                     .await
                 {
-                    completed = false;
-                    finalization_error = Some(error);
+                    Ok(artifact) => final_assistant_artifact = Some(artifact),
+                    Err(error) => {
+                        completed = false;
+                        finalization_error = Some(error);
+                    }
                 }
             }
             if completed
@@ -2393,6 +2420,37 @@ impl Runtime {
                 {
                     completed = false;
                     finalization_error.get_or_insert(error);
+                }
+            }
+
+            if completed
+                && finalization_error.is_none()
+                && final_assistant_artifact.is_some()
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+                && !loop_stop_requested
+                && !max_turns_stop_requested
+                && !blocked_predispatch_failure
+                && !awaiting_user_answer
+                && !cancellation.is_cancelled()
+                && let Some(evidence) = final_assistant_artifact
+            {
+                match generation_finalization::source_work_to_complete(
+                    self,
+                    project,
+                    context.task,
+                    run,
+                    attempt,
+                    lease.fence,
+                )
+                .await
+                {
+                    Ok(item) => source_work_item = item.map(|item| (item, evidence)),
+                    Err(error) => {
+                        completed = false;
+                        finalization_error.get_or_insert(error);
+                    }
                 }
             }
 
@@ -2486,6 +2544,30 @@ impl Runtime {
                 &active_run,
             )
             .await
+            {
+                finalization_error.get_or_insert(error);
+            }
+            if active_run.terminal_persisted.load(Ordering::Acquire)
+                && completed
+                && finalization_error.is_none()
+                && !was_cancelled
+                && !cancellation_committed
+                && !effect_uncertain
+                && !loop_stop_requested
+                && !max_turns_stop_requested
+                && !blocked_predispatch_failure
+                && !awaiting_user_answer
+                && !cancellation.is_cancelled()
+                && let Some((item, evidence)) = source_work_item
+                && let Err(error) = generation_finalization::complete_source_work(
+                    self,
+                    project,
+                    context.task,
+                    item,
+                    lease.fence,
+                    evidence,
+                )
+                .await
             {
                 finalization_error.get_or_insert(error);
             }

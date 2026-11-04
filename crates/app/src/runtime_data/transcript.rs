@@ -12,10 +12,8 @@ impl RuntimeProjectData {
         &self,
         seat: SeatId,
     ) -> Result<Vec<SeatTranscriptRun>, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return Err(ProjectLoadError::ExecutorStopped);
         };
         let runtime = self.runtime.clone();
         let project = self.project;

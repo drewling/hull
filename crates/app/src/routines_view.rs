@@ -122,6 +122,27 @@ fn accepted_run_is_queued(
     })
 }
 
+fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static str> {
+    if queued {
+        Some("A Run now request is already queued for this routine.")
+    } else if command_busy {
+        Some("Finish or retry the current routine change before running another.")
+    } else {
+        None
+    }
+}
+
+fn command_submission_allowed(
+    mutation_busy: bool,
+    author_pending: bool,
+    pending_command: Option<CommandId>,
+    incoming_command: CommandId,
+) -> bool {
+    !mutation_busy
+        && !author_pending
+        && pending_command.is_none_or(|pending| pending == incoming_command)
+}
+
 enum EditorReturnTarget {
     Focus(FocusHandle),
 }
@@ -270,6 +291,21 @@ impl PendingCommand {
 }
 
 impl RoutinesView {
+    fn commands_blocked(&self) -> bool {
+        self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
+    }
+
+    fn can_submit_command(&self, command_id: CommandId) -> bool {
+        command_submission_allowed(
+            self.mutation_busy,
+            self.pending_author.is_some(),
+            self.pending_command
+                .as_ref()
+                .map(PendingCommand::command_id),
+            command_id,
+        )
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         seat_names: HashMap<SeatId, String>,
@@ -371,6 +407,16 @@ impl RoutinesView {
         self.declared_result = None;
         self.declared_result_task = None;
         self.load_routines(cx);
+    }
+
+    pub(crate) fn refresh_after_run_terminal_event(
+        &mut self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selection.project() == project {
+            self.load_routines(cx);
+        }
     }
 
     fn retry_conflict_refresh(&mut self, cx: &mut Context<Self>) {
@@ -697,6 +743,17 @@ impl RoutinesView {
     }
 
     fn run_now(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
+        let queued = accepted_run_is_queued(
+            self.accepted_runs.get(&routine.id).copied(),
+            self.selection,
+            routine.id,
+            last_run,
+        );
+        if run_now_blocked_reason(self.commands_blocked(), queued).is_some() {
+            return;
+        }
+
         let command_id = CommandId::new();
         let requested_at = Timestamp::now();
         let occurrence = Occurrence {
@@ -902,6 +959,9 @@ impl RoutinesView {
     }
 
     fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.commands_blocked() {
+            return;
+        }
         if self.conflict_draft.as_ref().is_some_and(|draft| {
             self.editing.as_ref().map(|editing| editing.id) != Some(draft.editing.id)
         }) {
@@ -1066,7 +1126,15 @@ impl RoutinesView {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps command dispatch and matching completion handling together."
+    )]
     fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
+        if !self.can_submit_command(command.command_id()) {
+            return;
+        }
+
         let edited_routine = match &command {
             PendingCommand::Edit(input) => Some(input.routine),
             _ => None,
@@ -1186,8 +1254,9 @@ mod tests {
         editor_frequency_label, one_off_last_run_display, recurrence_zone_name,
     };
     use super::{
-        EditorKeyAction, FrequencyChange, append_zone_label, edited_recurring_recurrence,
-        last_run_display, parse_clock, short_zone_label, unchanged_one_off,
+        EditorKeyAction, FrequencyChange, append_zone_label, command_submission_allowed,
+        edited_recurring_recurrence, last_run_display, parse_clock, run_now_blocked_reason,
+        short_zone_label, unchanged_one_off,
     };
     use chrono::{DateTime, FixedOffset};
     use gpui::{
@@ -1278,6 +1347,16 @@ mod tests {
             RoutineId::new(),
             None,
         ));
+    }
+
+    #[test]
+    fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
+        assert_eq!(run_now_blocked_reason(false, false), None);
+        assert!(run_now_blocked_reason(true, false).is_some());
+        assert_eq!(
+            run_now_blocked_reason(false, true),
+            Some("A Run now request is already queued for this routine.")
+        );
     }
 
     #[gpui::test]
@@ -1959,5 +2038,32 @@ mod tests {
                 "x".repeat(super::MAX_DECLARED_RESULT_CHARS)
             ))
         );
+    }
+
+    #[test]
+    fn pending_command_cannot_be_replaced_but_can_be_retried() {
+        use hull_core::CommandId;
+
+        let active = CommandId::new();
+        let other = CommandId::new();
+        assert!(!command_submission_allowed(
+            false,
+            false,
+            Some(active),
+            other
+        ));
+        assert!(command_submission_allowed(
+            false,
+            false,
+            Some(active),
+            active
+        ));
+        assert!(!command_submission_allowed(
+            true,
+            false,
+            Some(active),
+            active
+        ));
+        assert!(!command_submission_allowed(false, true, None, other));
     }
 }
