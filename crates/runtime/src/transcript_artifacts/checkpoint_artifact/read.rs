@@ -1,4 +1,4 @@
-//! Descriptor-relative private reads, with an optional allocation bound for recovery requests.
+//! Descriptor-relative reads for private checkpoint artifacts.
 
 use super::{
     c_name, checkpoint_components, checkpoint_read_cause, inode, is_definitively_unsafe,
@@ -11,7 +11,6 @@ use std::{fs::File, io::Read, path::Path};
 pub(super) fn read_beneath_classified(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
-    max_bytes: Option<u64>,
 ) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
     let (directory_names, file_name) =
         checkpoint_components(relative_path).map_err(|_| CheckpointArtifactReadError::Unsafe)?;
@@ -33,7 +32,7 @@ pub(super) fn read_beneath_classified(
         Err(error) => return Err(classify(error)),
     };
     let identity = private_identity(&root, &directory, &file).map_err(unavailable)?;
-    let bytes = read_bytes(&mut file, max_bytes)?;
+    let bytes = read_bytes(&mut file)?;
     let (current_root_path, current_root) =
         open_artifact_root(artifact_root).map_err(unavailable)?;
     if current_root_path != canonical_root
@@ -66,31 +65,16 @@ pub(super) fn read_beneath_classified(
     {
         return Err(CheckpointArtifactReadError::Unsafe);
     }
-    if read_bytes(&mut current_file, max_bytes)? != bytes {
+    if read_bytes(&mut current_file)? != bytes {
         return Err(CheckpointArtifactReadError::Unsafe);
     }
     Ok(Some(bytes))
 }
 
-fn read_bytes(
-    file: &mut File,
-    max_bytes: Option<u64>,
-) -> Result<Vec<u8>, CheckpointArtifactReadError> {
+fn read_bytes(file: &mut File) -> Result<Vec<u8>, CheckpointArtifactReadError> {
     let mut bytes = Vec::new();
-    if let Some(limit) = max_bytes {
-        let read_limit = limit
-            .checked_add(1)
-            .ok_or(CheckpointArtifactReadError::Unsafe)?;
-        file.take(read_limit)
-            .read_to_end(&mut bytes)
-            .map_err(|error| unavailable(artifact_write_cause(error)))?;
-        if u64::try_from(bytes.len()).map_or(true, |length| length > limit) {
-            return Err(CheckpointArtifactReadError::Unsafe);
-        }
-    } else {
-        file.read_to_end(&mut bytes)
-            .map_err(|error| unavailable(artifact_write_cause(error)))?;
-    }
+    file.read_to_end(&mut bytes)
+        .map_err(|error| unavailable(artifact_write_cause(error)))?;
     Ok(bytes)
 }
 
@@ -109,28 +93,13 @@ fn classify(error: RuntimeError) -> CheckpointArtifactReadError {
 #[cfg(test)]
 mod tests {
     use crate::transcript_artifacts::{
-        CheckpointArtifactReadError, read_bounded_private_artifact_beneath,
+        CheckpointArtifactReadError, read_checkpoint_artifact_beneath,
         write_private_artifact_beneath,
     };
     use hull_core::ProjectRelativePath;
 
     #[test]
-    fn private_request_read_accepts_exact_bound_and_rejects_extra_byte() {
-        let root = tempfile::tempdir().unwrap();
-        let path = ProjectRelativePath::new("requests/one.json").unwrap();
-        write_private_artifact_beneath(root.path(), &path, b"12345").unwrap();
-        assert!(matches!(
-            read_bounded_private_artifact_beneath(root.path(), &path, 5),
-            Ok(Some(bytes)) if bytes == b"12345"
-        ));
-        assert!(matches!(
-            read_bounded_private_artifact_beneath(root.path(), &path, 4),
-            Err(CheckpointArtifactReadError::Unsafe)
-        ));
-    }
-
-    #[test]
-    fn private_request_read_rejects_symlink_replacement() {
+    fn private_checkpoint_read_rejects_symlink_replacement() {
         let root = tempfile::tempdir().unwrap();
         let path = ProjectRelativePath::new("requests/one.json").unwrap();
         write_private_artifact_beneath(root.path(), &path, b"request").unwrap();
@@ -140,7 +109,7 @@ mod tests {
         std::fs::remove_file(&target).unwrap();
         std::os::unix::fs::symlink(outside, target).unwrap();
         assert!(matches!(
-            read_bounded_private_artifact_beneath(root.path(), &path, 32),
+            read_checkpoint_artifact_beneath(root.path(), &path),
             Err(CheckpointArtifactReadError::Unsafe)
         ));
     }
