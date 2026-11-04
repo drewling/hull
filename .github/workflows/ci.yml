@@ -91,9 +91,14 @@ jobs:
           git merge-base --is-ancestor origin/main "$GITHUB_SHA"
           # The job token cannot push a range that touches workflow files, so push
           # with the Mac's own gh login instead of the checkout's token header.
-          git -c http.https://github.com/.extraheader= -c credential.helper= \
-            -c credential.helper='!gh auth git-credential' \
-            push "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/heads/main"
+          # GitHub sometimes answers the push with a 500, so try up to 3 times.
+          for attempt in 1 2 3; do
+            git -c http.https://github.com/.extraheader= -c credential.helper= \
+              -c credential.helper='!gh auth git-credential' \
+              push "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/heads/main" && exit 0
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          exit 1
 
       - name: Tell main-lead the run failed
         if: failure() && github.event_name == 'push'
