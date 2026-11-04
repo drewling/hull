@@ -560,7 +560,13 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         );
     }
     if error.is_kind(&StoreError::InvalidTodoPlan) {
-        return tool_error("invalid_todo_plan", "The resulting todo plan is invalid.");
+        let message = std::error::Error::source(error)
+            .and_then(|source| source.downcast_ref::<hull_core::TodoPlanError>())
+            .map_or_else(
+                || "The resulting todo plan is invalid.".to_owned(),
+                ToString::to_string,
+            );
+        return tool_error("invalid_todo_plan", &message);
     }
     match error {
         StoreError::RevisionConflict => tool_error(
@@ -828,6 +834,25 @@ mod tests {
                 assert!(message.contains(&MAX_TODO_PLAN_SERIALIZED_BYTES.to_string()));
             }
             _ => panic!("oversized saved plans must return a visible tool error"),
+        }
+    }
+
+    #[test]
+    fn invalid_active_todo_count_explains_the_rule_to_the_model() {
+        let error = StoreError::caused(
+            StoreError::InvalidTodoPlan,
+            hull_core::TodoPlanError::InvalidActiveItemCount { found: 2 },
+        );
+
+        match store_error(&error) {
+            ToolOutcome::Error { code, message } => {
+                assert_eq!(code, "invalid_todo_plan");
+                assert_eq!(
+                    message,
+                    "an unfinished todo plan must have exactly one item in_progress, found 2"
+                );
+            }
+            _ => panic!("invalid todo plans must return a useful tool error"),
         }
     }
 
