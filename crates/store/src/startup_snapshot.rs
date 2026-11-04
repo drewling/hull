@@ -8,7 +8,6 @@ use super::{
     parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp, parse_wake_failure,
     parse_wake_state, parse_wake_stop_reason,
 };
-use hull_core::{AttemptState, RunState};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
 
@@ -197,12 +196,12 @@ impl Store {
         })
     }
 
-    /// Returns all actionable recovery inputs, scanning historical rows in bounded pages.
+    /// Returns all actionable recovery inputs from one SQLite read transaction.
     ///
-    /// Pages share a single read transaction, so a retained Store clone cannot produce a mixed
-    /// cross-page view. The method returns no partial result on a database or decoding error.
-    /// `page_size` bounds each database page. Pending staged writes retain their independent
-    /// caller-selected limit because filesystem reconciliation is itself bounded.
+    /// The queries select only active runs, attempts, and unsettled effects, so completed history
+    /// is not materialized just to find the recovery projection. The method returns no partial
+    /// result on a database or decoding error. Pending staged writes retain their caller-selected
+    /// limit because filesystem reconciliation is independently bounded.
     ///
     /// # Errors
     ///
@@ -211,15 +210,9 @@ impl Store {
     pub fn startup_recovery_snapshot(
         &self,
         project: ProjectId,
-        page_size: usize,
         max_pending_staged_writes: usize,
     ) -> Result<StartupRecoverySnapshot, StoreError> {
-        self.startup_recovery_snapshot_with_page_hook(
-            project,
-            page_size,
-            max_pending_staged_writes,
-            || {},
-        )
+        self.startup_recovery_snapshot_with_hook(project, max_pending_staged_writes, || {})
     }
 
     /// Returns whether durable project state requires startup recovery before new work begins.
@@ -242,28 +235,24 @@ impl Store {
         })
     }
 
-    fn startup_recovery_snapshot_with_page_hook(
+    fn startup_recovery_snapshot_with_hook(
         &self,
         project: ProjectId,
-        page_size: usize,
         max_pending_staged_writes: usize,
-        mut after_run_page: impl FnMut(),
+        mut after_runs_loaded: impl FnMut(),
     ) -> Result<StartupRecoverySnapshot, StoreError> {
-        if page_size == 0 || page_size > 10_000 || max_pending_staged_writes == 0 {
+        if max_pending_staged_writes == 0 {
             return Err(StoreError::LimitExceeded);
         }
-        let page_limit = i64::try_from(page_size)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let project_text = project.to_string();
             ensure_project_exists(&transaction, &project_text)?;
 
-            let runs =
-                load_recovery_runs(&transaction, &project_text, page_limit, &mut after_run_page)?;
-            let attempts = load_recovery_attempts(&transaction, &project_text, page_limit)?;
-            let unsettled_effect_runs =
-                load_unsettled_effect_runs(&transaction, &project_text, page_limit)?;
+            let runs = load_recovery_runs(&transaction, &project_text)?;
+            after_runs_loaded();
+            let attempts = load_recovery_attempts(&transaction, &project_text)?;
+            let unsettled_effect_runs = load_unsettled_effect_runs(&transaction, &project_text)?;
             let owners = load_recovery_owners(&transaction, &project_text)?;
             let staged_writes =
                 load_pending_staged_writes(&transaction, project, max_pending_staged_writes)?;
@@ -690,39 +679,21 @@ fn ensure_project_exists(
 fn load_recovery_runs(
     transaction: &Transaction<'_>,
     project_text: &str,
-    page_limit: i64,
-    after_page: &mut impl FnMut(),
 ) -> Result<Vec<RunRecord>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT context_json,state FROM runs
+         WHERE project_id=?1 AND state IN ('running','uncertain') ORDER BY rowid",
+    )?;
+    let rows = statement.query_map([project_text], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     let mut active = Vec::new();
-    let mut after_rowid = 0_i64;
-    loop {
-        let page = {
-            let mut statement = transaction.prepare(
-                "SELECT rowid,context_json,state FROM runs
-                 WHERE project_id=?1 AND rowid>?2 ORDER BY rowid LIMIT ?3",
-            )?;
-            statement
-                .query_map(params![project_text, after_rowid, page_limit], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if page.is_empty() {
-            break;
-        }
-        after_page();
-        for (rowid, context_json, state_text) in page {
-            after_rowid = rowid;
-            let context = serde_json::from_str(&context_json)?;
-            let state = parse_run_state(&state_text)?;
-            if matches!(state, RunState::Running | RunState::Uncertain) {
-                active.push(RunRecord { context, state });
-            }
-        }
+    for row in rows {
+        let (context_json, state_text) = row?;
+        active.push(RunRecord {
+            context: serde_json::from_str(&context_json)?,
+            state: parse_run_state(&state_text)?,
+        });
     }
     Ok(active)
 }
@@ -730,47 +701,32 @@ fn load_recovery_runs(
 fn load_recovery_attempts(
     transaction: &Transaction<'_>,
     project_text: &str,
-    page_limit: i64,
 ) -> Result<Vec<AttemptRecord>, StoreError> {
     let mut running = Vec::new();
-    let mut after_rowid = 0_i64;
-    loop {
-        let page = {
-            let mut statement = transaction.prepare(
-                "SELECT a.rowid,a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat,a.owner_generation
-                 FROM attempts a JOIN runs r ON r.id=a.run_id
-                 WHERE r.project_id=?1 AND a.rowid>?2 ORDER BY a.rowid LIMIT ?3",
-            )?;
-            statement
-                .query_map(params![project_text, after_rowid, page_limit], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, i64>(6)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if page.is_empty() {
-            break;
-        }
-        for (rowid, run, attempt, state_text, route, seat, generation) in page {
-            after_rowid = rowid;
-            let record = AttemptRecord {
-                run: parse_id(&run)?,
-                attempt: parse_id(&attempt)?,
-                state: parse_attempt_state(&state_text)?,
-                route: serde_json::from_str(&route)?,
-                owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
-            };
-            if record.state == AttemptState::Running {
-                running.push(record);
-            }
-        }
+    let mut statement = transaction.prepare(
+        "SELECT a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat,a.owner_generation
+         FROM attempts a JOIN runs r ON r.id=a.run_id
+         WHERE r.project_id=?1 AND a.state='running' ORDER BY a.rowid",
+    )?;
+    let rows = statement.query_map([project_text], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (run, attempt, state_text, route, seat, generation) = row?;
+        running.push(AttemptRecord {
+            run: parse_id(&run)?,
+            attempt: parse_id(&attempt)?,
+            state: parse_attempt_state(&state_text)?,
+            route: serde_json::from_str(&route)?,
+            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+        });
     }
     Ok(running)
 }
@@ -778,43 +734,31 @@ fn load_recovery_attempts(
 fn load_unsettled_effect_runs(
     transaction: &Transaction<'_>,
     project_text: &str,
-    page_limit: i64,
 ) -> Result<HashSet<RunId>, StoreError> {
     let mut run_ids = HashSet::new();
-    let mut after_rowid = 0_i64;
-    loop {
-        let page = {
-            let mut statement = transaction.prepare(
-                "SELECT e.rowid,e.run_id,e.attempt_id,e.effect_id,e.call_id,e.tool_name,
-                        e.arguments_hash,e.state,e.outcome_json,e.dispatch_seat,e.dispatch_generation
-                 FROM effects e JOIN runs r ON r.id=e.run_id
-                 WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown')
-                   AND e.rowid>?2
-                 ORDER BY e.rowid LIMIT ?3",
-            )?;
-            statement
-                .query_map(params![project_text, after_rowid, page_limit], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, Option<String>>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<i64>>(10)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if page.is_empty() {
-            break;
-        }
-        for (
-            rowid,
+    let mut statement = transaction.prepare(
+        "SELECT e.run_id,e.attempt_id,e.effect_id,e.call_id,e.tool_name,
+                e.arguments_hash,e.state,e.outcome_json,e.dispatch_seat,e.dispatch_generation
+         FROM effects e JOIN runs r ON r.id=e.run_id
+         WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown')
+         ORDER BY e.rowid",
+    )?;
+    let rows = statement.query_map([project_text], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<i64>>(9)?,
+        ))
+    })?;
+    for row in rows {
+        let (
             run,
             attempt,
             effect,
@@ -825,45 +769,40 @@ fn load_unsettled_effect_runs(
             outcome,
             dispatch_seat,
             dispatch_generation,
-        ) in page
-        {
-            after_rowid = rowid;
-            let run_id = parse_id::<RunId>(&run)?;
-            let state = parse_effect_state(&state_text)?;
-            let dispatch_fence = dispatch_seat
-                .zip(dispatch_generation)
-                .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
-                    Ok(OwnerFence::new(
-                        parse_id(&seat)?,
-                        Generation::new(u64::try_from(generation).map_err(|source| {
-                            StoreError::caused(StoreError::MalformedRecord, source)
-                        })?)
-                        .map_err(|source| {
-                            StoreError::caused(StoreError::MalformedRecord, source)
-                        })?,
-                    ))
-                })
-                .transpose()?;
-            let _validated = EffectRecord {
-                run: run_id,
-                attempt: parse_id(&attempt)?,
-                effect: parse_id(&effect)?,
-                call: parse_id(&call)?,
-                tool_name,
-                arguments_hash: ContentHash::new(arguments_hash)
+        ) = row?;
+        let run_id = parse_id::<RunId>(&run)?;
+        let state = parse_effect_state(&state_text)?;
+        let dispatch_fence = dispatch_seat
+            .zip(dispatch_generation)
+            .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
+                Ok(OwnerFence::new(
+                    parse_id(&seat)?,
+                    Generation::new(u64::try_from(generation).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                state: if state == EffectState::Dispatched {
-                    EffectState::Unknown
-                } else {
-                    state
-                },
-                outcome: outcome
-                    .map(|json| serde_json::from_str(&json))
-                    .transpose()?,
-                dispatch_fence,
-            };
-            run_ids.insert(run_id);
-        }
+                ))
+            })
+            .transpose()?;
+        let _validated = EffectRecord {
+            run: run_id,
+            attempt: parse_id(&attempt)?,
+            effect: parse_id(&effect)?,
+            call: parse_id(&call)?,
+            tool_name,
+            arguments_hash: ContentHash::new(arguments_hash)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            state: if state == EffectState::Dispatched {
+                EffectState::Unknown
+            } else {
+                state
+            },
+            outcome: outcome
+                .map(|json| serde_json::from_str(&json))
+                .transpose()?,
+            dispatch_fence,
+        };
+        run_ids.insert(run_id);
     }
     Ok(run_ids)
 }
@@ -1209,7 +1148,7 @@ mod tests {
         assert_generation_retry_snapshot_selection(&fixture);
         let next_snapshot = fixture
             .store
-            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .startup_recovery_snapshot(fixture.project, 10_000)
             .unwrap();
         assert!(
             next_snapshot
@@ -1503,7 +1442,7 @@ mod tests {
         let mut triggered = false;
         let snapshot = fixture
             .store
-            .startup_recovery_snapshot_with_page_hook(fixture.project, 17, 10_000, || {
+            .startup_recovery_snapshot_with_hook(fixture.project, 10_000, || {
                 if triggered {
                     return;
                 }
