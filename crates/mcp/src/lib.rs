@@ -207,48 +207,6 @@ pub struct McpSession {
     negotiated_protocol_version: String,
 }
 
-/// Reuses live sessions only when project, canonical root, endpoint/transport,
-/// credential reference/revision, and authorization context all match.
-/// Connection establishment remains explicit so callers can apply their own
-/// credential lookup and server configuration policy.
-#[derive(Default)]
-pub struct McpSessionPool {
-    sessions: Mutex<HashMap<SessionKey, Arc<McpSession>>>,
-}
-
-impl McpSessionPool {
-    #[must_use]
-    pub async fn get(&self, key: &SessionKey) -> Option<Arc<McpSession>> {
-        self.sessions.lock().await.get(key).cloned()
-    }
-
-    /// Insert a session unless a session with the same security scope exists.
-    /// Returns the rejected session so the caller can close the duplicate.
-    ///
-    /// # Errors
-    /// Returns the session when another live session already has the same key.
-    pub async fn insert(&self, session: Arc<McpSession>) -> Result<(), Arc<McpSession>> {
-        let mut sessions = self.sessions.lock().await;
-        if sessions.contains_key(session.key()) {
-            return Err(session);
-        }
-        sessions.insert(session.key().clone(), session);
-        Ok(())
-    }
-
-    /// # Errors
-    /// Returns an error if closing the selected session's transport fails.
-    pub async fn close(&self, key: &SessionKey) -> Result<bool, McpError> {
-        let session = self.sessions.lock().await.remove(key);
-        if let Some(session) = session {
-            session.close().await?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-}
-
 #[derive(Default)]
 struct Catalog {
     revision: Option<ContentHash>,

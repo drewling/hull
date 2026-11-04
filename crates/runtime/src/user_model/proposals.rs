@@ -192,8 +192,6 @@ impl Runtime {
             hull_core::MessageId::from_uuid(key.proposal_id.as_uuid()),
         )?;
         let request_for_count = ProviderRequest::new(
-            key.generation_run,
-            key.generation_attempt,
             route.clone(),
             messages.clone(),
             Vec::new(),

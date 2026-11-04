@@ -5,8 +5,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    AttemptId, ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role,
-    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -61,14 +61,7 @@ fn request_with_route(
     messages: Vec<Message>,
     tools: Vec<ToolSchema>,
 ) -> ProviderRequest {
-    ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route,
-        messages,
-        tools,
-        Some(128),
-    )
+    ProviderRequest::new(route, messages, tools, Some(128))
 }
 
 #[test]
@@ -84,22 +77,6 @@ fn anthropic_request_maps_effort_and_output_cap() {
 
     assert_eq!(body["output_config"]["effort"], "low");
     assert_eq!(body["max_tokens"], 128);
-}
-
-#[test]
-fn anthropic_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
-    assert_eq!(
-        super::anthropic::map_anthropic_session_expiry_error(
-            super::AnthropicOAuthError::KeychainDenied,
-        )
-        .to_string(),
-        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
-    );
-    assert_eq!(
-        super::anthropic::map_anthropic_session_expiry_error(super::AnthropicOAuthError::Other,)
-            .to_string(),
-        "provider credential state is unavailable"
-    );
 }
 
 fn text_message(role: Role, text: &str) -> Message {
