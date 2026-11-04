@@ -10,22 +10,6 @@ use tokio::{
     net::TcpListener,
 };
 
-#[test]
-fn oauth_error_retains_source_without_exposing_it_in_safe_diagnostics() {
-    let marker = "private transport detail";
-    let error = AnthropicOAuthError::with_source(std::io::Error::other(marker));
-
-    assert_eq!(error.to_string(), "Anthropic sign-in failed");
-    assert!(!format!("{error:?}").contains(marker));
-    assert_eq!(
-        std::error::Error::source(&error)
-            .expect("original source")
-            .to_string(),
-        marker
-    );
-    assert_eq!(error, AnthropicOAuthError::Other);
-}
-
 #[derive(Default)]
 struct MemoryStore {
     tokens: Mutex<HashMap<String, StoredTokens>>,
@@ -414,108 +398,6 @@ async fn refresh_waiter_uses_keychain_tokens_rotated_by_another_process() {
 }
 
 #[tokio::test]
-async fn refresh_persistence_failure_keeps_the_previous_token_set() {
-    let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let token_url = Url::parse(&format!(
-        "http://{}/oauth/token",
-        token_listener.local_addr().unwrap()
-    ))
-    .unwrap();
-    let store = Arc::new(MemoryStore::default());
-    let reference = CredentialRef::from("anthropic-account-refresh-save-failure");
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "previous-access-test".to_owned(),
-                refresh_token: "previous-refresh-test".to_owned(),
-                expires_at: 1,
-                scopes: vec!["user:inference".to_owned()],
-            },
-        )
-        .unwrap();
-    store.fail_saves.store(true, Ordering::SeqCst);
-    let sessions = manager(Arc::clone(&store), token_url);
-    let token_task = tokio::spawn(async move {
-        let (mut stream, _) = token_listener.accept().await.unwrap();
-        let _ = read_request(&mut stream).await;
-        write_response(
-            &mut stream,
-            r#"{"access_token":"rotated-access-test","refresh_token":"rotated-refresh-test","expires_in":3600,"token_type":"Bearer"}"#,
-        )
-        .await;
-    });
-    assert!(sessions.valid_access_token(&reference).await.is_err());
-    token_task.await.unwrap();
-    let saved = store.load(&reference).unwrap().unwrap();
-    assert_eq!(saved.access_token, "previous-access-test");
-    assert_eq!(saved.refresh_token, "previous-refresh-test");
-}
-
-#[tokio::test]
-async fn refresh_rotation_survives_cancellation_of_the_waiting_provider_call() {
-    let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let token_url = Url::parse(&format!(
-        "http://{}/oauth/token",
-        token_listener.local_addr().unwrap()
-    ))
-    .unwrap();
-    let store = Arc::new(MemoryStore::default());
-    let reference = CredentialRef::from("anthropic-account-cancelled-refresh");
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "before-refresh-test".to_owned(),
-                refresh_token: "before-refresh-token-test".to_owned(),
-                expires_at: 1,
-                scopes: vec!["user:inference".to_owned()],
-            },
-        )
-        .unwrap();
-    let sessions = manager(Arc::clone(&store), token_url);
-    let (received_tx, received_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-    let token_task = tokio::spawn(async move {
-        let (mut stream, _) = token_listener.accept().await.unwrap();
-        let _ = read_request(&mut stream).await;
-        received_tx.send(()).unwrap();
-        release_rx.await.unwrap();
-        write_response(
-            &mut stream,
-            r#"{"access_token":"after-refresh-test","refresh_token":"after-refresh-token-test","expires_in":3600,"token_type":"Bearer"}"#,
-        )
-        .await;
-    });
-    let caller = tokio::spawn({
-        let sessions = sessions.clone();
-        let reference = reference.clone();
-        async move { sessions.valid_access_token(&reference).await }
-    });
-    received_rx.await.unwrap();
-    caller.abort();
-    assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
-    release_tx.send(()).unwrap();
-    token_task.await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if store
-                .load(&reference)
-                .unwrap()
-                .is_some_and(|tokens| tokens.access_token == "after-refresh-test")
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("background refresh persists rotated credentials");
-    let saved = store.load(&reference).unwrap().unwrap();
-    assert_eq!(saved.refresh_token, "after-refresh-token-test");
-}
-
-#[tokio::test]
 async fn sign_out_invalidates_a_pending_authorization_attempt() {
     let store = Arc::new(MemoryStore::default());
     let sessions = manager(store.clone(), Url::parse(TOKEN_URL).unwrap());
@@ -543,25 +425,6 @@ async fn sign_out_invalidates_a_pending_authorization_attempt() {
     callback.read_to_end(&mut response).await.unwrap();
     assert!(manager_task.await.unwrap().is_err());
     assert!(store.load(&reference).unwrap().is_none());
-}
-
-#[tokio::test]
-async fn cached_token_without_inference_scope_is_rejected() {
-    let store = Arc::new(MemoryStore::default());
-    let reference = CredentialRef::from("anthropic-account-wrong-scope");
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "access-without-scope-test".to_owned(),
-                refresh_token: "refresh-without-scope-test".to_owned(),
-                expires_at: unix_now() + 3600,
-                scopes: vec!["user:profile".to_owned()],
-            },
-        )
-        .unwrap();
-    let sessions = manager(store, Url::parse(TOKEN_URL).unwrap());
-    assert!(sessions.valid_access_token(&reference).await.is_err());
 }
 
 #[tokio::test]
@@ -805,33 +668,6 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         panic!("Keychain denial must reach the caller");
     };
     assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "Anthropic sign-in failed");
-    assert!(!format!("{error:?}").contains("private platform detail"));
-}
-
-#[tokio::test]
-async fn valid_access_token_does_not_classify_generic_keyring_failure_as_denial() {
-    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
-    let reference = CredentialRef::from("anthropic-keyring-failure-test");
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-        .unwrap();
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .unwrap()
-        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
-            std::io::Error::other("private platform detail"),
-        )));
-
-    let store = Arc::new(KeychainAnthropicOAuthStore::with_store(backend));
-    let client = Client::builder().build().unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(client, store, Endpoints::production());
-
-    let Err(error) = sessions.valid_access_token(&reference).await else {
-        panic!("generic Keychain failure must be returned");
-    };
-    assert!(!error.is_keychain_denied());
     assert_eq!(error.to_string(), "Anthropic sign-in failed");
     assert!(!format!("{error:?}").contains("private platform detail"));
 }

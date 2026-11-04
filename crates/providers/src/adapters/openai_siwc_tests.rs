@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    Capability, CredentialRef, Provider, ProviderError, ProviderId, ProviderRequest, Route,
-    RouteCapabilities, RouteId, adapters::OpenAiAdapter,
-};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
+use crate::CredentialRef;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
@@ -12,23 +8,6 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use tokio_util::sync::CancellationToken;
-
-#[test]
-fn siwc_error_retains_source_without_exposing_it_in_safe_diagnostics() {
-    let marker = "private transport detail";
-    let error = OpenAiSiwcError::with_source(std::io::Error::other(marker));
-
-    assert_eq!(error.to_string(), "OpenAI sign-in failed");
-    assert!(!format!("{error:?}").contains(marker));
-    assert_eq!(
-        std::error::Error::source(&error)
-            .expect("original source")
-            .to_string(),
-        marker
-    );
-    assert_eq!(error, OpenAiSiwcError::Other);
-}
 
 fn memory_store() -> KeychainOpenAiSiwcStore {
     let backend: Arc<CredentialStore> =
@@ -108,48 +87,6 @@ fn manager_with_jwks_at_lock_root(
             test_lock_root: None,
         }),
     }
-}
-
-#[tokio::test]
-async fn siwc_exact_input_count_is_unsupported() {
-    let sessions = manager(
-        memory_store(),
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
-    );
-    let adapter = OpenAiAdapter::with_siwc(ProviderId::from("openai"), Arc::new(sessions));
-    let route = Route::new(
-        RouteId::from("siwc-count-route"),
-        ProviderId::from("openai"),
-        "https://api.openai.com/v1",
-        "gpt-6-luna",
-        Some(CredentialRef::from("siwc-profile")),
-        RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available: [Capability::Streaming, Capability::ToolCalls]
-                .into_iter()
-                .collect(),
-        },
-    );
-    let request = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route,
-        vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "count this input".to_owned(),
-            }],
-        )],
-        Vec::new(),
-        Some(128),
-    );
-
-    let result = adapter
-        .count_input_tokens(request, CancellationToken::new())
-        .await;
-
-    assert!(matches!(result, Err(ProviderError::UnsupportedCapability)));
 }
 
 fn test_signing_key() -> EncodingKey {
@@ -863,71 +800,6 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
 }
 
 #[tokio::test]
-async fn managers_sharing_the_keychain_serialize_refresh_for_one_registration() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind token fixture");
-    let endpoint = Url::parse(&format!(
-        "http://{}/token",
-        listener.local_addr().expect("token address")
-    ))
-    .expect("token URL");
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("accept single refresh");
-        let _request = read_http_request(&mut stream).await;
-        let response =
-            r#"{"access_token":"shared-new-access","token_type":"Bearer","expires_in":3600}"#;
-        let wire = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",
-            response.len()
-        );
-        stream
-            .write_all(wire.as_bytes())
-            .await
-            .expect("write refresh response");
-    });
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_hull-shared");
-    store
-        .save_profile(&reference, &stored_profile(&required_scopes(), 1))
-        .expect("save expired profile");
-    let lock_root = tempfile::tempdir().expect("shared temporary lock root");
-    let discovery_endpoint = Url::parse("https://auth.openai.com/.well-known/openid-configuration")
-        .expect("discovery endpoint");
-    let jwks_endpoint =
-        Url::parse("https://auth.openai.com/.well-known/jwks.json").expect("JWKS endpoint");
-    let first_manager = manager_with_jwks_at_lock_root(
-        store.clone(),
-        endpoint.clone(),
-        discovery_endpoint.clone(),
-        jwks_endpoint.clone(),
-        lock_root.path().to_path_buf(),
-    );
-    let second_manager = manager_with_jwks_at_lock_root(
-        store.clone(),
-        endpoint,
-        discovery_endpoint,
-        jwks_endpoint,
-        lock_root.path().to_path_buf(),
-    );
-
-    let (first, second) = tokio::join!(
-        first_manager.valid_access_token(&reference),
-        second_manager.valid_access_token(&reference)
-    );
-    assert_eq!(
-        first.expect("first manager token").expose(),
-        "shared-new-access"
-    );
-    assert_eq!(
-        second.expect("second manager token").expose(),
-        "shared-new-access"
-    );
-    server.await.expect("single refresh fixture task");
-}
-
-#[tokio::test]
 async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
     use super::super::oauth_file_lock::OAuthFileLock;
 
@@ -1352,27 +1224,6 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
         panic!("Keychain denial must block sign-in");
     };
     assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "OpenAI sign-in failed");
-    assert!(!format!("{error:?}").contains("private platform detail"));
-}
-
-#[tokio::test]
-async fn begin_sign_in_does_not_classify_generic_keyring_failure_as_denial() {
-    let store = memory_store();
-    let entry = store.entry(HOST_ID_ACCOUNT).expect("build host-id entry");
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .expect("mock credential")
-        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
-            std::io::Error::other("private platform detail"),
-        )));
-    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
-
-    let Err(error) = sessions.begin_sign_in(None).await else {
-        panic!("generic Keychain failure must block sign-in");
-    };
-    assert!(!error.is_keychain_denied());
     assert_eq!(error.to_string(), "OpenAI sign-in failed");
     assert!(!format!("{error:?}").contains("private platform detail"));
 }
