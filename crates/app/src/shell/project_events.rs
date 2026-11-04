@@ -979,15 +979,21 @@ mod tests {
         expected: crate::decisions::InboxCountState,
         failure: &str,
     ) {
-        for _ in 0..128 {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
             pump_runtime_window(executor, window);
             let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
             if count_state == expected {
                 return;
             }
+            assert!(
+                Instant::now() < deadline,
+                "{failure}, last state after 5 seconds: {count_state:?}"
+            );
+            executor.block_on(async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            });
         }
-        let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
-        panic!("{failure}, last state after 128 executor pumps: {count_state:?}");
     }
 
     fn mounted_inbox_contains(
