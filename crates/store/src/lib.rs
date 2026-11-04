@@ -680,9 +680,11 @@ pub struct GenerationRetrySnapshot {
 ///
 /// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
 /// parsed while scanning, so malformed persisted state fails the complete read rather than being
-/// hidden by filtering. Unsettled effects are represented by their run IDs because recovery only
-/// needs to avoid interrupting those runs and to verify that none remain. Pending mutation
-/// snapshots are summarized separately so Runtime can fail closed before changing run state.
+/// hidden by filtering. Unsettled intents, dispatches, and unknown effect states are represented by
+/// their run IDs so recovery does not interrupt those runs. A terminal `ToolOutcome::Unknown` is
+/// stored as a settled outcome and remains in effect history for same-run replay protection, but
+/// does not block recovery or new project work. Pending mutation snapshots are summarized
+/// separately so Runtime can fail closed before changing run state.
 #[derive(Clone, Debug)]
 pub struct StartupRecoverySnapshot {
     pub runs: Vec<RunRecord>,
