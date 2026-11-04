@@ -117,12 +117,9 @@ pub(super) struct CheckpointCandidate {
 
 pub(super) struct CheckpointState {
     pub candidate: Option<CheckpointCandidate>,
-    pub revision: u64,
-    pub repaired: bool,
 }
 
 struct CheckpointAdmissionState {
-    recovery_required: bool,
     admissions: Vec<ContextCheckpointAdmission>,
     manual_admissions: Vec<ManualContextCheckpointAdmission>,
     revision: u64,
@@ -574,100 +571,6 @@ impl Runtime {
         Ok(references)
     }
 
-    pub(super) async fn save_summary_candidate(
-        &self,
-        request: SaveSummaryCandidateRequest<'_>,
-    ) -> Result<CheckpointCandidate, RuntimeError> {
-        let SaveSummaryCandidateRequest {
-            checkpoint,
-            authority_run,
-            authority_attempt,
-            expected_revision,
-            fence,
-            finalization,
-            cancellation,
-        } = request;
-        ensure_not_cancelled(&cancellation)?;
-        let bytes =
-            serde_json::to_vec(&checkpoint).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let content_hash = ContentHash::sha256(&bytes);
-        let relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let identity = self
-            .blocking_call(move || {
-                crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
-            })
-            .await?;
-
-        #[cfg(test)]
-        if let Some(hook) = self
-            .inner
-            .checkpoint_after_write_hook
-            .lock()
-            .expect("checkpoint test hook lock")
-            .take()
-        {
-            hook();
-        }
-
-        // Cancellation and checkpoint admission share the run's finalization lock. A cancelled
-        // or stale artifact may remain on disk, but only a committed Store admission is loadable.
-        let _finalization = finalization.lock().await;
-        ensure_not_cancelled(&cancellation)?;
-        let admission_input = hull_store::AdmitContextCheckpointInput {
-            project: checkpoint.project,
-            seat: checkpoint.seat,
-            authority_run,
-            authority_attempt,
-            source_run: checkpoint.source_run,
-            source_attempt: checkpoint.source_attempt,
-            owner: fence,
-            expected_revision,
-            expected_parent: checkpoint.parent_checkpoint_hash.clone(),
-            checkpoint_hash: content_hash.clone(),
-            source_high_water: checkpoint.source_high_water,
-            source_transcript_fingerprint: checkpoint.source_transcript_fingerprint.clone(),
-            covered_message_count: u64::try_from(checkpoint.covered_message_count).map_err(
-                |source| RuntimeError::Store(StoreError::caused(StoreError::LimitExceeded, source)),
-            )?,
-            covered_through: checkpoint.covered_through,
-            source_prefix_hash: checkpoint.source_prefix_hash.clone(),
-            format_version: checkpoint.format_version,
-            summary_version: checkpoint.summary_version,
-            now: Timestamp::from_utc(chrono::Utc::now()),
-        };
-        let verify_root = self.inner.artifact_root.clone();
-        let verify_relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
-        let verify_hash = content_hash.clone();
-        #[cfg(test)]
-        let verify_inner = self.inner.clone();
-        self.store_call_with_runtime_error(move |store| {
-            crate::verify_private_artifact_beneath(
-                &verify_root,
-                &verify_relative,
-                &verify_hash,
-                identity,
-            )?;
-            #[cfg(test)]
-            if let Some(hook) = verify_inner
-                .checkpoint_after_verify_hook
-                .lock()
-                .expect("checkpoint test hook lock")
-                .take()
-            {
-                hook();
-            }
-            store
-                .admit_context_checkpoint(admission_input)
-                .map_err(RuntimeError::Store)
-        })
-        .await?;
-        Ok(CheckpointCandidate {
-            checkpoint,
-            content_hash,
-        })
-    }
-
     pub(super) async fn load_summary_candidate_for_generation(
         &self,
         request: LoadSummaryCandidateRequest,
@@ -687,14 +590,9 @@ impl Runtime {
             ensure_not_cancelled(&cancellation)?;
             let Some(admission_state) = self.checkpoint_admission_state(project, seat).await?
             else {
-                return Ok(CheckpointState {
-                    candidate: None,
-                    revision: 0,
-                    repaired: false,
-                });
+                return Ok(CheckpointState { candidate: None });
             };
             let CheckpointAdmissionState {
-                recovery_required,
                 admissions,
                 manual_admissions,
                 revision,
@@ -719,8 +617,6 @@ impl Runtime {
                         .await?;
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
-                        revision,
-                        repaired: repairs > 0 || recovery_required,
                     });
                 }
                 Err(AdmittedCheckpointReadFailure::Unavailable(error)) => return Err(error),
@@ -788,9 +684,6 @@ impl Runtime {
         if !registered {
             return Ok(None);
         }
-        let recovery_required = self
-            .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
-            .await?;
         let admissions = self
             .store_call(move |store| store.context_checkpoint_admissions(project, seat))
             .await?;
@@ -801,7 +694,6 @@ impl Runtime {
             .store_call(move |store| store.context_checkpoint_revision(project, seat))
             .await?;
         Ok(Some(CheckpointAdmissionState {
-            recovery_required,
             admissions,
             manual_admissions,
             revision,
@@ -945,6 +837,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> Result<(), RuntimeE
     }
 }
 
+#[cfg(test)]
 fn checkpoint_relative_path(
     checkpoint: &SummaryCheckpoint,
     content_hash: &ContentHash,
@@ -1199,16 +1092,6 @@ pub(super) struct SummaryRequest {
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
     pub dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
-}
-
-pub(super) struct SaveSummaryCandidateRequest<'a> {
-    pub checkpoint: SummaryCheckpoint,
-    pub authority_run: RunId,
-    pub authority_attempt: AttemptId,
-    pub expected_revision: u64,
-    pub fence: OwnerFence,
-    pub finalization: &'a tokio::sync::Mutex<()>,
-    pub cancellation: CancellationToken,
 }
 
 pub(super) struct LoadSummaryCandidateRequest {

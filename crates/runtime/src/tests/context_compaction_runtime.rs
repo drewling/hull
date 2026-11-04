@@ -1171,6 +1171,7 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn public_generation_compacts_prompt_without_rewriting_durable_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1186,7 +1187,25 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "automatic-compaction-history".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "compaction-worker".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
     let source_message = Message::new(
         MessageId::new(),
         Role::User,
@@ -1194,6 +1213,22 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             text: "inspect the large output and finish".into(),
         }],
     );
+    let source_input = runtime
+        .write_task_execution_input_artifact(project, task, vec![source_message.clone()])
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTaskWithInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "inspect the large output and finish".into(),
+            queue_item: None,
+            owner: seat,
+            input: source_input,
+        })
+        .await
+        .unwrap();
     let source_id = source_message.id();
     let run = RunId::new();
     runtime
@@ -1231,7 +1266,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     }));
     assert!(durable_history.iter().any(|message| {
         message.covered_up_to().is_some()
-            && message.role() == Role::Assistant
+            && message.role() == Role::User
             && message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text } if text.contains("Objective: continue the fixture"))
             })
@@ -1247,14 +1282,29 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         false,
     );
     let followup_task = TaskId::new();
+    let followup_input = reopened
+        .write_task_execution_input_artifact(
+            project,
+            followup_task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: "Continue the accepted source work.".into(),
+                }],
+            )],
+        )
+        .await
+        .unwrap();
     reopened
-        .submit(RuntimeCommand::CreateTask {
+        .submit(RuntimeCommand::CreateTaskWithInput {
             command_id: CommandId::new(),
             project,
             task: followup_task,
             title: "continue after summary restart".into(),
-            queue_item: QueueItemId::new(),
+            queue_item: None,
             owner: seat,
+            input: followup_input,
         })
         .await
         .unwrap();
@@ -1283,29 +1333,30 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         })
         .await
         .unwrap();
-    let requests = observed_requests.lock().unwrap();
-    let continuation = requests.last().unwrap();
-    assert!(
-        continuation
-            .iter()
-            .any(|message| message.covered_up_to().is_some())
-    );
-    assert!(!continuation.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(
-                block,
-                ContentBlock::ToolResult(result)
-                    if matches!(
-                        result.outcome(),
-                        hull_core::ToolOutcome::Success { content }
-                            if content.iter().any(|part| {
-                                matches!(part, ContentBlock::Text { text } if text.chars().count() > 50_000)
-                            })
-                    )
-            )
-        })
-    }));
-    drop(requests);
+    {
+        let requests = observed_requests.lock().unwrap();
+        let continuation = requests.last().unwrap();
+        assert!(
+            continuation
+                .iter()
+                .any(|message| message.covered_up_to().is_some())
+        );
+        assert!(!continuation.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::ToolResult(result)
+                        if matches!(
+                            result.outcome(),
+                            hull_core::ToolOutcome::Success { content }
+                                if content.iter().any(|part| {
+                                    matches!(part, ContentBlock::Text { text } if text.chars().count() > 50_000)
+                                })
+                        )
+                )
+            })
+        }));
+    }
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
