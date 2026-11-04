@@ -124,6 +124,69 @@ enum TranscriptRowKind {
     Block(TranscriptMessageBlock),
 }
 
+// Exit 2 is already shown as the parent tool's denial. Suppress only the empty
+// process dump; captured hook output remains available as a separate diagnostic.
+fn remove_pre_tool_use_veto_error_rows(rows: &mut Vec<TranscriptRow>) -> Vec<usize> {
+    let pre_tool_use_calls = rows
+        .iter()
+        .flat_map(|row| {
+            let message = match &row.kind {
+                TranscriptRowKind::Prompt { message, .. } => message,
+                TranscriptRowKind::Block(block) => &block.message,
+            };
+            message
+                .content()
+                .iter()
+                .filter_map(move |content| match content {
+                    ContentBlock::ToolCall(call) if call.name() == "hull_hook.PreToolUse" => {
+                        Some((row.run, call.id().clone()))
+                    }
+                    _ => None,
+                })
+        })
+        .collect::<HashSet<_>>();
+
+    let hidden = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let TranscriptRowKind::Block(block) = &row.kind else {
+                return None;
+            };
+            (block.message.role() == Role::Tool
+                && block.message.content().iter().any(|content| {
+                    matches!(
+                        content,
+                        ContentBlock::ToolResult(result)
+                            if pre_tool_use_calls.contains(&(row.run, result.call_id().clone()))
+                                && matches!(
+                                    result.outcome(),
+                                    hull_core::ToolOutcome::Error { code, message }
+                                        if code == "process_exit_2"
+                                            && process_error_has_no_captured_output(message)
+                                )
+                    )
+                }))
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+
+    for index in hidden.iter().rev() {
+        rows.remove(*index);
+    }
+    hidden
+}
+
+fn process_error_has_no_captured_output(message: &str) -> bool {
+    let Some((_, output)) = message.split_once("\nstdout:\n") else {
+        return false;
+    };
+    let Some((stdout, stderr)) = output.split_once("\nstderr:\n") else {
+        return false;
+    };
+    stdout.trim().is_empty() && stderr.trim().is_empty()
+}
+
 fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
     run: RunId,
     existing_rows: &[TranscriptRow],
@@ -1179,6 +1242,12 @@ impl TranscriptView {
         self.rows.splice(start..start, rows);
         if count > 0 {
             self.list.splice(start..start, count);
+        }
+        for index in remove_pre_tool_use_veto_error_rows(&mut self.rows)
+            .into_iter()
+            .rev()
+        {
+            self.list.splice(index..index + 1, 0);
         }
         if let Some(loaded) = self
             .loaded_runs
@@ -2770,8 +2839,9 @@ pub(crate) mod tests {
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
         apply_activity_attempt_change, inbox_question_result_for_message, merge_run_descriptor,
-        message_text, research_result_for_message, research_result_from_json,
-        run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
+        message_text, remove_pre_tool_use_veto_error_rows, research_result_for_message,
+        research_result_from_json, run_metadata_with_authored_message, safe_result_origin,
+        should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_segments, transcript_truncation_notice,
     };
@@ -2802,6 +2872,12 @@ pub(crate) mod tests {
                 }],
             ),
         }
+    }
+
+    fn transcript_message_block(sequence: u64, message: Message) -> TranscriptMessageBlock {
+        let mut block = transcript_block(sequence, "");
+        block.message = message;
+        block
     }
 
     #[test]
@@ -2912,6 +2988,114 @@ pub(crate) mod tests {
         assert!(display.contains("src/notes.md"));
         assert!(display.contains("[hash hidden]"));
         assert!(!display.contains(&hash));
+    }
+
+    #[test]
+    fn pre_tool_use_veto_hides_internal_exit_error_but_keeps_denial() {
+        let run = RunId::new();
+        let hook_call_id = ToolCallId::new();
+        let hook_call = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(
+                    hook_call_id.clone(),
+                    "hull_hook.PreToolUse",
+                    serde_json::json!({}),
+                )
+                .unwrap(),
+            )],
+        );
+        let hook_error = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: "exit_status: Some(2)\nstdout:\n\nstderr:\n".to_owned(),
+                },
+            ))],
+        );
+        let diagnostic_call_id = ToolCallId::new();
+        let diagnostic_call = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(
+                    diagnostic_call_id.clone(),
+                    "hull_hook.PreToolUse",
+                    serde_json::json!({}),
+                )
+                .unwrap(),
+            )],
+        );
+        let diagnostic_error = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                diagnostic_call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
+                },
+            ))],
+        );
+        let denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Denied {
+                    reason: "tool use was blocked by a configured hook".to_owned(),
+                },
+            ))],
+        );
+        let mut rows = vec![
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(1, hook_call)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(2, hook_error)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(3, denial)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(4, diagnostic_call)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(5, diagnostic_error)),
+            },
+        ];
+
+        assert_eq!(remove_pre_tool_use_veto_error_rows(&mut rows), vec![1]);
+        assert_eq!(rows.len(), 4);
+        let visible = rows
+            .iter()
+            .filter_map(|row| match &row.kind {
+                TranscriptRowKind::Block(block) => {
+                    Some(transcript_display_message(&block.message).1)
+                }
+                TranscriptRowKind::Prompt { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(visible[0], "PreToolUse");
+        assert_eq!(
+            visible[1],
+            "Tool denied: tool use was blocked by a configured hook"
+        );
+        assert_eq!(visible[2], "PreToolUse");
+        assert!(visible[3].contains("useful stdout detail"));
+        assert!(visible[3].contains("useful stderr detail"));
     }
 
     #[test]
