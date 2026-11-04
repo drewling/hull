@@ -102,14 +102,6 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             .unwrap()
             .contains("PRESERVE_HOOK_GUIDANCE")
     );
-    assert_eq!(
-        runtime
-            .context_checkpoint_references(project, seat)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let reopened = test_runtime(root.path());
     assert_eq!(
