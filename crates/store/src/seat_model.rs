@@ -844,7 +844,7 @@ mod tests {
         pending_target: &SeatModelTarget,
         command_id: CommandId,
     ) -> Option<SeatModelSelectionReceipt> {
-        let result = store
+        store
             .fail_pending_seat_model_change(
                 command_id,
                 project,
@@ -852,8 +852,7 @@ mod tests {
                 expected_revision,
                 pending_target,
             )
-            .unwrap();
-        result
+            .unwrap()
     }
 
     #[test]
