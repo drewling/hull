@@ -7,7 +7,7 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
-use crate::components::error_state_with_debug_selector;
+use crate::components::{error_state_with_debug_selector, loading_state, page_title};
 use crate::shortcuts_view::ShortcutsView;
 use gpui_kit::TestSupportExt;
 
@@ -576,8 +576,10 @@ impl AppShell {
         }
         div()
             .flex_1()
-            .p_6()
-            .child("Connecting to Runtime…")
+            .px(px(spacing::XL))
+            .pt(px(spacing::XL))
+            .child(page_title("Inbox"))
+            .child(loading_state("Connecting to Runtime…", theme))
             .into_any_element()
     }
 
