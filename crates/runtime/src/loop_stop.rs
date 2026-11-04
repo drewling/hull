@@ -21,7 +21,7 @@ pub(super) fn repeated_tool_failure(
         fence,
         StopDecision {
             reason: RunStopReason::LoopDetected,
-            question: "A repeated identical tool call was blocked after five matching failures. The run is interrupted. Review the seat transcript to diagnose the failure. Answering this item only acknowledges the stop and does not resume the run; an explicit retry action is not available here yet.",
+            question: "A repeated identical tool call was blocked by loop protection. The run is interrupted. Review the seat transcript to diagnose the loop. Answering this item only acknowledges the stop and does not resume the run; an explicit retry action is not available here yet.",
         },
     )
 }
