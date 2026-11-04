@@ -20,7 +20,7 @@ const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
 const MAX_RESOURCE_BYTES: u64 = 64 * 1024;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 const MAX_INDEX_DESCRIPTION_CHARS: usize = 320;
-const MAX_SKILL_LIST_PAGE_ENTRIES: usize = 16;
+const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_SKILL_LIST_DESCRIPTION_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,14 +64,10 @@ pub struct SkillListEntry {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillListPage {
     pub entries: Vec<SkillListEntry>,
-    /// Pass this name as the next cursor to continue after the last entry on this page.
-    pub next_cursor: Option<String>,
+    /// Visible skills beyond the listing cap.
+    pub omitted: usize,
     pub discovery_incomplete: bool,
 }
-
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
-#[error("skill listing cursor is invalid")]
-pub struct SkillListCursorError;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
@@ -212,27 +208,19 @@ impl SkillRegistry {
         &self.diagnostics
     }
 
-    /// Returns one bounded metadata-only page of skills that permit model invocation.
-    ///
-    /// The cursor is the last skill name from the previous page. Names are validated and bounded
-    /// by the same rules used during discovery, so an untrusted cursor cannot grow without limit.
-    ///
-    /// # Errors
-    /// Returns [`SkillListCursorError`] when the cursor is not a valid skill name.
-    pub fn list_page(&self, cursor: Option<&str>) -> Result<SkillListPage, SkillListCursorError> {
-        if cursor.is_some_and(|cursor| !valid_name(cursor)) {
-            return Err(SkillListCursorError);
-        }
-
+    /// Returns bounded metadata for skills that permit model invocation.
+    #[must_use]
+    pub fn list(&self) -> SkillListPage {
         let mut entries = Vec::new();
-        let mut has_more = false;
-        for entry in self.entries.iter().filter(|entry| {
-            !entry.disable_model_invocation
-                && cursor.is_none_or(|cursor| entry.name.as_str() > cursor)
-        }) {
-            if entries.len() == MAX_SKILL_LIST_PAGE_ENTRIES {
-                has_more = true;
-                break;
+        let mut omitted = 0;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| !entry.disable_model_invocation)
+        {
+            if entries.len() == MAX_SKILL_LIST_ENTRIES {
+                omitted += 1;
+                continue;
             }
             let description = entry
                 .description
@@ -249,28 +237,23 @@ impl SkillRegistry {
             });
         }
 
-        let next_cursor = if has_more {
-            entries.last().map(|entry| entry.name.clone())
-        } else {
-            None
-        };
         let discovery_incomplete = self
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
 
-        Ok(SkillListPage {
+        SkillListPage {
             entries,
-            next_cursor,
+            omitted,
             discovery_incomplete,
-        })
+        }
     }
 
     /// Returns the bounded metadata-only index supplied to the model.
     #[must_use]
     pub fn model_index(&self) -> String {
         let mut index = String::from(
-            "Available skills. Use skill without a name to list metadata pages, pass a cursor to continue, or pass a name to load one explicitly:\n",
+            "Available skills. Use skill without a name to list metadata or pass a name to load one explicitly:\n",
         );
         let mut omitted = 0;
         for entry in &self.entries {
