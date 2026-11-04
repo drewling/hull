@@ -294,18 +294,6 @@ fn active_work_status_label(
     "Status unknown"
 }
 
-#[cfg(test)]
-mod tests {
-    use super::active_work_heading;
-
-    #[test]
-    fn active_work_count_is_shown_only_when_the_result_is_complete() {
-        assert_eq!(active_work_heading(3, false), "Active work · 3");
-        assert_eq!(active_work_heading(3, true), "Active work");
-        assert_eq!(active_work_heading(0, false), "Active work · 0");
-    }
-}
-
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
     match (scope.mission(), scope.slice()) {
         (Some(_), Some(_)) => "Slice scope recorded".to_owned(),
@@ -414,6 +402,13 @@ fn project_home_active_work_empty(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_work_count_is_shown_only_when_the_result_is_complete() {
+        assert_eq!(active_work_heading(3, false), "Active work · 3");
+        assert_eq!(active_work_heading(3, true), "Active work");
+        assert_eq!(active_work_heading(0, false), "Active work · 0");
+    }
 
     #[test]
     fn active_work_meta_drops_segments_with_nothing_to_say() {
