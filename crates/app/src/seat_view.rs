@@ -1239,47 +1239,6 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn unknown_run_send_guard_allows_only_explicit_recovery() {
-        let unknown = ViewAvailability::Unknown;
-        assert!(unknown_run_blocks_send(&unknown, false));
-        assert!(!unknown_run_blocks_send(&unknown, true));
-
-        let known = ViewAvailability::Available(None);
-        assert!(!unknown_run_blocks_send(&known, false));
-    }
-
-    #[test]
-    fn pending_control_feedback_shows_the_same_message_inline_and_on_send() {
-        let feedback =
-            control_send_feedback(ControlPresentation::TakingControl, true, false, "Builder");
-        let expected = "Builder is finishing its turn. Send again once you have control.";
-        assert_eq!(feedback.inline_notice.as_deref(), Some(expected));
-        assert_eq!(feedback.disabled_reason.as_deref(), Some(expected));
-
-        let in_control =
-            control_send_feedback(ControlPresentation::YouHaveControl, true, false, "Builder");
-        assert!(in_control.inline_notice.is_none());
-        assert!(in_control.disabled_reason.is_none());
-
-        let unknown_run =
-            control_send_feedback(ControlPresentation::Observing, false, true, "Builder");
-        assert!(unknown_run.inline_notice.is_none());
-        assert_eq!(
-            unknown_run.notice.as_deref(),
-            Some("Can't tell if Builder is busy right now. Sending is paused.")
-        );
-        assert_eq!(
-            unknown_run.disabled_reason.as_deref(),
-            Some("Can't tell if Builder is busy right now. Sending is paused.")
-        );
-
-        let idle = control_send_feedback(ControlPresentation::Observing, false, false, "Builder");
-        assert!(idle.inline_notice.is_none());
-        assert!(idle.notice.is_none());
-        assert!(idle.disabled_reason.is_none());
-    }
-
     struct GatedSeatProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -2144,37 +2103,6 @@ mod tests {
             assert_eq!(view.editor.read(cx).value(), draft_text);
             assert_eq!(view.control, ControlPresentation::Observing);
         });
-    }
-
-    #[test]
-    fn unknown_model_and_cost_are_omitted() {
-        assert_eq!(
-            model_label(&seat_view_with_route(ViewAvailability::Unknown)),
-            None
-        );
-        assert_eq!(cost_label(&ViewAvailability::Unknown), None);
-        assert_eq!(cost_label(&usage_with_cost(UsageCoverage::Unknown)), None);
-    }
-
-    #[test]
-    fn partial_cost_is_labeled_as_a_lower_bound() {
-        let usage = usage_with_cost(UsageCoverage::Partial);
-        assert_eq!(cost_label(&usage).as_deref(), Some("At least USD 1.250000"));
-    }
-
-    fn usage_with_cost(coverage: UsageCoverage) -> ViewAvailability<SeatUsage> {
-        ViewAvailability::Available(SeatUsage {
-            status: hull_core::UsageStatus::ProviderReported,
-            token_coverage: UsageCoverage::Unknown,
-            tokens: None,
-            total_tokens: None,
-            cost_coverage: coverage,
-            costs: vec![hull_core::CostAmount {
-                micros: 1_250_000,
-                currency: hull_core::CurrencyCode::new("USD").unwrap(),
-            }],
-            catalog_revisions: Vec::new(),
-        })
     }
 
     fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {

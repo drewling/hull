@@ -66,22 +66,15 @@ mod tests {
         drop(setup_host);
         let seat = SeatId::new();
         let store = Store::open(root.join("hull.sqlite")).unwrap();
-        if let hull_runtime::RecoveryStart::Lease(lease) =
-            store.begin_project_recovery(project).unwrap()
-        {
-            store.finish_project_recovery(lease).unwrap();
-        }
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
             .unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "seat-todo-view-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -112,7 +105,6 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
-                &operation_ref,
             )
             .unwrap();
         store
@@ -128,7 +120,6 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation_ref,
             )
             .unwrap();
         let items = vec![
@@ -167,20 +158,11 @@ mod tests {
                 attempt,
                 AttemptState::Completed,
                 fence,
-                &operation_ref,
             )
             .unwrap();
         store
-            .transition_run(
-                CommandId::new(),
-                run,
-                RunState::Completed,
-                fence,
-                &operation_ref,
-            )
+            .transition_run(CommandId::new(), run, RunState::Completed, fence)
             .unwrap();
-        operation.bind_generation(run, attempt).unwrap();
-        operation.complete_generation(&store).unwrap();
         drop(store);
 
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host restarts");

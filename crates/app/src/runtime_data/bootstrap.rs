@@ -626,18 +626,6 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) fn hold_event_projection_for_test(
-        &self,
-        started: mpsc::Sender<()>,
-        release: Arc<Notify>,
-    ) {
-        *self
-            .event_projection_barrier
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
-    }
-
-    #[cfg(test)]
     pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
         let barrier = self
             .event_projection_barrier
@@ -1253,11 +1241,6 @@ impl RuntimeProjectData {
                 "The project runtime is unavailable. Reopen the project and try again.",
             )
         })?;
-        let route_settings = self
-            .current_route_settings()
-            .map_err(|message| WorkStartError::safe("resolve_route", message))?;
-        let resolved = Self::resolve_start_route_with_settings(&route_settings)
-            .map_err(|message| WorkStartError::safe("resolve_route", message))?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
@@ -1291,15 +1274,7 @@ impl RuntimeProjectData {
             )
         })?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
-        self.dispatch_start_run(
-            runtime,
-            dispatch_plan,
-            resolved.route,
-            resolved.route_source,
-            resolved.defaults,
-            guard,
-        )
-        .await
+        self.dispatch_start_run(runtime, dispatch_plan, guard).await
     }
 
     fn resolve_default_route_with_settings(
@@ -1478,9 +1453,6 @@ impl RuntimeProjectData {
         &self,
         runtime: Runtime,
         plan: WorkStartPlan,
-        route: hull_runtime::RouteId,
-        route_source: hull_core::SourceRevision,
-        defaults: hull_runtime::ProviderRequestDefaults,
         guard: ReadGuard,
     ) -> Result<WorkStartOutcome, WorkStartError> {
         let mut admitted = runtime.subscribe_run_admitted();
@@ -1494,22 +1466,21 @@ impl RuntimeProjectData {
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
-        let generate = RuntimeCommand::Generate {
-            command_id: plan.generate_command,
-            run,
-            attempt,
-            task,
-            scope: plan.create.scope,
-            owner,
-            route,
-            route_source,
-            messages: vec![message],
-            max_output_tokens: defaults.max_output_tokens,
-            effort: defaults.effort,
-        };
         self.executor.spawn(async move {
             let _guard = guard;
-            let result = runtime.submit(generate).await;
+            let result = runtime
+                .generate_with_seat_model_selection(
+                    plan.generate_command,
+                    run,
+                    attempt,
+                    task,
+                    plan.create.scope,
+                    owner,
+                    vec![message],
+                    None,
+                    None,
+                )
+                .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
             let _ = completion_tx.send(result);

@@ -500,6 +500,7 @@ impl Runtime {
         &self,
         input: crate::DeliverSeatMessageInput,
         seat_message: SeatMessageAdmissionInput,
+        use_seat_model_selection: bool,
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
         let run = execution.run;
@@ -527,7 +528,7 @@ impl Runtime {
             seat_message: Some(seat_message),
             operation: None,
             route_registry: None,
-            use_seat_model_selection: false,
+            use_seat_model_selection,
             seat_model_admission: None,
         }))
         .await;

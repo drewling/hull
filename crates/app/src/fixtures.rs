@@ -7,8 +7,6 @@ use std::collections::HashMap;
 
 #[cfg(any(test, feature = "offscreen-capture"))]
 pub(crate) use crate::capture_fixtures::fixture_snapshot;
-#[cfg(test)]
-pub(crate) use crate::capture_fixtures::fixture_snapshot_with_seat_count;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppScreen {
