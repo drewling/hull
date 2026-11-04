@@ -1,7 +1,9 @@
 use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot, ToolBackend};
-use hull_core::{AttemptState, CommandId, ProjectId, RunState, Timestamp};
+use hull_core::{
+    AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, Timestamp,
+};
 use hull_store::StoreError;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 impl Runtime {
@@ -59,9 +61,36 @@ impl Runtime {
             return Ok(());
         }
 
+        let active_runs = {
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            active
+                .iter()
+                .filter(|(_, active)| active.project == project)
+                .map(|(run, active)| (*run, (active.fence, active.attempt)))
+                .collect::<HashMap<_, _>>()
+        };
+
         let snapshot = self
             .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
+        let locally_active_runs =
+            locally_active_running_runs(&snapshot, &active_runs, chrono::Utc::now());
+        if !active_runs.is_empty() {
+            if locally_active_runs.len() != active_runs.len() {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            // Do not settle effects or interrupt runs owned by this live Runtime. Only bypass
+            // recovery when the snapshot's remaining blockers all belong to those exact runs.
+            if has_recovery_blockers_outside_local_runs(&snapshot, &locally_active_runs) {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            return Ok(());
+        }
+
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
@@ -237,4 +266,54 @@ fn ensure_no_live_owner_for_running_runs(
     } else {
         Ok(())
     }
+}
+
+fn locally_active_running_runs(
+    snapshot: &hull_store::StartupRecoverySnapshot,
+    active_runs: &HashMap<RunId, (OwnerFence, Option<AttemptId>)>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> HashSet<RunId> {
+    active_runs
+        .iter()
+        .filter_map(|(run_id, (fence, attempt_id))| {
+            let attempt_id = (*attempt_id)?;
+            let run = snapshot
+                .runs
+                .iter()
+                .find(|run| run.context.run == *run_id)?;
+            let has_matching_running_attempt = snapshot.attempts.iter().any(|attempt| {
+                attempt.run == *run_id
+                    && attempt.attempt == *attempt_id
+                    && attempt.state == AttemptState::Running
+            });
+            let has_matching_live_owner = snapshot
+                .owners
+                .iter()
+                .any(|owner| owner.fence == *fence && owner.expires_at.as_utc() > now);
+            (run.state == RunState::Running
+                && run.context.owner == *fence
+                && has_matching_running_attempt
+                && has_matching_live_owner)
+                .then_some(*run_id)
+        })
+        .collect()
+}
+
+fn has_recovery_blockers_outside_local_runs(
+    snapshot: &hull_store::StartupRecoverySnapshot,
+    locally_active_runs: &HashSet<RunId>,
+) -> bool {
+    snapshot.pending_project_mutation_snapshots
+        || !snapshot.staged_writes.is_empty()
+        || snapshot.runs.iter().any(|run| {
+            matches!(run.state, RunState::Running | RunState::Uncertain)
+                && !locally_active_runs.contains(&run.context.run)
+        })
+        || snapshot.attempts.iter().any(|attempt| {
+            attempt.state == AttemptState::Running && !locally_active_runs.contains(&attempt.run)
+        })
+        || snapshot
+            .unsettled_effect_runs
+            .iter()
+            .any(|run| !locally_active_runs.contains(run))
 }
