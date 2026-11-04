@@ -119,7 +119,6 @@ impl DecisionsView {
                             .label(label)
                             .small()
                             .ghost()
-                            .bg(if selected { theme.selected } else { theme.bg })
                             .text_color(if selected {
                                 theme.accent
                             } else {
