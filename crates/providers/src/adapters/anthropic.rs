@@ -503,6 +503,7 @@ impl Provider for AnthropicAdapter {
                 ),
             };
             let url = Self::messages_url(route.endpoint(), oauth);
+            let max_output_tokens = effective_max_output_tokens(&request);
             let mut body = request_body(&request)?;
             if oauth {
                 let identity = json!({"type":"text", "text":CLAUDE_AGENT_SDK_SYSTEM_IDENTITY});
@@ -548,6 +549,7 @@ impl Provider for AnthropicAdapter {
                 tool_names,
                 http_status,
                 rate_limits,
+                max_output_tokens,
             );
             let stream =
                 futures_util::stream::unfold(
@@ -690,13 +692,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         messages.push(json!({"role":role, "content":content}));
     }
 
-    let max_output_tokens = request.max_output_tokens().unwrap_or_else(|| {
-        crate::model_capabilities(&request.route().model).map_or(4096, |limits| {
-            limits
-                .max_output_tokens
-                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
-        })
-    });
+    let max_output_tokens = effective_max_output_tokens(request);
     let mut body = json!({
         "model":request.route().model,
         "max_tokens":max_output_tokens,
@@ -725,6 +721,16 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         );
     }
     Ok(body)
+}
+
+fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
+    request.max_output_tokens().unwrap_or_else(|| {
+        crate::model_capabilities(&request.route().model).map_or(4096, |limits| {
+            limits
+                .max_output_tokens
+                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
+        })
+    })
 }
 
 fn anthropic_error_type(body: &[u8]) -> &'static str {
@@ -787,6 +793,7 @@ struct AnthropicStreamState {
     stop_reason: Option<&'static str>,
     stop_seen: bool,
     http_status: u16,
+    max_output_tokens: u32,
     error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
@@ -800,6 +807,7 @@ impl AnthropicStreamState {
         tool_names: BTreeMap<String, String>,
         http_status: u16,
         rate_limits: Vec<ProviderRateLimitWindow>,
+        max_output_tokens: u32,
     ) -> Self {
         let pending = rate_limits
             .into_iter()
@@ -813,6 +821,7 @@ impl AnthropicStreamState {
             ignored_blocks: HashSet::new(),
             tool_names,
             event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
+            max_output_tokens,
             stop_reason: None,
             stop_seen: false,
             http_status,
@@ -1023,7 +1032,9 @@ impl AnthropicStreamState {
                 self.stop_seen = true;
                 if self.stop_reason == Some("max_tokens") {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                    return Err(ProviderError::MaxTokens);
+                    return Err(ProviderError::MaxTokens {
+                        max_output_tokens: self.max_output_tokens,
+                    });
                 }
                 let completed_tools = self
                     .tools

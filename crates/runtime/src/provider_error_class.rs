@@ -11,7 +11,7 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         ProviderError::InvalidRequest => "invalid_request",
         ProviderError::UnsupportedCapability => "unsupported_capability",
         ProviderError::Cancelled => "cancelled",
-        ProviderError::MaxTokens => "max_tokens",
+        ProviderError::MaxTokens { .. } => "max_tokens",
         ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => "protocol",
         ProviderError::HttpResponse { .. } => "http_response",
         ProviderError::Caused { class, .. } => caused_class_label(*class),
