@@ -1334,32 +1334,31 @@ mod tests {
 
         let first_runtime = runtime.clone();
         let first_data_dir = data_dir.clone();
-        let first = tokio::spawn(async move {
+        let mut first = tokio::spawn(async move {
             first_runtime
                 .register_host_project_context(&first_data_dir, project)
                 .await
         });
-        let first_reached_mcp = tokio::time::timeout(Duration::from_secs(5), async {
-            while fs::read_to_string(&request_waiting_marker)
-                .map(|contents| contents.lines().count())
-                .unwrap_or_default()
-                < 1
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_ok();
-        if !first_reached_mcp {
+        let first_finished_before_mcp = tokio::select! {
+            result = &mut first => Some(result),
+            () = async {
+                while fs::read_to_string(&request_waiting_marker)
+                    .map(|contents| contents.lines().count())
+                    .unwrap_or_default()
+                    < 1
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => None,
+        };
+        let first_reached_mcp = first_finished_before_mcp.is_none();
+        if let Some(result) = first_finished_before_mcp {
             let starts = fs::read_to_string(&start_marker).unwrap_or_default();
             fs::write(&request_release, "continue").unwrap();
-            let first_result = tokio::time::timeout(Duration::from_secs(10), first)
-                .await
-                .ok()
-                .and_then(Result::ok);
+            let first_result = result.ok().and_then(Result::ok);
             runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
             panic!(
-                "first registration did not reach an MCP request; child starts: {}; result: {:?}",
+                "first registration returned before reaching an MCP request; child starts: {}; result: {:?}",
                 starts.lines().count(),
                 first_result
             );
@@ -1368,37 +1367,35 @@ mod tests {
 
         let second_runtime = runtime.clone();
         let second_data_dir = data_dir.clone();
-        let second = tokio::spawn(async move {
+        let mut second = tokio::spawn(async move {
             second_runtime
                 .register_host_project_context(&second_data_dir, project)
                 .await
         });
-        let second_reached_gate = tokio::time::timeout(Duration::from_secs(5), async {
-            while !registration_gate
-                .contention_observed
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .is_ok();
+        let second_finished_before_gate = tokio::select! {
+            result = &mut second => Some(result),
+            () = async {
+                while !registration_gate
+                    .contention_observed
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    tokio::task::yield_now().await;
+                }
+            } => None,
+        };
+        let second_reached_gate = second_finished_before_gate.is_none();
         let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
             .unwrap_or_default()
             .lines()
             .count();
 
         fs::write(&request_release, "continue").unwrap();
-        let first_result = tokio::time::timeout(Duration::from_secs(10), first)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .and_then(Result::ok);
-        let second_result = tokio::time::timeout(Duration::from_secs(10), second)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .and_then(Result::ok);
+        let first_result = first.await.ok().and_then(Result::ok);
+        let second_result = if let Some(result) = second_finished_before_gate {
+            result.ok().and_then(Result::ok)
+        } else {
+            second.await.ok().and_then(Result::ok)
+        };
         let installed_context = runtime
             .inner
             .project_host_contexts
@@ -1406,13 +1403,7 @@ mod tests {
             .unwrap()
             .contains_key(&project);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-        let child_exited = tokio::time::timeout(Duration::from_secs(3), async {
-            while !exit_marker.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_ok();
+        let child_exited = exit_marker.exists();
         let starts = fs::read_to_string(&start_marker).unwrap_or_default();
 
         assert!(
