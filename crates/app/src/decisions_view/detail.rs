@@ -38,14 +38,15 @@ impl DecisionsView {
             format!("{requester} · {summary}")
         };
         let answered = self.state.filter == DecisionInboxFilter::Answered;
-        let suggested = snapshot.model_proposal.as_ref().is_some_and(|proposal| {
-            matches!(
-                (&proposal.content, &proposal.status),
-                (
-                    ModelProposalContent::Suggested(_),
-                    ModelProposalStatus::Proposed
-                )
-            ) && proposal.request_revision == request.revision
+        let suggested = snapshot.model_proposal.as_ref().and_then(|proposal| {
+            let current = matches!(proposal.status, ModelProposalStatus::Proposed)
+                && proposal.request_revision == request.revision;
+            let ModelProposalContent::Suggested(answer) = &proposal.content else {
+                return None;
+            };
+            let options = &request.response_options;
+            let option = options.iter().find(|option| option.id == answer.option);
+            current.then(|| option.map_or("Suggested", |o| o.label.as_str()).to_owned())
         });
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
@@ -96,10 +97,12 @@ impl DecisionsView {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(div().flex_1().min_w_0().truncate().child(subtitle))
-                    .when(suggested, |line| {
+                    .when_some(suggested, |line, label| {
                         line.child(
                             div()
                                 .flex_shrink_0()
+                                .max_w(px(160.))
+                                .truncate()
                                 .ml(px(spacing::SM))
                                 .px_1()
                                 .rounded(px(CONTROL_RADIUS))
@@ -107,7 +110,7 @@ impl DecisionsView {
                                 .border_color(theme.accent)
                                 .text_size(px(LABEL_SIZE))
                                 .text_color(theme.accent)
-                                .child("✦ Suggested"),
+                                .child(format!("✦ {label}")),
                         )
                     }),
             );
