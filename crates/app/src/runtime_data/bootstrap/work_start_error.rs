@@ -90,6 +90,7 @@ impl WorkStartError {
             %project,
             operation = self.operation,
             cause_class = self.cause_class(),
+            runtime_error_variant = self.runtime_error_variant(),
             store_error_class = self.store_error_class(),
             "New Work operation failed"
         );
@@ -117,6 +118,88 @@ impl WorkStartError {
             Some(Cause::Executor(_)) => "executor_cancelled",
             Some(Cause::CompletionChannel(_)) => "completion_channel_closed",
             None => "none",
+        }
+    }
+
+    pub(super) fn runtime_error_variant(&self) -> &'static str {
+        fn name(error: &RuntimeError) -> &'static str {
+            match error {
+                RuntimeError::Store(_) => "Store",
+                RuntimeError::Provider(_) => "Provider",
+                RuntimeError::BlockedRunRequiresSafeResume => "BlockedRunRequiresSafeResume",
+                RuntimeError::DispatchCertaintyPersistFailed(_) => "DispatchCertaintyPersistFailed",
+                RuntimeError::SavedPlanRefreshFailed(_) => "SavedPlanRefreshFailed",
+                RuntimeError::ProviderRoutePreflight(_) => "ProviderRoutePreflight",
+                RuntimeError::ShuttingDown => "ShuttingDown",
+                RuntimeError::RunNotActive => "RunNotActive",
+                RuntimeError::ToolActivityAlreadyObserved => "ToolActivityAlreadyObserved",
+                RuntimeError::UnknownRoute => "UnknownRoute",
+                RuntimeError::UnsupportedCapability => "UnsupportedCapability",
+                RuntimeError::ProviderRouteSettingsChanged => "ProviderRouteSettingsChanged",
+                RuntimeError::SeatModelRouteUnavailable => "SeatModelRouteUnavailable",
+                RuntimeError::InvalidRouteSet => "InvalidRouteSet",
+                RuntimeError::ToolsNotSupported => "ToolsNotSupported",
+                RuntimeError::TextOnlyToolCall => "TextOnlyToolCall",
+                RuntimeError::IncompleteStream => "IncompleteStream",
+                RuntimeError::PreviousRunFailed => "PreviousRunFailed",
+                RuntimeError::PreviousRunUncertain => "PreviousRunUncertain",
+                RuntimeError::StartupReconciliationRequired => "StartupReconciliationRequired",
+                RuntimeError::InvalidToolRegistration => "InvalidToolRegistration",
+                RuntimeError::McpSetup => "McpSetup",
+                RuntimeError::McpSessionCountsUnavailable => "McpSessionCountsUnavailable",
+                RuntimeError::ProviderUsageUnavailable => "ProviderUsageUnavailable",
+                RuntimeError::McpShutdown => "McpShutdown",
+                RuntimeError::McpCallRejected => "McpCallRejected",
+                RuntimeError::UnknownTool => "UnknownTool",
+                RuntimeError::InvalidToolArguments => "InvalidToolArguments",
+                RuntimeError::HookFailed(_) => "HookFailed",
+                RuntimeError::ToolRoundLimit => "ToolRoundLimit",
+                RuntimeError::ContextWindowExceeded => "ContextWindowExceeded",
+                RuntimeError::ContextCompactionUnavailable => "ContextCompactionUnavailable",
+                RuntimeError::ContextCheckpointUnavailable => "ContextCheckpointUnavailable",
+                RuntimeError::ContextCheckpointUnavailableCause(_) => {
+                    "ContextCheckpointUnavailableCause"
+                }
+                RuntimeError::ContextCheckpointRecoveryRequired => {
+                    "ContextCheckpointRecoveryRequired"
+                }
+                RuntimeError::ContextSourceUnavailable => "ContextSourceUnavailable",
+                RuntimeError::ContextSourceUnavailableCause(_) => "ContextSourceUnavailableCause",
+                RuntimeError::PromptContextSeatUnavailable => "PromptContextSeatUnavailable",
+                RuntimeError::PromptInstructionSourceLimit(_) => "PromptInstructionSourceLimit",
+                RuntimeError::InvalidSeatTurnLimit => "InvalidSeatTurnLimit",
+                RuntimeError::EffectOutcomeUncertain => "EffectOutcomeUncertain",
+                RuntimeError::ArtifactWrite => "ArtifactWrite",
+                RuntimeError::ArtifactWriteCause(_) => "ArtifactWriteCause",
+                RuntimeError::TranscriptRead => "TranscriptRead",
+                RuntimeError::TranscriptReadCause(_) => "TranscriptReadCause",
+                RuntimeError::StoreWorkerFailed => "StoreWorkerFailed",
+                RuntimeError::StoreWorkerFailedCause(_) => "StoreWorkerFailedCause",
+                RuntimeError::CommandDiscoveryWorkerFailedCause(_) => {
+                    "CommandDiscoveryWorkerFailedCause"
+                }
+                RuntimeError::CommandPayloadEncoding => "CommandPayloadEncoding",
+                RuntimeError::CommandPayloadEncodingCause(_) => "CommandPayloadEncodingCause",
+                RuntimeError::InvalidDecisionReadContext => "InvalidDecisionReadContext",
+                RuntimeError::InvalidProjectRoot => "InvalidProjectRoot",
+                RuntimeError::InvalidProjectCommand => "InvalidProjectCommand",
+                RuntimeError::ProjectUndoFailed(_) => "ProjectUndoFailed",
+                RuntimeError::InvalidWorkExecutionInput => "InvalidWorkExecutionInput",
+                RuntimeError::InvalidUserModelInput => "InvalidUserModelInput",
+                RuntimeError::UserModelRewriteUnavailable => "UserModelRewriteUnavailable",
+                RuntimeError::UserModelRewriteLimitExceeded => "UserModelRewriteLimitExceeded",
+                RuntimeError::InvalidUserModelRewriteOutput => "InvalidUserModelRewriteOutput",
+                RuntimeError::UserModelRewriteStale => "UserModelRewriteStale",
+                RuntimeError::InvalidSeatMessage => "InvalidSeatMessage",
+                _ => "Other",
+            }
+        }
+
+        match &self.cause {
+            Some(Cause::Runtime(error)) => name(error),
+            Some(Cause::Executor(_)) => "Executor",
+            Some(Cause::CompletionChannel(_)) => "CompletionChannel",
+            None => "None",
         }
     }
 
@@ -163,6 +246,18 @@ impl Error for WorkStartError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_variant_diagnostic_is_static_and_does_not_expose_error_content() {
+        let error = WorkStartError::runtime(
+            "start_run",
+            "The work could not be started.",
+            RuntimeError::HookFailed("sensitive hook output".to_owned()),
+        );
+
+        assert_eq!(error.runtime_error_variant(), "HookFailed");
+        assert!(!format!("{error:?}").contains("sensitive hook output"));
+    }
 
     #[test]
     fn runtime_cause_is_retained_without_exposing_it_in_display_or_debug() {
