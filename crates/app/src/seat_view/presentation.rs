@@ -559,6 +559,31 @@ impl SeatView {
                 });
             }
         }
+        if self.held_delivery.is_some()
+            && !is_run_unknown
+            && self.control == super::ControlPresentation::Observing
+        {
+            let action = ComposerRecoveryAction {
+                label: "Send now".to_owned(),
+                listener: std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                    this.submit_held_delivery(cx);
+                })),
+            };
+            if let Some(notice) = notice.as_mut() {
+                notice.actions.push(action);
+                notice.busy |= self.held_submission_busy;
+                if self.held_submission_busy {
+                    notice.action_label = "Sending…".to_owned();
+                }
+            } else {
+                notice = Some(ComposerRecoveryNotice {
+                    message: String::new(),
+                    action_label: "Sending…".to_owned(),
+                    actions: vec![action],
+                    busy: self.held_submission_busy,
+                });
+            }
+        }
         notice
     }
 }

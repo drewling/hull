@@ -18,7 +18,7 @@ use hull_runtime::ControlLease;
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    shell::runtime_data::{ProjectSelection, RuntimeProjectData},
+    shell::runtime_data::{HeldSeatMessage, ProjectSelection, RuntimeProjectData},
     theme::Theme,
 };
 
@@ -128,6 +128,8 @@ pub(crate) struct SeatView {
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
+    held_delivery: Option<HeldSeatMessage>,
+    held_submission_busy: bool,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     editor: Entity<TextareaState>,
@@ -376,6 +378,8 @@ impl SeatView {
             handback_command: None,
             control_task: None,
             message_task: None,
+            held_delivery: None,
+            held_submission_busy: false,
             transcript,
             todo_view,
             editor,
@@ -455,6 +459,8 @@ impl SeatView {
             self.handback_command = None;
             self.control_task = None;
             self.message_task = None;
+            self.held_delivery = None;
+            self.held_submission_busy = false;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -1041,6 +1047,18 @@ impl SeatView {
                 self.composer_error =
                     Some("Message saved and waiting for delivery to resume.".to_owned());
             }
+            Ok(crate::shell::runtime_data::SeatMessageResult::HeldForSeat(held)) => {
+                let pending = self
+                    .pending_sent_draft
+                    .take()
+                    .filter(|pending| pending.run == run);
+                if let Some(pending) = pending {
+                    self.clear_submitted_draft(&pending, cx);
+                }
+                self.held_delivery = Some(held);
+                self.composer_error =
+                    Some("Message saved and waiting for delivery to resume.".to_owned());
+            }
             Err(error) => {
                 self.discard_pending_sent_draft(run);
                 self.composer_error = Some(error);
@@ -1057,6 +1075,43 @@ impl SeatView {
         {
             self.pending_sent_draft = None;
         }
+    }
+
+    fn submit_held_delivery(&mut self, cx: &mut Context<Self>) {
+        if self.held_submission_busy
+            || self.control != ControlPresentation::Observing
+            || unknown_run_blocks_send(&self.seat.current_run)
+        {
+            return;
+        }
+        let Some(held) = self.held_delivery.clone() else {
+            return;
+        };
+        let data = self.data.clone();
+        let target = self.target;
+        let window_handle = self.window_handle;
+        self.held_submission_busy = true;
+        self.composer_error = None;
+        self.message_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.submit_held_seat_message(held).await;
+            let _ = window_handle.update(cx, |_, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.target != target {
+                        return;
+                    }
+                    this.held_submission_busy = false;
+                    match result {
+                        Ok(started) => {
+                            this.held_delivery = None;
+                            this.attach_started_run(started, None, cx);
+                        }
+                        Err(error) => this.composer_error = Some(error),
+                    }
+                    cx.notify();
+                });
+            });
+        }));
+        cx.notify();
     }
 
     fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
@@ -1531,25 +1586,25 @@ mod tests {
             let cancelled_streams = self.cancelled_streams.clone();
             Box::pin(async move {
                 if calls.fetch_add(1, Ordering::SeqCst) == 1 {
-                    Ok(Box::pin(stream::iter(vec![
+                    started.notify_one();
+                    return Ok(Box::pin(stream::iter(vec![
                         Ok(ProviderEvent::TextDelta("held input accepted".into())),
                         Ok(ProviderEvent::Completed),
-                    ])) as ProviderStream)
-                } else {
-                    let in_progress =
-                        stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
-                    let completion = stream::once(async move {
-                        let mut stream_drop = GatedStreamDrop {
-                            cancelled_streams,
-                            completed: false,
-                        };
-                        started.notify_one();
-                        release.notified().await;
-                        stream_drop.completed = true;
-                        Ok(ProviderEvent::Completed)
-                    });
-                    Ok(Box::pin(in_progress.chain(completion)) as ProviderStream)
+                    ])) as ProviderStream);
                 }
+                let in_progress =
+                    stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
+                let completion = stream::once(async move {
+                    let mut stream_drop = GatedStreamDrop {
+                        cancelled_streams,
+                        completed: false,
+                    };
+                    started.notify_one();
+                    release.notified().await;
+                    stream_drop.completed = true;
+                    Ok(ProviderEvent::Completed)
+                });
+                Ok(Box::pin(in_progress.chain(completion)) as ProviderStream)
             })
         }
     }
@@ -2010,6 +2065,18 @@ mod tests {
         else {
             panic!("control lease persists a control revision");
         };
+        let held_execution = SeatMessageExecution {
+            run: hull_core::RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            route: RouteId::from("seat-takeover-test-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                ContentHash::sha256(b"seat takeover fixture route"),
+            ),
+            max_output_tokens: Some(32),
+        };
         let held_record = match tokio_runtime
             .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
@@ -2025,18 +2092,7 @@ mod tests {
                         text: "send after handback".into(),
                     }],
                 ),
-                execution: SeatMessageExecution {
-                    run: hull_core::RunId::new(),
-                    attempt: AttemptId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    route: RouteId::from("seat-takeover-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                        ContentHash::sha256(b"seat takeover fixture route"),
-                    ),
-                    max_output_tokens: Some(32),
-                },
+                execution: held_execution.clone(),
             }))
             .unwrap()
         {
@@ -2069,8 +2125,13 @@ mod tests {
             ),
             max_output_tokens: Some(32),
         };
+        // The rejected pre-handback attempt is a separate command from the later explicit action.
+        let blocked_submit = SubmitHeldDeliveryInput {
+            command_id: CommandId::new(),
+            ..submit.clone()
+        };
         assert!(matches!(
-            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
+            tokio_runtime.block_on(runtime.submit_held_delivery(blocked_submit)),
             Err(hull_runtime::RuntimeError::Store(
                 hull_runtime::StoreError::ControlBlocked
             ))
@@ -2083,6 +2144,26 @@ mod tests {
                 .disposition,
             HeldDeliveryDisposition::Held
         ));
+        let held_message = HeldSeatMessage {
+            delivery: submit.delivery,
+            revision: submit.expected_delivery_revision,
+            seat: submit.seat,
+            expected_generation: submit.expected_generation,
+            submit_command: submit.command_id,
+            execution: SeatMessageExecution {
+                run: submit.run,
+                attempt: submit.attempt,
+                task: submit.task,
+                scope: submit.scope.clone(),
+                route: submit.route.clone(),
+                route_source: submit.route_source.clone(),
+                max_output_tokens: submit.max_output_tokens,
+            },
+        };
+        view.update_in(test_cx, |view, _, cx| {
+            view.held_delivery = Some(held_message);
+            cx.notify();
+        });
 
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = test_cx
@@ -2102,6 +2183,66 @@ mod tests {
         else {
             panic!("handback persists a control revision");
         };
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
+            HeldDeliveryDisposition::Held
+        ));
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let send_now_button = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| {
+                    snapshot.label() == Some("Send now")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                })
+        });
+        assert!(
+            send_now_button.is_some(),
+            "Send now is rendered as an action"
+        );
+        assert_ne!(
+            send_now_button.and_then(|snapshot| snapshot.disabled()),
+            Some(true),
+            "Send now is enabled after handback"
+        );
+        let send_now_focus = test_cx.update(|_, cx| {
+            view.read(cx)
+                .composer_focus_handles
+                .recovery_actions
+                .last()
+                .cloned()
+                .expect("held delivery exposes an explicit Send now action")
+        });
+        test_cx.update(|window, cx| send_now_focus.focus(window, cx));
+        let space = gpui::Keystroke::parse("space").expect("valid Space key");
+        test_cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        test_cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        test_cx
+            .condition(&view, |view, _| !view.held_submission_busy)
+            .await;
+        test_cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(
+                view.composer_error.is_none(),
+                "Send now should succeed after handback: {:?}",
+                view.composer_error
+            );
+            assert!(view.held_delivery.is_none());
+        });
+        tokio_runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), provider_started.notified()).await
+            })
+            .expect("explicit Send now enters the provider stream within 10 seconds");
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         let released_submit = SubmitHeldDeliveryInput {
             expected_control_revision: released_control_revision,
             ..submit.clone()
@@ -2110,7 +2251,6 @@ mod tests {
             .block_on(runtime.submit_held_delivery(released_submit.clone()))
             .unwrap();
         assert_eq!(receipt.command_id, submit_command);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         assert_eq!(
             tokio_runtime
                 .block_on(runtime.submit_held_delivery(released_submit.clone()))
