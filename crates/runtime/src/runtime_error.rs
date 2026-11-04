@@ -145,8 +145,6 @@ pub enum RuntimeError {
     ProjectUndoFailed(String),
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
-    #[error("task execution input predates retry-option pinning and cannot be retried safely")]
-    TaskRetryOptionsUnavailable,
     #[error("user-model input or scope is invalid")]
     InvalidUserModelInput,
     #[error("user-model rewrite is unavailable for this provider route or policy")]
