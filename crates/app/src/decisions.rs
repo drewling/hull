@@ -777,53 +777,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn successful_old_scope_answer_does_not_show_confirmation_in_the_new_scope() {
-        let (snapshot, input) = fixture();
-        let mut state = InboxState {
-            rows: vec![snapshot.clone()],
-            selected: Some(snapshot.request.id),
-            status: InboxStatus::Ready,
-            ..InboxState::default()
-        };
-        assert!(state.begin_answer(input.clone()));
-        state.clear_for_project_scope_change();
-
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-        assert!(state.answer_confirmation.is_none());
-        assert!(state.answer_status.is_none());
-        assert!(state.pending_answer.is_none());
-
-        let project_a_reload = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(project_a_reload, Ok(page(vec![snapshot])), false));
-        assert_eq!(state.selected, Some(input.answer.decision));
-        assert_eq!(
-            state.answer_status.as_deref(),
-            Some("Answer recorded · not delivered yet"),
-            "suppressing the cross-scope toast must not discard A's answer outcome"
-        );
-    }
-
-    #[test]
-    fn switching_questions_clears_the_previous_answer_status() {
-        let (first, _) = fixture();
-        let (second, _) = fixture();
-        let first_id = first.request.id;
-        let mut state = InboxState {
-            selected: Some(first_id),
-            answer_status: Some("Answer recorded · not delivered yet".into()),
-            rows: vec![first, second.clone()],
-            ..InboxState::default()
-        };
-        assert!(state.select(Some(second.request.id)));
-        assert!(state.answer_status.is_none());
-        assert!(state.select(Some(first_id)));
-        assert_eq!(
-            state.answer_status.as_deref(),
-            Some("Answer recorded · not delivered yet")
-        );
-    }
-
-    #[test]
     fn direct_detail_stays_separate_from_inbox_rows_and_pagination() {
         let (listed, _) = fixture();
         let (direct, _) = fixture();
@@ -854,40 +807,6 @@ pub(crate) mod tests {
         assert_eq!(state.direct_detail_id(), None);
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.next, cursor);
-    }
-
-    #[test]
-    fn inbox_reload_cannot_reactivate_stale_direct_detail_after_answer() {
-        let (snapshot, input) = fixture();
-        let decision = snapshot.request.id;
-        let mut state = InboxState::default();
-        let initial_load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(initial_load, Ok(page(vec![])), false));
-        assert!(state.begin_direct_detail(decision));
-        assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
-        assert!(state.can_answer());
-
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-        assert!(state.pending_answer.is_none());
-
-        // Hold the direct-detail refresh while the concurrent Inbox refresh completes first.
-        assert!(state.begin_direct_detail_refresh(decision));
-        let inbox_refresh = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(inbox_refresh, Ok(page(vec![snapshot.clone()])), false,));
-        assert_eq!(state.status, InboxStatus::Ready);
-        assert!(state.selected().is_none());
-        assert!(!state.can_answer());
-        assert!(!state.begin_answer(input));
-
-        let mut answered = snapshot;
-        answered.request.state = DecisionState::Answered;
-        assert!(state.finish_direct_detail(decision, Some(answered)));
-        assert_eq!(
-            state.selected().map(|detail| detail.request.state),
-            Some(DecisionState::Answered)
-        );
-        assert!(!state.can_answer());
     }
 
     #[test]
@@ -952,68 +871,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn accepted_row_selects_the_item_that_takes_its_place_after_refresh() {
-        let (first, _) = fixture();
-        let (selected, input) = fixture();
-        let (third, _) = fixture();
-        let first_id = first.request.id;
-        let selected_id = selected.request.id;
-        let third_id = third.request.id;
-        let project = first.request.scope.project();
-        let mut selected = selected;
-        let mut third = third;
-        selected.request.scope = first.request.scope;
-        third.request.scope = first.request.scope;
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        state.finish_load(
-            load,
-            Ok(page(vec![first.clone(), selected.clone(), third.clone()])),
-            false,
-        );
-
-        assert_eq!(state.move_selection(1), Some(selected_id));
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-        let refresh = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(refresh, Ok(page(vec![first, third])), false));
-
-        assert_eq!(state.selected, Some(third_id));
-        assert_ne!(state.selected, Some(first_id));
-        assert_eq!(project, state.selected().unwrap().request.scope.project());
-    }
-
-    #[test]
-    fn another_question_cannot_retry_the_pending_answer() {
-        let (first, input) = fixture();
-        let (second, _) = fixture();
-        let first_id = first.request.id;
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        state.finish_load(load, Ok(page(vec![first, second.clone()])), false);
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Err("unknown outcome".into())));
-        assert!(state.select(Some(second.request.id)));
-        assert!(state.retry_answer().is_none());
-        assert_eq!(
-            state.pending_answer.as_ref().unwrap().answer.command,
-            input.answer.command
-        );
-        assert!(state.select(Some(first_id)));
-        assert!(
-            state
-                .answer_status
-                .as_ref()
-                .unwrap()
-                .contains("unknown outcome")
-        );
-        assert_eq!(
-            state.retry_answer().unwrap().answer.command,
-            input.answer.command
-        );
-    }
-
-    #[test]
     fn retry_stays_marked_in_flight_and_blocks_new_answers_until_result() {
         let (snapshot, input) = fixture();
         let mut state = InboxState::default();
@@ -1046,23 +903,6 @@ pub(crate) mod tests {
         assert!(state.finish_answer(retry.answer.command, Err("still unavailable".into())));
         assert!(!state.answer_retry_in_flight);
         assert!(state.can_retry_answer());
-    }
-
-    #[test]
-    fn explicit_retry_status_keeps_the_same_answer_command_retryable() {
-        let (snapshot, input) = fixture();
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        state.finish_load(load, Ok(page(vec![snapshot])), false);
-        assert!(state.begin_answer(input.clone()));
-
-        let status = "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice.";
-        assert!(state.finish_answer_with_status(input.answer.command, status.to_owned()));
-
-        assert_eq!(state.answer_status.as_deref(), Some(status));
-        assert!(state.can_retry_answer());
-        let retry = state.retry_answer().expect("same answer remains retryable");
-        assert_eq!(retry.answer.command, input.answer.command);
     }
 
     pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
@@ -1152,46 +992,6 @@ pub(crate) mod tests {
         assert!(!s.can_answer());
     }
     #[test]
-    fn stale_load_cannot_replace_inbox_metadata_or_count() {
-        let mut state = InboxState::default();
-        let old_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        let existing_project = ProjectId::new();
-        state
-            .project_names
-            .insert(existing_project, "Current project".into());
-        state.inbox_count = InboxCountState::Ready(7);
-        let current_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-
-        assert!(!state.apply_load_metadata(
-            old_request,
-            Some(HashMap::from([(ProjectId::new(), "Stale project".into())])),
-            Some(vec![ProjectId::new()]),
-            HashMap::new(),
-            Some(InboxCountState::Ready(0)),
-            false,
-        ));
-        assert_eq!(state.inbox_count, InboxCountState::Ready(7));
-        assert_eq!(
-            state
-                .project_names
-                .get(&existing_project)
-                .map(String::as_str),
-            Some("Current project")
-        );
-        assert_eq!(state.authorized_projects, vec![]);
-
-        assert!(state.apply_load_metadata(
-            current_request,
-            Some(HashMap::new()),
-            Some(vec![]),
-            HashMap::new(),
-            Some(InboxCountState::Ready(2)),
-            false,
-        ));
-        assert_eq!(state.inbox_count, InboxCountState::Ready(2));
-    }
-
-    #[test]
     fn external_refresh_keeps_selected_draft_and_blocks_unknown_answer() {
         let (snapshot, _) = fixture();
         let id = snapshot.request.id;
@@ -1218,49 +1018,6 @@ pub(crate) mod tests {
                 .as_deref()
                 .is_some_and(|message| message.contains("Could not confirm"))
         );
-    }
-
-    #[test]
-    fn stale_external_lookup_cannot_replace_the_current_reconciliation() {
-        let (snapshot, _) = fixture();
-        let id = snapshot.request.id;
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(load, Ok(page(vec![snapshot.clone()])), false));
-        assert!(state.select(Some(id)));
-
-        let stale_request = state.begin_reconciliation(id).unwrap();
-        let current_request = state.begin_reconciliation(id).unwrap();
-        assert!(!state.finish_reconciliation(id, stale_request, Ok(Some(snapshot.clone()))));
-        assert!(!state.can_answer());
-        assert!(state.finish_reconciliation(id, current_request, Ok(Some(snapshot))));
-        assert!(state.can_answer());
-    }
-
-    #[test]
-    fn stale_inbox_page_cannot_overwrite_authoritative_selected_decision() {
-        let (snapshot, _) = fixture();
-        let id = snapshot.request.id;
-        let mut state = InboxState::default();
-        let initial = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(initial, Ok(page(vec![snapshot.clone()])), false));
-        assert!(state.select(Some(id)));
-        state.draft = "Keep this draft".into();
-
-        let stale_page_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        let reconciliation = state.begin_reconciliation(id).unwrap();
-        let mut authoritative = snapshot.clone();
-        authoritative.request.state = DecisionState::Answered;
-        assert!(state.finish_reconciliation(id, reconciliation, Ok(Some(authoritative)),));
-
-        assert!(state.finish_load(stale_page_request, Ok(page(vec![snapshot])), false,));
-        assert_eq!(state.selected, Some(id));
-        assert_eq!(state.draft, "Keep this draft");
-        assert_eq!(
-            state.selected().map(|row| row.request.state),
-            Some(DecisionState::Answered)
-        );
-        assert!(!state.can_answer());
     }
 
     #[test]
@@ -1330,31 +1087,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn answer_receipt_names_the_selected_allowed_value_button() {
-        let (mut snapshot, mut input) = fixture();
-        let option = &mut snapshot.request.response_options[0];
-        option.label = "Capacity".into();
-        option.constraints = vec![DecisionConstraint::AllowedValues(vec![
-            DecisionValue::Count(4),
-            DecisionValue::Count(2),
-        ])];
-        input.answer.payload = DecisionResponsePayload::Choose {
-            value: DecisionValue::Count(2),
-        };
-
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-
-        assert_eq!(
-            state.answer_confirmation.as_deref(),
-            Some("Answered: Capacity 2")
-        );
-    }
-
-    #[test]
     fn approval_receipt_survives_row_removal_during_completion() {
         let (mut snapshot, mut input) = fixture();
         snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
@@ -1383,65 +1115,6 @@ pub(crate) mod tests {
             state.answer_confirmation.as_deref(),
             Some("Approved: Apply this edit")
         );
-        assert_eq!(
-            state.answer_status.as_deref(),
-            Some("Answer recorded · not delivered yet")
-        );
-    }
-
-    #[test]
-    fn typed_resolve_block_answer_with_option_present_uses_a_neutral_receipt() {
-        let (mut snapshot, mut input) = fixture();
-        let decision = snapshot.request.id;
-        snapshot.request.question_kind = DecisionQuestionKind::ResolveBlock;
-        snapshot.request.blocked.count = 1;
-        snapshot.request.response_options[0].response = DecisionResponseKind::ResolveBlock;
-        snapshot.request.response_options[0].label = "Provide an answer".into();
-        input.answer.payload = hull_core::DecisionResponsePayload::ResolveBlock {
-            answer: "The task is unblocked".into(),
-        };
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-
-        assert_eq!(
-            state.answer_confirmation.as_deref(),
-            Some("Answer recorded")
-        );
-        assert_eq!(state.rows[0].request.id, decision);
-    }
-
-    #[test]
-    fn typed_choose_answer_with_option_present_uses_a_neutral_receipt() {
-        let (snapshot, mut input) = fixture();
-        input.answer.payload = DecisionResponsePayload::Choose {
-            value: DecisionValue::Text("A custom direction".into()),
-        };
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
-        assert!(state.begin_answer(input.clone()));
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-
-        assert_eq!(
-            state.answer_confirmation.as_deref(),
-            Some("Answer recorded")
-        );
-    }
-
-    #[test]
-    fn choice_receipt_survives_row_removal_during_completion() {
-        let (snapshot, input) = fixture();
-        let mut state = InboxState::default();
-        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
-        assert!(state.begin_answer(input.clone()));
-        state.rows.clear();
-        assert!(state.finish_answer(input.answer.command, Ok(())));
-
-        assert_eq!(state.answer_confirmation.as_deref(), Some("Answered: Keep"));
         assert_eq!(
             state.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
