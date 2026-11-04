@@ -129,14 +129,6 @@ CREATE TABLE host_conversation_turns(
     created_at TEXT NOT NULL,
     CHECK((state='completed' AND assistant_text IS NOT NULL AND failure IS NULL) OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL) OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
 );
-CREATE TABLE human_control_leases(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK(generation > 0),
-    control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
-    expires_at TEXT NOT NULL,
-    PRIMARY KEY(project_id,seat_id)
-);
 CREATE TABLE human_control_state(
     project_id TEXT NOT NULL REFERENCES projects(id),
     seat_id TEXT NOT NULL,
@@ -185,10 +177,6 @@ CREATE TABLE portable_project_definitions(
     source_hash TEXT NOT NULL,
     manifest_version INTEGER NOT NULL CHECK(manifest_version=1),
     manifest_hash TEXT
-);
-CREATE TABLE project_mutation_history(
-    seat_id TEXT PRIMARY KEY,
-    has_evicted_history INTEGER NOT NULL CHECK(has_evicted_history IN (0,1))
 );
 CREATE TABLE project_mutation_rounds(
     id INTEGER PRIMARY KEY AUTOINCREMENT,

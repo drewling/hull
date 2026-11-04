@@ -54,7 +54,6 @@ mod project_work;
 mod receipts;
 mod routine;
 mod run_state;
-mod schema_migration;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
@@ -224,6 +223,8 @@ pub enum StoreError {
     StaleUsageCursor,
     #[error("database coordinator is already running")]
     CoordinatorAlreadyRunning,
+    #[error("This store is from a different Hull version, start a fresh data dir")]
+    SchemaVersionMismatch,
     #[error("linked SQLite {found} is below required version 3.51.3")]
     SqliteTooOld { found: String },
     #[error("database operation failed: {0}")]
@@ -947,10 +948,6 @@ impl Store {
         })?;
         operation(&mut connection)
     }
-}
-
-fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    schema_migration::migrate(connection)
 }
 
 fn validate_project_exists(
