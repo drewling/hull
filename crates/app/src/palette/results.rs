@@ -143,9 +143,9 @@ pub(crate) fn app_palette_results_with_control(
         Availability::Unavailable(if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
             "No seats in this project".to_owned()
         } else {
-            "No seat selected".to_owned()
+            "Select a seat first".to_owned()
         });
-    let runtime_unavailable = Availability::Unavailable("Actions are not available yet".to_owned());
+    let runtime_unavailable = Availability::Unavailable("Connect Hull to use actions".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
@@ -583,7 +583,7 @@ fn navigation_actions(
             } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
                 Availability::Unavailable("No seats in this project".to_owned())
             } else {
-                Availability::Unavailable("No seat selected".to_owned())
+                Availability::Unavailable("Select a seat first".to_owned())
             },
         ),
     ];
