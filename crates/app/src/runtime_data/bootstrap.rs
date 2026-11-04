@@ -817,8 +817,9 @@ impl RuntimeProjectData {
         &self,
         seat: RuntimeSeatView,
         text: String,
+        run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_instruction(seat, text, None)
+        self.send_seat_message_with_instruction(seat, text, None, run)
             .await
     }
 
@@ -904,7 +905,7 @@ impl RuntimeProjectData {
              If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
         );
         let result = self
-            .send_seat_message_with_instruction(seat, text, Some(instruction))
+            .send_seat_message_with_instruction(seat, text, Some(instruction), RunId::new())
             .await?;
         Ok((lead, result))
     }
@@ -914,8 +915,9 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         instruction: Option<String>,
+        run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_instruction_inner(seat, text, instruction)
+        self.send_seat_message_with_instruction_inner(seat, text, instruction, run)
             .await
     }
 
@@ -924,6 +926,7 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         instruction: Option<String>,
+        run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
@@ -956,7 +959,7 @@ impl RuntimeProjectData {
                 explicit_seat: Some(seat.seat),
                 authored_message,
                 pin_command: CommandId::new(),
-                run: RunId::new(),
+                run,
                 attempt: AttemptId::new(),
                 generate_command: CommandId::new(),
             },
