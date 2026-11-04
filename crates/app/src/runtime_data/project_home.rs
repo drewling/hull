@@ -415,7 +415,7 @@ impl ProjectHomeLoadOutcome {
             active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            todo_plans: Err(ProjectLoadError::TaskFailed(error)),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
