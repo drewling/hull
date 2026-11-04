@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentHash, ControlHolderId, EventCursor, ProjectId, SeatControlOutcome,
-    SeatControlReason, SeatId, Timestamp,
+    Actor, CommandId, ContentHash, ControlHolderId, DeliveryPolicy, EventCursor, ProjectId,
+    SeatControlOutcome, SeatControlReason, SeatId, Timestamp,
 };
 use hull_store::{
     AcquireSeatControlInput, CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
@@ -119,9 +119,9 @@ fn test_stop_wake(
 fn test_mark_wake_delivered(
     store: &Store,
     wake: hull_core::WakeId,
-    project: ProjectId,
+    _project: ProjectId,
 ) -> Result<(), StoreError> {
-    store.mark_wake_delivered(project, wake)
+    store.mark_wake_delivered(wake)
 }
 
 fn test_claim_wake(
@@ -209,6 +209,7 @@ fn acquire_control(
     (request, acquire_command, holder, runtime_epoch, lease_hash)
 }
 
+#[test]
 #[test]
 fn nonquiescent_control_request_is_replayed_without_granting_custody() {
     let directory = TempDir::new().unwrap();
