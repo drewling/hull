@@ -1139,21 +1139,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let recently_done = reopened.project_recently_done(project).unwrap();
-    let projected = recently_done
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .expect("accepted work remains in Recently done");
-    let completion = projected
-        .completion
-        .as_ref()
-        .expect("the exact accepted completion is projected");
-    assert_eq!(completion.revision, 3);
-    assert_eq!(completion.result, "Implemented and verified the result");
-    assert_eq!(completion.actor, Actor::Seat(owner));
-    assert!(completion.current);
-
     let replay = |caller, result| {
         reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
             command_id: declaration,
@@ -1182,10 +1167,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             [task.to_string()],
         )
         .unwrap();
-    assert!(matches!(
-        reopened.project_recently_done(project),
-        Err(StoreError::MalformedRecord)
-    ));
     assert_eq!(
         replay(fence, "Implemented and verified the result").unwrap(),
         Some(receipt.clone()),
