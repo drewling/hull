@@ -3,11 +3,8 @@ use super::{
     UserModelSnapshot, load_snapshot, to_i64, valid_evidence_page_bytes, valid_page_limit,
     validate_cursor_encoding,
 };
-use hull_core::{
-    EvidenceCursor, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ModelSource, UserModelId,
-};
+use hull_core::{EvidenceCursor, EvidenceEpisode, ModelScope, ModelSource, UserModelId};
 use rusqlite::{TransactionBehavior, params};
-use std::collections::{BTreeSet, HashMap};
 
 impl super::super::Store {
     /// Reads one coherent snapshot, including the actual same-log high-water cursor.
@@ -162,61 +159,6 @@ impl super::super::Store {
             }
             transaction.commit()?;
             Ok(page)
-        })
-    }
-
-    /// Reads only the requested evidence identities through the model's unique identity index.
-    ///
-    /// Removed or forgotten episodes are omitted. The result follows the caller's ID order.
-    ///
-    /// # Errors
-    /// Returns `LimitExceeded` for an empty or oversized ID list, rejects duplicate IDs, and
-    /// returns an error for a model bound to a different scope or malformed stored evidence.
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn evidence_by_ids(
-        &self,
-        model: UserModelId,
-        scope: ModelScope,
-        ids: Vec<EvidenceEpisodeId>,
-    ) -> Result<Vec<EvidenceEpisode>, super::StoreError> {
-        if ids.is_empty() || ids.len() > 32 {
-            return Err(super::StoreError::LimitExceeded);
-        }
-        let unique: BTreeSet<_> = ids.iter().copied().collect();
-        if unique.len() != ids.len() {
-            return Err(super::StoreError::LimitExceeded);
-        }
-        self.with_connection(|connection| {
-            let transaction = connection
-                .transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let event_cursor = super::current_cursor(&transaction)?;
-            let _snapshot = load_snapshot(&transaction, model, &scope, event_cursor)?;
-            let mut values = Vec::with_capacity(ids.len() + 1);
-            values.push(model.to_string());
-            values.extend(ids.iter().map(ToString::to_string));
-            let placeholders = (2..=values.len())
-                .map(|index| format!("?{index}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "SELECT episode_id,episode_json FROM user_model_episodes WHERE model_id=?1 AND episode_id IN ({placeholders})"
-            );
-            let mut statement = transaction.prepare(&sql)?;
-            let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut found = HashMap::with_capacity(ids.len());
-            for row in rows {
-                let (id, json) = row?;
-                let episode: EvidenceEpisode = serde_json::from_str(&json)?;
-                found.insert(id, episode);
-            }
-            drop(statement);
-            transaction.commit()?;
-            Ok(ids
-                .iter()
-                .filter_map(|id| found.remove(&id.to_string()))
-                .collect())
         })
     }
 
