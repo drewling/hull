@@ -240,6 +240,17 @@ pub(crate) fn append_prompt_command_retry(results: &mut Vec<PaletteResult>, erro
     ));
 }
 
+fn home_relative(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match home
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 pub(crate) fn append_prompt_command_diagnostics(
     results: &mut Vec<PaletteResult>,
     diagnostics: &[CommandDiagnostic],
@@ -255,7 +266,13 @@ pub(crate) fn append_prompt_command_diagnostics(
     let count = definition_diagnostics.len();
     let details = definition_diagnostics
         .iter()
-        .map(|diagnostic| format!("{}: {}", diagnostic.source.display(), diagnostic.message))
+        .map(|diagnostic| {
+            format!(
+                "{}: {}",
+                home_relative(&diagnostic.source),
+                diagnostic.message
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let label = if count == 1 {
