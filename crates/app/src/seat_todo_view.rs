@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
+use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, IconName, Sizable, h_flex};
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
@@ -206,9 +207,16 @@ impl SeatTodoView {
                             .flex()
                             .flex_1()
                             .min_w_0()
+                            .items_center()
+                            .gap(px(spacing::XS))
                             .text_ellipsis()
                             .text_size(px(META_SIZE))
                             .text_color(summary_color)
+                            .children(
+                                matches!(self.state, TodoPlanLoadState::Loading).then(|| {
+                                    Spinner::new().xsmall().color(theme.text_muted.into())
+                                }),
+                            )
                             .child(summary),
                     )
                     .child(
