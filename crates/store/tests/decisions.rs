@@ -304,6 +304,48 @@ fn decision_create_route_answer_and_history_survive_reopen() {
 }
 
 #[test]
+fn route_advance_rejects_persisted_current_hop_outside_route() {
+    let (directory, store, project, requester, task, item, fence) = setup();
+    let decision_request = request(project, requester, task, item, fence.generation);
+    let decision = decision_request.id;
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request: decision_request,
+        })
+        .unwrap();
+
+    let mut record = store
+        .get_decision(Actor::User, &[project], project, decision)
+        .unwrap();
+    record.snapshot.request.current_hop = Some(u32::MAX);
+    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE decision_snapshots SET snapshot_json=?1 WHERE project_id=?2 AND decision_id=?3",
+            rusqlite::params![
+                serde_json::to_string(&record.snapshot).unwrap(),
+                project.to_string(),
+                decision.to_string(),
+            ],
+        )
+        .unwrap();
+
+    let result = store.advance_decision_route(AdvanceDecisionRouteInput {
+        command_id: CommandId::new(),
+        decision,
+        expected_revision: DecisionRevision::FIRST,
+        actor: Actor::Seat(requester),
+        fence: Some(fence),
+        user_override_reason: None,
+    });
+
+    assert!(matches!(result, Err(StoreError::InvalidDecision)));
+}
+
+#[test]
 fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let (_directory, store, project, requester, task, item, fence) = setup();
     let mut request = request(project, requester, task, item, fence.generation);
