@@ -4,7 +4,7 @@ Hull is pre-alpha software. Screens and workflows are still changing, so treat t
 
 ## Project and runtime configuration
 
-Hull reads user configuration from its data directory and project configuration from the active project folder. On macOS, the default data directory is `~/Library/Application Support/Hull`. Set `HULL_DATA_DIR` before launching Hull to use another directory. Files below that directory are user-wide. Project files are scoped to the project root.
+Hull reads user configuration from its data directory and project configuration from the active project folder. On macOS, the default data directory is `~/Library/Application Support/Hull`. The `hull` CLI accepts `HULL_DATA_DIR` to use another directory. The desktop app uses its platform default and does not currently read this override. Files below the data directory are user-wide. Project files are scoped to the project root.
 
 ### Hooks
 
@@ -91,7 +91,7 @@ Use stable UUIDs for project, seat, pod, mission and slice IDs so re-imports ref
 
 ### Environment keys
 
-- `HULL_DATA_DIR` selects the user data directory. The default on macOS is `~/Library/Application Support/Hull`.
+- `HULL_DATA_DIR` selects the data directory for the `hull` CLI. The desktop app uses its platform default and does not currently read this override. On macOS, that default is `~/Library/Application Support/Hull`.
 - `EXA_API_KEY` and `TAVILY_API_KEY` provide the optional web-search credentials named in `web-search.json`.
 - `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` disables the OpenAI sign-in-with-ChatGPT Keychain adapter when this variable is present, regardless of its value. Routes using `auth: "openai_siwc"` cannot retrieve Keychain credentials while it is set.
 
