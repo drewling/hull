@@ -1238,8 +1238,8 @@ fn validate_tool_backend(
         | ToolBackend::ProjectEdit { project, .. } => (*project, true),
         ToolBackend::ProjectGrep { .. }
         | ToolBackend::ProjectGlob { .. }
-        | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
-        ToolBackend::ProjectApplyPatch { .. }
+        | ToolBackend::ProjectListDir { .. }
+        | ToolBackend::ProjectApplyPatch { .. }
         | ToolBackend::ProjectCreatePod { .. }
         | ToolBackend::ProjectCreateSeat { .. }
         | ToolBackend::ProjectRenamePod { .. }
@@ -1259,7 +1259,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListOwnRoutines { .. }
         | ToolBackend::ProjectCancelOwnRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
-            unreachable!("handled above")
+            return Err(RuntimeError::InvalidToolBackendDispatch);
         }
     };
     if context.scope.project() != project
