@@ -6,7 +6,7 @@ Write this for someone who has never seen the code. Two to five short sentences,
 
 ## Show it
 - **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git. Put it next to the matching reference crop (Zed, Zeron, Linear, per ia.md) and name every element that has no counterpart in the reference. Fake affordances (text glyphs standing in for icons, controls that do nothing yet) are removed or called out here.
-- Beside the reference crop, list every gap you can name (location, what, fix). An empty list is not accepted for UI PRs.
+- Pass A: should this exist like this? Answer the product and UX questions first. Pass B: beside the reference crop, list every gap you can name (location, what, fix). An empty list is not accepted for UI PRs. See docs/design/critique-example.md.
 - **Not screenshot-able (runtime, store, CLI, protocol):** clear list of what was built: the commands, APIs or behaviours added, the exact command or test that demonstrates it, and its real output.
 
 ## User job (UI only)

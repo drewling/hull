@@ -101,7 +101,7 @@ UI quality, kept light (no extra gates, tests or lints):
 
 Polish bar for every UI PR. Inspect screenshots critically and fix what you find.
 
-- **At home next to the best reference app?** Put the screenshot beside the closest reference crop and list every gap you can name (location, what, fix), as in [critique-example.md](docs/design/critique-example.md). Any gap in spacing, weight, alignment, colour or density is a defect to fix.
+- **At home next to the best reference app?** Review a UI change in two passes, as in [critique-example.md](docs/design/critique-example.md). Pass A asks whether this should exist like this (product and UX questions, answered before pixels). Pass B puts the screenshot beside the closest reference crop and lists every gap you can name (location, what, fix). Any gap in spacing, weight, alignment, colour or density is a defect to fix.
 - **Try to break it.** Real, awkward data: very long and very short text, many items and none, loading, failure, small and large windows, light and dark.
 - **Every element earns its place and is obviously what it is.** Nothing crooked, cramped, clipped or half-styled. Things that look the same behave the same. Things that do something look clickable.
 - **The user is never lost.** They can tell where they are, what state things are in, and what to do next, including on empty and error screens.
