@@ -30,6 +30,20 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 | Settings | "Set providers, models and autonomy" | Built: Providers (OpenAI and Anthropic sign-in, state, retry) and Shortcuts (editable keymap, Hold to talk). Appearance (System, Light, Dark, Increase contrast) is in the sidebar project menu, not a Settings page. About is its own window from the app menu. Not built: Models per seat type, Away mode and return briefing, Idle shutdown. Providers shows OpenAI and Anthropic connection state, loading and errors; an expired access token alone does not establish that a renewable session has expired. | Sign in or out through existing provider flows, retry a failed lookup, edit settings in place | The Zed settings editor. |
 | Palette and menus | "Do anything from the keyboard" | Cmd-K palette with every action, each with a reason when it can't run. Native menus mirror it: File (New project, New work), View (Inbox, sidebar), Seat (Take control, Hand back). | Cmd-K; Up/Down or Ctrl-P/Ctrl-N to move through results; Enter to run; the menu bar | Zed's command palette. The Linear Cmd-K. |
 
+## First run
+
+Job: "Get to my first conversation in under a minute." One screen, shown only when no provider is signed in. Not a tour.
+
+- **Layout:** centred card in the empty main area, sidebar hidden. Title "Welcome to Hull", one line: "Sign in to a model provider to get started."
+- **Step 1, Sign in:** two rows, OpenAI and Anthropic, each with a Sign in button. It reuses the Settings Providers sign-in, state and retry, so there is one implementation. A signed-in row shows a check and the account.
+- **Step 2, Model:** appears under the card once any provider is signed in. One picker, defaulting to the cheapest capable model of that provider. Choosing sets the default model for new seats. Hull does not ask about seat types or autonomy.
+- **Continue:** enabled when a provider is signed in and a model is picked. It opens the project picker (open a folder, or New project), then the normal launch view. Enter continues.
+- **Skip:** "Set up later" below the card opens the app. Sign-in failures show inline on the row with Retry and keep the card open.
+- **Return:** Settings > Providers is the only place to change this afterwards. The screen never reappears while any provider is signed in, even after signing out of another.
+- **Empty states:** with no provider, New work and the composer show "Sign in to send" and open this screen. No fake data.
+- **Keep:** no account creation, no checklist, no tooltips tour, no telemetry prompt. Voice and shortcuts stay in Settings.
+- **Reference:** Zed's welcome sign-in, Codex's first launch, Linear's workspace setup. Build: ui-impl-2, after its first-run PR.
+
 ## Project home layout
 
 This is the current layout. Seats stay in the sidebar; plans stay with their seat or work detail.
