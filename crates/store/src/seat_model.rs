@@ -584,7 +584,6 @@ mod tests {
         assert_eq!(initial.current, SeatModelTarget::HostDefault);
         assert_eq!(initial.pending, None);
 
-        let operation = store.begin_project_operation(project).unwrap();
         let first = store
             .request_seat_model_change(
                 command,
@@ -592,7 +591,6 @@ mod tests {
                 seat,
                 initial.revision,
                 SeatModelTarget::Explicit(target.clone()),
-                &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(first.selection.revision, 1);
@@ -605,20 +603,13 @@ mod tests {
             first.selection.outcome,
             Some(SeatModelSelectionOutcome::Applied)
         );
-        operation.complete_without_generation(&store).unwrap();
         drop(store);
 
         let reopened = Store::open(&database).unwrap();
-        if let crate::RecoveryStart::Lease(lease) =
-            reopened.begin_project_recovery(project).unwrap()
-        {
-            reopened.finish_project_recovery(lease).unwrap();
-        }
         assert_eq!(
             reopened.seat_model_selection(project, seat).unwrap(),
             first.selection
         );
-        let operation = reopened.begin_project_operation(project).unwrap();
         let replay = reopened
             .request_seat_model_change(
                 command,
@@ -626,12 +617,9 @@ mod tests {
                 seat,
                 initial.revision,
                 SeatModelTarget::Explicit(target),
-                &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(replay, first);
-        operation.complete_without_generation(&reopened).unwrap();
-        let conflict_operation = reopened.begin_project_operation(project).unwrap();
         assert!(matches!(
             reopened.request_seat_model_change(
                 command,
@@ -639,13 +627,9 @@ mod tests {
                 seat,
                 initial.revision,
                 SeatModelTarget::Explicit(route("slow")),
-                &conflict_operation.as_ref(),
             ),
             Err(StoreError::CommandPayloadConflict)
         ));
-        conflict_operation
-            .complete_without_generation(&reopened)
-            .unwrap();
     }
 
     #[test]
@@ -733,16 +717,14 @@ mod tests {
             )
             .unwrap();
         let holder = "pending-route-boundary-test";
-        let operation = store.begin_project_operation(project).unwrap();
         let owner = store
             .acquire_owner(
+                project,
                 seat,
                 holder,
                 hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation.as_ref(),
             )
             .unwrap();
-        operation.complete_without_generation(store).unwrap();
         store
             .with_connection(|connection| {
                 connection.execute(
@@ -778,35 +760,15 @@ mod tests {
             .unwrap();
         let current_target = SeatModelTarget::Explicit(route("valid"));
         let pending_target = SeatModelTarget::Explicit(route("unavailable"));
-        let setup = store.begin_project_operation(project).unwrap();
         store
-            .request_seat_model_change(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                current_target.clone(),
-                &setup.as_ref(),
-            )
+            .request_seat_model_change(CommandId::new(), project, seat, 0, current_target.clone())
             .unwrap();
-        setup.complete_without_generation(&store).unwrap();
         let (run, owner, holder) = create_running_test_run(&store, project, seat);
 
-        let pending_operation = store.begin_project_operation(project).unwrap();
         let pending = store
-            .request_seat_model_change(
-                CommandId::new(),
-                project,
-                seat,
-                1,
-                pending_target.clone(),
-                &pending_operation.as_ref(),
-            )
+            .request_seat_model_change(CommandId::new(), project, seat, 1, pending_target.clone())
             .unwrap()
             .selection;
-        pending_operation
-            .complete_without_generation(&store)
-            .unwrap();
         store
             .with_connection(|connection| {
                 connection.execute(
@@ -816,16 +778,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let release_operation = store.begin_project_operation(project).unwrap();
-        store
-            .release_owner(owner.fence, holder, &release_operation.as_ref())
-            .unwrap();
-        release_operation
-            .complete_without_generation(&store)
-            .unwrap();
+        store.release_owner(project, owner.fence, holder).unwrap();
 
         assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
-        let failure_operation = store.begin_project_operation(project).unwrap();
         let failed = store
             .fail_pending_seat_model_change(
                 CommandId::new(),
@@ -833,12 +788,8 @@ mod tests {
                 seat,
                 pending.revision,
                 &pending_target,
-                &failure_operation.as_ref(),
             )
             .unwrap()
-            .unwrap();
-        failure_operation
-            .complete_without_generation(&store)
             .unwrap();
         assert_eq!(failed.selection.current, current_target);
         assert_eq!(failed.selection.pending, Some(pending_target));
@@ -893,7 +844,6 @@ mod tests {
         pending_target: &SeatModelTarget,
         command_id: CommandId,
     ) -> Option<SeatModelSelectionReceipt> {
-        let operation = store.begin_project_operation(project).unwrap();
         let result = store
             .fail_pending_seat_model_change(
                 command_id,
@@ -901,10 +851,8 @@ mod tests {
                 seat,
                 expected_revision,
                 pending_target,
-                &operation.as_ref(),
             )
             .unwrap();
-        operation.complete_without_generation(store).unwrap();
         result
     }
 
@@ -926,11 +874,6 @@ mod tests {
         assert_eq!(failed.receipt.command_id, failure_command);
         drop(store);
         let reopened = Store::open(directory.path().join("pending-failure.sqlite3")).unwrap();
-        if let crate::RecoveryStart::Lease(lease) =
-            reopened.begin_project_recovery(project).unwrap()
-        {
-            reopened.finish_project_recovery(lease).unwrap();
-        }
         assert_eq!(
             reopened.seat_model_selection(project, seat).unwrap(),
             failed.selection
