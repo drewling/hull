@@ -1716,6 +1716,10 @@ impl Runtime {
                             }
                         },
                     );
+                    let request_tool_names = call_tools
+                        .iter()
+                        .map(|tool| tool.name.clone())
+                        .collect::<Vec<_>>();
                     let turn = self
                         .run_provider(
                             run,
@@ -1723,7 +1727,7 @@ impl Runtime {
                             route.clone(),
                             provider.adapter.clone(),
                             conversation.clone(),
-                            call_tools,
+                            call_tools.clone(),
                             call_output_tokens,
                             effort,
                             cancellation.clone(),
@@ -1953,6 +1957,7 @@ impl Runtime {
                     committed_turn = true;
                     compaction_history.push(assistant_message.clone());
                     conversation.push(assistant_message);
+                    let unrequested_tool_calls = turn.unrequested_tool_calls;
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
                         let completion_landing_already_pending =
@@ -2030,6 +2035,34 @@ impl Runtime {
                                         } else {
                                             "This tool call was not dispatched because loop protection stopped the run.".to_owned()
                                         },
+                                    },
+                                ),
+                            )
+                        } else if unrequested_tool_calls.contains(&call.id()) {
+                            self.record_tool_call_not_dispatched(
+                                &context,
+                                attempt,
+                                &call,
+                                hull_core::ToolCallNoDispatchOutcome::Error,
+                            )
+                            .await?;
+                            let message = if request_tool_names.is_empty() {
+                                "This tool name is unavailable for the current request. No tools were available."
+                                    .to_owned()
+                            } else {
+                                format!(
+                                    "This tool name is unavailable for the current request. Available tools: {}.",
+                                    request_tool_names.join(", ")
+                                )
+                            };
+                            (
+                                call.clone(),
+                                ToolResult::new(
+                                    call.id(),
+                                    None,
+                                    ToolOutcome::Error {
+                                        code: "tool_unavailable".to_owned(),
+                                        message,
                                     },
                                 ),
                             )
