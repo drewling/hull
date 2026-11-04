@@ -6,6 +6,8 @@ User/project hook configuration, recorded SessionStart and Runtime-owned command
 
 Unsupported SessionStart matcher groups outside `startup` and `resume` remain ignored, but no longer create a repeated System diagnostic on each run. The SessionStart Runtime test verifies the unsupported handler is not executed and the warning is absent from the provider transcript; other configuration diagnostics remain covered.
 
+Transcript display-only follow-up: persisted `hull_hook.*` tool calls, recognized hook diagnostics and lifecycle events display as concise Hook rows. Stored Runtime messages remain unchanged. Slice 02 acceptance remains open.
+
 ## Open gaps
 
 - Complete UserPromptSubmit restart-idempotence and broader App/CLI acceptance. The headless test covers a valid PreToolUse replacement reaching actual file dispatch, but not the full schema/path-transform proof.

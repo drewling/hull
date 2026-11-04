@@ -237,6 +237,80 @@ mod tests {
     }
 
     #[test]
+    fn manual_checkpoint_admission_appends_summary_transcript_atomically() {
+        let source = completed_source();
+        let request = manual_request(&source);
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("transcript/manual-summary.json").unwrap(),
+            content_hash: ContentHash::sha256(b"summary artifact"),
+            media_type: Some("application/json".to_owned()),
+        };
+        let checkpoint_hash = ContentHash::sha256(b"checkpoint artifact");
+        let admission = AdmitManualContextCheckpointInput {
+            request: request.clone(),
+            checkpoint_hash: checkpoint_hash.clone(),
+        };
+        let summary = ManualContextCheckpointTranscriptSummary {
+            command_id: CommandId::new(),
+            artifact: artifact.clone(),
+            sequence: 1,
+        };
+        let receipt = source
+            .store
+            .admit_manual_context_checkpoint_with_summary(admission, summary)
+            .unwrap();
+
+        assert_eq!(receipt.revision, 1);
+        let transcripts = source.store.transcripts_for_run(source.run).unwrap();
+        assert_eq!(transcripts.len(), 2);
+        assert_eq!(transcripts[1].sequence, 1);
+        assert_eq!(transcripts[1].artifact, artifact);
+
+        let invalid_source = completed_source();
+        let invalid = invalid_source
+            .store
+            .admit_manual_context_checkpoint_with_summary(
+                AdmitManualContextCheckpointInput {
+                    request: manual_request(&invalid_source),
+                    checkpoint_hash: ContentHash::sha256(b"rejected checkpoint"),
+                },
+                ManualContextCheckpointTranscriptSummary {
+                    command_id: CommandId::new(),
+                    artifact: ArtifactRef {
+                        path: ProjectRelativePath::new("transcript/rejected-summary.json").unwrap(),
+                        content_hash: ContentHash::sha256(b"rejected summary"),
+                        media_type: Some("application/json".to_owned()),
+                    },
+                    sequence: 99,
+                },
+            );
+        assert!(matches!(invalid, Err(StoreError::RevisionConflict)));
+        assert_eq!(
+            invalid_source
+                .store
+                .transcripts_for_run(invalid_source.run)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            invalid_source
+                .store
+                .manual_context_checkpoint_admissions(invalid_source.project, invalid_source.seat)
+                .unwrap(),
+            Vec::new()
+        );
+        let events = invalid_source
+            .store
+            .events_after(invalid_source.project, EventCursor::new(0), 100)
+            .unwrap();
+        assert!(!events.events.iter().any(|event| matches!(
+            event.event,
+            DomainEvent::ContextCheckpointManuallyAdmitted { .. }
+        )));
+    }
+
+    #[test]
     fn manual_checkpoint_rechecks_source_snapshot_after_preflight() {
         let source = completed_source();
         let request = manual_request(&source);
@@ -629,6 +703,14 @@ pub struct AdmitManualContextCheckpointInput {
     pub checkpoint_hash: ContentHash,
 }
 
+/// Transcript artifact to append atomically with a manual checkpoint admission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManualContextCheckpointTranscriptSummary {
+    pub command_id: CommandId,
+    pub artifact: ArtifactRef,
+    pub sequence: u64,
+}
+
 /// Durable command receipt for a manually requested checkpoint.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ManualContextCheckpointReceipt {
@@ -812,6 +894,29 @@ impl Store {
         &self,
         input: AdmitManualContextCheckpointInput,
     ) -> Result<ManualContextCheckpointReceipt, StoreError> {
+        self.admit_manual_context_checkpoint_inner(&input, None)
+    }
+
+    /// Atomically admits a manual checkpoint and appends its transcript summary.
+    /// The original admission API remains available for existing callers.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid permit, conflicting receipt, stale owner/source/revision,
+    /// an invalid transcript sequence, restricted human-control state, or failed persistence.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn admit_manual_context_checkpoint_with_summary(
+        &self,
+        input: AdmitManualContextCheckpointInput,
+        summary: ManualContextCheckpointTranscriptSummary,
+    ) -> Result<ManualContextCheckpointReceipt, StoreError> {
+        self.admit_manual_context_checkpoint_inner(&input, Some(&summary))
+    }
+
+    fn admit_manual_context_checkpoint_inner(
+        &self,
+        input: &AdmitManualContextCheckpointInput,
+        summary: Option<&ManualContextCheckpointTranscriptSummary>,
+    ) -> Result<ManualContextCheckpointReceipt, StoreError> {
         let request = &input.request;
         validate_shape(request)?;
         let hash = request_hash(request)?;
@@ -867,6 +972,9 @@ impl Store {
                     request.covered_through.map(|id| id.to_string()), request.source_prefix_hash.to_string(),
                     i64::try_from(request.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     i64::from(request.format_version), i64::from(request.summary_version)])?;
+            if let Some(summary) = &summary {
+                append_manual_summary_transcript(&transaction, request, summary)?;
+            }
             transaction.commit()?;
             Ok(receipt)
         })
@@ -1078,6 +1186,45 @@ fn validate_admission(
             return Err(StoreError::RevisionConflict);
         }
     }
+    Ok(())
+}
+
+fn append_manual_summary_transcript(
+    transaction: &Transaction<'_>,
+    request: &ManualContextCheckpointRequest,
+    summary: &ManualContextCheckpointTranscriptSummary,
+) -> Result<(), StoreError> {
+    let expected_sequence = request
+        .source_high_water
+        .map_or(Some(0), |sequence| sequence.checked_add(1))
+        .ok_or(StoreError::LimitExceeded)?;
+    if summary.sequence != expected_sequence {
+        return Err(StoreError::RevisionConflict);
+    }
+    let sequence = i64::try_from(summary.sequence)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    transaction.execute(
+        "INSERT INTO transcripts(run_id,sequence,artifact_json) VALUES(?1,?2,?3)",
+        params![
+            request.source_run.to_string(),
+            sequence,
+            serde_json::to_string(&summary.artifact)?
+        ],
+    )?;
+    let scope = Scope::new(request.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+    append_event(
+        transaction,
+        &scope,
+        AggregateId::Run(request.source_run),
+        next_aggregate_version(transaction, "run", &request.source_run.to_string())?,
+        summary.command_id,
+        Actor::Seat(request.seat),
+        DomainEvent::TranscriptCommitted {
+            run: request.source_run,
+            artifact: summary.artifact.clone(),
+            sequence: summary.sequence,
+        },
+    )?;
     Ok(())
 }
 
