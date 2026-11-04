@@ -766,18 +766,15 @@ mod tests {
         operation: &crate::ProjectOperationPermit,
     ) {
         store
-            .record_tool_call_not_dispatched(
-                crate::RecordToolCallNotDispatchedInput {
-                    command_id: CommandId::new(),
-                    run,
-                    attempt,
-                    call: hull_core::ToolCallId::new(),
-                    category: ToolActivityCategory::Team,
-                    outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
-                    fence,
-                },
-                &operation.as_ref(),
-            )
+            .record_tool_call_not_dispatched(crate::RecordToolCallNotDispatchedInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                call: hull_core::ToolCallId::new(),
+                category: ToolActivityCategory::Team,
+                outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+                fence,
+            })
             .unwrap();
         let effect = hull_core::EffectId::new();
         store
@@ -790,11 +787,10 @@ mod tests {
                 "project.read_file",
                 ContentHash::sha256(b"private arguments"),
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
         store
-            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+            .mark_effect_dispatched(CommandId::new(), effect, fence)
             .unwrap();
         store
             .settle_effect(

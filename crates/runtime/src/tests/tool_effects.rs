@@ -488,8 +488,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     );
     let expires_at =
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     let admission = runtime
         .store_call(move |store| {
             store.admit_generate(
@@ -503,7 +501,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
                 seat,
                 &holder,
                 expires_at,
-                &operation_ref,
             )
         })
         .await;
@@ -517,7 +514,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
             failed_attempt,
             admission.context.owner,
             format!("hull-runtime:{failed_run}"),
-            operation,
         )
         .await
         .unwrap();

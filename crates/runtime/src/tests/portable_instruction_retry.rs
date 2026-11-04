@@ -263,9 +263,6 @@ async fn recovery_rejects_portable_source_mutation(
     let now = Timestamp::from_utc(chrono::Utc::now());
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let holder = format!("hull-runtime:{run}");
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    let operation_for_seed = operation_ref.clone();
     let holder_for_seed = holder.clone();
     let source_for_seed = original_source.clone();
     let route_for_seed = route_source.clone();
@@ -283,7 +280,6 @@ async fn recovery_rejects_portable_source_mutation(
                 seat,
                 &holder_for_seed,
                 expiry,
-                &operation_for_seed,
             )?;
             store.start_attempt_with_dispatch_tracking(
                 CommandId::new(),
@@ -291,7 +287,6 @@ async fn recovery_rejects_portable_source_mutation(
                 attempt,
                 route,
                 admission.context.owner,
-                &operation_for_seed,
             )?;
             Ok(admission.context.owner)
         })
@@ -300,7 +295,6 @@ async fn recovery_rejects_portable_source_mutation(
 
     match boundary {
         RecoveryBoundary::InterruptedRetry => {
-            let operation_for_interrupt = operation_ref.clone();
             runtime
                 .store_call(move |store| {
                     store.transition_attempt(
@@ -309,16 +303,9 @@ async fn recovery_rejects_portable_source_mutation(
                         attempt,
                         AttemptState::Interrupted,
                         fence,
-                        &operation_for_interrupt,
                     )?;
-                    store.transition_run(
-                        CommandId::new(),
-                        run,
-                        RunState::Interrupted,
-                        fence,
-                        &operation_for_interrupt,
-                    )?;
-                    store.release_owner(fence, &holder, &operation_for_interrupt)
+                    store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
+                    store.release_owner(project, fence, &holder)
                 })
                 .await
                 .unwrap();
@@ -336,17 +323,13 @@ async fn recovery_rejects_portable_source_mutation(
                 transcript_records,
                 transcript_snapshot,
             };
-            let operation_for_block = operation_ref.clone();
             runtime
-                .store_call(move |store| store.block_interrupted_run(&input, &operation_for_block))
+                .store_call(move |store| store.block_interrupted_run(&input))
                 .await
                 .unwrap();
-            operation.bind_generation(run, attempt).unwrap();
-            operation.complete_generation(&runtime).await.unwrap();
             runtime.release_owner(project, fence, holder).await.unwrap();
         }
     }
-    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let database = Connection::open(root.path().join("store.sqlite")).unwrap();
@@ -514,8 +497,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
     let now = Timestamp::from_utc(chrono::Utc::now());
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let holder = format!("hull-runtime:{run}");
-    let original_operation = runtime.begin_project_operation(project).await.unwrap();
-    let original_operation_ref = original_operation.reference();
     let source_for_admission = original_source.clone();
     let route_for_admission = route_source.clone();
     let unrelated_for_admission = unrelated_source.clone();
@@ -537,7 +518,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                 seat,
                 &holder_for_admission,
                 expiry,
-                &original_operation_ref,
             )?;
             store.start_attempt(
                 CommandId::new(),
@@ -545,7 +525,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                 original_attempt,
                 route_snapshot,
                 admission.context.owner,
-                &original_operation_ref,
             )?;
             store.transition_attempt(
                 CommandId::new(),
@@ -553,25 +532,18 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                 original_attempt,
                 AttemptState::Interrupted,
                 admission.context.owner,
-                &original_operation_ref,
             )?;
             store.transition_run(
                 CommandId::new(),
                 run,
                 RunState::Interrupted,
                 admission.context.owner,
-                &original_operation_ref,
             )?;
-            store.release_owner(
-                admission.context.owner,
-                &holder_for_admission,
-                &original_operation_ref,
-            )?;
+            store.release_owner(project, admission.context.owner, &holder_for_admission)?;
             Ok(admission.context.owner)
         })
         .await
         .unwrap();
-    drop(original_operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let update_task = TaskId::new();
@@ -589,9 +561,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
     let update_run = RunId::new();
     let update_attempt = AttemptId::new();
     let update_holder = format!("hull-runtime:{update_run}");
-    let update_operation = runtime.begin_project_operation(project).await.unwrap();
-    let update_operation_ref = update_operation.reference();
-    let update_admission_operation_ref = update_operation_ref.clone();
     let update_scope = Scope::new(project, None, None).unwrap();
     let update_route = route_source.clone();
     let update_holder_for_admission = update_holder.clone();
@@ -608,7 +577,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                 seat,
                 &update_holder_for_admission,
                 expiry,
-                &update_admission_operation_ref,
             )?;
             store.start_attempt(
                 CommandId::new(),
@@ -622,7 +590,6 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                     credential_ref: None,
                 },
                 admission.context.owner,
-                &update_admission_operation_ref,
             )?;
             Ok(admission)
         })
@@ -634,43 +601,32 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
         .store_call({
             let root = project_root.clone();
             let expected_source = portable_source.clone();
-            let operation = update_operation_ref.clone();
             move |store| {
-                store.prepare_lead_seat_instruction_write(
-                    PrepareLeadSeatInstructionWrite {
-                        command_id: CommandId::new(),
-                        project,
-                        run: update_run,
-                        project_root: root,
-                        expected_source,
-                        bytes: updated_bytes,
-                        fence: update_fence,
-                        tool_round: None,
-                    },
-                    &operation,
-                )
+                store.prepare_lead_seat_instruction_write(PrepareLeadSeatInstructionWrite {
+                    command_id: CommandId::new(),
+                    project,
+                    run: update_run,
+                    project_root: root,
+                    expected_source,
+                    bytes: updated_bytes,
+                    fence: update_fence,
+                    tool_round: None,
+                })
             }
         })
         .await
         .unwrap();
     let install_root = project_root.clone();
-    let install_operation = update_operation_ref.clone();
     let update_fence = update_admission.context.owner;
     let installed = runtime
         .store_call(move |store| {
-            store.install_staged_write(
-                install_root,
-                write.command_id,
-                update_fence,
-                &install_operation,
-            )
+            store.install_staged_write(install_root, write.command_id, update_fence)
         })
         .await
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(installed.path, instruction_path);
 
-    let update_operation_for_finish = update_operation_ref.clone();
     runtime
         .store_call(move |store| {
             store.transition_attempt(
@@ -679,20 +635,17 @@ async fn retry_rejects_changed_portable_instruction_pin_before_provider_dispatch
                 update_attempt,
                 AttemptState::Completed,
                 update_fence,
-                &update_operation_for_finish,
             )?;
             store.transition_run(
                 CommandId::new(),
                 update_run,
                 RunState::Completed,
                 update_fence,
-                &update_operation_for_finish,
             )?;
-            store.release_owner(update_fence, &update_holder, &update_operation_for_finish)
+            store.release_owner(project, update_fence, &update_holder)
         })
         .await
         .unwrap();
-    drop(update_operation);
 
     let persisted_snapshot = runtime
         .store_call(move |store| store.generation_retry_snapshot(project, run, original_attempt))

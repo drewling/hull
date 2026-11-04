@@ -98,7 +98,6 @@ mod tests {
                 },
                 0,
                 owner,
-                &operation_ref,
             )
             .unwrap();
         store
@@ -134,20 +133,11 @@ mod tests {
         }
     }
 
-    fn manual_request(
-        source: &CompletedSource,
-        operation: &crate::ProjectOperationRef,
-    ) -> ManualContextCheckpointRequest {
+    fn manual_request(source: &CompletedSource) -> ManualContextCheckpointRequest {
         let now = Timestamp::from_utc(chrono::Utc::now());
         let captured = source
             .store
-            .manual_context_checkpoint_source(
-                source.project,
-                source.seat,
-                source.owner,
-                now,
-                operation,
-            )
+            .manual_context_checkpoint_source(source.project, source.seat, source.owner, now)
             .unwrap();
         let intent = ManualContextCheckpointIntent {
             command_id: CommandId::new(),
@@ -180,31 +170,28 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let mut request = manual_request(&source, &operation.as_ref());
+        let mut request = manual_request(&source);
         let intent = request.intent();
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&intent, &operation.as_ref())
+                .lookup_manual_context_checkpoint_receipt(&intent)
                 .unwrap(),
             None
         );
         assert_eq!(
             source
                 .store
-                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
+                .preflight_manual_context_checkpoint(&request)
                 .unwrap(),
             None
         );
         let receipt = source
             .store
-            .admit_manual_context_checkpoint(
-                AdmitManualContextCheckpointInput {
-                    request: request.clone(),
-                    checkpoint_hash: ContentHash::sha256(b"summary artifact"),
-                },
-                &operation.as_ref(),
-            )
+            .admit_manual_context_checkpoint(AdmitManualContextCheckpointInput {
+                request: request.clone(),
+                checkpoint_hash: ContentHash::sha256(b"summary artifact"),
+            })
             .unwrap();
         assert_eq!(receipt.revision, 1);
         assert_eq!(receipt.source_run, source.run);
@@ -235,7 +222,7 @@ mod tests {
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&intent, &operation.as_ref())
+                .lookup_manual_context_checkpoint_receipt(&intent)
                 .unwrap(),
             Some(receipt.clone()),
             "stable receipt replays before validating changed source or owner fields"
@@ -246,7 +233,7 @@ mod tests {
         assert!(matches!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&changed_intent, &operation.as_ref()),
+                .lookup_manual_context_checkpoint_receipt(&changed_intent),
             Err(StoreError::CommandPayloadConflict)
         ));
         let events = source
@@ -273,11 +260,11 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let request = manual_request(&source, &operation.as_ref());
+        let request = manual_request(&source);
         assert_eq!(
             source
                 .store
-                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
+                .preflight_manual_context_checkpoint(&request)
                 .unwrap(),
             None
         );
@@ -298,7 +285,6 @@ mod tests {
                 },
                 1,
                 source.owner,
-                &transcript_operation.as_ref(),
             )
             .unwrap();
         transcript_operation
@@ -309,13 +295,12 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            source.store.admit_manual_context_checkpoint(
-                AdmitManualContextCheckpointInput {
+            source
+                .store
+                .admit_manual_context_checkpoint(AdmitManualContextCheckpointInput {
                     request,
                     checkpoint_hash: ContentHash::sha256(b"stale summary"),
-                },
-                &operation.as_ref(),
-            ),
+                },),
             Err(StoreError::RevisionConflict)
         ));
         assert_eq!(
@@ -335,11 +320,11 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let mut request = manual_request(&source, &operation.as_ref());
+        let mut request = manual_request(&source);
         assert_eq!(
             source
                 .store
-                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
+                .preflight_manual_context_checkpoint(&request)
                 .unwrap(),
             None
         );
@@ -410,13 +395,12 @@ mod tests {
         intervening.complete_generation(&source.store).unwrap();
 
         assert!(matches!(
-            source.store.admit_manual_context_checkpoint(
-                AdmitManualContextCheckpointInput {
+            source
+                .store
+                .admit_manual_context_checkpoint(AdmitManualContextCheckpointInput {
                     request: request.clone(),
                     checkpoint_hash: ContentHash::sha256(b"stale summary"),
-                },
-                &operation.as_ref(),
-            ),
+                },),
             Err(StoreError::RevisionConflict)
         ));
 
@@ -427,13 +411,12 @@ mod tests {
             .unwrap()
             .cursor;
         assert!(matches!(
-            source.store.admit_manual_context_checkpoint(
-                AdmitManualContextCheckpointInput {
+            source
+                .store
+                .admit_manual_context_checkpoint(AdmitManualContextCheckpointInput {
                     request,
                     checkpoint_hash: ContentHash::sha256(b"stale summary"),
-                },
-                &operation.as_ref(),
-            ),
+                },),
             Err(StoreError::InvalidTransition)
         ));
     }
@@ -445,16 +428,13 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let request = manual_request(&source, &operation.as_ref());
+        let request = manual_request(&source);
         let receipt = source
             .store
-            .admit_manual_context_checkpoint(
-                AdmitManualContextCheckpointInput {
-                    request: request.clone(),
-                    checkpoint_hash: ContentHash::sha256(b"summary artifact"),
-                },
-                &operation.as_ref(),
-            )
+            .admit_manual_context_checkpoint(AdmitManualContextCheckpointInput {
+                request: request.clone(),
+                checkpoint_hash: ContentHash::sha256(b"summary artifact"),
+            })
             .unwrap();
         let other_project = ProjectId::new();
         let other_seat = SeatId::new();
@@ -476,7 +456,7 @@ mod tests {
         foreign_scope.seat = other_seat;
         let replay = source
             .store
-            .lookup_manual_context_checkpoint_receipt(&foreign_scope, &operation.as_ref());
+            .lookup_manual_context_checkpoint_receipt(&foreign_scope);
         assert!(
             matches!(replay, Err(StoreError::SeatNotFound)),
             "{replay:?}"
@@ -484,7 +464,7 @@ mod tests {
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request.intent(), &operation.as_ref())
+                .lookup_manual_context_checkpoint_receipt(&request.intent())
                 .unwrap(),
             Some(receipt)
         );
@@ -784,9 +764,7 @@ impl Store {
         seat: SeatId,
         owner: OwnerFence,
         now: Timestamp,
-        operation: &super::ProjectOperationRef,
     ) -> Result<ManualContextCheckpointSourceSnapshot, StoreError> {
-        let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -855,9 +833,7 @@ impl Store {
     pub fn lookup_manual_context_checkpoint_receipt(
         &self,
         intent: &ManualContextCheckpointIntent,
-        operation: &super::ProjectOperationRef,
     ) -> Result<Option<ManualContextCheckpointReceipt>, StoreError> {
-        let _operation_use = operation.enter(self, intent.project)?;
         let hash = intent_hash(intent)?;
         self.with_connection(|connection| {
             let transaction =
@@ -875,9 +851,7 @@ impl Store {
     pub fn preflight_manual_context_checkpoint(
         &self,
         request: &ManualContextCheckpointRequest,
-        operation: &super::ProjectOperationRef,
     ) -> Result<Option<ManualContextCheckpointReceipt>, StoreError> {
-        let _operation_use = operation.enter(self, request.project)?;
         validate_shape(request)?;
         let hash = request_hash(request)?;
         self.with_connection(|connection| {
@@ -902,10 +876,8 @@ impl Store {
     pub fn admit_manual_context_checkpoint(
         &self,
         input: AdmitManualContextCheckpointInput,
-        operation: &super::ProjectOperationRef,
     ) -> Result<ManualContextCheckpointReceipt, StoreError> {
         let request = &input.request;
-        let _operation_use = operation.enter(self, request.project)?;
         validate_shape(request)?;
         let hash = request_hash(request)?;
         self.with_connection(|connection| {

@@ -33,11 +33,10 @@ fn check_completion_cancellation(reopen: bool) {
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+        .mark_effect_dispatched(CommandId::new(), effect, fence)
         .unwrap();
     store
         .declare_work_completed_with_permit(
@@ -121,11 +120,10 @@ fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
             "project.write",
             ContentHash::sha256(b"unsettled effect arguments"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+        .mark_effect_dispatched(CommandId::new(), effect, fence)
         .unwrap();
     let effects_before = store.recovery_snapshot(project).unwrap().effects;
 

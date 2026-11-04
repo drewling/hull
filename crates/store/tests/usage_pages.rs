@@ -73,12 +73,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
             report.terminal_reason = TerminalReason::Failed;
         }
         store
-            .record_usage(
-                CommandId::new(),
-                report.clone(),
-                fence,
-                &run_operation.as_ref(),
-            )
+            .record_usage(CommandId::new(), report.clone(), fence)
             .unwrap();
     }
     let first = store.seat_usage_page(project, seat, None, 1).unwrap();
@@ -114,9 +109,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         cache_write: Some(0),
         cache_write_details: None,
     });
-    store
-        .record_usage(CommandId::new(), report, fence, &run_operation.as_ref())
-        .unwrap();
+    store.record_usage(CommandId::new(), report, fence).unwrap();
     assert!(matches!(
         store.seat_usage_page(project, seat, Some(&cursor), 1),
         Err(StoreError::StaleUsageCursor)

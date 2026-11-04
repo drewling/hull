@@ -34,26 +34,15 @@ async fn stopped_decision(
     };
     let stop = crate::loop_stop::repeated_tool_failure(scope, run, attempt, seat, lease.fence);
     let decision = stop.decision.id;
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                lease.fence,
-                &operation_ref,
-            )?;
-            store.stop_run_with_decision(stop, &operation_ref)?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
+            store.stop_run_with_decision(stop)?;
             Ok(())
         })
         .await
         .unwrap();
-    operation.bind_generation(run, attempt).unwrap();
-    operation.complete_generation(runtime).await.unwrap();
     runtime
         .release_owner(project, lease.fence, holder)
         .await

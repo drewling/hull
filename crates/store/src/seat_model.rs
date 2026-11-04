@@ -1,8 +1,8 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, ProjectOperationRef,
-    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
-    SourceRevision, Store, StoreError, TransactionBehavior, append_event, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt,
+    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId,
+    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision,
+    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
+    replay_receipt, save_receipt,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -44,8 +44,8 @@ impl Store {
     /// Replays an earlier seat model request without consulting current host route configuration.
     ///
     /// # Errors
-    /// Returns an error when the command ID was used with a different payload, the operation is
-    /// not authorized, or the persisted receipt cannot be decoded.
+    /// Returns an error when the command ID was used with a different payload or the persisted
+    /// receipt cannot be decoded.
     pub fn replay_seat_model_change(
         &self,
         command_id: CommandId,
@@ -53,12 +53,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
-        operation: &ProjectOperationRef,
     ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
-        if operation.project() != project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = operation.enter(self, project)?;
         let command_hash = payload_hash(
             "seat.model.selection.request.v1",
             &(project, seat, expected_revision, target),
@@ -82,7 +77,7 @@ impl Store {
     /// the target as pending; an idle seat stores it as current for its next admission.
     ///
     /// # Errors
-    /// Returns an error when the operation is not authorized, the expected revision is stale, the
+    /// Returns an error when the expected revision is stale, the
     /// target is invalid, or the Store cannot persist the selection and its replay receipt.
     #[allow(clippy::too_many_lines)]
     pub fn request_seat_model_change(
@@ -92,13 +87,8 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatModelSelectionReceipt, StoreError> {
-        if operation.project() != project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
         validate_target(&target)?;
-        let _operation_use = operation.enter(self, project)?;
         let command_hash = payload_hash(
             "seat.model.selection.request.v1",
             &(project, seat, expected_revision, &target),
@@ -184,8 +174,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the operation belongs to another project, the target is invalid, or
-    /// the database transaction or receipt replay fails.
+    /// Returns an error if the target is invalid or the database transaction or receipt replay
+    /// fails.
     pub fn fail_pending_seat_model_change(
         &self,
         command_id: CommandId,
@@ -193,13 +183,8 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
-        operation: &ProjectOperationRef,
     ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
-        if operation.project() != project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
         validate_target(target)?;
-        let _operation_use = operation.enter(self, project)?;
         let command_hash = payload_hash(
             "seat.model.selection.failed.v1",
             &(project, seat, expected_revision, target),

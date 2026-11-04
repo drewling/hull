@@ -49,18 +49,8 @@ impl Runtime {
         let _runtime_operation = self.begin_public_operation()?;
         self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        let operation = self.begin_project_operation(project).await?;
-        let reference = operation.reference();
-        let result = self
-            .store_call(move |store| {
-                store.compact_caller_request_page(project, seat, after, &reference)
-            })
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        match (result, completion) {
-            (Ok(page), Ok(())) => Ok(page),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        }
+        self.store_call(move |store| store.compact_caller_request_page(project, seat, after))
+            .await
     }
 
     /// Persists an exact private request before the caller dispatches compaction.
@@ -106,19 +96,14 @@ impl Runtime {
         };
         self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        let operation = self.begin_project_operation(input.project).await?;
-        let reference = operation.reference();
         let root = self.inner.artifact_root.clone();
-        let result = async {
+        async {
             let existing = self
                 .store_call({
-                    let reference = reference.clone();
                     let project = binding.project;
                     let seat = binding.seat;
                     let command = binding.command_id;
-                    move |store| {
-                        store.manual_compact_caller_request(project, seat, command, &reference)
-                    }
+                    move |store| store.manual_compact_caller_request(project, seat, command)
                 })
                 .await?;
             if let Some(existing) = existing {
@@ -144,14 +129,12 @@ impl Runtime {
             self.store_call_with_runtime_error(move |store| {
                 crate::verify_private_artifact_beneath(&root, &path, &hash, identity)?;
                 store
-                    .register_manual_compact_caller_request(&binding, &reference)
+                    .register_manual_compact_caller_request(&binding)
                     .map_err(RuntimeError::Store)
             })
             .await
         }
-        .await;
-        let completion = operation.complete_without_generation(self).await;
-        result.and(completion)
+        .await
     }
 
     /// Recovers one explicitly selected command within the host-authorized project scope.
@@ -173,25 +156,13 @@ impl Runtime {
         let _runtime_operation = self.begin_public_operation()?;
         self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        let operation = self.begin_project_operation(project).await?;
-        let reference = operation.reference();
-        let result = async {
-            let binding = self
-                .store_call(move |store| {
-                    store.manual_compact_caller_request(project, seat, command_id, &reference)
-                })
-                .await?
-                .ok_or(RuntimeError::ContextCheckpointUnavailable)?;
-            let root = self.inner.artifact_root.clone();
-            self.blocking_call(move || decode_request(&root, &binding, cancellation))
-                .await
-        }
-        .await;
-        let completion = operation.complete_without_generation(self).await;
-        match (result, completion) {
-            (Ok(input), Ok(())) => Ok(input),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        }
+        let binding = self
+            .store_call(move |store| store.manual_compact_caller_request(project, seat, command_id))
+            .await?
+            .ok_or(RuntimeError::ContextCheckpointUnavailable)?;
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || decode_request(&root, &binding, cancellation))
+            .await
     }
 }
 

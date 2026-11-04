@@ -26,7 +26,7 @@ Any link to Settings, Shortcuts reads as text with an underline on hover, `accen
 
 ## States
 
-- **Empty.** "Answer a few questions in the Inbox and Hull learns how you decide." with a ghost small "Go to Inbox".
+- **Empty.** "Nothing learned yet" and one muted line, no button. Hull learns from corrections and what it has seen. There is no import path: Import decisions was removed.
 - **Loading.** Skeleton list rows. "Loading what Hull has learned…" is the accessible label.
 - **Error.** "Couldn't load what Hull has learned." with ghost small Retry in place of the list.
 - **Choices unavailable / changed elsewhere.** Keep existing copy, one muted line.
@@ -45,8 +45,8 @@ Code: `crates/app/src/user_model_view/`.
 
 No scored labels exist, and no verified path shows Inbox answers feeding the model. The screen must not claim either.
 
-- **Subtitle.** "How you decide, from your corrections and what Hull has seen. Hull uses it to suggest Inbox answers." Say "answers" only once Runtime confirms they feed the model.
-- **Empty.** "Nothing learned yet" and one muted line. No "Go to Inbox" button and no "Answer a few questions in the Inbox" line. This replaces the shipped empty copy.
+- **Subtitle.** "How you decide, from past decisions and corrections." (as shipped). Say "Hull uses it to suggest Inbox answers" only once Runtime confirms they feed the model.
+- **Empty.** As in States above: "Nothing learned yet", one muted line, no "Go to Inbox" button.
 - **Confidence chip.** Show what is true: "Not yet checked" while no scored labels exist. Do not show Supported or Tentative as if validated.
 - **Evidence rows.** Each carries its origin chip (Corrected by you, Hull inferred) and a date. Preview three, "Show all N" and "Show fewer" keep their focus ring. Empty evidence reads "No evidence recorded" with no Show all.
 - **Evidence frames.** SIMULATED annotated mock at `~/.jcode/scratch/learned2/learned-empty-evidence-annotated.png`, drawn over QA's learned frame header, not a running screen. Real frames from the shared dev build are needed.
