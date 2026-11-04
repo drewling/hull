@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions, Permissions},
-    io::{Read, Write},
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -85,18 +85,6 @@ pub(crate) enum ApplyPatchError {
     PatchTooLarge,
 }
 
-struct StagedChange {
-    change: PlannedFileChange,
-    target: PathBuf,
-    stage: Option<PathBuf>,
-    permissions: Option<Permissions>,
-}
-
-struct InstallFailure {
-    failed_path: ProjectRelativePath,
-    rollback_failed_paths: Vec<ProjectRelativePath>,
-}
-
 struct CapturedSnapshot {
     path: ProjectRelativePath,
     capture: ProjectMutationCapture,
@@ -162,8 +150,9 @@ pub(crate) async fn restore_project_mutation_snapshots(
         Vec::new()
     } else {
         let paths = planned.iter().map(|change| change.path.clone()).collect();
-        stage_and_install_patch(&root, planned, CancellationToken::new())
+        install_patch(&root, planned, CancellationToken::new())
             .await
+            .1
             .map_err(tool_outcome_message)?;
         paths
     };
@@ -220,30 +209,19 @@ impl Runtime {
             Ok(captures) => captures,
             Err(error) => return patch_error("snapshot_failed", &error),
         };
-        let staged = match stage_and_install_patch(&root, planned, cancellation.clone()).await {
-            Ok(staged) => staged,
-            Err(error) => {
-                if !is_unverified_patch_rollback(&error) {
-                    self.discard_patch_captures(project, context, &captures)
-                        .await;
-                }
-                return error;
-            }
-        };
-        if cancellation.is_cancelled() {
-            let outcome = rollback_cancelled_patch(staged).await;
-            if !is_unverified_patch_rollback(&outcome) {
+        let (planned, installed) = install_patch(&root, planned, cancellation).await;
+        if let Err(error) = installed {
+            if !is_unverified_patch_rollback(&error) {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return outcome;
+            return error;
         }
         if let Err(error) = self
-            .complete_patch_snapshots(project, context, &staged)
+            .complete_patch_snapshots(project, context, &planned)
             .await
         {
-            let rollback_failed_paths = rollback_staged_patch_async(staged).await;
-            let outcome = match rollback_failed_paths {
+            let outcome = match rollback_async(&root, planned).await {
                 Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
                 Ok(paths) => patch_error(
                     "patch_rollback",
@@ -266,7 +244,7 @@ impl Runtime {
 
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!("Applied patch to {} project files.", staged.len()),
+                text: format!("Applied patch to {} project files.", planned.len()),
             }],
         }
     }
@@ -275,13 +253,13 @@ impl Runtime {
         &self,
         project: ProjectId,
         context: &ProjectMutationContext,
-        staged: &[StagedChange],
+        staged: &[PlannedFileChange],
     ) -> Result<(), String> {
         let after_images = staged
             .iter()
             .map(|item| ProjectMutationAfterImage {
-                path: item.change.path.clone(),
-                after_hash: item.change.after.as_deref().map(ContentHash::sha256),
+                path: item.path.clone(),
+                after_hash: item.after.as_deref().map(ContentHash::sha256),
             })
             .collect::<Vec<_>>();
         let run = context.run.run;
@@ -415,71 +393,35 @@ async fn validate_project_patch(
     }
 }
 
-async fn stage_and_install_patch(
+async fn install_patch(
     root: &Path,
     planned: Vec<PlannedFileChange>,
     cancellation: CancellationToken,
-) -> Result<Vec<StagedChange>, ToolOutcome> {
-    let root_for_stage = root.to_path_buf();
-    let staged =
-        match tokio::task::spawn_blocking(move || stage_patch(&root_for_stage, planned)).await {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return Err(patch_error("patch_failed", &error.to_string())),
-            Err(_) => {
-                return Err(patch_error(
-                    "patch_failed",
-                    "patch staging could not complete",
-                ));
-            }
-        };
-    if cancellation.is_cancelled() {
-        cleanup_stages(&staged);
-        return Err(patch_error(
-            "cancelled",
-            "patch was cancelled before any files changed",
-        ));
-    }
-    let (staged, result) = tokio::task::spawn_blocking(move || {
-        let mut staged = staged;
-        let result = install_staged_patch(&mut staged, |_, _| {
-            if cancellation.is_cancelled() {
-                Err(())
-            } else {
-                Ok(())
-            }
-        });
-        (staged, result)
+) -> (Vec<PlannedFileChange>, Result<(), ToolOutcome>) {
+    let root = root.to_path_buf();
+    match tokio::task::spawn_blocking(move || {
+        let result = apply_changes(&root, &planned, || cancellation.is_cancelled());
+        (planned, result)
     })
     .await
-    .map_err(|_| patch_error("patch_failed", "patch installation could not complete"))?;
-    result.map_err(|failure| install_failure_outcome(&failure))?;
-    Ok(staged)
-}
-
-async fn rollback_cancelled_patch(staged: Vec<StagedChange>) -> ToolOutcome {
-    match rollback_staged_patch_async(staged).await {
-        Ok(paths) if paths.is_empty() => patch_error(
-            "cancelled",
-            "patch was cancelled and all changed files were restored",
-        ),
-        Ok(paths) => patch_error(
-            "patch_rollback",
-            &format!(
-                "patch was cancelled; rollback could not restore: {}",
-                display_paths(&paths)
-            ),
-        ),
-        Err(()) => patch_error(
-            "patch_rollback",
-            "patch was cancelled; rollback could not be verified",
+    {
+        Ok(done) => done,
+        Err(_) => (
+            Vec::new(),
+            Err(patch_error(
+                "patch_failed",
+                "patch installation could not complete",
+            )),
         ),
     }
 }
 
-async fn rollback_staged_patch_async(
-    staged: Vec<StagedChange>,
+async fn rollback_async(
+    root: &Path,
+    changes: Vec<PlannedFileChange>,
 ) -> Result<Vec<ProjectRelativePath>, ()> {
-    tokio::task::spawn_blocking(move || rollback_staged_patch(&staged))
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || rollback(&root, &changes))
         .await
         .map_err(|_| ())
 }
@@ -488,27 +430,6 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.to_owned(),
         message: message.to_owned(),
-    }
-}
-
-fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
-    if failure.rollback_failed_paths.is_empty() {
-        patch_error(
-            "patch_install_failed",
-            &format!(
-                "install failed at {}; earlier files were restored",
-                failure.failed_path
-            ),
-        )
-    } else {
-        patch_error(
-            "patch_rollback",
-            &format!(
-                "install failed at {}; rollback could not restore: {}",
-                failure.failed_path,
-                display_paths(&failure.rollback_failed_paths)
-            ),
-        )
     }
 }
 
@@ -879,259 +800,88 @@ fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, Ap
     Ok(resolved)
 }
 
-fn stage_patch(
+/// Writes each change in order, stopping at cancellation or the first failure and
+/// restoring the before-image of everything touched.
+fn apply_changes(
     root: &Path,
-    changes: Vec<PlannedFileChange>,
-) -> Result<Vec<StagedChange>, ApplyPatchError> {
-    let mut staged = Vec::with_capacity(changes.len());
-    for change in changes {
-        let result = (|| {
-            let target = checked_target(root, &change.path)?;
-            if read_project_file(root, &change.path)? != change.before {
-                return Err(ApplyPatchError::InvalidContext);
-            }
-            let permissions = change
-                .before
-                .as_ref()
-                .map(|_| fs::metadata(&target).map(|metadata| metadata.permissions()))
-                .transpose()
-                .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-            let stage = change
-                .after
-                .as_ref()
-                .map(|bytes| {
-                    write_temporary(target.parent().unwrap_or(root), bytes, permissions.as_ref())
-                })
-                .transpose()?;
-            Ok(StagedChange {
-                change,
-                target,
-                stage,
-                permissions,
-            })
-        })();
-        match result {
-            Ok(change) => staged.push(change),
-            Err(error) => {
-                cleanup_stages(&staged);
-                return Err(error);
-            }
-        }
-    }
-    Ok(staged)
-}
-
-fn write_temporary(
-    parent: &Path,
-    bytes: &[u8],
-    permissions: Option<&Permissions>,
-) -> Result<PathBuf, ApplyPatchError> {
-    for _ in 0..3 {
-        let path = parent.join(format!(".hull-apply-{}.tmp", hull_core::CommandId::new()));
-        let (mut file, default_permissions) = match create_private_temp_file(&path) {
-            Ok(created) => created,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err(ApplyPatchError::FilesystemFailure),
-        };
-        let result = (|| {
-            file.write_all(bytes)?;
-            file.set_permissions(permissions.cloned().unwrap_or(default_permissions))?;
-            file.sync_all()?;
-            Ok::<_, std::io::Error>(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&path);
-            return Err(ApplyPatchError::FilesystemFailure);
-        }
-        return Ok(path);
-    }
-    Err(ApplyPatchError::FilesystemFailure)
-}
-
-fn create_private_temp_file(path: &Path) -> Result<(File, Permissions), std::io::Error> {
-    let default_permissions = default_file_permissions(path.parent().unwrap_or(Path::new(".")))?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    Ok((file, default_permissions))
-}
-
-#[cfg(unix)]
-fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    for _ in 0..3 {
-        let path = parent.join(format!(".hull-mode-{}.tmp", hull_core::CommandId::new()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true).mode(0o666);
-        let file = match options.open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-        let permissions = match file.metadata() {
-            Ok(metadata) => metadata.permissions(),
-            Err(error) => {
-                drop(file);
-                let _ = fs::remove_file(&path);
-                return Err(error);
-            }
-        };
-        drop(file);
-        fs::remove_file(&path)?;
-        return Ok(permissions);
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not create permissions probe",
-    ))
-}
-
-#[cfg(not(unix))]
-fn default_file_permissions(parent: &Path) -> Result<Permissions, std::io::Error> {
-    let path = parent.join(format!(".hull-mode-{}.tmp", hull_core::CommandId::new()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    let permissions = file.metadata().map(|metadata| metadata.permissions());
-    drop(file);
-    let permissions = match permissions {
-        Ok(permissions) => permissions,
-        Err(error) => {
-            let _ = fs::remove_file(&path);
-            return Err(error);
-        }
-    };
-    fs::remove_file(&path)?;
-    Ok(permissions)
-}
-
-fn install_staged_patch(
-    staged: &mut [StagedChange],
-    mut before_install: impl FnMut(usize, &StagedChange) -> Result<(), ()>,
-) -> Result<(), InstallFailure> {
-    for index in 0..staged.len() {
-        let path = staged[index].change.path.clone();
-        let result =
-            before_install(index, &staged[index]).and_then(|()| install_one(&staged[index]));
-        if result.is_ok() {
+    changes: &[PlannedFileChange],
+    cancelled: impl Fn() -> bool,
+) -> Result<(), ToolOutcome> {
+    for (index, change) in changes.iter().enumerate() {
+        let was_cancelled = cancelled();
+        if !was_cancelled && install_one(root, change).is_ok() {
             continue;
         }
-
-        let mut rollback_failed_paths = Vec::new();
-        for item in staged[..=index].iter().rev() {
-            if !restore_before_if_needed(item) {
-                rollback_failed_paths.push(item.change.path.clone());
-            }
-        }
-        cleanup_stages(staged);
-        return Err(InstallFailure {
-            failed_path: path,
-            rollback_failed_paths,
+        let failed = rollback(root, &changes[..=index]);
+        let reason = if was_cancelled {
+            "patch was cancelled".to_owned()
+        } else {
+            format!("install failed at {}", change.path)
+        };
+        return Err(if !failed.is_empty() {
+            patch_error(
+                "patch_rollback",
+                &format!(
+                    "{reason}; rollback could not restore: {}",
+                    display_paths(&failed)
+                ),
+            )
+        } else if was_cancelled {
+            patch_error(
+                "cancelled",
+                "patch was cancelled and all changed files were restored",
+            )
+        } else {
+            patch_error(
+                "patch_install_failed",
+                &format!("{reason}; earlier files were restored"),
+            )
         });
     }
     Ok(())
 }
 
-fn install_one(staged: &StagedChange) -> Result<(), ()> {
-    if read_project_file_from_target(&staged.target)? != staged.change.before {
+fn install_one(root: &Path, change: &PlannedFileChange) -> Result<(), ()> {
+    let target = checked_target(root, &change.path).map_err(|_| ())?;
+    if read_project_file(root, &change.path).map_err(|_| ())? != change.before {
         return Err(());
     }
-    match (&staged.change.after, &staged.stage) {
-        (Some(_), Some(stage)) => fs::rename(stage, &staged.target).map_err(|_| ())?,
-        (None, None) => fs::remove_file(&staged.target).map_err(|_| ())?,
-        _ => return Err(()),
-    }
-    sync_parent(&staged.target).map_err(|_| ())
+    write_state(&target, change.after.as_deref())
 }
 
-fn restore_before_if_needed(staged: &StagedChange) -> bool {
-    let Ok(current) = read_project_file_from_target(&staged.target) else {
-        return false;
-    };
-    if current == staged.change.before {
-        return true;
+fn write_state(target: &Path, bytes: Option<&[u8]>) -> Result<(), ()> {
+    match bytes {
+        Some(bytes) => fs::write(target, bytes),
+        None => fs::remove_file(target),
     }
-    if current != staged.change.after {
-        return false;
-    }
-    match &staged.change.before {
-        Some(bytes) => {
-            let parent = staged.target.parent().unwrap_or(Path::new("."));
-            let Ok(temporary) = write_temporary(parent, bytes, staged.permissions.as_ref()) else {
-                return false;
-            };
-            if fs::rename(&temporary, &staged.target).is_err() {
-                let _ = fs::remove_file(temporary);
-                return false;
-            }
-            sync_parent(&staged.target).is_ok()
-        }
-        None => fs::remove_file(&staged.target)
-            .and_then(|()| sync_parent(&staged.target))
-            .is_ok(),
-    }
+    .map_err(|_| ())
 }
 
-fn read_project_file_from_target(target: &Path) -> Result<Option<Vec<u8>>, ()> {
-    let metadata = match fs::symlink_metadata(target) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => return Err(()),
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(()),
-    };
-    if metadata.len() > MAX_BEFORE_IMAGE_BYTES {
-        return Err(());
-    }
-    let mut bytes = Vec::new();
-    File::open(target)
-        .and_then(|file| {
-            file.take(MAX_BEFORE_IMAGE_BYTES + 1)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|_| ())?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(());
-    }
-    Ok(Some(bytes))
-}
-
-fn rollback_staged_patch(staged: &[StagedChange]) -> Vec<ProjectRelativePath> {
-    staged
+/// Restores before-images in reverse order and returns the paths that could not be restored.
+fn rollback(root: &Path, changes: &[PlannedFileChange]) -> Vec<ProjectRelativePath> {
+    changes
         .iter()
         .rev()
-        .filter(|item| !restore_before_if_needed(item))
-        .map(|item| item.change.path.clone())
+        .filter(|change| {
+            let restored = checked_target(root, &change.path)
+                .ok()
+                .zip(read_project_file(root, &change.path).ok())
+                .is_some_and(|(target, current)| {
+                    current == change.before
+                        || (current == change.after
+                            && write_state(&target, change.before.as_deref()).is_ok())
+                });
+            !restored
+        })
+        .map(|change| change.path.clone())
         .collect()
-}
-
-fn sync_parent(target: &Path) -> Result<(), std::io::Error> {
-    if let Some(parent) = target.parent() {
-        File::open(parent)?.sync_all()?;
-    }
-    Ok(())
-}
-
-fn cleanup_stages(staged: &[StagedChange]) {
-    for change in staged {
-        if let Some(stage) = &change.stage {
-            let _ = fs::remove_file(stage);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
-        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
-        stage_patch, validate_patch, write_temporary,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, apply_changes,
+        read_project_file, restore_project_mutation_snapshots, validate_patch,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1140,66 +890,6 @@ mod tests {
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn write_temporary_uses_default_mode_for_new_targets() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-
-        let temporary = TempDir::new().unwrap();
-        let private_path = temporary.path().join("private.tmp");
-        let (file, default_permissions) = create_private_temp_file(&private_path).unwrap();
-        let default_mode = default_permissions.mode() & 0o777;
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(std::fs::read_dir(temporary.path()).unwrap().all(|entry| {
-            !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".hull-mode-")
-        }));
-        drop(file);
-        std::fs::remove_file(private_path).unwrap();
-
-        let ordinary_path = temporary.path().join("ordinary.tmp");
-        let ordinary_file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&ordinary_path)
-            .unwrap();
-        assert_eq!(
-            ordinary_file.metadata().unwrap().permissions().mode() & 0o777,
-            default_mode
-        );
-        drop(ordinary_file);
-
-        let new_target = write_temporary(temporary.path(), b"new file", None).unwrap();
-        assert_eq!(
-            std::fs::metadata(new_target).unwrap().permissions().mode() & 0o777,
-            default_mode
-        );
-
-        let existing_mode = std::fs::Permissions::from_mode(0o640);
-        let restored =
-            write_temporary(temporary.path(), b"restored content", Some(&existing_mode)).unwrap();
-        assert_eq!(
-            std::fs::metadata(restored).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
-
-        let unrelated = temporary.path().join("unrelated.txt");
-        let collision = temporary.path().join("collision.tmp");
-        std::fs::write(&unrelated, b"keep").unwrap();
-        symlink(&unrelated, &collision).unwrap();
-        assert!(create_private_temp_file(&collision).is_err());
-        assert!(
-            std::fs::symlink_metadata(&collision)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
     }
 
     #[tokio::test]
@@ -1421,15 +1111,9 @@ mod tests {
         ]);
         let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** Update File: three.txt\n@@\n-before three\n+after three\n*** End Patch";
         let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
-        let mut staged = stage_patch(root, changes).unwrap();
+        std::fs::write(root.join("three.txt"), b"edited elsewhere\n").unwrap();
 
-        let result = install_staged_patch(&mut staged, |index, change| {
-            if index == 2 {
-                Err(())
-            } else {
-                install_one(change)
-            }
-        });
+        let result = apply_changes(root, &changes, || false);
 
         assert!(result.is_err());
         assert_eq!(
@@ -1442,7 +1126,37 @@ mod tests {
         );
         assert_eq!(
             std::fs::read(root.join("three.txt")).unwrap(),
-            b"before three\n"
+            b"edited elsewhere\n"
+        );
+    }
+
+    #[test]
+    fn cancellation_stops_before_the_next_file_and_restores_earlier_ones() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
+        std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
+        let files = BTreeMap::from([
+            ("one.txt".to_owned(), b"before one\n".to_vec()),
+            ("two.txt".to_owned(), b"before two\n".to_vec()),
+        ]);
+        let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** End Patch";
+        let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
+        let calls = std::cell::Cell::new(0);
+
+        let result = apply_changes(root, &changes, || {
+            calls.set(calls.get() + 1);
+            calls.get() == 2
+        });
+
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read(root.join("one.txt")).unwrap(),
+            b"before one\n"
+        );
+        assert_eq!(
+            std::fs::read(root.join("two.txt")).unwrap(),
+            b"before two\n"
         );
     }
 }

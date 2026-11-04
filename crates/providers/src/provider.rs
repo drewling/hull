@@ -174,6 +174,10 @@ pub enum ProviderEvent {
         provider_call_id: hull_core::ProviderCallId,
         name: String,
     },
+    /// Marks a started tool call whose nonempty provider name was absent from this request.
+    ToolCallNotRequested {
+        index: u32,
+    },
     ToolCallArgumentsDelta {
         index: u32,
         fragment: String,

@@ -23,6 +23,11 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if text.trim().is_empty() {
+        return Err(CliError(
+            "seat message must not be empty; no task was created".into(),
+        ));
+    }
     if let Some(query) = crate::commands::parse_saved_compact_query(text)
         .map_err(|error| CliError(error.to_string()))?
     {

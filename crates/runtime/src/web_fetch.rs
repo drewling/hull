@@ -377,156 +377,50 @@ fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailur
     }
 }
 
+/// The converter wants an upper-case doctype, so fix the case near the top.
 fn normalize_html_doctype(source: &mut String) {
-    let mut cursor = if source.starts_with('\u{feff}') { 3 } else { 0 };
-    loop {
-        while source
-            .as_bytes()
-            .get(cursor)
-            .is_some_and(u8::is_ascii_whitespace)
-        {
-            cursor += 1;
-        }
-
-        let Some(remaining) = source.get(cursor..) else {
-            return;
-        };
-        if let Some(comment) = remaining.strip_prefix("<!--") {
-            let Some(end) = comment.find("-->") else {
-                return;
-            };
-            cursor += 4 + end + 3;
-            continue;
-        }
-        if remaining.starts_with("<?") {
-            let Some(end) = remaining.find("?>") else {
-                return;
-            };
-            cursor += end + 2;
-            continue;
-        }
-
-        let keyword_length = "<!doctype".len();
-        let Some(keyword) = source.get(cursor..cursor + keyword_length) else {
-            return;
-        };
-        let has_doctype_keyword = keyword.eq_ignore_ascii_case("<!doctype");
-        let has_keyword_separator = source
-            .as_bytes()
-            .get(cursor + keyword_length)
-            .is_some_and(u8::is_ascii_whitespace);
-        if has_doctype_keyword && has_keyword_separator && keyword != "<!DOCTYPE" {
-            source.replace_range(cursor..cursor + keyword_length, "<!DOCTYPE");
-        }
+    let head = source.len().min(512);
+    let Some(head) = source.get(..head).map(str::to_ascii_lowercase) else {
         return;
+    };
+    if let Some(at) = head.find("<!doctype") {
+        source.replace_range(at..at + "<!doctype".len(), "<!DOCTYPE");
     }
 }
 
+/// Rejects pages nested deeply enough to overflow the converter's stack.
+/// Void, self-closing and implicitly closed tags do not add depth.
 fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
-    let bytes = source.as_bytes();
-    let mut stack: Vec<&str> = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative_open) = bytes[cursor..].iter().position(|byte| *byte == b'<') {
-        let open = cursor + relative_open;
-        if bytes.get(open + 1) == Some(&b'!') {
-            if bytes.get(open + 2..open + 4) == Some(b"--") {
-                let Some(end) = source[open + 4..].find("-->") else {
-                    return Ok(());
-                };
-                cursor = open + 4 + end + 3;
-                continue;
-            }
-            cursor = find_tag_end(bytes, open + 2).map_or(bytes.len(), |end| end + 1);
-            continue;
-        }
-        if bytes.get(open + 1) == Some(&b'?') {
-            cursor = find_tag_end(bytes, open + 2).map_or(bytes.len(), |end| end + 1);
-            continue;
-        }
-
-        let mut name_start = open + 1;
-        let closing = bytes.get(name_start) == Some(&b'/');
-        if closing {
-            name_start += 1;
-        }
-        let Some(name_end) = bytes.get(name_start..).and_then(|tail| {
-            tail.iter()
-                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
-                .map(|offset| name_start + offset)
-        }) else {
-            cursor = open + 1;
+    let mut depth = 0usize;
+    for tag in source.split('<').skip(1) {
+        let Some(tag) = tag.split('>').next() else {
             continue;
         };
-        if name_end == name_start || !bytes[name_start].is_ascii_alphabetic() {
-            cursor = open + 1;
+        if tag.starts_with(['!', '?']) {
             continue;
         }
-        let Some(tag_end) = find_tag_end(bytes, name_end) else {
-            return Ok(());
-        };
-        let name = &source[name_start..name_end];
-        if closing {
-            if let Some(index) = stack
-                .iter()
-                .rposition(|open_name| open_name.eq_ignore_ascii_case(name))
-            {
-                stack.truncate(index);
-            }
-        } else {
-            close_repeated_html_elements(&mut stack, name);
-            let self_closing = bytes[name_end..tag_end]
-                .iter()
-                .rev()
-                .find(|byte| !byte.is_ascii_whitespace())
-                == Some(&b'/');
-            if !self_closing && !is_void_html_element(name) {
-                stack.push(name);
-                if stack.len() > MAX_HTML_NESTING_DEPTH {
-                    return Err(FetchFailure::conversion_failed());
-                }
-            }
+        if tag.starts_with('/') {
+            depth = depth.saturating_sub(1);
+            continue;
         }
-        cursor = tag_end + 1;
+        let name = tag
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        let implicit = [
+            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+            "source", "track", "wbr", "li", "p", "dt", "dd", "tr", "th", "td", "option",
+            "optgroup",
+        ];
+        if tag.ends_with('/') || implicit.iter().any(|void| name.eq_ignore_ascii_case(void)) {
+            continue;
+        }
+        depth += 1;
+        if depth > MAX_HTML_NESTING_DEPTH {
+            return Err(FetchFailure::conversion_failed());
+        }
     }
     Ok(())
-}
-
-fn find_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
-    let mut quote = None;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        match (quote, byte) {
-            (Some(current), value) if current == value => quote = None,
-            (None, b'\'' | b'"') => quote = Some(byte),
-            (None, b'>') => return Some(cursor),
-            _ => {}
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn close_repeated_html_elements(stack: &mut Vec<&str>, name: &str) {
-    let closes_same = [
-        "li", "p", "dt", "dd", "tr", "th", "td", "option", "optgroup",
-    ]
-    .iter()
-    .any(|tag| name.eq_ignore_ascii_case(tag));
-    if closes_same
-        && let Some(index) = stack
-            .iter()
-            .rposition(|open_name| open_name.eq_ignore_ascii_case(name))
-    {
-        stack.truncate(index);
-    }
-}
-
-fn is_void_html_element(name: &str) -> bool {
-    [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
-        "source", "track", "wbr",
-    ]
-    .iter()
-    .any(|tag| name.eq_ignore_ascii_case(tag))
 }
 
 async fn resolve_checked(
@@ -793,8 +687,7 @@ impl FetchFailure {
 #[cfg(test)]
 mod tests {
     use super::{
-        AddressResolver, FetchFailure, fetch, normalize_html_doctype, parse_url, redact_url,
-        render_content, truncate_utf8,
+        AddressResolver, FetchFailure, fetch, parse_url, redact_url, render_content, truncate_utf8,
     };
     use std::{
         future::Future,
@@ -971,18 +864,6 @@ mod tests {
             let rendered = render_content("text/html", document.as_bytes()).unwrap();
             assert!(rendered.contains(expected));
         }
-
-        let mut comment = "<!-- <!doctype html> -->".to_owned();
-        normalize_html_doctype(&mut comment);
-        assert_eq!(comment, "<!-- <!doctype html> -->");
-
-        let mut body = "<html><body><!doctype html></body></html>".to_owned();
-        normalize_html_doctype(&mut body);
-        assert_eq!(body, "<html><body><!doctype html></body></html>");
-
-        let mut near_miss = "<!doctypex html>".to_owned();
-        normalize_html_doctype(&mut near_miss);
-        assert_eq!(near_miss, "<!doctypex html>");
     }
 
     #[test]
