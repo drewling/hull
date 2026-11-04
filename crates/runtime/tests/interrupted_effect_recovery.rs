@@ -43,14 +43,12 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"recovery fixture"),
     );
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_ref = operation.as_ref();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "hull-runtime:interrupted-effect-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation_ref,
         )
         .unwrap()
         .fence;
@@ -64,7 +62,6 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 fence,
                 vec![source_revision.clone()],
             ),
-            &operation_ref,
         )
         .unwrap();
     store
@@ -80,11 +77,10 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 credential_ref: None,
             },
             fence,
-            &operation_ref,
         )
         .unwrap();
     store
-        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, fence, &operation_ref)
+        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, fence)
         .unwrap();
 
     let mut effects = Vec::new();
@@ -106,11 +102,10 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 name,
                 ContentHash::sha256(index.to_string().as_bytes()),
                 fence,
-                &operation_ref,
             )
             .unwrap();
         store
-            .mark_effect_dispatched(CommandId::new(), effect, fence, &operation_ref)
+            .mark_effect_dispatched(CommandId::new(), effect, fence)
             .unwrap();
         if index < 2 {
             store
@@ -129,8 +124,6 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
         effects.push(effect);
     }
     let leftover_effect = effects[2];
-    drop(operation);
-
     // The process exited after dispatch admission, before the third tool result was committed.
     let database = Connection::open(&database_path).unwrap();
     let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))

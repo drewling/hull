@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence, ProjectId,
-    ProjectOperationRef, ProjectRelativePath, RunId, Scope, SeatId, SeatWorkingDirectory, Store,
-    StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
-    replay_receipt, save_receipt,
+    ProjectRelativePath, RunId, Scope, SeatId, SeatWorkingDirectory, Store, StoreError,
+    TransactionBehavior, append_event, next_aggregate_version, payload_hash, replay_receipt,
+    save_receipt,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -26,11 +26,12 @@ pub struct SeatWorkingDirectoryReceipt {
 
 /// Changes a seat's working directory on behalf of one active, owner-fenced run attempt.
 ///
-/// The project is derived from the operation permit and the target seat from `fence`, so callers
-/// cannot redirect an agent mutation to another project or seat.
+/// The project is explicit, and the target seat is derived from `fence`, so callers cannot
+/// redirect an agent mutation to another project or seat.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatWorkingDirectoryForRunInput {
     pub command_id: CommandId,
+    pub project: ProjectId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub fence: OwnerFence,
@@ -58,8 +59,8 @@ impl Store {
     /// Replays an earlier working-directory request without inspecting the project filesystem.
     ///
     /// # Errors
-    /// Returns an error when the operation does not authorize this project, the command ID was
-    /// reused with another payload, or the persisted receipt/event cannot be decoded.
+    /// Returns an error when the command ID was reused with another payload, or the persisted
+    /// receipt/event cannot be decoded.
     pub fn replay_seat_working_directory_change(
         &self,
         command_id: CommandId,
@@ -67,12 +68,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         path: Option<&ProjectRelativePath>,
-        operation: &ProjectOperationRef,
     ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
-        if operation.project() != project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = operation.enter(self, project)?;
         let command_hash = working_directory_command_hash(project, seat, expected_revision, path)?;
         self.with_connection(|connection| {
             let transaction =
@@ -95,12 +91,12 @@ impl Store {
 
     /// Saves or clears a seat's project-relative working-directory preference with CAS semantics.
     ///
-    /// Runtime owns filesystem resolution and user authorization. This method enforces the
-    /// operation's project scope and persists only the typed relative path and its revision.
+    /// Runtime owns filesystem resolution and user authorization. This method persists only the
+    /// typed relative path and its revision.
     ///
     /// # Errors
-    /// Returns an error when the operation does not authorize this project, the seat is outside
-    /// the project, the expected revision is stale, the command ID conflicts, or persistence fails.
+    /// Returns an error when the seat is outside the project, the expected revision is stale, the
+    /// command ID conflicts, or persistence fails.
     pub fn set_seat_working_directory(
         &self,
         command_id: CommandId,
@@ -108,12 +104,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         path: Option<ProjectRelativePath>,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
-        if operation.project() != project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = operation.enter(self, project)?;
         let command_hash =
             working_directory_command_hash(project, seat, expected_revision, path.as_ref())?;
         self.with_connection(|connection| {
@@ -137,19 +128,17 @@ impl Store {
     /// Looks up a prior run-bound working-directory command without changing state.
     ///
     /// Call this before Runtime validates the path against the filesystem. It validates the
-    /// operation, active run attempt, owner fence, and source handoff before inspecting the
+    /// explicit project, active run attempt, owner fence, and source handoff before inspecting the
     /// receipt, so an old owner cannot use replay to bypass current authorization.
     ///
     /// # Errors
-    /// Returns an error when the operation/run/fence is invalid, the attempt has been handed off,
+    /// Returns an error when the run/project/fence is invalid, the attempt has been handed off,
     /// the command ID conflicts, or the persisted receipt/event cannot be decoded.
     pub fn replay_seat_working_directory_for_run(
         &self,
         input: &SetSeatWorkingDirectoryForRunInput,
-        operation: &ProjectOperationRef,
     ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
-        let project = operation.project();
+        let project = input.project;
         let command_hash = working_directory_run_command_hash(project, input)?;
         self.with_connection(|connection| {
             let transaction =
@@ -177,20 +166,18 @@ impl Store {
 
     /// Saves or clears the calling seat's project-relative working directory for its active run.
     ///
-    /// The operation project, active run attempt, and owner fence are checked in the same
+    /// The explicit project, active run attempt, and owner fence are checked in the same
     /// immediate transaction as replay and persistence. Runtime remains responsible for resolving
     /// and validating the path against the project filesystem.
     ///
     /// # Errors
-    /// Returns an error when the operation/run/fence is invalid, the attempt has been handed off,
+    /// Returns an error when the run/project/fence is invalid, the attempt has been handed off,
     /// the expected revision is stale, the command ID conflicts, or persistence fails.
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, input.run)?;
-        let project = operation.project();
+        let project = input.project;
         let seat = input.fence.seat;
         let command_hash = working_directory_run_command_hash(project, &input)?;
         self.with_connection(|connection| {
@@ -222,12 +209,9 @@ fn validate_working_directory_run(
     // Authorization precedes receipt lookup as well as mutation. A stale owner must not be able
     // to replay a command after another generation has taken ownership or its source was handed
     // off.
-    crate::execution::validate_operation_run(transaction, input.run, project)?;
-    let (run_project, handed_off) =
+    crate::execution::validate_run_project(transaction, input.run, project)?;
+    let (_, handed_off) =
         crate::validate_run_attempt_fence(transaction, input.run, input.attempt, input.fence)?;
-    if run_project != project {
-        return Err(StoreError::InvalidOperationPermit);
-    }
     if handed_off {
         return Err(StoreError::WrongOwner);
     }
@@ -518,6 +502,7 @@ mod tests {
 
         let input = SetSeatWorkingDirectoryForRunInput {
             command_id: CommandId::new(),
+            project,
             run,
             attempt,
             fence,
@@ -525,35 +510,43 @@ mod tests {
             path: Some(ProjectRelativePath::new("apps/worker").unwrap()),
         };
         assert_eq!(
-            store
-                .replay_seat_working_directory_for_run(&input, &operation.as_ref())
-                .unwrap(),
+            store.replay_seat_working_directory_for_run(&input).unwrap(),
             None
         );
         let changed = store
-            .set_seat_working_directory_for_run(input.clone(), &operation.as_ref())
+            .set_seat_working_directory_for_run(input.clone())
             .unwrap();
         assert_eq!(changed.working_directory.project, project);
         assert_eq!(changed.working_directory.seat, seat);
         assert_eq!(changed.working_directory.revision, 1);
         assert_eq!(changed.working_directory.path, input.path);
         assert_eq!(
-            store
-                .replay_seat_working_directory_for_run(&input, &operation.as_ref())
-                .unwrap(),
+            store.replay_seat_working_directory_for_run(&input).unwrap(),
             Some(changed.clone())
         );
 
+        let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
+            project: ProjectId::new(),
+            ..input.clone()
+        };
+        assert!(matches!(
+            store.replay_seat_working_directory_for_run(&wrong_project_replay),
+            Err(StoreError::ProjectNotFound)
+        ));
+        assert!(matches!(
+            store.set_seat_working_directory_for_run(wrong_project_replay),
+            Err(StoreError::ProjectNotFound)
+        ));
         let wrong_owner_replay = SetSeatWorkingDirectoryForRunInput {
             fence: OwnerFence::new(SeatId::new(), fence.generation),
             ..input.clone()
         };
         assert!(matches!(
-            store.replay_seat_working_directory_for_run(&wrong_owner_replay, &operation.as_ref()),
+            store.replay_seat_working_directory_for_run(&wrong_owner_replay),
             Err(StoreError::StaleFence)
         ));
         assert!(matches!(
-            store.set_seat_working_directory_for_run(wrong_owner_replay, &operation.as_ref()),
+            store.set_seat_working_directory_for_run(wrong_owner_replay),
             Err(StoreError::StaleFence)
         ));
         let conflicting_replay = SetSeatWorkingDirectoryForRunInput {
@@ -561,12 +554,12 @@ mod tests {
             ..input.clone()
         };
         assert!(matches!(
-            store.replay_seat_working_directory_for_run(&conflicting_replay, &operation.as_ref()),
+            store.replay_seat_working_directory_for_run(&conflicting_replay),
             Err(StoreError::CommandPayloadConflict)
         ));
         assert_eq!(
             store
-                .set_seat_working_directory_for_run(input.clone(), &operation.as_ref())
+                .set_seat_working_directory_for_run(input.clone())
                 .unwrap(),
             changed
         );
@@ -582,7 +575,7 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(
-            store.replay_seat_working_directory_for_run(&input, &operation.as_ref()),
+            store.replay_seat_working_directory_for_run(&input),
             Err(StoreError::WrongOwner)
         ));
         let late_change = SetSeatWorkingDirectoryForRunInput {
@@ -592,7 +585,7 @@ mod tests {
             ..input.clone()
         };
         assert!(matches!(
-            store.set_seat_working_directory_for_run(late_change, &operation.as_ref()),
+            store.set_seat_working_directory_for_run(late_change),
             Err(StoreError::WrongOwner)
         ));
         assert_eq!(
@@ -632,7 +625,6 @@ mod tests {
         let initial = store.seat_working_directory(project, seat).unwrap();
         assert_eq!(initial.revision, 0);
         assert_eq!(initial.path, None);
-        let operation = store.begin_project_operation(project).unwrap();
         let first = store
             .set_seat_working_directory(
                 first_command,
@@ -640,14 +632,11 @@ mod tests {
                 seat,
                 initial.revision,
                 Some(first_path.clone()),
-                &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(first.working_directory.revision, 1);
         assert_eq!(first.working_directory.path, Some(first_path));
-        operation.complete_without_generation(&store).unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let second = store
             .set_seat_working_directory(
                 CommandId::new(),
@@ -655,12 +644,9 @@ mod tests {
                 seat,
                 first.working_directory.revision,
                 Some(ProjectRelativePath::new("apps/web").unwrap()),
-                &operation.as_ref(),
             )
             .unwrap();
-        operation.complete_without_generation(&store).unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let setter_replay = store
             .set_seat_working_directory(
                 first_command,
@@ -668,7 +654,6 @@ mod tests {
                 seat,
                 initial.revision,
                 first.working_directory.path.clone(),
-                &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(setter_replay, first);
@@ -679,14 +664,10 @@ mod tests {
                 seat,
                 initial.revision,
                 first.working_directory.path.as_ref(),
-                &operation.as_ref(),
             )
             .unwrap()
             .unwrap();
         assert_eq!(replay, first);
-        operation.complete_without_generation(&store).unwrap();
-
-        let operation = store.begin_project_operation(project).unwrap();
         let cleared = store
             .set_seat_working_directory(
                 CommandId::new(),
@@ -694,12 +675,10 @@ mod tests {
                 seat,
                 second.working_directory.revision,
                 None,
-                &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(cleared.working_directory.revision, 3);
         assert_eq!(cleared.working_directory.path, None);
-        operation.complete_without_generation(&store).unwrap();
         drop(store);
 
         let reopened = Store::open(&database).unwrap();
@@ -731,63 +710,19 @@ mod tests {
             Err(StoreError::SeatNotFound)
         ));
 
-        let wrong_scope_operation = store.begin_project_operation(other_project).unwrap();
         assert!(matches!(
-            store.set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                None,
-                &wrong_scope_operation.as_ref(),
-            ),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        wrong_scope_operation
-            .complete_without_generation(&store)
-            .unwrap();
-
-        let wrong_membership_operation = store.begin_project_operation(other_project).unwrap();
-        assert!(matches!(
-            store.set_seat_working_directory(
-                CommandId::new(),
-                other_project,
-                seat,
-                0,
-                None,
-                &wrong_membership_operation.as_ref(),
-            ),
+            store.set_seat_working_directory(CommandId::new(), other_project, seat, 0, None,),
             Err(StoreError::SeatNotFound)
         ));
-        wrong_membership_operation
-            .complete_without_generation(&store)
-            .unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
         let path = ProjectRelativePath::new("src").unwrap();
         let changed = store
-            .set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                Some(path),
-                &operation.as_ref(),
-            )
+            .set_seat_working_directory(CommandId::new(), project, seat, 0, Some(path))
             .unwrap();
         assert!(matches!(
-            store.set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                None,
-                &operation.as_ref(),
-            ),
+            store.set_seat_working_directory(CommandId::new(), project, seat, 0, None,),
             Err(StoreError::RevisionConflict)
         ));
-        operation.complete_without_generation(&store).unwrap();
-
         store
             .with_connection(|connection| {
                 connection.execute(

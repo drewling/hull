@@ -7,7 +7,6 @@ use super::{
     payload_hash, replay_receipt, save_receipt, store_quiescence_blocker, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
-use crate::ProjectOperationRef;
 use rusqlite::params;
 
 impl Store {
@@ -131,8 +130,8 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the request, generation, control revision, or lease transition is
-    /// stale, the project is not reconciled/quiescent, another operation is active, or the
-    /// database cannot persist the outcome and receipt atomically.
+    /// stale, durable project work blocks the requested quiescent acquisition, or the database
+    /// cannot persist the outcome and receipt atomically.
     // Keep the established owned command-input API.
     // The quiescence check, revision CAS, event, and receipt form one atomic transition.
     #[allow(
@@ -157,19 +156,20 @@ impl Store {
                 input.holder,
             ),
         )?;
-        let replay = self.with_project_gate_status(input.project, |gate_quiescent| {
-            self.with_connection(|connection| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                validate_project_seat(&transaction, input.project, input.seat)?;
-                let mut replay =
-                    replay_acquire_seat_control(&transaction, command_id, &payload_hash, &input)?;
-                if let Some(result) = replay.as_mut() {
-                    result.lease_valid &= gate_quiescent;
-                    transaction.commit()?;
-                }
-                Ok(replay)
-            })
+        let replay = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_project_seat(&transaction, input.project, input.seat)?;
+            let mut replay =
+                replay_acquire_seat_control(&transaction, command_id, &payload_hash, &input)?;
+            if let Some(result) = replay.as_mut() {
+                result.lease_valid &= !crate::startup_snapshot::project_has_recovery_blockers(
+                    &transaction,
+                    input.project,
+                )?;
+                transaction.commit()?;
+            }
+            Ok(replay)
         })?;
         if let Some(replay) = replay {
             return Ok(replay);
@@ -216,6 +216,14 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             ensure_delivery_paused(&transaction, input.project, input.seat)?;
+            if input.runtime_quiescent
+                && crate::startup_snapshot::project_has_recovery_blockers(
+                    &transaction,
+                    input.project,
+                )?
+            {
+                return Err(StoreError::WorkBlocked);
+            }
             let reason = if input.runtime_quiescent {
                 store_quiescence_blocker(&transaction, input.project, input.seat)?
             } else {
@@ -284,42 +292,15 @@ impl Store {
             })
         })
         };
-        let gate = self.lock_recovery_gate()?;
-        let exists = self.with_connection(|connection| {
-            Ok(connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [input.project.to_string()],
-                |row| row.get::<_, bool>(0),
-            )?)
-        })?;
-        if !exists {
-            return Err(StoreError::ProjectNotFound);
-        }
-        let Some(state) = gate.projects.get(&input.project) else {
-            return Err(StoreError::RecoveryRequired);
-        };
-        if state.admission != crate::recovery_gate::AdmissionState::Ready {
-            return Err(if state.recovery.is_some() {
-                StoreError::RecoveryInProgress
-            } else {
-                StoreError::RecoveryRequired
-            });
-        }
-        if state.recovery.is_some() {
-            return Err(StoreError::RecoveryInProgress);
-        }
-        if input.runtime_quiescent && !state.operations.is_empty() {
-            return Err(StoreError::RecoveryBlocked);
-        }
         transition()
     }
 
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
     ///
     /// # Errors
-    /// Returns an error if the command conflicts with a prior receipt, the seat/generation,
-    /// request, lease, or control revision is stale, the operation permit is closed or scoped to
-    /// another project, or the database cannot commit the handback.
+    /// Returns an error if the command conflicts with a prior receipt, durable project work blocks
+    /// handback, the seat/generation, request, lease, or control revision is stale, or persistence
+    /// fails.
     // Keep the established owned command-input API.
     // Lease revocation, admission reopening, event, and receipt form one atomic transition.
     #[allow(
@@ -331,45 +312,19 @@ impl Store {
         &self,
         command_id: CommandId,
         input: ReleaseSeatControlInput,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatControlStatus, StoreError> {
-        if operation.project() != input.project {
-            return Err(StoreError::InvalidOperationPermit);
-        }
         let payload_hash = payload_hash("release_seat_control", &input)?;
-        let mut gate = self.lock_recovery_gate()?;
-        let state = gate
-            .projects
-            .get_mut(&input.project)
-            .ok_or(StoreError::InvalidOperationPermit)?;
-        if state.admission != crate::recovery_gate::AdmissionState::Ready {
-            return Err(if state.recovery.is_some() {
-                StoreError::RecoveryInProgress
-            } else {
-                StoreError::RecoveryRequired
-            });
-        }
-        if state.operations.len() != 1 {
-            return Err(StoreError::RecoveryBlocked);
-        }
-        let current = state
-            .operations
-            .get_mut(&operation.token)
-            .filter(|current| current.owner_live)
-            .ok_or(StoreError::InvalidOperationPermit)?;
-        if current.run.is_some() || current.generation.is_some() {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        if current.in_flight != 0 {
-            return Err(StoreError::OperationNotQuiescent);
-        }
-        current.in_flight = 1;
-
-        let result = self.with_connection(|connection| {
+        self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
             if let Some(status) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(status);
+            }
+            if crate::startup_snapshot::project_has_recovery_blockers(
+                &transaction,
+                input.project,
+            )? {
+                return Err(StoreError::WorkBlocked);
             }
             validate_expected_generation(
                 &transaction,
@@ -466,16 +421,7 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &status)?;
             transaction.commit()?;
             Ok(status)
-        });
-
-        if let Some(current) = gate
-            .projects
-            .get_mut(&input.project)
-            .and_then(|state| state.operations.get_mut(&operation.token))
-        {
-            current.in_flight = current.in_flight.saturating_sub(1);
-        }
-        result
+        })
     }
 }
 

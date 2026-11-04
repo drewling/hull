@@ -1354,142 +1354,6 @@ mod hooks_acceptance;
 mod stop_human_takeover;
 
 #[tokio::test]
-async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Concurrent recovery check")
-        .unwrap();
-    let first_operation = store.begin_project_operation(project).unwrap();
-    let first = Runtime::new(
-        store.clone(),
-        root.path().join("first-artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let second = Runtime::new(
-        store.clone(),
-        root.path().join("second-artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    let (first_recovery, second_recovery) = tokio::join!(
-        first.reconcile_startup(project, 32),
-        second.reconcile_startup(project, 32),
-    );
-    first_recovery.unwrap();
-    second_recovery.unwrap();
-    let concurrent_operation = store
-        .begin_project_operation(project)
-        .expect("startup checks must not close healthy live admissions");
-
-    drop(concurrent_operation);
-    drop(first_operation);
-    first.shutdown(ShutdownMode::Drain).await.unwrap();
-    second.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn runtime_startup_waits_for_shared_recovery_and_is_cancellable() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let unrelated_project = ProjectId::new();
-    let store_path = root.path().join("store.sqlite");
-    let initial_store = Store::open(&store_path).unwrap();
-    initial_store
-        .create_project(CommandId::new(), project, "Concurrent recovery")
-        .unwrap();
-    initial_store
-        .create_project(CommandId::new(), unrelated_project, "Independent recovery")
-        .unwrap();
-    drop(initial_store);
-
-    let store = Store::open(&store_path).unwrap();
-    let recovery = match store.begin_project_recovery(project).unwrap() {
-        hull_store::RecoveryStart::Lease(recovery) => recovery,
-        hull_store::RecoveryStart::AlreadyReady => {
-            panic!("a reopened project must acquire its first recovery lease")
-        }
-    };
-    let first_runtime = Runtime::new(
-        store.clone(),
-        root.path().join("first-artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let second_runtime = Runtime::new(
-        store.clone(),
-        root.path().join("second-artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    let first_reconciliation_runtime = first_runtime.clone();
-    let mut first_reconciliation = tokio::spawn(async move {
-        first_reconciliation_runtime
-            .reconcile_startup(project, 32)
-            .await
-    });
-    // The explicit lease keeps the condition under test true throughout this short observation.
-    assert!(
-        tokio::time::timeout(Duration::from_millis(25), &mut first_reconciliation)
-            .await
-            .is_err(),
-        "a competing Runtime should wait instead of surfacing a transient recovery error"
-    );
-
-    tokio::time::timeout(
-        Duration::from_secs(1),
-        first_runtime.reconcile_startup(unrelated_project, 32),
-    )
-    .await
-    .expect("recovery contention for one project must not block another project")
-    .unwrap();
-
-    assert!(matches!(
-        first_runtime
-            .begin_project_recovery_with_wait_limit(ProjectId::new(), Duration::from_millis(50))
-            .await,
-        Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound))
-    ));
-    assert!(matches!(
-        second_runtime
-            .begin_project_recovery_with_wait_limit(project, Duration::from_millis(50))
-            .await,
-        Err(RuntimeError::Store(
-            hull_store::StoreError::RecoveryInProgress
-        ))
-    ));
-
-    first_reconciliation.abort();
-    assert!(first_reconciliation.await.unwrap_err().is_cancelled());
-
-    let second_reconciliation_runtime = second_runtime.clone();
-    let mut second_reconciliation = tokio::spawn(async move {
-        second_reconciliation_runtime
-            .reconcile_startup(project, 32)
-            .await
-    });
-    assert!(
-        tokio::time::timeout(Duration::from_millis(25), &mut second_reconciliation)
-            .await
-            .is_err(),
-        "a second Runtime should also wait while the recovery lease is held"
-    );
-
-    recovery.finish(&store).unwrap();
-    second_reconciliation.await.unwrap().unwrap();
-    first_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    second_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     let root = tempfile::tempdir().unwrap();
@@ -1564,25 +1428,14 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         source_revision: route_source,
         credential_ref: None,
     };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                lease.fence,
-                &operation_ref,
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
             Ok(())
         })
         .await
         .unwrap();
-
-    drop(operation);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     // The test seeds a stale attempt, so expire its fixture owner before restart recovery.
@@ -1662,7 +1515,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
     let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
     for run in [inserted_first, inserted_last] {
-        seed_completed_run(&runtime, project, task, scope, lease.fence, run).await;
+        seed_completed_run(&runtime, task, scope, lease.fence, run).await;
     }
 
     assert_eq!(
@@ -1681,7 +1534,6 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
 
 async fn seed_completed_run(
     runtime: &Runtime,
-    project: ProjectId,
     task: TaskId,
     scope: Scope,
     fence: OwnerFence,
@@ -1693,11 +1545,9 @@ async fn seed_completed_run(
         ContentHash::sha256(b"latest run fixture"),
     );
     let context = RunContext::new(run, task, scope, fence, vec![source_revision.clone()]);
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.begin_run(CommandId::new(), context)?;
             store.start_attempt(
                 CommandId::new(),
                 run,
@@ -1710,7 +1560,6 @@ async fn seed_completed_run(
                     credential_ref: None,
                 },
                 fence,
-                &operation_ref,
             )?;
             store.transition_attempt(
                 CommandId::new(),
@@ -1718,20 +1567,11 @@ async fn seed_completed_run(
                 attempt,
                 AttemptState::Completed,
                 fence,
-                &operation_ref,
             )?;
-            store.transition_run(
-                CommandId::new(),
-                run,
-                RunState::Completed,
-                fence,
-                &operation_ref,
-            )
+            store.transition_run(CommandId::new(), run, RunState::Completed, fence)
         })
         .await
         .unwrap();
-    operation.bind_generation(run, attempt).unwrap();
-    operation.complete_generation(runtime).await.unwrap();
 }
 
 #[tokio::test]
@@ -1808,16 +1648,8 @@ async fn pending_patch_snapshot_stops_startup_before_interrupting_its_run() {
     let pending_path = ProjectRelativePath::new("pending.txt").unwrap();
     runtime
         .store_call(move |store| {
-            let operation = store.begin_project_operation(project)?;
-            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                lease.fence,
-                &operation.as_ref(),
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
             store.capture_project_mutation_before(
                 &project_root,
                 project,
@@ -1940,16 +1772,8 @@ async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_def
     let project_root_for_store = project_root.clone();
     runtime
         .store_call(move |store| {
-            let operation = store.begin_project_operation(project)?;
-            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                lease.fence,
-                &operation.as_ref(),
-            )?;
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
             for _ in 0..effect_count {
                 let effect = EffectId::new();
                 store.record_effect_intent(
@@ -1961,14 +1785,8 @@ async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_def
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
                     lease.fence,
-                    &operation.as_ref(),
                 )?;
-                store.mark_effect_dispatched(
-                    CommandId::new(),
-                    effect,
-                    lease.fence,
-                    &operation.as_ref(),
-                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
             }
             store.prepare_staged_write(
                 CommandId::new(),
@@ -1980,7 +1798,6 @@ async fn startup_reconciles_staged_file_before_retrying_effect_recovery_with_def
                 None,
                 b"recovered durable write",
                 lease.fence,
-                &operation.as_ref(),
             )?;
             Ok(())
         })
@@ -4306,11 +4123,6 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
         Some(refreshed_source),
         "the refresh must be visible for future admissions"
     );
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    operation
-        .complete_without_generation(&runtime)
-        .await
-        .unwrap();
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -4477,18 +4289,11 @@ async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
         SeatModelRoute::new(route_b_id.as_str(), original_source.clone()).unwrap(),
     );
     let hook_target = raced_target.clone();
-    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move |operation, _| {
+    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move |_, _| {
         Box::pin(async move {
             runtime_for_hook
                 .store_call(move |store| {
-                    store.request_seat_model_change(
-                        CommandId::new(),
-                        project,
-                        seat,
-                        0,
-                        hook_target,
-                        &operation,
-                    )
+                    store.request_seat_model_change(CommandId::new(), project, seat, 0, hook_target)
                 })
                 .await
                 .unwrap();

@@ -3,7 +3,7 @@ use hull_core::{
     CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget,
 };
 use hull_providers::RouteId;
-use hull_store::{ProjectOperationRef, SeatModelSelectionReceipt};
+use hull_store::SeatModelSelectionReceipt;
 
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
 /// not credentials, authentication, provider availability, or request success.
@@ -45,46 +45,20 @@ impl Runtime {
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
-        operation: Option<&crate::project_operation::ProjectOperationOwner>,
     ) -> Result<bool, RuntimeError> {
         let command_id = CommandId::new();
         let target = target.clone();
-        if let Some(operation) = operation {
-            let operation = operation.reference();
-            return self
-                .store_call(move |store| {
-                    store.fail_pending_seat_model_change(
-                        command_id,
-                        project,
-                        seat,
-                        expected_revision,
-                        &target,
-                        &operation,
-                    )
-                })
-                .await
-                .map(|receipt| receipt.is_some());
-        }
-
-        let operation = self.begin_project_operation(project).await?;
-        let operation_ref = operation.reference();
-        let result = self
-            .store_call(move |store| {
-                store.fail_pending_seat_model_change(
-                    command_id,
-                    project,
-                    seat,
-                    expected_revision,
-                    &target,
-                    &operation_ref,
-                )
-            })
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        match (result, completion) {
-            (Ok(receipt), Ok(())) => Ok(receipt.is_some()),
-            (Err(error), _) | (_, Err(error)) => Err(error),
-        }
+        self.store_call(move |store| {
+            store.fail_pending_seat_model_change(
+                command_id,
+                project,
+                seat,
+                expected_revision,
+                &target,
+            )
+        })
+        .await
+        .map(|receipt| receipt.is_some())
     }
 
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.
@@ -129,12 +103,9 @@ impl Runtime {
         target: SeatModelTarget,
     ) -> Result<SeatModelSelectionReceipt, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
-        let operation = self.begin_project_operation(project).await?;
-        let operation_ref: ProjectOperationRef = operation.reference();
         let replay = self
             .store_call({
                 let target = target.clone();
-                let operation_ref = operation_ref.clone();
                 move |store| {
                     store.replay_seat_model_change(
                         command_id,
@@ -142,44 +113,30 @@ impl Runtime {
                         seat,
                         expected_revision,
                         &target,
-                        &operation_ref,
                     )
                 }
             })
             .await?;
         if let Some(replay) = replay {
-            operation.complete_without_generation(self).await?;
             return Ok(replay);
         }
         if matches!(target, SeatModelTarget::Explicit(_)) {
             let registry = self.route_registry_snapshot()?;
             resolve_target_route(&registry, &target)?;
         }
-        let result = self
-            .store_call({
-                let target = target.clone();
-                move |store| {
-                    store.request_seat_model_change(
-                        command_id,
-                        project,
-                        seat,
-                        expected_revision,
-                        target,
-                        &operation_ref,
-                    )
-                }
-            })
-            .await;
-        match result {
-            Ok(receipt) => {
-                operation.complete_without_generation(self).await?;
-                Ok(receipt)
+        self.store_call({
+            let target = target.clone();
+            move |store| {
+                store.request_seat_model_change(
+                    command_id,
+                    project,
+                    seat,
+                    expected_revision,
+                    target,
+                )
             }
-            Err(error) => {
-                operation.complete_without_generation(self).await?;
-                Err(error)
-            }
-        }
+        })
+        .await
     }
 }
 

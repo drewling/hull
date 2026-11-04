@@ -2,10 +2,10 @@ use super::run_state::{execution_source_queue_item_id, project_blocked_run_state
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
-    ProjectOperationRef, QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState,
-    Store, StoreError, Timestamp, append_event, current_cursor, load_run_context,
-    load_unsettled_effects, next_aggregate_version, parse_attempt_state, parse_id, parse_run_state,
-    payload_hash, replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
+    QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError,
+    Timestamp, append_event, current_cursor, load_run_context, load_unsettled_effects,
+    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
+    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
     validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
     validate_run_recovery_fence, validate_run_terminal_fence,
 };
@@ -57,12 +57,7 @@ impl Store {
         &self,
         command_id: CommandId,
         context: RunContext,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        if context.scope.project() != operation.project() {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = operation.enter_run(self, context.run)?;
         let payload_hash = payload_hash("begin_run", &context)?;
         let receipt = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -173,10 +168,9 @@ impl Store {
         attempt: AttemptId,
         route: AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.start_attempt_with_initial_dispatch_certainty(
-            command_id, run, attempt, &route, fence, operation, None,
+            command_id, run, attempt, &route, fence, None,
         )
     }
 
@@ -198,7 +192,6 @@ impl Store {
         attempt: AttemptId,
         route: AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.start_attempt_with_initial_dispatch_certainty(
             command_id,
@@ -206,7 +199,6 @@ impl Store {
             attempt,
             &route,
             fence,
-            operation,
             Some("not_dispatched"),
         )
     }
@@ -219,11 +211,9 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
         initial_dispatch_certainty: Option<&'static str>,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let _operation_use = operation.enter_run(self, run)?;
         let replay_domain = if initial_dispatch_certainty.is_some() {
             "start_attempt.dispatch_tracked.v1"
         } else {
@@ -233,7 +223,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -267,19 +256,9 @@ impl Store {
         attempt: AttemptId,
         state: AttemptState,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let _operation_use = operation.enter_run(self, run)?;
-        self.transition_attempt_for_project(
-            command_id,
-            run,
-            attempt,
-            state,
-            fence,
-            operation.project(),
-            false,
-        )
+        self.transition_attempt_for_project(command_id, run, attempt, state, fence, None, false)
     }
 
     /// Applies a recovery-owned terminal attempt transition while project admission is closed.
@@ -304,14 +283,20 @@ impl Store {
         attempt: AttemptId,
         state: AttemptState,
         fence: OwnerFence,
-        recovery: &super::RecoveryRef,
     ) -> Result<CommitReceipt, StoreError> {
         if state != AttemptState::Interrupted {
             return Err(StoreError::InvalidTransition);
         }
         self.ensure_run_exists(run)?;
-        let _recovery_use = recovery.enter(self, project)?;
-        self.transition_attempt_for_project(command_id, run, attempt, state, fence, project, true)
+        self.transition_attempt_for_project(
+            command_id,
+            run,
+            attempt,
+            state,
+            fence,
+            Some(project),
+            true,
+        )
     }
 
     #[allow(
@@ -325,13 +310,12 @@ impl Store {
         attempt: AttemptId,
         state: AttemptState,
         fence: OwnerFence,
-        project: ProjectId,
+        expected_project: Option<ProjectId>,
         recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("transition_attempt", &(run, attempt, state, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_operation_run(&transaction, run, project)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -352,6 +336,9 @@ impl Store {
                 }
             }
             let context = load_run_context(&transaction, run)?;
+            if expected_project.is_some_and(|project| project != context.scope.project()) {
+                return Err(StoreError::ProjectNotFound);
+            }
             let current: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -424,14 +411,11 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash("cancel_run_attempt", &(run, attempt, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -532,11 +516,9 @@ impl Store {
         run: RunId,
         state: RunState,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let _operation_use = operation.enter_run(self, run)?;
-        self.transition_run_for_project(command_id, run, state, fence, operation.project(), false)
+        self.transition_run_for_project(command_id, run, state, fence, None, false)
     }
 
     /// Applies a recovery-owned terminal run transition while project admission is closed.
@@ -556,14 +538,12 @@ impl Store {
         run: RunId,
         state: RunState,
         fence: OwnerFence,
-        recovery: &super::RecoveryRef,
     ) -> Result<CommitReceipt, StoreError> {
         if state != RunState::Interrupted {
             return Err(StoreError::InvalidTransition);
         }
         self.ensure_run_exists(run)?;
-        let _recovery_use = recovery.enter(self, project)?;
-        self.transition_run_for_project(command_id, run, state, fence, project, true)
+        self.transition_run_for_project(command_id, run, state, fence, Some(project), true)
     }
 
     fn transition_run_for_project(
@@ -572,14 +552,13 @@ impl Store {
         run: RunId,
         state: RunState,
         fence: OwnerFence,
-        project: ProjectId,
+        expected_project: Option<ProjectId>,
         recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("transition_run", &(run, state, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_operation_run(&transaction, run, project)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -618,6 +597,9 @@ impl Store {
                 }
             }
             let context = load_run_context(&transaction, run)?;
+            if expected_project.is_some_and(|project| project != context.scope.project()) {
+                return Err(StoreError::ProjectNotFound);
+            }
             if state == RunState::Cancelled {
                 let has_running_attempt: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
@@ -785,7 +767,7 @@ impl Store {
     }
 }
 
-pub(crate) fn validate_operation_run(
+pub(crate) fn validate_run_project(
     transaction: &rusqlite::Transaction<'_>,
     run: RunId,
     project: ProjectId,
@@ -801,7 +783,7 @@ pub(crate) fn validate_operation_run(
         return Err(StoreError::RunNotFound);
     };
     if parse_id::<ProjectId>(&project_text)? != project {
-        return Err(StoreError::InvalidOperationPermit);
+        return Err(StoreError::ProjectNotFound);
     }
     Ok(())
 }

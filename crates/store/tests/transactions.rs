@@ -139,13 +139,12 @@ fn staged_write_install_is_recorded_once_across_store_reopen() {
             Some(old_hash),
             new_bytes,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(receipt.command_id, command);
     assert_eq!(receipt.new_hash, new_hash);
     let installed = store
-        .install_staged_write(&project_root, command, fence, &operation.as_ref())
+        .install_staged_write(&project_root, command, fence)
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(installed.new_hash, new_hash);
@@ -248,12 +247,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     };
     let estimated_command = CommandId::new();
     let estimated_receipt = store
-        .record_usage(
-            estimated_command,
-            estimated.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .record_usage(estimated_command, estimated.clone(), fence)
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
     store
@@ -279,38 +273,23 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
-        .record_usage(
-            CommandId::new(),
-            reported.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .record_usage(CommandId::new(), reported.clone(), fence)
         .unwrap();
     assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
 
     assert_eq!(
         store
-            .record_usage(estimated_command, estimated, fence, &operation.as_ref())
+            .record_usage(estimated_command, estimated, fence)
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
     assert!(matches!(
-        store.record_usage(
-            CommandId::new(),
-            reported.clone(),
-            newer_lease.fence,
-            &operation.as_ref(),
-        ),
+        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence,),
         Err(StoreError::WrongOwner)
     ));
     let duplicate = store
-        .record_usage(
-            CommandId::new(),
-            reported.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .record_usage(CommandId::new(), reported.clone(), fence)
         .unwrap();
     assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
@@ -322,7 +301,6 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded
             },
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -335,7 +313,6 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown
             },
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -346,22 +323,12 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(
-            CommandId::new(),
-            unknown.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .record_usage(CommandId::new(), unknown.clone(), fence)
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(
-                CommandId::new(),
-                unknown.clone(),
-                fence,
-                &operation.as_ref()
-            )
+            .record_usage(CommandId::new(), unknown.clone(), fence,)
             .unwrap()
             .first_cursor
             .is_none()
@@ -376,7 +343,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(
         store
-            .record_usage(CommandId::new(), unknown, fence, &operation.as_ref())
+            .record_usage(CommandId::new(), unknown, fence)
             .unwrap()
             .first_cursor
             .is_some()
@@ -468,14 +435,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
     };
 
     let receipt = store
-        .commit_transcript(
-            command,
-            run,
-            artifact.clone(),
-            1,
-            fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(command, run, artifact.clone(), 1, fence)
         .unwrap();
     assert!(receipt.first_cursor.is_some());
     assert_eq!(
@@ -522,20 +482,12 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             2,
             successor_fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::WrongOwner)
     ));
 
     let replayed = store
-        .commit_transcript(
-            command,
-            run,
-            artifact.clone(),
-            1,
-            fence,
-            &operation.as_ref(),
-        )
+        .commit_transcript(command, run, artifact.clone(), 1, fence)
         .unwrap();
     assert_eq!(replayed, receipt);
     assert!(matches!(
@@ -549,7 +501,6 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -564,7 +515,6 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -653,11 +603,10 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             "write_file",
             ContentHash::sha256(b"arguments"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
+        .mark_effect_dispatched(CommandId::new(), effect, fence)
         .unwrap();
 
     let active = store.recovery_snapshot(project).unwrap();
@@ -737,7 +686,6 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             "send_message",
             ContentHash::sha256(b"args"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -745,7 +693,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         .unwrap();
 
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence),
         Err(StoreError::InvalidTransition)
     ));
     let recovery = store.recovery_snapshot(project).unwrap();
@@ -798,21 +746,18 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         fence,
     };
     let first = store
-        .record_tool_call_not_dispatched(input(CommandId::new()), &operation.as_ref())
+        .record_tool_call_not_dispatched(input(CommandId::new()))
         .unwrap();
     let replay = store
-        .record_tool_call_not_dispatched(input(CommandId::new()), &operation.as_ref())
+        .record_tool_call_not_dispatched(input(CommandId::new()))
         .unwrap();
     assert_eq!(first.first_cursor, replay.first_cursor);
     assert_eq!(first.last_cursor, replay.last_cursor);
     assert!(matches!(
-        store.record_tool_call_not_dispatched(
-            RecordToolCallNotDispatchedInput {
-                outcome: ToolCallNoDispatchOutcome::Error,
-                ..input(CommandId::new())
-            },
-            &operation.as_ref(),
-        ),
+        store.record_tool_call_not_dispatched(RecordToolCallNotDispatchedInput {
+            outcome: ToolCallNoDispatchOutcome::Error,
+            ..input(CommandId::new())
+        },),
         Err(StoreError::ToolActivityConflict)
     ));
 
@@ -826,7 +771,6 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
             "project.write_file",
             ContentHash::sha256(b"arguments"),
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -1226,13 +1170,12 @@ fn staged_write_detects_human_edit_and_never_overwrites_it() {
             Some(ContentHash::sha256(b"old checkpoint")),
             new_bytes,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
 
     std::fs::write(&target, b"human edit").unwrap();
     let result = store
-        .install_staged_write(&project_root, command, fence, &operation.as_ref())
+        .install_staged_write(&project_root, command, fence)
         .unwrap();
 
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
@@ -1275,7 +1218,6 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
                 None,
                 bytes,
                 fence,
-                &operation.as_ref(),
             )
             .unwrap();
         let stage = project_root
@@ -1288,7 +1230,7 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
         }
 
         let result = store
-            .install_staged_write(&project_root, command, fence, &operation.as_ref())
+            .install_staged_write(&project_root, command, fence)
             .unwrap();
         assert_eq!(
             result.status,
@@ -1329,12 +1271,11 @@ fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root()
             None,
             bytes,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
 
     let result = store
-        .install_staged_write(&wrong_root, command, fence, &operation.as_ref())
+        .install_staged_write(&wrong_root, command, fence)
         .unwrap();
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
     assert_eq!(
@@ -1375,7 +1316,6 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
-            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));
@@ -1394,7 +1334,6 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
-            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));
