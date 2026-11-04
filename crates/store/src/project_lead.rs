@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 const LEAD_NAME: &str = "Lead";
-const LEAD_ROLE: &str = "lead";
+const OPERATOR_ROLE: &str = "operator";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -238,7 +238,7 @@ fn provision_lead(
                 new_seat.to_string(),
                 project.to_string(),
                 LEAD_NAME,
-                LEAD_ROLE,
+                OPERATOR_ROLE,
                 timestamp_text(created_at),
             ],
         )?;
@@ -258,7 +258,7 @@ fn provision_lead(
             DomainEvent::SeatCreated {
                 seat: new_seat,
                 name: LEAD_NAME.to_owned(),
-                role: LEAD_ROLE.to_owned(),
+                role: OPERATOR_ROLE.to_owned(),
             },
         )?;
         transaction.execute(
@@ -469,13 +469,13 @@ mod tests {
             roster
                 .seats
                 .iter()
-                .any(|seat| seat.id == lead && seat.role == LEAD_ROLE)
+                .any(|seat| seat.id == lead && seat.role == OPERATOR_ROLE)
         );
         assert!(
             roster
                 .seats
                 .iter()
-                .any(|seat| seat.id == restored && seat.role == LEAD_ROLE)
+                .any(|seat| seat.id == restored && seat.role == OPERATOR_ROLE)
         );
         assert_lead_starts_awake(&store, project, restored);
     }
