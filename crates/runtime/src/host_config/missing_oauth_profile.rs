@@ -62,13 +62,6 @@ impl Provider for MissingOAuthProfile {
         self.adapter.oauth_rate_limit_window_kinds(route)
     }
 
-    fn oauth_session_expires_at(
-        &self,
-        _: &Route,
-    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
-        Some(Box::pin(async { Ok(None) }))
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,

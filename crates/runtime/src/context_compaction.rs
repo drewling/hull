@@ -238,8 +238,6 @@ impl CompactionLimits {
 #[derive(Clone)]
 pub(super) struct CountRequest {
     pub adapter: Arc<dyn Provider>,
-    pub run: RunId,
-    pub attempt: AttemptId,
     pub route: Route,
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSchema>,
@@ -255,8 +253,6 @@ pub(super) async fn count_request_input(
 ) -> Result<Option<u32>, RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
     let request = ProviderRequest::new(
-        count.run,
-        count.attempt,
         count.route,
         count.messages,
         count.tools,
@@ -780,8 +776,6 @@ impl Runtime {
         let Some(request_tokens) = count_request_input(
             CountRequest {
                 adapter: adapter.clone(),
-                run,
-                attempt,
                 route: route.clone(),
                 messages: request_messages.clone(),
                 tools: Vec::new(),
@@ -1357,8 +1351,6 @@ mod tests {
             SplitRequest {
                 count: CountRequest {
                     adapter: Arc::new(CountingProvider { started: None }),
-                    run: RunId::new(),
-                    attempt: AttemptId::new(),
                     route,
                     messages: Vec::new(),
                     tools: Vec::new(),
@@ -1388,8 +1380,6 @@ mod tests {
                 adapter: Arc::new(CountingProvider {
                     started: Some(started.clone()),
                 }),
-                run: RunId::new(),
-                attempt: AttemptId::new(),
                 route: count_route(),
                 messages: vec![text_message("history")],
                 tools: Vec::new(),

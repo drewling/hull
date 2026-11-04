@@ -73,8 +73,8 @@ impl Runtime {
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
         let route_id = route.id.clone();
-        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
-            .with_effort(effort);
+        let request =
+            ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
         let stream: ProviderStream = tokio::select! {
             () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {

@@ -1,5 +1,5 @@
 use futures_util::Stream;
-use hull_core::{AttemptId, Message, RunId, TokenUsage, ToolSchema};
+use hull_core::{Message, TokenUsage, ToolSchema};
 use std::{error::Error as StdError, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -90,8 +90,6 @@ pub struct ProviderSearchResult {
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
 /// sensitive. The route's custom Debug implementation redacts its endpoint and credential.
 pub struct ProviderRequest {
-    run: RunId,
-    attempt: AttemptId,
     route: Route,
     messages: Vec<Message>,
     tools: Vec<ToolSchema>,
@@ -102,16 +100,12 @@ pub struct ProviderRequest {
 impl ProviderRequest {
     #[must_use]
     pub const fn new(
-        run: RunId,
-        attempt: AttemptId,
         route: Route,
         messages: Vec<Message>,
         tools: Vec<ToolSchema>,
         max_output_tokens: Option<u32>,
     ) -> Self {
         Self {
-            run,
-            attempt,
             route,
             messages,
             tools,
@@ -125,16 +119,6 @@ impl ProviderRequest {
     pub const fn with_effort(mut self, effort: Option<ProviderEffort>) -> Self {
         self.effort = effort;
         self
-    }
-
-    #[must_use]
-    pub const fn run(&self) -> RunId {
-        self.run
-    }
-
-    #[must_use]
-    pub const fn attempt(&self) -> AttemptId {
-        self.attempt
     }
 
     #[must_use]
@@ -598,15 +582,6 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// Returns `Some` only for an OAuth-backed route. `Ok(None)` means no saved session, while an
-    /// error means credential state could not be read and must not be treated as signed out.
-    fn oauth_session_expires_at(
-        &self,
-        _route: &Route,
-    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
-        None
-    }
-
     /// Counts the exact model input for a request when the provider offers a trusted preflight.
     ///
     /// Implementations without an exact provider-side counter fail closed. Callers must not
@@ -653,7 +628,7 @@ mod tests {
     use super::*;
     use crate::{CapabilityAvailability, Provider, ProviderEvent, ProviderRequest, ProviderStream};
     use futures_util::{StreamExt, stream};
-    use hull_core::{AttemptId, ProviderCallId, RunId};
+    use hull_core::ProviderCallId;
 
     struct ScriptedProvider;
 
@@ -709,14 +684,7 @@ mod tests {
             None,
             crate::RouteCapabilities::default(),
         );
-        let request = ProviderRequest::new(
-            RunId::new(),
-            AttemptId::new(),
-            route,
-            Vec::new(),
-            Vec::new(),
-            None,
-        );
+        let request = ProviderRequest::new(route, Vec::new(), Vec::new(), None);
         let mut events = ScriptedProvider
             .stream(request, CancellationToken::new())
             .await

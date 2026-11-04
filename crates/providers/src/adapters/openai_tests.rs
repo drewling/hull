@@ -5,8 +5,8 @@ use crate::{
 };
 use futures_util::StreamExt;
 use hull_core::{
-    AttemptId, ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role,
-    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, ToolSchema,
 };
 use serde_json::{Value, json};
 use std::{
@@ -42,14 +42,7 @@ fn route(endpoint: String, provider: &str) -> Route {
 }
 
 fn request(endpoint: String, provider: &str, messages: Vec<Message>) -> ProviderRequest {
-    ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        route(endpoint, provider),
-        messages,
-        Vec::new(),
-        Some(128),
-    )
+    ProviderRequest::new(route(endpoint, provider), messages, Vec::new(), Some(128))
 }
 
 #[test]
@@ -65,18 +58,6 @@ fn responses_request_maps_effort_and_output_cap() {
 
     assert_eq!(body["reasoning"]["effort"], "low");
     assert_eq!(body["max_output_tokens"], 128);
-}
-
-#[test]
-fn openai_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
-    assert_eq!(
-        super::map_openai_session_expiry_error(super::OpenAiSiwcError::KeychainDenied).to_string(),
-        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
-    );
-    assert_eq!(
-        super::map_openai_session_expiry_error(super::OpenAiSiwcError::Other).to_string(),
-        "provider credential state is unavailable"
-    );
 }
 
 #[test]
@@ -274,8 +255,6 @@ fn captured_body(request: &str) -> Value {
 #[test]
 fn siwc_responses_request_uses_instructions_without_system_input_or_output_cap() {
     let provider_request = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
         route("https://api.openai.com/v1".to_owned(), "openai"),
         vec![
             text(Role::System, "Hull-specific instruction"),
@@ -575,8 +554,6 @@ async fn openai_tool_wire_names_round_trip_without_aliasing() {
         Arc::new(FixtureCredentials),
     );
     let request = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
         route(endpoint, "openai"),
         vec![text(Role::User, "validate names")],
         vec![schema("a.b"), schema("hull_612e62")],
@@ -616,8 +593,6 @@ async fn empty_tool_arguments_complete_as_empty_object() {
     let stream = adapter
         .stream(
             ProviderRequest::new(
-                RunId::new(),
-                AttemptId::new(),
                 route(endpoint, "openai"),
                 vec![text(Role::User, "call")],
                 vec![ToolSchema {
@@ -658,8 +633,6 @@ async fn duplicate_response_call_ids_report_bounded_protocol_context() {
     let stream = adapter
         .stream(
             ProviderRequest::new(
-                RunId::new(),
-                AttemptId::new(),
                 route(endpoint, "openai"),
                 vec![text(Role::User, "hi")],
                 vec![schema("one"), schema("two")],

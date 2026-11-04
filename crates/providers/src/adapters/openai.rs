@@ -1,5 +1,5 @@
 use super::{
-    AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcError, OpenAiSiwcSessionManager,
+    AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager,
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
@@ -343,28 +343,6 @@ impl Provider for OpenAiAdapter {
             })
     }
 
-    fn oauth_session_expires_at(
-        &self,
-        route: &crate::Route,
-    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
-        let OpenAiCredentials::Siwc(sessions) = &self.credentials else {
-            return None;
-        };
-        if route.provider != self.provider_id
-            || route.endpoint().trim_end_matches('/') != self.base_url
-        {
-            return None;
-        }
-        let sessions = Arc::clone(sessions);
-        let credential_ref = route.credential.clone()?;
-        Some(Box::pin(async move {
-            sessions
-                .session_expires_at(&credential_ref)
-                .await
-                .map_err(map_openai_session_expiry_error)
-        }))
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
@@ -658,15 +636,6 @@ mod native_search_tests {
         assert_eq!(results[0].url, "https://example.com/1");
         assert_eq!(results[0].snippet, "AI-generated summary: One summary");
     }
-}
-
-fn map_openai_session_expiry_error(source: OpenAiSiwcError) -> ProviderError {
-    let class = if source.is_keychain_denied() {
-        ProviderErrorClass::KeychainAccessDenied
-    } else {
-        ProviderErrorClass::CredentialStateUnavailable
-    };
-    ProviderError::with_source(class, source)
 }
 
 fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {

@@ -1,8 +1,6 @@
 use super::*;
 
-struct OAuthUsageProvider {
-    session_status_reads: Arc<AtomicUsize>,
-}
+struct OAuthUsageProvider;
 
 impl Provider for OAuthUsageProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
@@ -14,20 +12,6 @@ impl Provider for OAuthUsageProvider {
             .credential
             .as_ref()
             .map(|_| vec![RateLimitWindowKind::Requests, RateLimitWindowKind::Tokens])
-    }
-
-    fn oauth_session_expires_at(
-        &self,
-        route: &Route,
-    ) -> Option<ProviderFuture<'_, Result<Option<u64>, ProviderError>>> {
-        self.session_status_reads.fetch_add(1, Ordering::SeqCst);
-        let signed_in = route
-            .credential
-            .as_ref()
-            .is_some_and(|reference| reference.as_str() == "signed-in");
-        Some(Box::pin(
-            async move { Ok(signed_in.then_some(1_900_000_000)) },
-        ))
     }
 
     fn stream(
@@ -68,10 +52,7 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
     let provider_id = ProviderId::from("openai");
     let route = usage_test_route("signed-in", "signed-in");
     let routes = vec![route.clone()];
-    let session_status_reads = Arc::new(AtomicUsize::new(0));
-    let adapter = Arc::new(OAuthUsageProvider {
-        session_status_reads: session_status_reads.clone(),
-    });
+    let adapter = Arc::new(OAuthUsageProvider);
     let runtime = Runtime::new(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -85,7 +66,6 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
     .unwrap();
 
     let before = runtime.provider_usage_snapshot().unwrap();
-    assert_eq!(session_status_reads.load(Ordering::SeqCst), 0);
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].plan_name, None);
     assert_eq!(before[0].windows[0].label, "request rate limit");
@@ -111,7 +91,6 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
     assert!(result.is_ok(), "provider turn should complete");
 
     let after = runtime.provider_usage_snapshot().unwrap();
-    assert_eq!(session_status_reads.load(Ordering::SeqCst), 0);
     assert_eq!(after[0].windows[0].used_fraction, Some(0.25));
     assert_eq!(
         after[0].windows[0].resets_at_unix_seconds,

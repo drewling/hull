@@ -53,7 +53,6 @@ struct CompactionPrefixInput<'a> {
     cancellation: &'a CancellationToken,
     route: &'a crate::Route,
     adapter: Arc<dyn Provider>,
-    source: &'a ManualContextCheckpointSourceSnapshot,
     history: Vec<Message>,
     limits: CompactionLimits,
     effort: Option<ProviderEffort>,
@@ -266,7 +265,6 @@ impl Runtime {
                 cancellation: &input.cancellation,
                 route: &route,
                 adapter: adapter.clone(),
-                source: &source,
                 history,
                 limits,
                 effort: input.effort,
@@ -334,8 +332,6 @@ impl Runtime {
             SplitRequest {
                 count: CountRequest {
                     adapter: input.adapter,
-                    run: input.source.source_run(),
-                    attempt: input.source.source_attempt(),
                     route: input.route.clone(),
                     messages: Vec::new(),
                     tools: Vec::new(),

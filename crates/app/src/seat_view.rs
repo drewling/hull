@@ -1072,7 +1072,7 @@ mod tests {
         SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
     };
     use std::sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     };
     use std::{cell::RefCell, rc::Rc};
@@ -1243,19 +1243,18 @@ mod tests {
         started: Arc<Notify>,
         release: Arc<Notify>,
         calls: Arc<AtomicUsize>,
-        cancelled_runs: Arc<Mutex<Vec<RunId>>>,
+        cancelled_streams: Arc<AtomicUsize>,
     }
 
     struct GatedStreamDrop {
-        run: RunId,
-        cancelled_runs: Arc<Mutex<Vec<RunId>>>,
+        cancelled_streams: Arc<AtomicUsize>,
         completed: bool,
     }
 
     impl Drop for GatedStreamDrop {
         fn drop(&mut self) {
             if !self.completed {
-                self.cancelled_runs.lock().unwrap().push(self.run);
+                self.cancelled_streams.fetch_add(1, Ordering::SeqCst);
             }
         }
     }
@@ -1267,14 +1266,13 @@ mod tests {
 
         fn stream(
             &self,
-            request: ProviderRequest,
+            _request: ProviderRequest,
             _cancellation: CancellationToken,
         ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
             let started = self.started.clone();
             let release = self.release.clone();
             let calls = self.calls.clone();
-            let cancelled_runs = self.cancelled_runs.clone();
-            let run = request.run();
+            let cancelled_streams = self.cancelled_streams.clone();
             Box::pin(async move {
                 if calls.fetch_add(1, Ordering::SeqCst) == 1 {
                     Ok(Box::pin(stream::iter(vec![
@@ -1286,8 +1284,7 @@ mod tests {
                         stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
                     let completion = stream::once(async move {
                         let mut stream_drop = GatedStreamDrop {
-                            run,
-                            cancelled_runs,
+                            cancelled_streams,
                             completed: false,
                         };
                         started.notify_one();
@@ -1340,7 +1337,7 @@ mod tests {
         let provider_calls = Arc::new(AtomicUsize::new(0));
         let provider_started = Arc::new(Notify::new());
         let provider_release = Arc::new(Notify::new());
-        let cancelled_runs = Arc::new(Mutex::new(Vec::new()));
+        let cancelled_streams = Arc::new(AtomicUsize::new(0));
         let store = Store::open(&database).unwrap();
         let runtime = Runtime::new(
             store.clone(),
@@ -1353,7 +1350,7 @@ mod tests {
                     started: provider_started.clone(),
                     release: provider_release.clone(),
                     calls: provider_calls.clone(),
-                    cancelled_runs: cancelled_runs.clone(),
+                    cancelled_streams: cancelled_streams.clone(),
                 }),
             }],
         )
@@ -1725,12 +1722,12 @@ mod tests {
             .expect("an active seat run exposes its Stop control");
         test_cx.simulate_click(stop_bounds.center(), Modifiers::default());
         test_cx
-            .condition(&view, |_, _| cancelled_runs.lock().unwrap().contains(&run))
+            .condition(&view, |_, _| cancelled_streams.load(Ordering::SeqCst) == 1)
             .await;
         assert_eq!(
-            *cancelled_runs.lock().unwrap(),
-            vec![run],
-            "Stop cancels only the active RunId"
+            cancelled_streams.load(Ordering::SeqCst),
+            1,
+            "Stop cancels the active provider stream"
         );
         assert!(tokio_runtime.block_on(initial_generate).unwrap().is_err());
         let stopped = tokio_runtime
