@@ -408,14 +408,12 @@ mod tests {
                 source_revision: Some(source_revision.clone()),
             })
             .unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "completed-outcome-landing-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -424,7 +422,6 @@ mod tests {
             .begin_run(
                 CommandId::new(),
                 RunContext::new(run, task, scope, fence, vec![source_revision.clone()]),
-                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -441,12 +438,11 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
-                &operation_ref,
             )
             .unwrap();
         let completion_command_id = CommandId::new();
         let completion = store
-            .declare_work_completed_with_permit(
+            .declare_work_completed(
                 completion_command_id,
                 task,
                 item,
@@ -456,7 +452,6 @@ mod tests {
                 fence,
                 "Done".into(),
                 Vec::new(),
-                &operation_ref,
             )
             .unwrap();
         assert_eq!(completion.command_id, completion_command_id);
