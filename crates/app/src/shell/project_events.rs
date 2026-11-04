@@ -613,24 +613,13 @@ impl AppShell {
             self.seat_view_dto = Some(seat);
         }
 
-        let selected_run = self.selected_index.and_then(|index| {
-            let selected_id = self.snapshot.seats.get(index)?.id.as_str();
-            self.runtime_seats
-                .iter()
-                .find(|seat| seat.seat.to_string() == selected_id)
-                .and_then(|seat| match seat.current_run {
-                    ViewAvailability::Available(Some(run)) => Some(run),
-                    _ => None,
-                })
-        });
-        let selected_transcript_changed = selected_run.is_some_and(|run| {
-            projection.page.events.iter().any(|envelope| {
-                matches!(
-                    &envelope.event,
-                    hull_core::DomainEvent::TranscriptCommitted { run: committed, .. }
-                        if *committed == run
-                )
-            })
+        // Any commit may be this seat's: a run that starts and finishes between two snapshots
+        // has no current run to match, and its entries must still replace "No transcript entries".
+        let selected_transcript_changed = projection.page.events.iter().any(|envelope| {
+            matches!(
+                &envelope.event,
+                hull_core::DomainEvent::TranscriptCommitted { .. }
+            )
         });
         if selected_transcript_changed
             && let (Some(target), Some(view)) = (self.seat_view_target, self.seat_view.as_ref())
