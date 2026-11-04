@@ -1635,12 +1635,9 @@ mod tests {
         );
 
         assert!(matches!(result, Err(StoreError::StaleFence)));
-        assert!(
-            running
-                .store
-                .transcripts_for_run(running.run)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            running.store.transcripts_for_run(running.run).unwrap(),
+            Vec::new()
         );
     }
 }
