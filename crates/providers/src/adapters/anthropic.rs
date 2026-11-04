@@ -144,40 +144,6 @@ impl AnthropicAdapter {
         }
     }
 
-    /// Creates an adapter using Hull's validated Anthropic subscription session.
-    #[must_use]
-    pub fn with_subscription_oauth(
-        provider_id: ProviderId,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            API_BASE_URL,
-            AnthropicCredentials::Subscription(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            Some(DEFAULT_IDLE_TIMEOUT),
-        )
-    }
-
-    /// Creates a subscription OAuth adapter with an optional per-read idle timeout.
-    ///
-    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
-    /// remain active.
-    #[must_use]
-    pub fn with_subscription_oauth_and_idle_timeout(
-        provider_id: ProviderId,
-        sessions: Arc<AnthropicOAuthSessionManager>,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
-        Self::with_optional_oauth_timeouts(
-            provider_id,
-            API_BASE_URL,
-            AnthropicCredentials::Subscription(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            idle_timeout,
-        )
-    }
-
     /// Creates a subscription OAuth adapter with configured connection and optional read-idle timeouts.
     #[must_use]
     pub fn with_subscription_oauth_and_timeouts(
