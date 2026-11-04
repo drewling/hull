@@ -854,8 +854,10 @@ pub(super) fn rail_seat_row(
     let initial = name
         .chars()
         .find(|character| character.is_alphanumeric())
-        .map(|character| character.to_uppercase().collect::<String>())
-        .unwrap_or_else(|| "?".to_owned());
+        .map_or_else(
+            || "?".to_owned(),
+            |character| character.to_uppercase().collect::<String>(),
+        );
     let seat_label = format!("{name}, {} status", status.label().to_lowercase());
     HullRow::new(("seat-rail", index), &theme)
         .selected(selected || keyboard_focused)
