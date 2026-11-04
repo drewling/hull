@@ -20,3 +20,4 @@ Second CLI run (3 Nov 2026, staging `ed4675167`, `hull` built 10:55 CST, Haiku l
 - Manual `/compact` ran no `PreCompact` hook (no mark written) though a checkpoint was stored. This matches the open manual-PreCompact item above. Automatic PreCompact was not run.
 - Not run: app path, cancellation. Boxes stay open.
 
+Running App run (3 Nov 2026, staging `3166add37`, `hull-app` 16:48 CST, Haiku low, scratch store, project `hooks.json`): a `PreToolUse` hook exiting 2 on `project.write_file` ran once, the file was not created, no write effect was recorded and the transcript showed "Tool denied: tool use was blocked by a configured hook". The Lead explained the block honestly but said the error gave no reason, so the hook's stderr text does not reach the model. Not run in the App: Stop, PreCompact, failing or timed-out hooks. Boxes stay open.

@@ -1,23 +1,26 @@
 name: Rust CI
 
-# Development phase: PRs get a fast fmt check only. Clippy and tests run locally
-# per the mission process, or here on demand via workflow_dispatch (full=true).
-# Push-to-main runs are off: they duplicated the PR run on a cold build.
+# PRs get a fast fmt check. Every push to staging runs fmt, Clippy and tests on
+# the new head. Red files a rig queue item to the author seat of each PR that
+# landed since main. Green fast-forwards main to the exact SHA that was tested.
+# workflow_dispatch reruns the full check by hand (no promotion).
 on:
   pull_request:
+  push:
+    branches: [staging]
   workflow_dispatch:
-    inputs:
-      full:
-        description: "Also run clippy and tests"
-        type: boolean
-        default: true
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A newer PR push replaces the old PR run. Staging runs wait their turn so a
+  # busy day never cancels the run that would promote main.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   rust:
@@ -31,28 +34,46 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       # The setup-rust-toolchain action runs `brew install bash` on macOS, which
-      # fails on a self-hosted Mac. Use the runner's own rustup instead. Each job
-      # still gets a fresh checkout, and target/ is cleaned per job by checkout.
+      # fails on a self-hosted Mac. Use the runner's own rustup instead. sccache
+      # (brew) is the rustc wrapper from .cargo/config.toml.
       - name: Install Rust (rust-toolchain.toml)
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           rustup show active-toolchain || rustup toolchain install
-          rustc --version && cargo --version
+          rustc --version && cargo --version && sccache --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        if: github.event_name == 'workflow_dispatch' && inputs.full
+        if: github.event_name != 'pull_request'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        if: github.event_name == 'workflow_dispatch' && inputs.full
+        if: github.event_name != 'pull_request'
         run: |
-          cargo test --locked --workspace --all-targets
-          cargo test --locked --workspace --doc
+          set -o pipefail
+          { cargo test --locked --workspace --all-targets
+            cargo test --locked --workspace --doc; } 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Promote main to the tested commit
+        if: github.event_name == 'push'
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor origin/main "$GITHUB_SHA"
+          git push origin "$GITHUB_SHA:refs/heads/main"
+
+      - name: Tell main-lead the run failed
+        if: failure() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL" "$RUNNER_TEMP/test.log"

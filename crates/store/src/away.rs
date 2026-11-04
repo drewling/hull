@@ -5,10 +5,7 @@ use hull_core::{
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashSet;
 
-use crate::{
-    CommitReceipt, Store, StoreError, append_event_with_scope, payload_hash, replay_receipt,
-    save_receipt,
-};
+use crate::{CommitReceipt, Store, StoreError, append_event_with_scope};
 
 // The previous bounded scan admitted any single event up to its 32 MiB total byte ceiling.
 // Keep that compatibility bound while streaming an otherwise unbounded journal.
@@ -29,30 +26,18 @@ impl Store {
         })
     }
 
-    /// Sets app-wide presence with replay-safe command identity and optimistic revision checking.
+    /// Sets app-wide presence with optimistic revision checking.
     ///
     /// # Errors
-    /// Returns an error if authorization, replay, revision, interval, or journal validation fails.
+    /// Returns an error if authorization, revision, interval, or journal validation fails.
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "The owned presence command is the Store's immutable input and is consumed by its receipt and persistence path."
+        reason = "The owned presence command is consumed by the Store's transactional event write."
     )]
     pub fn set_presence(&self, input: SetPresenceInput) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash(
-            "set_presence",
-            &(
-                input.actor,
-                input.expected_revision,
-                input.mode,
-                input.interval,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             if input.actor != Actor::User {
                 return Err(StoreError::PresenceNotAuthorized);
             }
@@ -91,7 +76,6 @@ impl Store {
                     task: None,
                     queue_item: None,
                 };
-                save_receipt(&transaction, &hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             };
@@ -125,7 +109,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -296,7 +279,7 @@ mod tests {
     use rusqlite::params;
 
     #[test]
-    fn presence_transitions_replay_exactly_and_survive_reopen() {
+    fn presence_transitions_are_revisioned_and_survive_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("presence.sqlite3");
         let store = Store::open(&path).unwrap();
@@ -312,7 +295,6 @@ mod tests {
             interval: Some(interval),
         };
         let first_receipt = store.set_presence(start).unwrap();
-        assert_eq!(store.set_presence(start).unwrap(), first_receipt);
         assert!(first_receipt.first_cursor.is_some());
         assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
         let away_noop = store
@@ -347,7 +329,6 @@ mod tests {
             interval: Some(interval),
         };
         let return_receipt = store.set_presence(returned).unwrap();
-        assert_eq!(store.set_presence(returned).unwrap(), return_receipt);
         assert_eq!(store.away_policy().unwrap().revision.get(), 3);
         drop(store);
 
@@ -359,17 +340,6 @@ mod tests {
             saved.ended.unwrap().end_cursor,
             return_receipt.first_cursor.unwrap()
         );
-        assert!(matches!(reopened.set_presence(start), Ok(receipt) if receipt == first_receipt));
-        assert!(matches!(
-            reopened.set_presence(SetPresenceInput {
-                command_id: start.command_id,
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Present,
-                interval: None,
-            }),
-            Err(StoreError::CommandPayloadConflict)
-        ));
     }
 
     #[test]

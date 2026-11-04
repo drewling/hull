@@ -1,0 +1,18 @@
+#!/bin/sh
+# Red staging run: file one rig queue item to main-lead with the run URL, the
+# head commit author and the failing tests. Main-lead routes it.
+# Usage: ci-notify-red <sha> <run-url> [test-log]
+set -u
+sha=$1
+url=$2
+log=${3:-}
+export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
+
+author=$(git log -1 --format='%an' "$sha")
+failed=
+[ -n "$log" ] && [ -f "$log" ] && failed=$(grep -E '^test .* FAILED' "$log" | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
+[ -n "$failed" ] || failed="none found in the test log (fmt, Clippy or build failed)"
+
+rig queue create --source review-reviewer@hull --destination main-lead@hull \
+    --summary "Staging is red at ${sha%"${sha#????????}"}" \
+    --body "Staging run on ${sha} failed: ${url}. Head commit author: ${author}. Failing tests: ${failed}. Main stays at its last green commit until a run passes."
