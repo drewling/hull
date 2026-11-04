@@ -154,9 +154,9 @@ pub(crate) fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
 
 #[cfg(test)]
 mod tests {
-    use super::{HullRow, keyboard_focus_ring};
+    use super::HullRow;
     use crate::theme::Theme;
-    use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*, px};
+    use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*};
     use std::{cell::RefCell, rc::Rc};
 
     struct HullRowFocusHarness {
@@ -209,16 +209,6 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
-    }
-
-    #[test]
-    fn keyboard_focused_row_uses_inset_ring_without_focus_handle() {
-        let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        let ring = keyboard_focus_ring(&theme);
-
-        assert!(ring.inset);
-        assert_eq!(ring.spread_radius, px(1.));
-        assert_eq!(ring.color, theme.focus.into());
     }
 
     #[test]

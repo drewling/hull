@@ -148,8 +148,20 @@ fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
         CliCommand::Pipe {
             prompt: Some("summarize".into()),
             output_format: PipeOutputFormat::StreamJson,
+            verbose: false,
         }
     );
+    assert_eq!(
+        parse_args(&["-p".into(), "-v".into(), "summarize".into()])
+            .unwrap()
+            .command,
+        CliCommand::Pipe {
+            prompt: Some("summarize".into()),
+            output_format: PipeOutputFormat::Text,
+            verbose: true,
+        }
+    );
+    assert!(parse_args(&["-p".into(), "-v".into(), "-v".into()]).is_err());
     assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
 }
 
