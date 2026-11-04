@@ -57,6 +57,19 @@ Tab order: Name, Goal, Done condition (mission only), Mode chip, Project, Seat, 
 
 Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. product-partner approved (05:10Z) the chip names and menu lines, both prompts, validation lines, "Project lead" and the chip tooltip, with the helper, toast and failure rewritten as above. Still proposals: the Name input copy, and the derived Name, locked Project lead and hidden Schedule behaviours. Full list: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Create mission (⌘↵)", "Mission created: {name}", "Could not create the mission. Try again.", "Project lead", "Choose how to start this work".
 
+## Model chip: loading and unavailable
+
+Seen on a fresh store: "Loading model…" plus a status line for 10 s or more, then "Saved model unavailable" with no reason or next step, and the composer jumps when it resolves.
+
+- **One footprint.** The chip row and the status line each keep their height in every state. Resolving never moves the field, the chip row or Send. Chip width is fixed to the longest label, "Saved model unavailable", or the label truncates with an ellipsis at that width.
+- **Loading.** Chip reads "Loading model…" with a small spinner in place of the icon and no chevron. The status line is empty, not "Loading saved model selection…". Send stays enabled only if a model is already chosen.
+- **Unavailable.** Chip uses `status_warning` text and border, warning icon, label "Saved model unavailable", no chevron. The status line says why in one short sentence ("No signed-in provider for this model."). An outlined "Sign in" button sits next to the chip and opens Settings > Providers. Send is disabled with the tooltip "Choose a model first".
+- **Available.** Chip is the normal outline with a chevron and opens the model menu.
+- **Chevron rule.** A chevron means the chip opens something. Loading and unavailable never show one.
+- **Keyboard.** The unavailable chip and "Sign in" are Tab stops. Enter on "Sign in" opens Settings and returns focus to the chip row when Settings closes.
+- **Both themes.** Warning styling uses existing tokens only. Check the warning text clears 4.5:1 on the composer surface in light.
+- **Not allowed.** No toast, no modal, no tokens or route IDs in the reason line.
+
 ## Frames needed (core-qa or ui-impl-2 only)
 
 Window-only, one head sha: Ad-hoc, Defined with both fields, Open-ended with helper, the mode menu open, blank-Done validation, create failed, narrow (about 700 px), light and dark for the first three.
