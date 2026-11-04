@@ -126,6 +126,31 @@ fn is_prompt_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }
 
+fn expand_registered_prompt_command(
+    registry: &hull_runtime::commands::CommandRegistry,
+    original_message: &str,
+) -> Result<Option<hull_runtime::commands::ExpandedCommand>, String> {
+    use hull_runtime::commands::{CommandError, CommandKind};
+
+    let Ok(Some(invocation)) = registry.parse(original_message) else {
+        return Ok(None);
+    };
+    if invocation.entry.kind == CommandKind::BuiltIn {
+        return Ok(None);
+    }
+    registry
+        .expand(&invocation, registry.project_root())
+        .map(Some)
+        .map_err(|error| match error {
+            CommandError::NotFound => {
+                "That command is not available. Check its name and project command files."
+                    .to_owned()
+            }
+            _ => "The command could not be loaded. Check its file and any referenced project files, then try again."
+                .to_owned(),
+        })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSelection {
     project: ProjectId,
@@ -823,7 +848,9 @@ impl RuntimeProjectData {
         text: String,
     ) -> Result<SeatMessageResult, String> {
         let instruction = if is_prompt_command(&text) {
-            Some(self.expand_prompt_command(&text).await?.instruction_layer)
+            let registry = self.discover_commands().await?;
+            expand_registered_prompt_command(&registry, &text)?
+                .map(|command| command.instruction_layer)
         } else {
             None
         };

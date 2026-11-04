@@ -2,7 +2,7 @@ use self::fixtures::ComposerStartFixture;
 use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, RuntimeHost,
-    is_prompt_command, message_blocks, routine_target_guidance,
+    expand_registered_prompt_command, is_prompt_command, message_blocks, routine_target_guidance,
 };
 use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
@@ -40,6 +40,69 @@ fn seat_prompt_command_expansion_precedes_the_preserved_invocation() {
             },
         ]
     );
+}
+
+#[test]
+fn built_in_slash_commands_and_path_like_text_skip_prompt_expansion() {
+    let registry = hull_runtime::commands::CommandRegistry::discover(
+        None,
+        None,
+        &hull_runtime::skills::SkillRegistry::default(),
+    );
+
+    for invocation in ["/compact", "/compact-retry saved-id", "/compact-saved"] {
+        assert_eq!(
+            expand_registered_prompt_command(&registry, invocation).unwrap(),
+            None,
+            "{invocation} should reach seat-message built-in handling"
+        );
+    }
+    assert_eq!(
+        expand_registered_prompt_command(&registry, "/Users/x/file.rs look").unwrap(),
+        None,
+        "path-like slash text should remain an ordinary seat message"
+    );
+}
+
+#[test]
+fn compact_message_reaches_local_compaction_handler() {
+    let fixture = ComposerStartFixture::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project: fixture.project,
+            seat: fixture.owner,
+            name: "Compact test".into(),
+            role: "worker".into(),
+        }))
+        .unwrap();
+
+    let mut seat = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .next()
+        .expect("the compact test seat is available");
+    seat.generation = ViewAvailability::Unavailable;
+
+    let result = fixture
+        .executor
+        .block_on(fixture.data.send_seat_message(seat, "/compact".into()));
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+
+    match result {
+        Err(error) => assert_eq!(
+            error,
+            "Seat generation is unavailable. Refresh and try again."
+        ),
+        Ok(_) => panic!("/compact should reach the local compaction handler"),
+    }
 }
 
 #[path = "fixtures.rs"]
