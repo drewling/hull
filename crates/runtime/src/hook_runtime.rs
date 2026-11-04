@@ -28,6 +28,38 @@ struct PreparedHookInvocation {
     stdin: String,
 }
 
+fn hook_failure_detail(outcome: &ToolOutcome, parse_error: &str) -> String {
+    let (status, stderr) = match outcome {
+        ToolOutcome::Error { code, message } => {
+            let status = message
+                .lines()
+                .find_map(|line| line.strip_prefix("exit_status: "))
+                .map_or_else(
+                    || code.as_str().to_owned(),
+                    |status| format!("exit {status}"),
+                );
+            let stderr = message
+                .lines()
+                .skip_while(|line| *line != "stderr:")
+                .skip(1)
+                .find(|line| !line.trim().is_empty());
+            (status, stderr)
+        }
+        ToolOutcome::Success { .. } => ("exit 0".to_owned(), None),
+        ToolOutcome::Denied { reason } => ("denied".to_owned(), Some(reason.as_str())),
+        ToolOutcome::Unknown { reason } => ("status unknown".to_owned(), Some(reason.as_str())),
+        ToolOutcome::Cancelled => ("cancelled".to_owned(), None),
+    };
+    let stderr = stderr
+        .map(hooks::redact_sensitive_text)
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.chars().take(240).collect::<String>());
+    match stderr {
+        Some(stderr) => format!("{status}; stderr: {stderr}; {parse_error}"),
+        None => format!("{status}; {parse_error}"),
+    }
+}
+
 impl Runtime {
     async fn load_hook_config(
         &self,
@@ -187,8 +219,8 @@ impl Runtime {
         let mut contexts = Vec::new();
         let mut veto = None;
         for handler in handlers {
-            let (mut messages, outcome) = self
-                .execute_hook_handler(
+            let (mut messages, outcome, decision) = self
+                .execute_hook_handler_with_output(
                     HookExecutionSpec {
                         paths: &paths,
                         handler: &handler,
@@ -199,14 +231,15 @@ impl Runtime {
                     },
                     &mut sequence,
                     cancellation.clone(),
+                    hooks::user_prompt_submit_decision,
                 )
                 .await?;
             transcript.append(&mut messages);
-            match hooks::user_prompt_submit_decision(&outcome) {
+            match decision {
                 Ok(hooks::BeforeDispatchDecision::Continue {
                     additional_context: Some(text),
                 }) => {
-                    contexts.push(hooks::redact_sensitive_text(&text));
+                    contexts.push(text);
                 }
                 Ok(
                     hooks::BeforeDispatchDecision::Continue {
@@ -219,7 +252,8 @@ impl Runtime {
                     break;
                 }
                 Err(reason) => {
-                    let diagnostic = hook_diagnostic_message(handler.source.label(), reason);
+                    let failure = hook_failure_detail(&outcome, reason);
+                    let diagnostic = hook_diagnostic_message(handler.source.label(), &failure);
                     sequence = sequence.saturating_add(1);
                     self.persist_transcript(
                         context.scope.project(),
@@ -240,7 +274,7 @@ impl Runtime {
                         operation,
                     )
                     .await?;
-                    return Err(RuntimeError::HookFailed);
+                    return Err(RuntimeError::HookFailed(failure));
                 }
             }
         }
