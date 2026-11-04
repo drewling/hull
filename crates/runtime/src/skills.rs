@@ -17,7 +17,6 @@ use thiserror::Error;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const MAX_FRONTMATTER_BYTES: usize = 16 * 1024;
 const MAX_SKILL_BODY_BYTES: u64 = 256 * 1024;
-const MAX_RESOURCE_BYTES: u64 = 64 * 1024;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 const MAX_INDEX_DESCRIPTION_CHARS: usize = 320;
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
@@ -89,10 +88,6 @@ pub enum SkillLoadError {
     Changed,
     #[error("skill content could not be read")]
     Read(#[source] std::io::Error),
-    #[error("supporting resource is outside the skill directory")]
-    ResourceOutsideSkill,
-    #[error("supporting resource could not be read")]
-    ResourceRead(#[source] std::io::Error),
 }
 
 #[derive(Debug)]
@@ -327,59 +322,6 @@ impl SkillRegistry {
             return Err(SkillLoadError::NotFound);
         }
         self.load(name)
-    }
-
-    /// Reads a resource relative to a skill directory, refusing absolute paths and symlink escapes.
-    ///
-    /// # Errors
-    /// Returns [`SkillLoadError`] when the skill is absent or the resource is unsafe, unreadable,
-    /// or larger than the resource limit.
-    pub fn load_resource(
-        &self,
-        name: &str,
-        relative_path: impl AsRef<Path>,
-    ) -> Result<String, SkillLoadError> {
-        let metadata = self
-            .entries
-            .iter()
-            .find(|entry| entry.name == name)
-            .ok_or(SkillLoadError::NotFound)?;
-        let relative_path = relative_path.as_ref();
-        if relative_path.as_os_str().is_empty()
-            || relative_path.is_absolute()
-            || relative_path.components().any(|component| {
-                matches!(
-                    component,
-                    std::path::Component::ParentDir | std::path::Component::RootDir
-                )
-            })
-        {
-            return Err(SkillLoadError::ResourceOutsideSkill);
-        }
-        let skill_dir = metadata
-            .source
-            .parent()
-            .ok_or(SkillLoadError::ResourceOutsideSkill)?;
-        let skills_root = skill_dir
-            .parent()
-            .ok_or(SkillLoadError::ResourceOutsideSkill)?;
-        let canonical_root = fs::canonicalize(skills_root).map_err(SkillLoadError::ResourceRead)?;
-        let canonical_dir = fs::canonicalize(skill_dir).map_err(SkillLoadError::ResourceRead)?;
-        if !canonical_dir.starts_with(&canonical_root) {
-            return Err(SkillLoadError::ResourceOutsideSkill);
-        }
-        let candidate = fs::canonicalize(skill_dir.join(relative_path))
-            .map_err(SkillLoadError::ResourceRead)?;
-        if !candidate.starts_with(&canonical_dir) {
-            return Err(SkillLoadError::ResourceOutsideSkill);
-        }
-        let file_metadata = fs::metadata(&candidate).map_err(SkillLoadError::ResourceRead)?;
-        if !file_metadata.is_file() || file_metadata.len() > MAX_RESOURCE_BYTES {
-            return Err(SkillLoadError::ResourceOutsideSkill);
-        }
-        read_bounded_text(&candidate, MAX_RESOURCE_BYTES)
-            .map_err(SkillLoadError::ResourceRead)?
-            .ok_or(SkillLoadError::ResourceOutsideSkill)
     }
 }
 
@@ -850,14 +792,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(registry.load("inspect").unwrap().body, "refreshed body");
-        assert_eq!(
-            registry.load_resource("inspect", "reference.md").unwrap(),
-            "supporting reference"
-        );
-        assert!(matches!(
-            registry.load_resource("inspect", "../../outside.md"),
-            Err(SkillLoadError::ResourceOutsideSkill)
-        ));
     }
 
     #[test]
@@ -900,11 +834,6 @@ mod tests {
         .unwrap();
         let registry = SkillRegistry::discover(Some(&project), None);
         std::os::unix::fs::symlink(&outside, skill_dir.join("reference.md")).unwrap();
-
-        assert!(matches!(
-            registry.load_resource("inspect", "reference.md"),
-            Err(SkillLoadError::ResourceOutsideSkill)
-        ));
 
         fs::remove_file(&skill_file).unwrap();
         std::os::unix::fs::symlink(&outside, &skill_file).unwrap();
