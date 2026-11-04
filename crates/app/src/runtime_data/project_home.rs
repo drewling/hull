@@ -8,7 +8,9 @@ use super::{
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_runtime::{ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot};
+use hull_runtime::{
+    ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot, WorkSnapshot,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -39,6 +41,29 @@ pub(crate) struct ProjectHomeTodo {
 }
 
 impl RuntimeProjectData {
+    /// Reads a durable work record through Runtime for project work details.
+    pub async fn work_snapshot(
+        &self,
+        task: hull_core::TaskId,
+    ) -> Result<WorkSnapshot, ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .work_snapshot(project, task, 100)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
     pub async fn load_project_home(
