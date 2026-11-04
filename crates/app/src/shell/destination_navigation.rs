@@ -156,7 +156,7 @@ impl AppShell {
 
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
-            self.new_work_notice = Some("Connect to Runtime to view routines".to_owned());
+            self.new_work_notice = Some("Connect Hull to view routines".to_owned());
             cx.notify();
             return;
         };
@@ -181,7 +181,7 @@ impl AppShell {
     pub(super) fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
             self.new_work_notice =
-                Some("Connect to Runtime to view what Hull has learned".to_owned());
+                Some("Connect Hull to view what it has learned".to_owned());
             cx.notify();
             return;
         };
