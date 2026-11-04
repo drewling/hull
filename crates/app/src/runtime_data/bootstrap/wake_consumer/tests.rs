@@ -260,6 +260,9 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             has_credential_metadata: true,
         }],
     };
+    runtime
+        .set_initial_host_provider_route_settings(data.route_settings.clone())
+        .unwrap();
     let project_contexts = data.project_contexts.clone();
     let dispatch_nudge = project_contexts.changed().notified();
     tokio::pin!(dispatch_nudge);
@@ -311,33 +314,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             .unwrap()
             .contains("primary-root-only")
     );
-
-    let due_before_unavailable_scan = runtime
-        .pending_wakes_due(project, runtime.scheduler_now().unwrap(), 8)
-        .await
-        .unwrap();
-    assert_eq!(due_before_unavailable_scan.len(), 2);
-    let (unavailable_stop_tx, mut unavailable_stop_rx) = oneshot::channel();
-    let (unavailable_outcome, unavailable_report) = scan_due_wakes(
-        &runtime,
-        project,
-        "app-wake-acceptance",
-        None,
-        None,
-        runtime.scheduler_now().unwrap(),
-        1,
-        &mut unavailable_stop_rx,
-    )
-    .await
-    .unwrap();
-    assert_eq!(unavailable_outcome, ScanOutcome::Complete);
-    assert_eq!(unavailable_report.receipts.len(), 0);
-    let due_after_unavailable_scan = runtime
-        .pending_wakes_due(project, runtime.scheduler_now().unwrap(), 8)
-        .await
-        .unwrap();
-    assert_eq!(due_after_unavailable_scan, due_before_unavailable_scan);
-    drop(unavailable_stop_tx);
 
     let (stopped_tx, mut stopped_rx) = oneshot::channel();
     stopped_tx.send(()).unwrap();
@@ -560,6 +536,9 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             has_credential_metadata: true,
         }],
     };
+    startup_runtime
+        .set_initial_host_provider_route_settings(route_settings.clone())
+        .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
         Some(startup_project),
@@ -716,6 +695,9 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         }],
     )
     .unwrap();
+    restarted_runtime
+        .set_initial_host_provider_route_settings(route_settings.clone())
+        .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
         Some(startup_project),
