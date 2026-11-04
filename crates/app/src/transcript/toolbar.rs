@@ -2,11 +2,13 @@
 
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{
-    Sizable,
+    Selectable, Sizable,
     button::{Button, ButtonVariants},
 };
 
-use super::{TranscriptPageLoadState, TranscriptView};
+use super::{
+    TranscriptPageLoadState, TranscriptView, is_internal_transcript_event, transcript_row_message,
+};
 use crate::theme::{TRANSCRIPT_STATUS_ROW_HEIGHT, Theme};
 
 impl TranscriptView {
@@ -14,7 +16,13 @@ impl TranscriptView {
         let run_waiting_with_content = self.run_waiting() && !self.rows.is_empty();
         let tool_activity_with_content = self.tool_activity_active()
             && (!self.rows.is_empty() || !self.provisional_text.is_empty());
-        let has_content = self.page_label().is_some()
+        let internal_event_count = self
+            .rows
+            .iter()
+            .filter(|row| is_internal_transcript_event(transcript_row_message(row)))
+            .count();
+        let has_content = internal_event_count > 0
+            || self.page_label().is_some()
             || run_waiting_with_content
             || tool_activity_with_content
             || !(self.list.is_following_tail() || self.rows.is_empty())
@@ -97,6 +105,28 @@ impl TranscriptView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let internal_event_count = self
+            .rows
+            .iter()
+            .filter(|row| is_internal_transcript_event(transcript_row_message(row)))
+            .count();
+        if internal_event_count > 0 {
+            toolbar = toolbar.child(
+                Button::new("transcript-toggle-internal-events")
+                    .label(if self.show_internal_events {
+                        "Hide system and hook events".to_owned()
+                    } else {
+                        format!("Show system and hook events ({internal_event_count})")
+                    })
+                    .small()
+                    .ghost()
+                    .selected(self.show_internal_events)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_internal_events = !this.show_internal_events;
+                        cx.notify();
+                    })),
+            );
+        }
         if !self.list.is_following_tail() && !self.rows.is_empty() {
             toolbar = toolbar.child(
                 Button::new("transcript-follow-latest")
