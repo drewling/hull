@@ -74,7 +74,11 @@ pub(super) async fn source_work_to_complete(
     attempt: AttemptId,
     fence: OwnerFence,
 ) -> Result<Option<hull_core::QueueItemId>, RuntimeError> {
-    let snapshot = runtime.work_snapshot(project, task, 500).await?;
+    let snapshot = match runtime.work_snapshot(project, task, 500).await {
+        Ok(snapshot) => snapshot,
+        Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     if snapshot.task != task
         || snapshot.scope.project() != project
         || snapshot.cancellation.is_some()
@@ -111,7 +115,11 @@ pub(super) async fn complete_source_work(
     fence: OwnerFence,
     evidence: ArtifactRef,
 ) -> Result<(), RuntimeError> {
-    let snapshot = runtime.work_snapshot(project, task, 500).await?;
+    let snapshot = match runtime.work_snapshot(project, task, 500).await {
+        Ok(snapshot) => snapshot,
+        Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
     if snapshot.task != task
         || snapshot.scope.project() != project
         || snapshot.cancellation.is_some()
