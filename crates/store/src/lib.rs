@@ -108,6 +108,7 @@ pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
+    ManualContextCheckpointTranscriptSummary,
 };
 /// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
