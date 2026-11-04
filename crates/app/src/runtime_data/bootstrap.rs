@@ -39,7 +39,7 @@ mod voice;
 mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
-pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
+pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;

@@ -3,11 +3,10 @@ use hull_core::{
     Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
     EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
     ModelSource, ModelSourceId, ModelStateRevision, OwnerFence, ProjectId, SourceStatus,
-    UserModelChange, UserModelEvent, UserModelId, UserModelProposal, UserModelRevision,
+    UserModelChange, UserModelEvent, UserModelId, UserModelRevision,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 mod behavior_cursor;
 mod commands;
@@ -339,73 +338,6 @@ fn load_snapshot(
             .transpose()?,
         event_cursor,
     })
-}
-
-pub(super) fn validate_proposal_pins(
-    transaction: &Transaction<'_>,
-    proposal: &UserModelProposal,
-) -> Result<(), super::StoreError> {
-    let snapshot = load_snapshot(
-        transaction,
-        proposal.model,
-        &proposal.scope,
-        super::current_cursor(transaction)?,
-    )?;
-    if snapshot.state_revision != proposal.model_state
-        || snapshot.evidence_cursor != proposal.evidence_cursor
-        || snapshot.source_set_revision != proposal.source_set_revision
-        || snapshot.active_revision.as_ref().map(UserModelRevision::id)
-            != Some(proposal.model_revision)
-        || !snapshot.controls.learn_enabled()
-        || !snapshot.controls.use_enabled()
-    {
-        return Err(super::StoreError::RevisionConflict);
-    }
-
-    let mut sources = BTreeSet::new();
-    for source_id in &proposal.sources {
-        let source_json: Option<String> = transaction
-            .query_row(
-                "SELECT source_json FROM user_model_sources WHERE model_id=?1 AND source_id=?2",
-                params![proposal.model.to_string(), source_id.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let source: ModelSource =
-            serde_json::from_str(&source_json.ok_or(super::StoreError::RevisionConflict)?)?;
-        if source.id() != *source_id
-            || source.scope() != &proposal.scope
-            || source.status() != SourceStatus::Active
-            || !source.permissions().learn()
-            || !source.permissions().use_for_model()
-            || !sources.insert(*source_id)
-        {
-            return Err(super::StoreError::RevisionConflict);
-        }
-    }
-    for evidence_id in &proposal.evidence {
-        let row: Option<(String, i64)> = transaction
-            .query_row(
-                "SELECT episode_json,evidence_cursor FROM user_model_episodes WHERE model_id=?1 AND episode_id=?2",
-                params![proposal.model.to_string(), evidence_id.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((episode_json, cursor)) = row else {
-            return Err(super::StoreError::RevisionConflict);
-        };
-        let episode: EvidenceEpisode = serde_json::from_str(&episode_json)?;
-        let cursor = u64::try_from(cursor).map_err(|source| {
-            super::StoreError::caused(super::StoreError::MalformedRecord, source)
-        })?;
-        if episode.id() != *evidence_id
-            || !sources.contains(&episode.source())
-            || cursor > proposal.evidence_cursor.get()
-        {
-            return Err(super::StoreError::RevisionConflict);
-        }
-    }
-    Ok(())
 }
 
 fn validate_cursor_encoding<T: Serialize>(cursor: &T) -> Result<(), super::StoreError> {

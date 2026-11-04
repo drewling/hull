@@ -144,7 +144,6 @@ fn fixture() -> Fixture {
                     value: hull_core::DecisionValue::Text("Option A".to_owned()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,

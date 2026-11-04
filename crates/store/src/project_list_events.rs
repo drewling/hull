@@ -155,9 +155,6 @@ fn classify_rows(
                 | "decision_route_advanced"
                 | "decision_answered"
                 | "decision_cancelled"
-                | "decision_model_proposal_recorded"
-                | "decision_model_proposal_rejected"
-                | "decision_model_proposal_expired"
         ) {
             record_project(
                 &mut changed_decision_projects,

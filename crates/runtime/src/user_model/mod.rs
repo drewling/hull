@@ -1,5 +1,4 @@
 mod matcher;
-mod proposals;
 mod rewrite;
 
 use hull_core::{
@@ -17,7 +16,6 @@ use hull_store::{
 pub use matcher::{
     BehaviorPair, ConversationMessage, MessageRole, extract_behavior_pairs, is_decision_proposal,
 };
-pub use proposals::{GenerateDecisionProposalInput, TransitionDecisionProposalInput};
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {

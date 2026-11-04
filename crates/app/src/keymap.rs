@@ -21,7 +21,6 @@ pub(crate) enum ActionId {
     NextInbox,
     PreviousInbox,
     SnoozeInbox,
-    RejectInbox,
     RetryInbox,
     RetryStoppedRun,
     OpenInbox,
@@ -47,7 +46,6 @@ impl ActionId {
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
             Self::SnoozeInbox => "snooze_inbox",
-            Self::RejectInbox => "reject_inbox",
             Self::RetryInbox => "retry_inbox",
             Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
@@ -167,13 +165,6 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "h",
         context: "In the Inbox",
-    },
-    ActionBinding {
-        id: ActionId::RejectInbox,
-        label: "Reject proposal",
-        section: "Inbox",
-        chord: "x",
-        context: "In the Inbox when a proposal can be rejected",
     },
     ActionBinding {
         id: ActionId::RetryInbox,
@@ -378,13 +369,11 @@ impl KeymapState {
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
-    matches!(
-        id,
-        ActionId::RejectInbox | ActionId::RetryInbox | ActionId::RetryStoppedRun
-    ) && ["1", "2", "up", "down", "j", "k"]
-        .iter()
-        .filter_map(|key| Keystroke::parse(key).ok())
-        .any(|local_key| &local_key == chord)
+    matches!(id, ActionId::RetryInbox | ActionId::RetryStoppedRun)
+        && ["1", "2", "up", "down", "j", "k"]
+            .iter()
+            .filter_map(|key| Keystroke::parse(key).ok())
+            .any(|local_key| &local_key == chord)
 }
 
 fn contexts_overlap(left: &str, right: &str) -> bool {
@@ -416,7 +405,6 @@ fn context_contains(parent: &str, child: &str) -> bool {
         && matches!(
             child,
             "Selected Inbox question"
-                | "In the Inbox when a proposal can be rejected"
                 | "In the Inbox when retry is available"
                 | "In the Inbox when a stopped run can be retried"
         )
@@ -563,13 +551,8 @@ mod tests {
     }
 
     #[test]
-    fn inbox_reject_and_retry_actions_keep_their_existing_defaults() {
-        assert_eq!(chord(ActionId::RejectInbox), Some("x"));
+    fn inbox_retry_action_keeps_its_default() {
         assert_eq!(chord(ActionId::RetryInbox), Some("r"));
-        assert_eq!(
-            binding(ActionId::RejectInbox).map(|action| action.context),
-            Some("In the Inbox when a proposal can be rejected")
-        );
         assert_eq!(
             binding(ActionId::RetryInbox).map(|action| action.context),
             Some("In the Inbox when retry is available")
@@ -582,12 +565,8 @@ mod tests {
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
         assert_eq!(
-            state.set(ActionId::RejectInbox, Some("j".to_owned())),
-            Err("Inbox choice and navigation keys are reserved".to_owned())
-        );
-        assert_eq!(
-            state.set(ActionId::RetryInbox, Some("x".to_owned())),
-            Err("Reject proposal".to_owned())
+            state.set(ActionId::RetryInbox, Some("h".to_owned())),
+            Err("Snooze".to_owned())
         );
 
         assert_eq!(
@@ -597,15 +576,11 @@ mod tests {
     }
 
     #[test]
-    fn reject_and_retry_cannot_take_inbox_choice_or_navigation_keys() {
+    fn retry_cannot_take_inbox_choice_or_navigation_keys() {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
-        for action in [
-            ActionId::RejectInbox,
-            ActionId::RetryInbox,
-            ActionId::RetryStoppedRun,
-        ] {
+        for action in [ActionId::RetryInbox, ActionId::RetryStoppedRun] {
             for chord in ["1", "2", "up", "down", "j", "k"] {
                 assert_eq!(
                     state.set(action, Some(chord.to_owned())),

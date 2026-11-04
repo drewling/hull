@@ -1095,7 +1095,6 @@ mod tests {
                     },
                     blocker_pin: None,
                     source_run: None,
-                    model_proposal: None,
                 },
             },
         }

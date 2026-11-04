@@ -262,7 +262,6 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
                     value: DecisionValue::Text("accepted".to_owned()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,

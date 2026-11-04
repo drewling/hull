@@ -197,7 +197,6 @@ fn persist_decision_create(
         request: request.clone(),
         blocker_pin: pin,
         source_run,
-        model_proposal: None,
     };
     let cursor = crate::append_event(
         &transaction,

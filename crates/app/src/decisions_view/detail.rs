@@ -38,16 +38,6 @@ impl DecisionsView {
             format!("{requester} · {summary}")
         };
         let answered = self.state.filter == DecisionInboxFilter::Answered;
-        let suggested = snapshot.model_proposal.as_ref().and_then(|proposal| {
-            let current = matches!(proposal.status, ModelProposalStatus::Proposed)
-                && proposal.request_revision == request.revision;
-            let ModelProposalContent::Suggested(answer) = &proposal.content else {
-                return None;
-            };
-            let options = &request.response_options;
-            let option = options.iter().find(|option| option.id == answer.option);
-            current.then(|| option.map_or("Suggested", |o| o.label.as_str()).to_owned())
-        });
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
         let mut row = HullRow::new(("decision", index), theme)
@@ -96,23 +86,7 @@ impl DecisionsView {
                     .items_center()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(div().flex_1().min_w_0().truncate().child(subtitle))
-                    .when_some(suggested, |line, label| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(px(160.))
-                                .truncate()
-                                .ml(px(spacing::SM))
-                                .px_1()
-                                .rounded(px(CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(theme.accent)
-                                .text_size(px(LABEL_SIZE))
-                                .text_color(theme.accent)
-                                .child(format!("✦ {label}")),
-                        )
-                    }),
+                    .child(div().flex_1().min_w_0().truncate().child(subtitle)),
             );
         if selected {
             row = row.track_focus(&self.row_focus_handle).focusable();
@@ -822,10 +796,7 @@ impl DecisionsView {
                 .text_color(theme.text_muted)
                 .child(status.to_owned()),
         );
-        if self.state.can_retry_answer()
-            || self.state.answer_retry_in_flight
-            || self.proposal_transition.is_some()
-        {
+        if self.state.can_retry_answer() || self.state.answer_retry_in_flight {
             let retry_label = if self.state.answer_retry_in_flight {
                 "Retrying…".to_owned()
             } else {
@@ -845,7 +816,7 @@ impl DecisionsView {
                 Button::new("retry-inbox-inline")
                     .label(retry_label)
                     .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                    .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
             )
         } else {
@@ -864,8 +835,6 @@ impl DecisionsView {
         let mut content = content;
         if self.state.can_answer() {
             content = self.render_answer_entry(content, snapshot, window, theme, cx);
-        } else {
-            content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
         }
         if let Some(input) = self.confirmation.clone() {
             content = self.render_confirmation(content, input, window, theme, cx);
@@ -883,7 +852,6 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let request = &snapshot.request;
         content = self.render_answer_choices(content, request, window, theme, cx);
-        content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
         if !answer_choices(request, &self.state.draft).is_empty() {
             content = content.child(
                 div()
@@ -1053,12 +1021,7 @@ impl DecisionsView {
             })
         });
         let can_answer = self.state.selected().is_some_and(|snapshot| {
-            super::footer_can_answer(
-                &snapshot.request,
-                &self.state.draft,
-                self.current_proposal_is_actionable(),
-                choice_selected,
-            )
+            super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
         let answer_tooltip = if can_answer {
             inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx)
@@ -1200,15 +1163,13 @@ impl DecisionsView {
         }
         if self.state.error.is_some()
             || self.notices.error.is_some()
-            || (self.can_retry_selected()
-                && !self.state.can_retry_answer()
-                && self.proposal_transition.is_none())
+            || (self.can_retry_selected() && !self.state.can_retry_answer())
         {
             content = content.child(
                 Button::new("retry-inbox")
                     .label("Retry")
                     .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                    .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
             );
         }
@@ -1219,14 +1180,12 @@ impl DecisionsView {
 fn inbox_keyboard_hint(view: &DecisionsView, cx: &Context<DecisionsView>) -> String {
     inbox_keyboard_hint_for(
         cx.try_global::<crate::keymap::KeymapState>(),
-        view.current_proposal_is_actionable(),
         view.can_retry_selected(),
     )
 }
 
 fn inbox_keyboard_hint_for(
     keymap: Option<&crate::keymap::KeymapState>,
-    proposal_actionable: bool,
     retry_available: bool,
 ) -> String {
     use crate::keymap::{ActionId, display_state_chord};
@@ -1245,11 +1204,6 @@ fn inbox_keyboard_hint_for(
     }
     if let Some(action) = chord(ActionId::SnoozeInbox, "H") {
         hints.push(format!("{action} snooze"));
-    }
-    if proposal_actionable {
-        hints
-            .extend(chord(ActionId::AcceptInbox, "Enter").map(|action| format!("{action} accept")));
-        hints.extend(chord(ActionId::RejectInbox, "X").map(|action| format!("{action} reject")));
     }
     if retry_available {
         hints.extend(chord(ActionId::RetryInbox, "R").map(|action| format!("{action} retry")));
@@ -1425,18 +1379,12 @@ mod inbox_shortcut_hint_tests {
             .set(ActionId::AcceptInbox, Some("a".to_owned()))
             .expect("customize Accept");
         keymap
-            .set(ActionId::RejectInbox, None)
-            .expect("unbind Reject");
-        keymap
             .set(ActionId::RetryInbox, None)
             .expect("unbind Retry");
 
-        let hint = inbox_keyboard_hint_for(Some(&keymap), true, true);
-        assert_eq!(hint, "N move · A accept");
-        assert_eq!(
-            inbox_keyboard_hint_for(None, false, false),
-            "J/K move · H snooze"
-        );
+        let hint = inbox_keyboard_hint_for(Some(&keymap), true);
+        assert_eq!(hint, "N move");
+        assert_eq!(inbox_keyboard_hint_for(None, false), "J/K move · H snooze");
         keymap
             .set(ActionId::AnswerInbox, Some("secondary-shift-a".to_owned()))
             .expect("customize Answer");
