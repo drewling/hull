@@ -55,6 +55,9 @@ async fn tokio_main() -> ExitCode {
 
 async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     let json_output = args.iter().any(|arg| arg == "--json");
+    if print_voice_install_help(&args) {
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "auth") {
         let auth_args = args
             .iter()
@@ -150,6 +153,20 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
             .map_err(|error| (error.to_string(), json_output))?
     );
     Ok(())
+}
+
+fn print_voice_install_help(args: &[String]) -> bool {
+    if !args
+        .iter()
+        .map(String::as_str)
+        .eq(["voice", "install", "--help"])
+    {
+        return false;
+    }
+    println!(
+        "Usage: hull voice install\nDownloads and installs the Parakeet v3 int8 speech recognition model.\nThe model is licensed under CC BY 4.0."
+    );
+    true
 }
 
 async fn open_command_runtime(
