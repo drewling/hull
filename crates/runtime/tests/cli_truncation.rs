@@ -110,7 +110,9 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         "execution outcome is unknown: provider operation failed: The response reached its 16-token limit. Increase the output limit or ask for a shorter response."
     ));
     assert!(error.contains("before resubmitting"));
-    assert!(!error.contains("provider returned an invalid response"));
+    assert!(
+        !error.contains("The provider returned an unexpected response. Try again in a moment.")
+    );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
