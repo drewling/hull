@@ -95,6 +95,7 @@ mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use context_compaction::ContextCheckpointReference;
+pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
@@ -1119,10 +1120,11 @@ impl Runtime {
         }
 
         let mut prompt_veto = None;
+        let mut pre_dispatch_error = None;
         if let Some(paths) = self.hook_paths_for_project(scope.project()) {
             let prompt = latest_user_prompt(&messages);
             if let Some(prompt) = prompt {
-                let (hook_messages, decision, next_sequence) = self
+                match self
                     .run_user_prompt_submit_hooks(
                         paths,
                         &context,
@@ -1132,32 +1134,39 @@ impl Runtime {
                         cancellation.clone(),
                         operation_ref,
                     )
-                    .await?;
-                prior_transcript_sequence = next_sequence;
-                transcript_history.extend(hook_messages);
-                if let Some(context_text) = decision.additional_context() {
-                    let message = Message::new(
-                        MessageId::new(),
-                        Role::System,
-                        vec![ContentBlock::Text {
-                            text: format!("Context from UserPromptSubmit hooks:\n{context_text}"),
-                        }],
-                    );
-                    prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
-                    self.persist_transcript(
-                        scope.project(),
-                        run,
-                        attempt,
-                        prior_transcript_sequence,
-                        message.clone(),
-                        lease.fence,
-                        operation_ref,
-                    )
-                    .await?;
-                    transcript_history.push(message);
-                }
-                if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
-                    prompt_veto = Some(reason);
+                    .await
+                {
+                    Ok((hook_messages, decision, next_sequence)) => {
+                        prior_transcript_sequence = next_sequence;
+                        transcript_history.extend(hook_messages);
+                        if let Some(context_text) = decision.additional_context() {
+                            let message = Message::new(
+                                MessageId::new(),
+                                Role::System,
+                                vec![ContentBlock::Text {
+                                    text: format!(
+                                        "Context from UserPromptSubmit hooks:\n{context_text}"
+                                    ),
+                                }],
+                            );
+                            prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
+                            self.persist_transcript(
+                                scope.project(),
+                                run,
+                                attempt,
+                                prior_transcript_sequence,
+                                message.clone(),
+                                lease.fence,
+                                operation_ref,
+                            )
+                            .await?;
+                            transcript_history.push(message);
+                        }
+                        if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
+                            prompt_veto = Some(reason);
+                        }
+                    }
+                    Err(error) => pre_dispatch_error = Some(error),
                 }
             }
         }
@@ -1195,7 +1204,8 @@ impl Runtime {
                                 })
                             })
                         }));
-            let project_lead_matches = if has_project_team_tools {
+            let mut pre_dispatch_error = pre_dispatch_error.take();
+            let project_lead_matches = if has_project_team_tools && pre_dispatch_error.is_none() {
                 self.active_project_lead_matches(project, lease.fence)
                     .await?
             } else {
@@ -1230,7 +1240,8 @@ impl Runtime {
                         .map(|registration| registration.schema().clone()),
                 );
             }
-            if has_tools
+            if pre_dispatch_error.is_none()
+                && has_tools
                 && !tool_schemas.iter().any(|schema| schema.name == "skill")
                 && let Some(registration) = self.project_skill_registration(project).await
             {
@@ -1252,7 +1263,7 @@ impl Runtime {
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-            let configured_limit = if seat_message.is_some() {
+            let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
                 self.store_call(move |store| store.seat_turn_limit(owner))
@@ -1280,7 +1291,12 @@ impl Runtime {
             let mut awaiting_user_answer = false;
             let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
-            let generation_result: Result<(), RuntimeError> = async {
+            let generation_result: Result<(), RuntimeError> = if let Some(error) =
+                pre_dispatch_error.take()
+            {
+                Err(error)
+            } else {
+                async {
                 conversation.insert(0, default_system_message.clone());
                 let mut transcript_ids = projected_transcript
                     .iter()
@@ -2224,8 +2240,9 @@ impl Runtime {
                     turn_loop.record_tool_round();
                 }
                 Ok(())
-            }
-            .await;
+                }
+                .await
+            };
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
