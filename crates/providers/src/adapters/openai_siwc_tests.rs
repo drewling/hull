@@ -1,5 +1,6 @@
 use super::*;
 use crate::CredentialRef;
+use crate::adapters::oauth_callback::{Callback, parse_callback};
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
@@ -260,9 +261,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
     }
 }
 
-async fn callback_request(
-    build_request: impl FnOnce(u16) -> String,
-) -> Result<Callback, OpenAiSiwcError> {
+async fn callback_request(build_request: impl FnOnce(u16) -> String) -> Result<Callback, ()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind callback");
