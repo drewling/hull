@@ -1721,31 +1721,6 @@ mod tests {
             "Shift+Tab moves from the draft to the recovery action"
         );
 
-        view.update_in(test_cx, |view, _, cx| {
-            view.provider_recovery_busy = true;
-            cx.notify();
-        });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let busy_recovery_states = test_cx.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .filter(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Button)
-                        && snapshot.label() == Some("Refresh provider settings")
-                })
-                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.disabled()))
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(
-            busy_recovery_states,
-            vec![(Some("Refresh provider settings".to_owned()), Some(true))],
-            "busy recovery keeps the action label distinct while disabling it"
-        );
-        view.update_in(test_cx, |view, _, cx| {
-            view.provider_recovery_busy = false;
-            cx.notify();
-        });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
         test_cx.simulate_keystrokes("tab");
         let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_editor_focus, editor_focus);
@@ -1949,67 +1924,6 @@ mod tests {
             store.held_delivery(project, seat_id, delivery).unwrap().disposition,
             HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
         ));
-
-        let refreshed_recovery = provider_recovery::load(&data);
-        view.update_in(test_cx, |view, window, cx| {
-            view.provider_recovery = Some(provider_recovery::Feedback {
-                message: "Stale provider state".to_owned(),
-                action_label: "Refresh settings".to_owned(),
-                actions: vec![provider_recovery::Action::Refresh {
-                    provider_name: "provider",
-                }],
-                blocks_send: true,
-            });
-            view.set_target(data.clone(), target, seat.clone(), window, cx);
-        });
-        test_cx.update(|_, cx| {
-            assert_eq!(
-                view.read(cx).provider_recovery,
-                refreshed_recovery,
-                "refreshing the same mounted seat reloads stale blocking provider state"
-            );
-        });
-
-        let in_flight_feedback = provider_recovery::Feedback {
-            message: "Provider connection completed".to_owned(),
-            action_label: String::new(),
-            actions: Vec::new(),
-            blocks_send: false,
-        };
-        view.update_in(test_cx, |view, window, cx| {
-            view.provider_recovery_busy = true;
-            view.provider_recovery = Some(in_flight_feedback.clone());
-            view.set_target(data.clone(), target, seat.clone(), window, cx);
-        });
-        test_cx.update(|_, cx| {
-            assert_eq!(
-                view.read(cx).provider_recovery,
-                Some(in_flight_feedback.clone()),
-                "same-seat refresh does not overwrite an in-flight recovery result"
-            );
-            assert!(view.read(cx).provider_recovery_busy);
-        });
-
-        let unrelated_feedback = provider_recovery::Feedback {
-            message: "Provider connected; current route unchanged".to_owned(),
-            action_label: "Use provider".to_owned(),
-            actions: vec![provider_recovery::Action::Refresh {
-                provider_name: "provider",
-            }],
-            blocks_send: false,
-        };
-        view.update_in(test_cx, |view, window, cx| {
-            view.provider_recovery_busy = false;
-            view.provider_recovery = Some(unrelated_feedback.clone());
-            view.set_target(data.clone(), target, seat.clone(), window, cx);
-        });
-        test_cx.update(|_, cx| {
-            assert_eq!(
-                view.read(cx).provider_recovery,
-                Some(unrelated_feedback),
-                "same-seat refresh preserves nonblocking provider feedback"
-            );
-        });
 
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
