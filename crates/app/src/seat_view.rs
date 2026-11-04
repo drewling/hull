@@ -1,6 +1,5 @@
 //! Composed seat detail surface, independent of shell navigation.
 
-mod compact_recovery;
 mod presentation;
 mod provider_recovery;
 mod voice;
@@ -327,10 +326,7 @@ impl SeatView {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                 }
                 let text = raw_text.trim();
-                // Recovery commands must not take control while they are typed.
-                let starts_recovery = compact_recovery::is_recovery_input(text);
                 if !text.is_empty()
-                    && !starts_recovery
                     && view.control == ControlPresentation::Observing
                     && matches!(
                         &view.seat.current_task,
@@ -927,11 +923,9 @@ impl SeatView {
             return;
         }
         let model_picker = self.model_picker.read(cx);
-        let model_blocker = model_picker.submission_blocker().or_else(|| {
-            (!compact_recovery::is_explicit_recovery(&message))
-                .then(|| model_picker.first_load_blocker())
-                .flatten()
-        });
+        let model_blocker = model_picker
+            .submission_blocker()
+            .or_else(|| model_picker.first_load_blocker());
         if let Some(reason) = model_blocker {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
@@ -971,9 +965,6 @@ impl SeatView {
     ) {
         self.composer_sending = false;
         match result {
-            Ok(crate::shell::runtime_data::SeatMessageResult::LocalNotice(notice)) => {
-                self.composer_notice = Some(notice);
-            }
             Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
                 self.clear_sent_editor(window, cx);
                 self.attach_started_run(started, None, cx);

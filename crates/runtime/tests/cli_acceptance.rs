@@ -2,7 +2,7 @@ mod cli_help;
 mod cli_init;
 mod cli_missing_profile;
 mod cli_truncation;
-mod compact_recovery;
+mod compact_cli;
 
 use std::{
     fs,
