@@ -1240,18 +1240,31 @@ impl Runtime {
                 tool_schemas.push(registration.schema().clone());
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+            let prior_history = context_compaction::covered_summary_projection(&prior_chat_history);
+            let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
             let mut conversation = prompt_messages.clone();
-            conversation.extend(prior_chat_history.iter().cloned());
+            conversation.extend(
+                prior_history
+                    .iter()
+                    .filter(|message| {
+                        !hook_runtime::is_hook_audit_message(message, &prior_hook_call_ids)
+                    })
+                    .cloned(),
+            );
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
-            let projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
+            let raw_projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
                 generation_activation::transcript_without_builtin_prompt(&transcript_history)
                     .into_iter()
-                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
                     .filter(|message| !request_message_ids.contains(&message.id()))
                     .collect(),
             );
+            let projected_transcript =
+                context_compaction::covered_summary_projection(&raw_projected_transcript)
+                    .into_iter()
+                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
+                    .collect::<Vec<_>>();
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
@@ -1301,46 +1314,22 @@ impl Runtime {
                         .filter(|message| message.role() == Role::System)
                         .cloned(),
                 );
+                let raw_hook_call_ids =
+                    hook_runtime::hook_audit_call_ids(&raw_projected_transcript);
                 let mut compaction_history = prior_chat_history.clone();
                 compaction_history.extend(
-                    projected_transcript
+                    raw_projected_transcript
                         .iter()
-                        .filter(|message| message.role() != Role::System)
+                        .filter(|message| {
+                            message.role() != Role::System
+                                || hook_runtime::is_hook_audit_message(
+                                    message,
+                                    &raw_hook_call_ids,
+                                )
+                        })
                         .cloned(),
                 );
                 let mut todo_nudge = None;
-                let mut compaction_applied = false;
-                let initial_checkpoint = self
-                    .load_summary_candidate_for_generation(
-                        context_compaction::LoadSummaryCandidateRequest {
-                            project,
-                            seat: owner,
-                            authority_run: run,
-                            authority_attempt: attempt,
-                            fence: lease.fence,
-                            history: compaction_history.clone(),
-                            finalization: finalization.clone(),
-                            cancellation: cancellation.clone(),
-                        },
-                    )
-                    .await?;
-                let mut checkpoint_repaired_pending = initial_checkpoint.repaired;
-                if let Some(candidate) = &initial_checkpoint.candidate
-                    && let Some(projected) = context_compaction::checkpoint_projection(
-                        &protected_context,
-                        &candidate.checkpoint,
-                        &compaction_history,
-                        todo_nudge.as_ref(),
-                    )
-                {
-                    self.validate_owner(
-                        lease.fence,
-                        Timestamp::from_utc(chrono::Utc::now()),
-                    )
-                    .await?;
-                    conversation = projected;
-                    compaction_applied = true;
-                }
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
@@ -1396,9 +1385,7 @@ impl Runtime {
                     } else {
                         max_output_tokens
                     };
-                    let mut compaction_required_this_turn = false;
-                    let mut checkpoint_repaired_this_turn =
-                        std::mem::take(&mut checkpoint_repaired_pending);
+                    let mut compaction_applied = false;
                     'prepare_compaction: {
                     if completed_work_landing_turn {
                         break 'prepare_compaction;
@@ -1407,23 +1394,36 @@ impl Runtime {
                         &route.model,
                         call_output_tokens,
                     );
+                    let effective_history =
+                        context_compaction::covered_summary_projection(&compaction_history);
+                    let effective_hook_call_ids =
+                        hook_runtime::hook_audit_call_ids(&effective_history);
+                    let prompt_history = effective_history
+                        .iter()
+                        .filter(|message| {
+                            !hook_runtime::is_hook_audit_message(
+                                message,
+                                &effective_hook_call_ids,
+                            )
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
-                        &compaction_history,
+                        &prompt_history,
                         todo_nudge.as_ref(),
                     );
-                    let count_messages = if compaction_applied {
-                        full_projection.clone()
-                    } else {
-                        conversation.clone()
-                    };
+                    conversation = full_projection.clone();
+                    let has_existing_summary = prompt_history
+                        .iter()
+                        .any(|message| message.covered_up_to().is_some());
                     let request_count = context_compaction::count_request_input(
                         context_compaction::CountRequest {
                             adapter: provider.adapter.clone(),
                             run,
                             attempt,
                             route: route.clone(),
-                            messages: count_messages,
+                            messages: conversation.clone(),
                             tools: call_tools.clone(),
                             max_output_tokens: call_output_tokens,
                             effort,
@@ -1432,83 +1432,15 @@ impl Runtime {
                     )
                     .await?;
                     let Some(prompt_tokens) = request_count else {
-                        if self
-                            .store_call(move |store| {
-                                if !store.context_checkpoint_subject_is_registered(project, owner)? {
-                                    return Ok(false);
-                                }
-                                store.context_checkpoint_recovery_required(project, owner)
-                            })
-                            .await?
-                        {
-                            provider_error =
-                                Some(RuntimeError::ContextCheckpointRecoveryRequired);
-                            break 'generation_turns;
-                        }
-                        if compaction_applied {
-                            conversation = full_projection;
-                            compaction_applied = false;
-                        }
                         // No complete provider count is available for this exact request shape.
                         // Preserve history and let the ordinary request report its own outcome.
                         break 'prepare_compaction;
                     };
+                    compaction_applied = has_existing_summary
+                        && !compaction_limits.budget(prompt_tokens).needs_compaction;
                     if compaction_limits.budget(prompt_tokens).needs_compaction
                         || context_window_retry_pending
                     {
-                        compaction_required_this_turn = true;
-                        let checkpoint_state = self
-                            .load_summary_candidate_for_generation(
-                                context_compaction::LoadSummaryCandidateRequest {
-                                    project,
-                                    seat: owner,
-                                    authority_run: run,
-                                    authority_attempt: attempt,
-                                    fence: lease.fence,
-                                    history: compaction_history.clone(),
-                                    finalization: finalization.clone(),
-                                    cancellation: cancellation.clone(),
-                                },
-                            )
-                            .await?;
-                        checkpoint_repaired_this_turn |= checkpoint_state.repaired;
-                        if let Some(candidate) = &checkpoint_state.candidate
-                            && let Some(projected) = context_compaction::checkpoint_projection(
-                                &protected_context,
-                                &candidate.checkpoint,
-                                &compaction_history,
-                                todo_nudge.as_ref(),
-                            )
-                        {
-                                let candidate_count = context_compaction::count_request_input(
-                                    context_compaction::CountRequest {
-                                        adapter: provider.adapter.clone(),
-                                        run,
-                                        attempt,
-                                        route: route.clone(),
-                                        messages: projected.clone(),
-                                        tools: call_tools.clone(),
-                                        max_output_tokens: call_output_tokens,
-                                        effort,
-                                    },
-                                    cancellation.clone(),
-                                )
-                                .await?;
-                                let Some(candidate_count) = candidate_count else {
-                                    conversation = full_projection;
-                                    compaction_applied = false;
-                                    break 'prepare_compaction;
-                                };
-                                if !compaction_limits.budget(candidate_count).needs_compaction {
-                                    self.validate_owner(
-                                        lease.fence,
-                                        Timestamp::from_utc(chrono::Utc::now()),
-                                    )
-                                    .await?;
-                                    conversation = projected;
-                                    compaction_applied = true;
-                                }
-                            }
                         if !compaction_applied {
                             let split = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
@@ -1524,14 +1456,13 @@ impl Runtime {
                                     },
                                     protected_context: protected_context.clone(),
                                     history: compaction_history.clone(),
-                                recent_token_target: compaction_limits.recent_target,
+                                    prompt_history: prompt_history.clone(),
+                                    recent_token_target: compaction_limits.recent_target,
                                 },
                                 cancellation.clone(),
                             )
                             .await?;
                             let Some((source_prefix, recent)) = split else {
-                                conversation = full_projection;
-                                compaction_applied = false;
                                 break 'prepare_compaction;
                             };
                             if source_prefix.is_empty() {
@@ -1583,8 +1514,6 @@ impl Runtime {
                                                     | hull_providers::FailureKind::Transient)
                                     );
                                     if retry_original {
-                                        conversation = full_projection;
-                                        compaction_applied = false;
                                         break 'prepare_compaction;
                                     }
                                     provider_error = Some(error);
@@ -1596,8 +1525,13 @@ impl Runtime {
                                 usage_counts_overflow(tokens.as_ref(), summary_usage.as_ref());
                             tokens = merge_usage(tokens, summary_usage);
 
+                            let covered_through = source_prefix
+                                .last()
+                                .map(Message::id)
+                                .ok_or(RuntimeError::ContextWindowExceeded)?;
+                            let summary_message = summary.with_covered_up_to(covered_through);
                             let mut compacted = protected_context.clone();
-                            compacted.push(summary.clone());
+                            compacted.push(summary_message.clone());
                             compacted.extend(recent);
                             if let Some(nudge) = &todo_nudge {
                                 compacted.push(nudge.clone());
@@ -1617,74 +1551,34 @@ impl Runtime {
                             )
                             .await?;
                             let Some(compacted_count) = compacted_count else {
-                                conversation = full_projection;
-                                compaction_applied = false;
                                 break 'prepare_compaction;
                             };
                             if compaction_limits.budget(compacted_count).needs_compaction {
                                 provider_error = Some(RuntimeError::ContextWindowExceeded);
                                 break 'generation_turns;
                             }
-                            let transcript_snapshot = self
-                                .store_call(move |store| {
-                                    store.context_transcript_snapshot(run)
-                                })
-                                .await?;
-                            if transcript_snapshot.high_water.unwrap_or_default()
-                                != transcript_sequence
-                            {
-                                provider_error = Some(RuntimeError::ContextCheckpointUnavailable);
-                                break 'generation_turns;
-                            }
-                            let checkpoint = context_compaction::SummaryCheckpoint::new(
-                                context_compaction::NewCheckpointInput {
-                                    project,
-                                    seat: owner,
-                                    source_run: run,
-                                    source_attempt: attempt,
-                                    source_high_water: transcript_snapshot.high_water,
-                                    source_transcript_fingerprint:
-                                        transcript_snapshot.fingerprint,
-                                    owner_generation: lease.fence.generation,
-                                    source_prefix: &source_prefix,
-                                    parent_checkpoint_hash: checkpoint_state
-                                        .candidate
-                                        .as_ref()
-                                        .map(|item| item.content_hash.clone()),
-                                    model: route.model.clone(),
-                                    summary,
-                                    summary_usage,
-                                },
-                            )?;
-                            let candidate = match self
-                                .save_summary_candidate(
-                                    context_compaction::SaveSummaryCandidateRequest {
-                                        checkpoint,
-                                        authority_run: run,
-                                        authority_attempt: attempt,
-                                        expected_revision: checkpoint_state.revision,
-                                        fence: lease.fence,
-                                        finalization: &finalization,
-                                        cancellation: cancellation.clone(),
-                                    },
-                                )
-                                .await
-                            {
-                                Ok(candidate) => candidate,
-                                Err(RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_)) => {
-                                    conversation = full_projection;
-                                    compaction_applied = false;
+                            let persist_result = self.persist_compaction_summary(
+                                project,
+                                run,
+                                attempt,
+                                transcript_sequence.saturating_add(1),
+                                summary_message.clone(),
+                                lease.fence,
+                            )
+                            .await;
+                            if let Err(error) = persist_result {
+                                if matches!(
+                                    &error,
+                                    RuntimeError::ArtifactWrite
+                                        | RuntimeError::ArtifactWriteCause(_)
+                                ) {
                                     break 'prepare_compaction;
                                 }
-                                Err(error) => return Err(error),
-                            };
-                            self.validate_owner(
-                                lease.fence,
-                                Timestamp::from_utc(chrono::Utc::now()),
-                            )
-                            .await?;
+                                return Err(error);
+                            }
+                            transcript_sequence = transcript_sequence.saturating_add(1);
+                            compaction_history.push(summary_message.clone());
                             conversation = compacted;
-                            let _ = candidate;
                             compaction_applied = true;
                         }
                     }
@@ -1702,13 +1596,6 @@ impl Runtime {
                             ));
                             break 'generation_turns;
                         }
-                    }
-                    if compaction_required_this_turn
-                        && checkpoint_repaired_this_turn
-                        && !compaction_applied
-                    {
-                        provider_error = Some(RuntimeError::ContextCheckpointRecoveryRequired);
-                        break 'generation_turns;
                     }
                     let dispatch_certainty = completed_landing.map_or(
                         crate::blocked_run_continuity::DispatchCertainty::Track,

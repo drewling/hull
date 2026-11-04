@@ -41,15 +41,16 @@ impl Runtime {
                     )?);
                 }
             }
-            let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
+            let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
             Ok(unique_messages_by_id(
                 history
                     .into_iter()
-                    .filter(|message| !matches!(message.role(), hull_core::Role::System))
-                    .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                     .filter(|message| {
-                        !crate::hook_runtime::is_hook_audit_message(message, &hook_calls)
+                        message.role() != hull_core::Role::System
+                            || message.covered_up_to().is_some()
+                            || crate::hook_runtime::is_hook_audit_message(message, &hook_call_ids)
                     })
+                    .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                     .collect(),
             ))
         })
@@ -67,6 +68,37 @@ impl Runtime {
         fence: OwnerFence,
         _operation: ProjectId,
     ) -> Result<ArtifactRef, RuntimeError> {
+        self.persist_transcript_with_owner_check(
+            project, run, attempt, sequence, message, fence, false,
+        )
+        .await
+    }
+
+    pub(super) async fn persist_compaction_summary(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        sequence: u64,
+        message: Message,
+        fence: OwnerFence,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        self.persist_transcript_with_owner_check(
+            project, run, attempt, sequence, message, fence, true,
+        )
+        .await
+    }
+
+    async fn persist_transcript_with_owner_check(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        sequence: u64,
+        message: Message,
+        fence: OwnerFence,
+        require_current_owner: bool,
+    ) -> Result<ArtifactRef, RuntimeError> {
         let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
         let path = ProjectRelativePath::new(format!(
             "{project}/transcripts/{run}-{attempt}-{sequence}.json"
@@ -83,7 +115,23 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         };
         self.store_call(move |store| {
-            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
+            if require_current_owner {
+                store.commit_transcript_for_current_owner(
+                    CommandId::new(),
+                    run,
+                    artifact.clone(),
+                    sequence,
+                    fence,
+                )?;
+            } else {
+                store.commit_transcript(
+                    CommandId::new(),
+                    run,
+                    artifact.clone(),
+                    sequence,
+                    fence,
+                )?;
+            }
             Ok(artifact)
         })
         .await
