@@ -13,6 +13,53 @@ pub(super) fn repeated_tool_failure(
     owner: SeatId,
     fence: OwnerFence,
 ) -> StopRunWithDecisionInput {
+    stopped_run_with_decision(
+        scope,
+        run,
+        attempt,
+        owner,
+        fence,
+        StopDecision {
+            reason: RunStopReason::LoopDetected,
+            question: "A repeated identical tool call was blocked after five matching failures. The run is interrupted. Review the seat transcript to diagnose the failure. Answering this item only acknowledges the stop and does not resume the run; an explicit retry action is not available here yet.",
+        },
+    )
+}
+
+pub(super) fn max_turns(
+    scope: Scope,
+    run: RunId,
+    attempt: AttemptId,
+    owner: SeatId,
+    fence: OwnerFence,
+) -> StopRunWithDecisionInput {
+    stopped_run_with_decision(
+        scope,
+        run,
+        attempt,
+        owner,
+        fence,
+        StopDecision {
+            reason: RunStopReason::MaxTurns,
+            question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.",
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+struct StopDecision {
+    reason: RunStopReason,
+    question: &'static str,
+}
+
+fn stopped_run_with_decision(
+    scope: Scope,
+    run: RunId,
+    attempt: AttemptId,
+    owner: SeatId,
+    fence: OwnerFence,
+    stop: StopDecision,
+) -> StopRunWithDecisionInput {
     let command_id = CommandId::from_uuid(attempt.as_uuid());
     let decision_id = DecisionId::from_uuid(attempt.as_uuid());
     let now = Timestamp::now();
@@ -41,7 +88,7 @@ pub(super) fn repeated_tool_failure(
             summary: String::new(),
         },
         question_kind: DecisionQuestionKind::Choose,
-        question: "A repeated identical tool call was blocked after five matching failures. The run is interrupted. Review the seat transcript to diagnose the failure. Answering this item only acknowledges the stop and does not resume the run; an explicit retry action is not available here yet.".to_owned(),
+        question: stop.question.to_owned(),
         response_options: vec![DecisionOption {
             id: DecisionOptionId::from_uuid(attempt.as_uuid()),
             response: DecisionResponseKind::Choose,
@@ -58,7 +105,7 @@ pub(super) fn repeated_tool_failure(
         command_id,
         run,
         attempt,
-        reason: RunStopReason::LoopDetected,
+        reason: stop.reason,
         fence,
         decision,
     }
@@ -66,10 +113,29 @@ pub(super) fn repeated_tool_failure(
 
 #[cfg(test)]
 mod tests {
-    use super::repeated_tool_failure;
+    use super::{max_turns, repeated_tool_failure};
     use hull_core::{
         AttemptId, DecisionQuestionKind, DecisionResponseKind, OwnerFence, RunId, Scope, SeatId,
     };
+
+    #[test]
+    fn max_turns_stop_creates_an_urgent_user_decision() {
+        let owner = SeatId::new();
+        let input = max_turns(
+            Scope::new(hull_core::ProjectId::new(), None, None).unwrap(),
+            RunId::new(),
+            AttemptId::new(),
+            owner,
+            OwnerFence::new(owner, hull_core::Generation::new(1).unwrap()),
+        );
+
+        assert_eq!(input.reason, hull_core::RunStopReason::MaxTurns);
+        assert_eq!(input.decision.urgency, hull_core::DecisionUrgency::Urgent);
+        assert_eq!(input.decision.question_kind, DecisionQuestionKind::Choose);
+        assert_eq!(input.decision.route[0].holder, hull_core::Actor::User);
+        assert!(input.decision.question.contains("turn limit"));
+        assert!(input.decision.question.contains("new turn"));
+    }
 
     #[test]
     fn repeated_failure_stop_is_an_acknowledgement_not_a_resume_action() {
