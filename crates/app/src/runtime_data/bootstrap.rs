@@ -41,7 +41,7 @@ mod wake_consumer;
 mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
-pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
+pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;

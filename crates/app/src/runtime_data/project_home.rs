@@ -5,7 +5,7 @@ use super::{
     ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ReadAdmission,
     RuntimeProjectData,
 };
-use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
+use hull_core::{ProjectId, SeatViewSnapshot, Timestamp};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
 use hull_runtime::{
@@ -23,7 +23,6 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
-    pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     /// False when the Store root or filesystem health could not be conclusively observed.
     pub folder_health_confirmed: bool,
@@ -32,12 +31,6 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub legacy_rootless_fallback_verified: bool,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub observed_at: Timestamp,
-}
-
-#[derive(Clone)]
-pub(crate) struct ProjectHomeTodo {
-    pub seat: hull_core::SeatId,
-    pub plan: Result<TodoPlan, ProjectLoadError>,
 }
 
 impl RuntimeProjectData {
@@ -283,24 +276,12 @@ async fn load_project_home_sources(
         }
     };
     let lead_designation = runtime.project_lead_designation(project);
-    let todo_plans = async {
-        match &seat_view {
-            Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
-                load_todo_plans(runtime.clone(), project, &snapshot.seats).await
-            }
-            Ok(_) => Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::InvalidProjectCommand,
-            )),
-            Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
-        }
-    };
-    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans) = tokio::join!(
+    let (roster, mission_tree, active_work, lead_designation, needs_you) = tokio::join!(
         roster,
         mission_tree,
         active_work,
         lead_designation,
-        needs_you,
-        todo_plans
+        needs_you
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
@@ -334,7 +315,6 @@ async fn load_project_home_sources(
         active_work: active_work.map_err(ProjectLoadError::from),
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
-        todo_plans,
         folder_issue,
         folder_health_confirmed,
         legacy_rootless_fallback_path,
@@ -342,27 +322,6 @@ async fn load_project_home_sources(
         recovery_issue,
         observed_at: Timestamp::now(),
     }
-}
-
-async fn load_todo_plans(
-    runtime: Runtime,
-    project: ProjectId,
-    seats: &[hull_core::SeatView],
-) -> Result<Vec<ProjectHomeTodo>, ProjectLoadError> {
-    let context =
-        DecisionReadContext::for_local_user(vec![project]).map_err(ProjectLoadError::from)?;
-    let mut todos = Vec::with_capacity(seats.len());
-    for seat in seats {
-        let plan = runtime
-            .seat_todo_plan_for_user(&context, project, seat.seat)
-            .await
-            .map_err(ProjectLoadError::from);
-        todos.push(ProjectHomeTodo {
-            seat: seat.seat,
-            plan,
-        });
-    }
-    Ok(todos)
 }
 
 impl ProjectHomeLoadOutcome {
@@ -375,7 +334,6 @@ impl ProjectHomeLoadOutcome {
             active_work: Err(ProjectLoadError::Busy),
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
-            todo_plans: Err(ProjectLoadError::Busy),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -394,7 +352,6 @@ impl ProjectHomeLoadOutcome {
             active_work: Err(ProjectLoadError::ExecutorStopped),
             lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
-            todo_plans: Err(ProjectLoadError::ExecutorStopped),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -412,8 +369,7 @@ impl ProjectHomeLoadOutcome {
             mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            todo_plans: Err(ProjectLoadError::TaskFailed(error)),
+            needs_you: Err(ProjectLoadError::TaskFailed(error)),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -623,10 +579,6 @@ mod tests {
             outcome.needs_you.unwrap().decisions,
             Vec::<hull_core::DecisionSnapshot>::new()
         );
-        let todos = outcome.todo_plans.unwrap();
-        assert_eq!(todos.len(), 1);
-        assert_eq!(todos[0].seat, seats[0].seat);
-        assert!(todos[0].plan.is_ok());
 
         block_on_without_tokio(data.revoke_default_project_lead_for_test(original_lead))
             .expect("lead revocation succeeds");
