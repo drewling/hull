@@ -145,8 +145,7 @@ pub(crate) fn app_palette_results_with_control(
         } else {
             "No seat selected".to_owned()
         });
-    let runtime_unavailable =
-        Availability::Unavailable("Runtime actions are not available yet".to_owned());
+    let runtime_unavailable = Availability::Unavailable("Actions are not available yet".to_owned());
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
@@ -418,14 +417,14 @@ fn take_control_availability(
     match selected_seat.map(|seat| seat.status) {
         None => no_seat.to_owned(),
         Some(crate::fixtures::AppSeatStatus::Stale) => Availability::Unavailable(if disconnected {
-            "Runtime disconnected".to_owned()
+            "Hull is disconnected".to_owned()
         } else {
             "Seat is offline".to_owned()
         }),
         Some(crate::fixtures::AppSeatStatus::Human) => {
             Availability::Unavailable("You already have control".to_owned())
         }
-        Some(_) if disconnected => Availability::Unavailable("Runtime disconnected".to_owned()),
+        Some(_) if disconnected => Availability::Unavailable("Hull is disconnected".to_owned()),
         Some(_) => match control_state {
             Some(state) if state.can_take_control => Availability::Available,
             Some(state) if state.presentation == ControlPresentation::TakingControl => {

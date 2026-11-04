@@ -1318,9 +1318,9 @@ impl DecisionsView {
 
 fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
     match error {
-        ProjectLoadError::Busy => "Runtime is busy. Your draft is kept.",
+        ProjectLoadError::Busy => "Hull is busy. Your draft is kept.",
         ProjectLoadError::ExecutorStopped => {
-            "Runtime disconnected. Reconnect before answering. Your draft is kept."
+            "Hull is disconnected. Reconnect before answering. Your draft is kept."
         }
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "Couldn't confirm the result. Your draft is kept. Sending it again won't answer twice."
@@ -1330,8 +1330,8 @@ fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
 
 fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
-        ProjectLoadError::Busy => "Runtime is busy. Try again when it is ready.",
-        ProjectLoadError::ExecutorStopped => "Runtime disconnected. Reconnect before answering.",
+        ProjectLoadError::Busy => "Hull is busy. Try again when it is ready.",
+        ProjectLoadError::ExecutorStopped => "Hull is disconnected. Reconnect before answering.",
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "Couldn't confirm the result. Retry is safe and won't answer twice."
         }
