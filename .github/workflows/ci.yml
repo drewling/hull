@@ -15,10 +15,10 @@ permissions:
   contents: write
 
 concurrency:
-  # A newer PR push replaces the old PR run. Each staging push gets its own group
-  # (keyed by SHA) because GitHub keeps only one pending run per group and would
-  # drop the middle ones. The single runner then works through every push in turn.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  # PRs: a newer push replaces the old run. Staging pushes share one group with
+  # cancel-in-progress off: a started run always finishes, and GitHub replaces
+  # older PENDING runs with the newest, so main promotes the newest green SHA.
+  group: ${{ github.event_name == 'push' && 'staging-push' || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
