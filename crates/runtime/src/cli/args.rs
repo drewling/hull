@@ -130,9 +130,6 @@ fn parse_seat_command(seat: &str, args: &[&str]) -> Result<CliCommand, CliError>
                     .map_err(|_| CliError("invalid transcript continuation JSON".into()))?,
             ),
         },
-        ["undo"] => CliCommand::SeatUndo {
-            seat: seat.to_owned(),
-        },
         ["turn-limit", "unlimited"] => CliCommand::SeatTurnLimit {
             seat: seat.to_owned(),
             limit: Some(SeatTurnLimit::Unlimited),
@@ -306,7 +303,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (active run or latest run only, not full seat history, one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID undo | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status | voice install\nUsage errors exit 2; invalid data and runtime errors exit 1."
+    "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (active run or latest run only, not full seat history, one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status | voice install\nUsage errors exit 2; invalid data and runtime errors exit 1."
 }
 
 /// Reports whether a CLI diagnostic describes command usage rather than invalid data or runtime
