@@ -105,7 +105,11 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 
         let followup = fixture
             .data
-            .send_seat_message(seat, "Add a banana to the grocery list".into())
+            .send_seat_message(
+                seat,
+                "Add a banana to the grocery list".into(),
+                hull_core::RunId::new(),
+            )
             .await
             .expect("an ordinary follow-up can start on the idle seat");
         let super::super::SeatMessageResult::Started(followup) = followup else {
@@ -133,7 +137,9 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .expect("the followed-up seat remains available");
         assert_eq!(seat.generation, ViewAvailability::Available(None));
 
-        let send = fixture.data.send_seat_message(seat, "/compact".into());
+        let send = fixture
+            .data
+            .send_seat_message(seat, "/compact".into(), hull_core::RunId::new());
         tokio::pin!(send);
         let provider_started =
             tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified());
