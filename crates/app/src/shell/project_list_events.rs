@@ -356,6 +356,7 @@ mod tests {
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+    use std::time::{Duration, Instant};
 
     struct ProjectListHarness {
         shell: gpui::Entity<AppShell>,
@@ -395,8 +396,11 @@ mod tests {
         project_id: ProjectId,
         expected_name: &str,
     ) {
-        for _ in 0..128 {
-            executor.block_on(tokio::task::yield_now());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            executor.block_on(async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            });
             window.run_until_parked();
             let refreshed = window.update(|_, cx| {
                 let shell = harness.read(cx).shell.read(cx);
@@ -408,8 +412,11 @@ mod tests {
             if refreshed {
                 return;
             }
+            assert!(
+                Instant::now() < deadline,
+                "sidebar did not apply the external project-list change within 5 seconds"
+            );
         }
-        panic!("sidebar did not apply the external project-list change after 128 executor pumps");
     }
 
     #[gpui::test]
