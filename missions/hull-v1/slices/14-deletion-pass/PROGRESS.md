@@ -2,6 +2,8 @@
 
 Status: active. Target: 50k+ Rust lines removed.
 
+Latest quick count (2026-11-04 02:35Z, `git ls-files 'crates/*.rs' | xargs cat | wc -l` at `origin/staging` a341d15a0): 256,423 lines, about 30.8k below the 287,218 start. Refactor, test and perf PRs merged since 01:00Z net -5,741 (provider, app and store test cuts). The per-bucket table below is from 01:57Z.
+
 ## Current Rust line measurement (2026-11-04 01:57Z)
 
 Slice 14's start commit is `f57d9d66` (reachable from `main`). Counting `.rs` blobs under `crates/` with `git ls-tree -r` and per-blob `wc -l` gives 287,218 lines at start and 257,924 at `origin/staging` `8a9ffaf2`, a net reduction of 29,294 lines. `git diff --numstat` independently reports 40,141 deletions and 10,847 additions, also net 29,294. No builds or tests were run.
