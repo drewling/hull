@@ -82,7 +82,6 @@ impl Store {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),
                 _coordinator_lock: lock,
-                path,
             }),
         })
     }

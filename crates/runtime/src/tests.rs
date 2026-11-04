@@ -4157,7 +4157,7 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This regression races persisted seat selection between wake preflight and transactional admission, then proves safe retry."
+    reason = "This regression races persisted seat selection against wake admission and verifies the selected route's request defaults."
 )]
 async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
     use hull_core::{
@@ -4308,7 +4308,7 @@ async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
             generate_command_id: CommandId::new(),
             holder: "selection-race-wake".into(),
             now,
-            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
+            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
             route: Some(RouteId::from("scripted-route")),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/test.toml").unwrap(),
@@ -4505,111 +4505,6 @@ async fn foreground_tick_pages_past_cooled_due_wakes_and_dispatches_later_page()
         observed.lock().unwrap().len(),
         1,
         "the real foreground tick must skip cooled page-one wakes and dispatch page two"
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn scheduler_wake_uses_selected_route_defaults_without_a_selection_race() {
-    use hull_core::SeatModelTarget;
-
-    let root = tempfile::tempdir().unwrap();
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(WakeSettingsCaptureProvider {
-            observed: observed.clone(),
-        }),
-    );
-    let route_b_id = RouteId::from("scripted-route-b");
-    let mut route_b = runtime
-        .inner
-        .route_registry
-        .read()
-        .unwrap()
-        .routes
-        .get(&RouteId::from("scripted-route"))
-        .unwrap()
-        .clone();
-    route_b.id = route_b_id.clone();
-    runtime
-        .inner
-        .route_registry
-        .write()
-        .unwrap()
-        .routes
-        .insert(route_b_id.clone(), route_b);
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "selected-route-defaults".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    create_test_seat(&runtime, project, seat).await;
-    let now = Timestamp::now();
-    let wake_id = create_due_wake(&runtime, project, seat).await;
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("routes/test.toml").unwrap(),
-        ContentHash::sha256(b"selected-route-defaults-v1"),
-    );
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
-            route_source: Some(source.clone()),
-            configured_routes: vec![RouteId::from("scripted-route"), route_b_id.clone()],
-            request_defaults: vec![(
-                route_b_id.clone(),
-                ProviderRequestDefaults {
-                    effort: Some(hull_providers::ProviderEffort::High),
-                    max_output_tokens: Some(222),
-                },
-            )],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let target = SeatModelTarget::Explicit(
-        hull_core::SeatModelRoute::new(route_b_id.as_str(), source.clone()).unwrap(),
-    );
-    runtime
-        .request_seat_model_change(CommandId::new(), project, seat, 0, target)
-        .await
-        .unwrap();
-    let wake = runtime
-        .pending_wakes_due(project, now, 8)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|wake| wake.id == wake_id)
-        .unwrap();
-    let result = runtime
-        .dispatch_wake(WakeDispatchInput {
-            project,
-            wake,
-            claim_command_id: CommandId::new(),
-            generate_command_id: CommandId::new(),
-            holder: "selected-route-defaults".into(),
-            now,
-            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
-            route: Some(RouteId::from("scripted-route")),
-            route_source: Some(source),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-        .unwrap();
-    assert!(matches!(result, WakeDispatchOutcome::Dispatched { .. }));
-    assert_eq!(
-        observed.lock().unwrap().as_slice(),
-        &[WakeSettingsObservation {
-            route_id: route_b_id.as_str().to_owned(),
-            max_output_tokens: Some(222),
-            effort: Some(hull_providers::ProviderEffort::High),
-        }]
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

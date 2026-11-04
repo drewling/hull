@@ -1315,13 +1315,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_streaming_body_cap_matches_the_oversize_fixture() {
+    async fn fetch_output_budget_truncates_a_twenty_thousand_token_fixture() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
         ))
         .unwrap();
         let expected = fixture["expected"]["truncated"].as_bool().unwrap();
         assert!(expected);
+        assert!(
+            fixture["expected"]["truncation_is_reported"]
+                .as_bool()
+                .unwrap()
+        );
+        assert_eq!(
+            fixture["expected"]["target"].as_str(),
+            Some("near-20000-tokens")
+        );
+        let generator = &fixture["request"]["response"]["body_generator"];
+        assert!(generator["estimated_tokens"].as_u64().unwrap() > 20_000);
+        let repeated_text = generator["text"].as_str().unwrap();
+        assert_ne!(repeated_text, "");
+        let target_bytes = super::MAX_OUTPUT_BYTES + 1;
+        let repeat_count = target_bytes.div_ceil(repeated_text.len());
+        let body = repeated_text.repeat(repeat_count);
+        assert!(body.len() > super::MAX_OUTPUT_BYTES);
+        assert!(body.len() < super::MAX_BODY_BYTES);
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -1329,11 +1348,10 @@ mod tests {
             read_request(&mut stream).await;
             let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
             stream.write_all(header).await.unwrap();
-            let chunk = vec![b'x'; 64 * 1024];
-            for _ in 0..40 {
+            for chunk in body.as_bytes().chunks(64 * 1024) {
                 let prefix = format!("{:x}\r\n", chunk.len());
                 if stream.write_all(prefix.as_bytes()).await.is_err()
-                    || stream.write_all(&chunk).await.is_err()
+                    || stream.write_all(chunk).await.is_err()
                     || stream.write_all(b"\r\n").await.is_err()
                 {
                     break;
@@ -1351,6 +1369,7 @@ mod tests {
         server.await.unwrap();
         assert_eq!(result.truncated, expected);
         assert!(result.markdown.len() <= super::MAX_OUTPUT_BYTES);
+        assert!(result.markdown.contains(repeated_text));
     }
 
     #[tokio::test]
@@ -1391,8 +1410,18 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(fixture_target.starts_with("http://127.0.0.1:"));
+        let expected_original = fixture["expected"]["original_url"].as_str().unwrap();
+        let expected_stopped = fixture["expected"]["stopped_url"].as_str().unwrap();
+        let expected_reason = fixture["expected"]["reason"].as_str().unwrap();
+        assert!(
+            fixture["expected"]["query_secrets_redacted"]
+                .as_bool()
+                .unwrap()
+        );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let expected_stopped =
+            expected_stopped.replace("127.0.0.1:8080", &format!("127.0.0.1:{}", address.port()));
         let target =
             fixture_target.replace("127.0.0.1:8080", &format!("127.0.0.1:{}", address.port()));
         let server = tokio::spawn(async move {
@@ -1411,29 +1440,38 @@ mod tests {
             urls: Mutex::new(Vec::new()),
         };
         let url = Url::parse(fixture["requests"][0]["url"].as_str().unwrap()).unwrap();
-        let send = move |_: &reqwest::Client,
-                         _: &Url,
-                         cancellation: &CancellationToken|
-              -> super::SendFuture {
-            let local_url = format!("http://127.0.0.1:{}/first", address.port());
-            let cancellation = cancellation.clone();
-            Box::pin(async move {
-                tokio::select! {
-                    () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
-                    response = reqwest::Client::builder()
-                        .redirect(reqwest::redirect::Policy::none())
-                        .build()
-                        .map_err(|_| FetchFailure::client_failed())?
-                        .get(local_url)
-                        .send() => response.map_err(|_| FetchFailure::request_failed()),
-                }
-            })
-        };
+        let send_count = AtomicUsize::new(0);
+        let send =
+            |_: &reqwest::Client, _: &Url, cancellation: &CancellationToken| -> super::SendFuture {
+                send_count.fetch_add(1, Ordering::Relaxed);
+                let local_url = format!("http://127.0.0.1:{}/first", address.port());
+                let cancellation = cancellation.clone();
+                Box::pin(async move {
+                    tokio::select! {
+                        () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
+                        response = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
+                            .build()
+                            .map_err(|_| FetchFailure::client_failed())?
+                            .get(local_url)
+                            .send() => response.map_err(|_| FetchFailure::request_failed()),
+                    }
+                })
+            };
         let error = super::fetch_with_sender(&url, &resolver, &CancellationToken::new(), send)
             .await
             .unwrap_err();
         server.await.unwrap();
         assert_eq!(error.code, "redirect_stopped");
+        assert!(error.message.contains(expected_original));
+        assert!(error.message.contains(&expected_stopped));
+        assert!(error.message.contains(expected_reason));
+        assert!(!error.message.contains("source-secret"));
+        assert!(!error.message.contains("loopback-secret"));
+        assert_eq!(
+            send_count.load(Ordering::Relaxed),
+            usize::try_from(fixture["expected"]["requests_made"].as_u64().unwrap()).unwrap()
+        );
         assert_eq!(resolver.urls.lock().unwrap().len(), 2);
     }
 
