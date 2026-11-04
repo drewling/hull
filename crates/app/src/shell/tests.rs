@@ -959,7 +959,7 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
         assert!(shell.project_command_task.is_none());
         assert_eq!(
             shell.project_notice.as_deref(),
-            Some("Runtime is not connected")
+            Some("Hull is not connected")
         );
     });
 }
