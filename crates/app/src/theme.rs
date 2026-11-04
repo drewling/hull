@@ -238,6 +238,7 @@ impl Theme {
 pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
+pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
 pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
@@ -367,7 +368,7 @@ struct AppliedKitTheme {
 
 impl gpui::Global for AppliedKitTheme {}
 
-pub const TITLEBAR_HEIGHT: f32 = 38.0;
+pub const TITLEBAR_HEIGHT: f32 = 28.0;
 pub const TITLEBAR_TOP_PAD: f32 = 4.0;
 pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
@@ -446,17 +447,13 @@ mod tests {
     }
 
     #[test]
-    fn dark_titlebar_text_token_has_readable_contrast_on_both_surfaces() {
+    fn dark_text_tokens_meet_minimum_contrast_on_all_surfaces() {
         let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-
-        assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
-        assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
-    }
-
-    #[test]
-    fn dark_faint_and_accent_text_meet_minimum_contrast_on_all_surfaces() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-        let text_tokens = [("faint text", dark.text_faint), ("accent", dark.accent)];
+        let text_tokens = [
+            ("text", dark.text),
+            ("faint text", dark.text_faint),
+            ("accent", dark.accent),
+        ];
         let surfaces = [
             ("background", dark.bg),
             ("surface", dark.surface),

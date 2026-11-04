@@ -16,7 +16,10 @@ use crate::{
 };
 use hull_runtime::{
     ProviderConnectionOption, ProviderReconnectOutcome,
-    auth::{AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation},
+    auth::{
+        AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+        OAuthCredentialObservationState, OAuthProfileCredentialObservation,
+    },
 };
 
 #[derive(Default)]
@@ -322,6 +325,8 @@ impl ProviderProfiles {
         index: usize,
         action: ProfileAction,
         restore_focus: FocusHandle,
+        parent_focus: FocusHandle,
+        window_handle: gpui::AnyWindowHandle,
         cx: &mut Context<ShortcutsView>,
     ) {
         let Some(data) = self.data.clone() else {
@@ -344,8 +349,6 @@ impl ProviderProfiles {
         };
         row.busy = true;
         row.feedback = None;
-        let parent_focus = cx.entity().read(cx).focus.clone();
-        let window_handle = cx.entity().read(cx).window_handle;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -491,10 +494,14 @@ fn render_profile_action(
                 .tooltip("Removes saved credentials for this route from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let parent_focus = this.focus.clone();
+                    let window_handle = this.window_handle;
                     this.provider_profiles.start_action(
                         index,
                         ProfileAction::SignOut,
                         restore_focus.clone(),
+                        parent_focus,
+                        window_handle,
                         cx,
                     );
                 }))
@@ -519,10 +526,14 @@ fn render_profile_action(
                 .outline()
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let parent_focus = this.focus.clone();
+                    let window_handle = this.window_handle;
                     this.provider_profiles.start_action(
                         index,
                         ProfileAction::SignIn,
                         restore_focus.clone(),
+                        parent_focus,
+                        window_handle,
                         cx,
                     );
                 }))
@@ -572,7 +583,7 @@ fn render_profile_status_line(
         .id(format!("{row_id}-status"))
         .min_w_0()
         .flex_1()
-        .truncate()
+        .whitespace_normal()
         .text_size(px(META_SIZE))
         .text_color(if is_saved && !row.busy {
             theme.text
@@ -669,7 +680,7 @@ fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String,
     match status {
         ProfileStatus::Checking => ("Checking saved credentials…".to_owned(), None),
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
-            ("Not signed in".to_owned(), None)
+            ("No saved sign-in.".to_owned(), None)
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
             access_token_expires_at_unix_seconds,
@@ -701,17 +712,66 @@ fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String,
                 tooltip,
             )
         }
-        ProfileStatus::Unavailable
-        | ProfileStatus::Observed(
-            OAuthCredentialObservationState::LookupUnavailable { .. }
-            | OAuthCredentialObservationState::Uninspectable { .. },
-        ) => ("Couldn't check sign-in status".to_owned(), None),
+        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::KeychainAccessDenied,
+        }) => (
+            "Keychain access was denied. Allow Hull in Keychain Access, then Retry.".to_owned(),
+            None,
+        ),
+        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::CredentialStateUnavailable,
+        }) => (
+            "Keychain couldn't read the saved sign-in. Retry.".to_owned(),
+            None,
+        ),
+        ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
+            reason: CredentialUninspectable::InvalidRouteMetadata,
+        }) => (
+            "Provider route details are invalid. Check this route's settings.".to_owned(),
+            None,
+        ),
+        ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
+            reason: CredentialUninspectable::LocalMetadataUnavailable,
+        }) => (
+            "Local sign-in details are unavailable. Retry.".to_owned(),
+            None,
+        ),
+        ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
+            reason: CredentialUninspectable::ProviderLookupUnavailable,
+        }) => (
+            "Provider sign-in could not be inspected. Retry.".to_owned(),
+            None,
+        ),
+        ProfileStatus::Unavailable => ("Couldn't check sign-in status. Retry.".to_owned(), None),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_status_explains_keychain_denial_and_keeps_retry_action() {
+        let denied = ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::KeychainAccessDenied,
+        });
+
+        assert_eq!(
+            status_presentation(denied, 0).0,
+            "Keychain access was denied. Allow Hull in Keychain Access, then Retry."
+        );
+        assert_eq!(
+            profile_action_kind(denied, false, None),
+            ProfileActionKind::RetryStatus
+        );
+
+        let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
+        assert_eq!(status_presentation(signed_out, 0).0, "No saved sign-in.");
+        assert_eq!(
+            profile_action_kind(signed_out, false, None),
+            ProfileActionKind::SignIn
+        );
+    }
 
     #[test]
     fn expired_access_token_remains_signed_in_without_claiming_refresh_failure() {

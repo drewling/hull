@@ -10,7 +10,7 @@ use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
-    Store::open(directory.path().join("lifecycle-race.sqlite3")).expect("Store opens and migrates")
+    Store::open(directory.path().join("lifecycle-race.sqlite3")).expect("Store opens")
 }
 
 fn acquire_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerFence {

@@ -1241,6 +1241,9 @@ impl RuntimeProjectData {
                 "The project runtime is unavailable. Reopen the project and try again.",
             )
         })?;
+        // Reject a missing sign-in before any seat or task is created.
+        self.resolve_start_route()
+            .map_err(|message| WorkStartError::safe("resolve_route", message))?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
