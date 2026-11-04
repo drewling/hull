@@ -1107,11 +1107,7 @@ impl DecisionsView {
                                             .map_or("Answer", |option| option.label.as_str());
                                         return Some(format!(
                                             "Answered · {option} · {}",
-                                            event
-                                                .occurred_at
-                                                .as_utc()
-                                                .with_timezone(&chrono::Local)
-                                                .format("%b %e, %-I:%M %p")
+                                            crate::format::relative_age_since(event.occurred_at)
                                         ));
                                     }
                                     hull_core::DomainEvent::DecisionCancelled { .. } => {
@@ -1121,11 +1117,7 @@ impl DecisionsView {
                                 };
                                 Some(format!(
                                     "{label} · {}",
-                                    event
-                                        .occurred_at
-                                        .as_utc()
-                                        .with_timezone(&chrono::Local)
-                                        .format("%b %e, %-I:%M %p")
+                                    crate::format::relative_age_since(event.occurred_at)
                                 ))
                             })
                             .collect();
