@@ -1,9 +1,9 @@
 use super::{
-    BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT, SQLITE_MIN_VERSION,
-    Store, StoreError, StoreInner, migrate,
+    BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT, CURRENT_SCHEMA_VERSION,
+    SQLITE_MIN_VERSION, Store, StoreError, StoreInner,
 };
 use fs4::{FileExt, TryLockError};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,8 +15,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
-    /// version or durability settings are unsupported, or opening and migrating the database
-    /// fails.
+    /// version or durability settings are unsupported, the schema belongs to another Hull
+    /// version, or opening the database fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
     }
@@ -30,8 +30,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
-    /// the linked `SQLite` version or durability settings are unsupported, or opening and
-    /// migrating the database fails.
+    /// the linked `SQLite` version or durability settings are unsupported, the schema belongs to
+    /// another Hull version, or opening the database fails.
     pub fn open_with_lock_wait(
         path: impl AsRef<Path>,
         lock_wait: Duration,
@@ -77,7 +77,7 @@ impl Store {
         if synchronous != 2 {
             return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
         }
-        migrate(&mut connection)?;
+        initialize_schema(&mut connection)?;
         Ok(Self {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),
@@ -85,6 +85,22 @@ impl Store {
             }),
         })
     }
+}
+
+fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == CURRENT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version != 0 {
+        return Err(StoreError::SchemaVersionMismatch);
+    }
+
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(include_str!("current_schema.sql"))?;
+    transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    transaction.commit()?;
+    Ok(())
 }
 
 fn coordinator_lock_path(path: &Path) -> Result<PathBuf, std::io::Error> {
@@ -162,5 +178,36 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
             }
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_rejects_a_store_from_another_hull_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("old-store.sqlite3");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
+            .unwrap();
+        drop(connection);
+
+        let Err(error) = Store::open(&path) else {
+            panic!("a different schema version must be rejected");
+        };
+        assert_eq!(
+            error.to_string(),
+            "This store is from a different Hull version, start a fresh data dir"
+        );
+        assert!(matches!(error, StoreError::SchemaVersionMismatch));
+
+        let connection = Connection::open(&path).unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
     }
 }

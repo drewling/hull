@@ -189,10 +189,15 @@ impl Render for AppShell {
         )
         .on_action(
             cx.listener(|this, _: &crate::keymap::OpenSettings, window, cx| {
-                if let Some(composer) = &this.new_work {
-                    composer.update(cx, |composer, cx| composer.close(window, cx));
+                if let Some(composer) = this.new_work.clone() {
+                    let shell = cx.entity().downgrade();
+                    window.defer(cx, move |window, cx| {
+                        let _ = composer.update(cx, |composer, cx| composer.close(window, cx));
+                        let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                    });
+                } else {
+                    this.open_settings(window, cx);
                 }
-                this.open_settings(window, cx);
             }),
         )
         .track_focus(&self.focus_handle)
@@ -303,6 +308,7 @@ impl AppShell {
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,
                     focus.project_switcher,
+                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,
@@ -411,6 +417,7 @@ impl AppShell {
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,
                     focus.project_switcher,
+                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,
