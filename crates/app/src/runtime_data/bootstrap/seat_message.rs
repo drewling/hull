@@ -12,6 +12,7 @@ impl RuntimeProjectData {
         seat: hull_core::SeatView,
         text: String,
         instruction: Option<String>,
+        run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
         if text.is_empty() || seat.project != self.project {
@@ -24,10 +25,11 @@ impl RuntimeProjectData {
             return Ok(SeatMessageResult::Compacted);
         }
         if !matches!(&seat.current_task, ViewAvailability::Available(Some(_))) {
-            return self.start_seat_work(seat, text, instruction).await;
+            return self.start_seat_work(seat, text, instruction, run).await;
         }
 
-        self.send_active_task_message(seat, text, instruction).await
+        self.send_active_task_message(seat, text, instruction, run)
+            .await
     }
 
     async fn send_active_task_message(
@@ -35,6 +37,7 @@ impl RuntimeProjectData {
         seat: hull_core::SeatView,
         text: String,
         instruction: Option<String>,
+        run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
@@ -63,7 +66,6 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "Hull is shutting down. Reopen the project to send a message.".to_owned()
         })?;
-        let run = RunId::new();
         let attempt = AttemptId::new();
         let tool_activity = self.runtime.prepare_tool_activity(run, attempt).ok();
         let provisional = self.runtime.subscribe_provisional();
