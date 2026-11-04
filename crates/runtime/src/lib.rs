@@ -1335,24 +1335,6 @@ impl Runtime {
                         .cloned(),
                 );
                 let mut todo_nudge = None;
-                // Older manual /compact receipts have checkpoint artifacts but no transcript
-                // summary. Keep that fallback for them; current summaries are projected from the
-                // transcript below and are excluded from checkpoint reload when already present.
-                let legacy_checkpoint = self
-                    .load_summary_candidate_for_generation(
-                        context_compaction::LoadSummaryCandidateRequest {
-                            project,
-                            seat: owner,
-                            authority_run: run,
-                            authority_attempt: attempt,
-                            fence: lease.fence,
-                            history: compaction_history.clone(),
-                            finalization: finalization.clone(),
-                            cancellation: cancellation.clone(),
-                        },
-                    )
-                    .await?
-                    .candidate;
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
@@ -1417,33 +1399,8 @@ impl Runtime {
                         &route.model,
                         call_output_tokens,
                     );
-                    let effective_history = legacy_checkpoint
-                        .as_ref()
-                        .and_then(|candidate| {
-                            context_compaction::checkpoint_projection(
-                                &protected_context,
-                                &candidate.checkpoint,
-                                &compaction_history,
-                                None,
-                            )
-                        })
-                        .map_or_else(
-                            || {
-                                context_compaction::covered_summary_projection(&compaction_history)
-                            },
-                            |history| {
-                            let protected_ids = protected_context
-                                .iter()
-                                .map(Message::id)
-                                .collect::<Vec<_>>();
-                            context_compaction::covered_summary_projection(
-                                &history
-                                    .into_iter()
-                                    .filter(|message| !protected_ids.contains(&message.id()))
-                                    .collect::<Vec<_>>(),
-                            )
-                            },
-                        );
+                    let effective_history =
+                        context_compaction::covered_summary_projection(&compaction_history);
                     let effective_hook_call_ids =
                         hook_runtime::hook_audit_call_ids(&effective_history);
                     let prompt_history = effective_history

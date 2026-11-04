@@ -1,6 +1,6 @@
 # Progress: Headless CLI
 
-State: in progress. Mini-requirement 2 was corrected on 2026-11-04 to remove the CLI seat-stop command, which the parser rejects; its regression test remains.
+State: in progress. Mini-requirement 2 was corrected on 2026-11-04 to remove the CLI seat-stop command, which the parser rejects; its regression test remains. This follow-up clarifies first-use pipe guidance for missing provider routes and empty prompts; validation is pending.
 
 ## Acceptance gaps
 
