@@ -619,7 +619,6 @@ impl Store {
                 .transpose()
         })
     }
-
 }
 
 fn validate_task_input_artifact(project: ProjectId, input: &ArtifactRef) -> Result<(), StoreError> {
