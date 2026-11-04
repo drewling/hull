@@ -14,12 +14,26 @@ use gpui_component::input::TextareaState;
 use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use crate::{
+    keymap::{self, ActionId, KeymapState},
     shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_controls::{
-        VOICE_CANCELING_STATUS, VoiceControlState, VoiceToggleAction, capture_fixture_active,
-        voice_error_message, voice_toggle_action,
+        DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VOICE_CANCELING_STATUS, VoiceControlState,
+        VoiceToggleAction, capture_fixture_active, voice_error_message, voice_toggle_action,
     },
 };
+
+pub(crate) fn hold_to_talk_enabled(cx: &gpui::App) -> bool {
+    cx.try_global::<crate::voice_preferences::VoicePreferences>()
+        .is_none_or(|preferences| preferences.hold_to_talk)
+}
+
+/// Keys whose release ends a Dictate shortcut hold.
+pub(crate) fn is_dictate_key_release(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "d" | "shift" | "cmd" | "meta" | "super"
+    )
+}
 
 pub(crate) const MAX_RECORDING: Duration = hull_runtime::MAX_VOICE_RECORDING_DURATION;
 pub(crate) const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
@@ -115,9 +129,25 @@ pub(crate) struct VoiceCapture {
     /// Text right after insertion, to tell whether the user has edited it since.
     pub(crate) inserted_text: Option<String>,
     pub(crate) draft_edited: bool,
+    /// Hold-to-talk key or button phase. `hold_generation` invalidates the pending timer.
+    pub(crate) hold: DictateKeyPhase,
+    hold_generation: u64,
 }
 
 impl VoiceCapture {
+    pub(crate) fn hold_pending(&self) -> bool {
+        self.hold == DictateKeyPhase::Pending
+    }
+
+    pub(crate) fn hold_holding(&self) -> bool {
+        self.hold == DictateKeyPhase::Holding
+    }
+
+    fn set_hold_idle(&mut self) {
+        self.hold = DictateKeyPhase::Idle;
+        self.hold_generation = self.hold_generation.wrapping_add(1);
+    }
+
     fn is_current(&self, attempt: u64) -> bool {
         self.context
             .as_ref()
@@ -188,8 +218,10 @@ pub(crate) trait VoiceHost: Sized + 'static {
     /// Called after a transcript was inserted into the editor as `text`.
     fn voice_inserted(&mut self, text: &str, reached_limit: bool, cx: &mut Context<Self>);
 
-    /// Recording stopped, so any hold-to-talk key phase ends.
-    fn voice_stopped(&mut self) {}
+    /// Recording stopped, so any hold-to-talk phase ends.
+    fn voice_stopped(&mut self) {
+        self.voice_mut().hold = DictateKeyPhase::Idle;
+    }
     fn voice_cancelled(&mut self) {
         self.set_voice_message(None);
     }
@@ -198,6 +230,90 @@ pub(crate) trait VoiceHost: Sized + 'static {
     }
     fn voice_control_state(&self) -> VoiceControlState {
         self.voice().state.control_state()
+    }
+
+    /// Starts the hold-to-talk timer. Recording begins if the key or button is still down after it.
+    fn hold_press(&mut self, cx: &mut Context<Self>) {
+        if !hold_to_talk_enabled(cx) || self.voice().hold != DictateKeyPhase::Idle {
+            return;
+        }
+        let voice = self.voice_mut();
+        voice.hold = DictateKeyPhase::Pending;
+        voice.hold_generation = voice.hold_generation.wrapping_add(1);
+        let generation = voice.hold_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_TO_TALK_THRESHOLD).await;
+            let _ = this.update(cx, |this, cx| {
+                let voice = this.voice_mut();
+                if voice.hold == DictateKeyPhase::Pending && voice.hold_generation == generation {
+                    voice.hold = DictateKeyPhase::Holding;
+                    this.begin_voice_capture(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The Dictate key came up. A short press toggles and a long press stops. Returns whether it acted.
+    fn dictate_key_up(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.voice().hold == DictateKeyPhase::Idle {
+            return false;
+        }
+        self.voice_mut().set_hold_idle();
+        self.toggle_voice_capture(cx);
+        true
+    }
+
+    /// The mic button came up. A short press is a click, which records on its own.
+    fn hold_button_release(&mut self, cx: &mut Context<Self>) {
+        if self.voice().hold_pending() {
+            self.voice_mut().set_hold_idle();
+        } else if self.voice().hold_holding() {
+            self.dictate_key_up(cx);
+        }
+    }
+
+    /// The window lost focus: a held key will never report its release.
+    fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        let was_holding = self.voice().hold_holding();
+        self.voice_mut().set_hold_idle();
+        if was_holding {
+            self.toggle_voice_capture(cx);
+        }
+    }
+
+    /// Handles the Dictate shortcut. Returns whether the event was the shortcut.
+    fn dictate_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let matched = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::Dictate, state));
+        if !matched {
+            return false;
+        }
+        if !event.is_held {
+            if hold_to_talk_enabled(cx) {
+                self.hold_press(cx);
+            } else {
+                self.toggle_voice_capture(cx);
+            }
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+
+    /// Escape while the hold timer runs cancels it. Returns whether it did.
+    fn cancel_pending_hold(&mut self) -> bool {
+        let pending = self.voice().hold_pending();
+        if pending {
+            self.voice_mut().set_hold_idle();
+        }
+        pending
     }
 
     fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {

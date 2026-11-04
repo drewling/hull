@@ -165,10 +165,6 @@ pub(crate) struct NewWorkComposer {
     voice_target_id: VoiceTargetId,
     #[cfg(target_os = "macos")]
     draft_revision: DraftRevision,
-    #[cfg(target_os = "macos")]
-    dictate_key_phase: crate::voice_controls::DictateKeyPhase,
-    #[cfg(target_os = "macos")]
-    dictate_key_generation: u64,
 }
 
 impl NewWorkComposer {
@@ -411,10 +407,6 @@ impl NewWorkComposer {
             voice_target_id: VoiceTargetId::new(),
             #[cfg(target_os = "macos")]
             draft_revision: DraftRevision::default(),
-            #[cfg(target_os = "macos")]
-            dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
-            #[cfg(target_os = "macos")]
-            dictate_key_generation: 0,
         };
         if load_projects {
             composer.select_project(
@@ -467,9 +459,6 @@ impl NewWorkComposer {
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         {
-            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
-            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
             self.cancel_voice_capture(cx);
         }
         self.open = false;
