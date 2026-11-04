@@ -41,12 +41,14 @@ mod tests {
                 seat,
             )
             .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
         let owner = store
             .acquire_owner(
-                project,
                 seat,
                 "manual-compaction-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -65,6 +67,7 @@ mod tests {
                     owner,
                     vec![revision.clone()],
                 ),
+                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -81,6 +84,7 @@ mod tests {
                     credential_ref: None,
                 },
                 owner,
+                &operation_ref,
             )
             .unwrap();
         store
@@ -103,11 +107,20 @@ mod tests {
                 attempt,
                 AttemptState::Completed,
                 owner,
+                &operation_ref,
             )
             .unwrap();
         store
-            .transition_run(CommandId::new(), run, RunState::Completed, owner)
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                owner,
+                &operation_ref,
+            )
             .unwrap();
+        operation.bind_generation(run, attempt).unwrap();
+        operation.complete_generation(&store).unwrap();
         CompletedSource {
             _directory: directory,
             store,
@@ -153,6 +166,10 @@ mod tests {
     #[test]
     fn manual_checkpoint_preflights_then_replays_receipt_before_rechecking_owner() {
         let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         let mut request = manual_request(&source);
         let intent = request.intent();
         assert_eq!(
@@ -239,6 +256,10 @@ mod tests {
     #[test]
     fn manual_checkpoint_rechecks_source_snapshot_after_preflight() {
         let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         let request = manual_request(&source);
         assert_eq!(
             source
@@ -248,6 +269,10 @@ mod tests {
             None
         );
 
+        let transcript_operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         source
             .store
             .commit_transcript(
@@ -262,6 +287,13 @@ mod tests {
                 source.owner,
             )
             .unwrap();
+        transcript_operation
+            .bind_generation(source.run, source.attempt)
+            .unwrap();
+        transcript_operation
+            .complete_generation(&source.store)
+            .unwrap();
+
         assert!(matches!(
             source
                 .store
@@ -284,6 +316,10 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     fn completed_intervening_run_invalidates_manual_checkpoint_preflight() {
         let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         let mut request = manual_request(&source);
         assert_eq!(
             source
@@ -293,6 +329,10 @@ mod tests {
             None
         );
 
+        let intervening = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         let revision = SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"instructions"),
@@ -309,6 +349,7 @@ mod tests {
                     source.owner,
                     vec![revision.clone()],
                 ),
+                &intervening.as_ref(),
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -326,6 +367,7 @@ mod tests {
                     credential_ref: None,
                 },
                 source.owner,
+                &intervening.as_ref(),
             )
             .unwrap();
         source
@@ -336,12 +378,22 @@ mod tests {
                 attempt,
                 AttemptState::Completed,
                 source.owner,
+                &intervening.as_ref(),
             )
             .unwrap();
         source
             .store
-            .transition_run(CommandId::new(), run, RunState::Completed, source.owner)
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                source.owner,
+                &intervening.as_ref(),
+            )
             .unwrap();
+        intervening.bind_generation(run, attempt).unwrap();
+        intervening.complete_generation(&source.store).unwrap();
+
         assert!(matches!(
             source
                 .store
@@ -372,6 +424,10 @@ mod tests {
     #[test]
     fn manual_checkpoint_scope_is_validated_before_receipt_replay() {
         let source = completed_source();
+        let operation = source
+            .store
+            .begin_project_operation(source.project)
+            .unwrap();
         let request = manual_request(&source);
         let receipt = source
             .store

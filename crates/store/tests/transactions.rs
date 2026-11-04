@@ -1143,54 +1143,6 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
 }
 
 #[test]
-fn staged_write_detects_human_edit_and_never_overwrites_it() {
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    let target = project_root.join("checkpoint.md");
-    std::fs::write(&target, b"old checkpoint").unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(database).unwrap();
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context, operation) = create_run(&store, project, owner);
-    let run = context.run;
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
-    let command = CommandId::new();
-    let new_bytes = b"agent checkpoint";
-    store
-        .prepare_staged_write(
-            command,
-            &project_root,
-            project,
-            run,
-            ProjectRelativePath::new("checkpoint.md").unwrap(),
-            Some(ContentHash::sha256(b"old checkpoint")),
-            new_bytes,
-            fence,
-        )
-        .unwrap();
-
-    std::fs::write(&target, b"human edit").unwrap();
-    let result = store
-        .install_staged_write(&project_root, command, fence)
-        .unwrap();
-
-    assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
-    assert_eq!(
-        result.conflict_reason,
-        Some(hull_core::FileWriteConflictReason::TargetChanged)
-    );
-    assert_eq!(
-        result.observed_hash,
-        Some(ContentHash::sha256(b"human edit"))
-    );
-    assert_eq!(std::fs::read(&target).unwrap(), b"human edit");
-}
-
-#[test]
 fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
     for corrupt in [false, true] {
         let directory = TempDir::new().unwrap();

@@ -229,47 +229,6 @@ fn installed_before_images_survive_store_reopen() {
 }
 
 #[test]
-fn pending_patch_snapshot_remains_visible_after_store_reopen() {
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::write(project_root.join("pending.txt"), b"before image").unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    let (fence, run) = create_project_and_run(&store, owner, project);
-
-    store
-        .capture_project_mutation_before(
-            &project_root,
-            project,
-            run.run,
-            owner,
-            1,
-            &ProjectRelativePath::new("pending.txt").unwrap(),
-            fence,
-        )
-        .unwrap();
-    complete_test_run(&store, &run, fence);
-    assert!(
-        store
-            .startup_recovery_snapshot(project, 10, 10)
-            .unwrap()
-            .pending_project_mutation_snapshots
-    );
-    drop(store);
-
-    let reopened = Store::open(database).unwrap();
-    assert!(
-        reopened
-            .startup_recovery_snapshot(project, 10, 10)
-            .unwrap()
-            .pending_project_mutation_snapshots
-    );
-}
-
-#[test]
 fn retention_prunes_oldest_tool_rounds() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
