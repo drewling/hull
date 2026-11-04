@@ -62,7 +62,7 @@ pub(crate) struct TranscriptView {
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_research_results: HashSet<TranscriptMessageKey>,
+    expanded_tool_details: HashSet<TranscriptMessageKey>,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -263,7 +263,7 @@ impl TranscriptView {
             copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
-            expanded_research_results: HashSet::new(),
+            expanded_tool_details: HashSet::new(),
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -317,7 +317,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
-        self.expanded_research_results.clear();
+        self.expanded_tool_details.clear();
         self.data = data;
         self.target = target;
         self.seat_name = seat.display_name;
@@ -896,8 +896,7 @@ impl TranscriptView {
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.expanded_research_results
-            .retain(|key| key.run() != run);
+        self.expanded_tool_details.retain(|key| key.run() != run);
         self.recalculate_loaded_run_count();
     }
 
@@ -1057,8 +1056,7 @@ impl TranscriptView {
         }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.expanded_research_results
-            .retain(|key| key.run() != run);
+        self.expanded_tool_details.retain(|key| key.run() != run);
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -1404,7 +1402,7 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
-        let expanded_research_results = self.expanded_research_results.clone();
+        let expanded_tool_details = self.expanded_tool_details.clone();
         let mut content = div()
             .flex_1()
             .min_h_0()
@@ -1419,7 +1417,7 @@ impl TranscriptView {
                             weak: &weak,
                             copied_target,
                             code_scroll_controls: &code_scroll_controls,
-                            expanded_research_results: &expanded_research_results,
+                            expanded_tool_details: &expanded_tool_details,
                             window,
                         };
                         rows.get(index).map_or_else(
@@ -1664,23 +1662,43 @@ fn render_message_row(
     let theme = render_context.theme;
     let weak = render_context.weak;
     let copied_target = render_context.copied_target;
-    let expanded_research_results = render_context.expanded_research_results;
+    let expanded_tool_details = render_context.expanded_tool_details;
     let role = role_label(message.role());
     let research_result = research_result_for_message(message);
+    let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
         .as_ref()
-        .map_or_else(|| message_text(message), ResearchTranscript::copy_text);
-    let expanded = expanded_research_results.contains(&key);
-    let rendered_message = research_result.as_ref().map_or_else(
-        || render_message_content(key, &body, role, render_context),
-        |result| render_research_result_details(result, expanded, theme),
-    );
+        .map(ResearchTranscript::copy_text)
+        .or_else(|| {
+            inbox_question
+                .as_ref()
+                .map(|result| result.summary.to_owned())
+        })
+        .unwrap_or_else(|| message_text(message));
+    let copy_body = if inbox_question.is_some() {
+        message_text(message)
+    } else {
+        body.clone()
+    };
+    let expanded = expanded_tool_details.contains(&key);
+    let rendered_message = if let Some(result) = &inbox_question {
+        render_inbox_question_details(result, expanded, theme)
+    } else {
+        research_result.as_ref().map_or_else(
+            || render_message_content(key, &body, role, render_context),
+            |result| render_research_result_details(result, expanded, theme),
+        )
+    };
     let message_target = TranscriptCopyTarget::Message(key);
     let suffix = key.suffix();
     let message_copy = crate::components::copy_button(
         format!("transcript-message-copy-{suffix}"),
-        message_copy_accessibility_label(role, display_sequence),
-        body,
+        if inbox_question.is_some() {
+            format!("Copy full tool response for message {display_sequence}")
+        } else {
+            message_copy_accessibility_label(role, display_sequence)
+        },
+        copy_body,
         copied_target == Some(message_target),
         theme,
         {
@@ -1716,7 +1734,26 @@ fn render_message_row(
                                 .child(role),
                         )
                         .children(research_result.as_ref().map(|result| {
-                            research_summary_button(key, result, expanded, theme, weak)
+                            result_details_button(
+                                key,
+                                "research",
+                                &result.summary,
+                                "details",
+                                expanded,
+                                theme,
+                                weak,
+                            )
+                        }))
+                        .children(inbox_question.as_ref().map(|result| {
+                            result_details_button(
+                                key,
+                                "inbox-question",
+                                result.summary,
+                                "full response",
+                                expanded,
+                                theme,
+                                weak,
+                            )
                         })),
                 )
                 .child(message_copy),
@@ -1729,7 +1766,7 @@ struct TranscriptRenderContext<'a> {
     weak: &'a gpui::WeakEntity<TranscriptView>,
     copied_target: Option<TranscriptCopyTarget>,
     code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_research_results: &'a HashSet<TranscriptMessageKey>,
+    expanded_tool_details: &'a HashSet<TranscriptMessageKey>,
     window: &'a Window,
 }
 
@@ -1760,6 +1797,43 @@ fn research_result_for_message(message: &Message) -> Option<ResearchTranscript> 
         return None;
     };
     research_result_from_content(content)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InboxQuestionTranscript {
+    summary: &'static str,
+    details: String,
+}
+
+fn inbox_question_result_for_message(message: &Message) -> Option<InboxQuestionTranscript> {
+    if message.role() != Role::Tool {
+        return None;
+    }
+    let [ContentBlock::ToolResult(result)] = message.content() else {
+        return None;
+    };
+    let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+        return None;
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        return None;
+    };
+    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let object = value.as_object()?;
+    let decision_id = object
+        .get("decision_id")
+        .and_then(serde_json::Value::as_str)?;
+    if decision_id.is_empty()
+        || object.get("outcome").and_then(serde_json::Value::as_str) != Some("recorded")
+    {
+        return None;
+    }
+
+    let details = serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.clone());
+    Some(InboxQuestionTranscript {
+        summary: "Inbox question recorded",
+        details,
+    })
 }
 
 fn research_result_from_content(content: &[ContentBlock]) -> Option<ResearchTranscript> {
@@ -2052,21 +2126,22 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
     bounded
 }
 
-fn research_summary_button(
+fn result_details_button(
     key: TranscriptMessageKey,
-    result: &ResearchTranscript,
+    id_prefix: &str,
+    summary: &str,
+    details_label: &str,
     expanded: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<TranscriptView>,
 ) -> Button {
-    let id = format!("transcript-research-toggle-{}", key.suffix());
+    let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
     Button::new(id.clone())
         .debug_selector(move || id.clone())
-        .label(result.summary.clone())
+        .label(summary.to_owned())
         .accessibility_label(format!(
-            "{} details for {}",
-            if expanded { "Collapse" } else { "Expand" },
-            result.summary
+            "{} {details_label} for {summary}",
+            if expanded { "Hide" } else { "Show" },
         ))
         .small()
         .ghost()
@@ -2081,16 +2156,39 @@ fn research_summary_button(
                     if event.click_count() == 0 {
                         return;
                     }
-                    let was_expanded = this.expanded_research_results.contains(&key);
+                    let was_expanded = this.expanded_tool_details.contains(&key);
                     if was_expanded {
-                        this.expanded_research_results.remove(&key);
+                        this.expanded_tool_details.remove(&key);
                     } else {
-                        this.expanded_research_results.insert(key);
+                        this.expanded_tool_details.insert(key);
                     }
                     cx.notify();
                 });
             }
         })
+}
+
+fn render_inbox_question_details(
+    result: &InboxQuestionTranscript,
+    expanded: bool,
+    theme: &Theme,
+) -> gpui::Div {
+    let mut content = div().w_full();
+    if expanded {
+        content = content.child(
+            div()
+                .w_full()
+                .rounded(px(crate::theme::CONTROL_RADIUS))
+                .bg(theme.raised)
+                .px(px(crate::theme::spacing::MD))
+                .py(px(crate::theme::spacing::SM))
+                .font_family("monospace")
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text)
+                .child(result.details.clone()),
+        );
+    }
+    content
 }
 
 fn render_research_result_details(
@@ -2499,8 +2597,9 @@ pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
-        apply_activity_attempt_change, message_text, research_result_for_message,
-        research_result_from_json, role_label, safe_result_origin, should_show_active_run_waiting,
+        apply_activity_attempt_change, inbox_question_result_for_message, message_text,
+        research_result_for_message, research_result_from_json, role_label, safe_result_origin,
+        should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
         transcript_truncation_notice,
     };
@@ -2702,6 +2801,47 @@ pub(crate) mod tests {
         let copied = message_text(&message);
         assert!(copied.contains("https://example.com"));
         assert!(!copied.contains("private"));
+    }
+
+    #[test]
+    fn recorded_inbox_question_has_a_readable_summary_and_keeps_the_full_payload() {
+        let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
+        let payload = format!(r#"{{"decision_id":"{decision_id}","outcome":"recorded"}}"#);
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: payload.clone(),
+                    }],
+                },
+            ))],
+        );
+
+        let result = inbox_question_result_for_message(&message)
+            .expect("recorded Inbox question result should be recognized");
+        assert_eq!(result.summary, "Inbox question recorded");
+        assert!(!result.summary.contains(decision_id));
+        assert!(result.details.contains(decision_id));
+        assert!(message_text(&message).contains(&payload));
+
+        let unrelated = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: r#"{"decision_id":"decision-id","outcome":"answered"}"#.to_owned(),
+                    }],
+                },
+            ))],
+        );
+        assert!(inbox_question_result_for_message(&unrelated).is_none());
     }
 
     #[test]
