@@ -56,10 +56,10 @@ impl Runtime {
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,
         publish_provisional: bool,
-        dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
+        dispatch_context: crate::dispatch_certainty::ProviderDispatchContext,
         include_saved_plan: bool,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let messages = match crate::blocked_run_continuity::prepare_dispatch(
+        let messages = match crate::dispatch_certainty::prepare_dispatch(
             self,
             run,
             attempt,

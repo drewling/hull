@@ -117,7 +117,6 @@ impl Runtime {
             max_output_tokens: request.max_output_tokens,
             effort: request.effort,
             retry_interrupted: true,
-            safe_blocked_resume: false,
             decision_retry: Some(request.pin),
             route_plan: None,
             held_submission: None,

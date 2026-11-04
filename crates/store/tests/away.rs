@@ -9,9 +9,8 @@ use hull_core::{
     TaskId, Timestamp, ToolCallId,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, BlockInterruptedRunInput,
-    BlockedRunResumeEligibility, BlockedRunResumeUnavailableReason, CreateDecisionInput,
-    CreateWorkInput, GeneratePayloadHashV1, ResumeBlockedGenerateInput, Store, StoreError,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
+    StoreError,
 };
 use tempfile::TempDir;
 
@@ -97,23 +96,6 @@ fn start_run(
     project: ProjectId,
     owner: SeatId,
 ) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
-    start_run_with_certainty(store, project, owner, false)
-}
-
-fn start_tracked_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
-    start_run_with_certainty(store, project, owner, true)
-}
-
-fn start_run_with_certainty(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-    dispatch_tracked: bool,
-) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
     create_seat(store, project, owner);
     let (task, source_item) = create_work(store, project, owner);
     let fence = acquire_fence(store, project, owner);
@@ -142,29 +124,10 @@ fn start_run_with_certainty(
         source_revision: source,
         credential_ref: None,
     };
-    if dispatch_tracked {
-        store
-            .start_attempt_with_dispatch_tracking(CommandId::new(), run, attempt, route, fence)
-            .unwrap();
-    } else {
-        store
-            .start_attempt(CommandId::new(), run, attempt, route, fence)
-            .unwrap();
-    }
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
     (task, source_item, run, attempt, fence)
-}
-
-fn route_snapshot() -> AttemptRouteSnapshot {
-    AttemptRouteSnapshot {
-        provider: "test-provider".to_owned(),
-        route: "local-store-test".to_owned(),
-        model: "no-provider-called".to_owned(),
-        source_revision: SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"pinned instructions"),
-        ),
-        credential_ref: None,
-    }
 }
 
 fn seed_decision(
@@ -401,107 +364,6 @@ fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: 
         .unwrap();
 }
 
-fn block_safe_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
-    let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
-    store
-        .block_interrupted_run(&BlockInterruptedRunInput {
-            command_id: CommandId::new(),
-            run,
-            attempt,
-            fence,
-            transcript_records: records.clone(),
-            transcript_snapshot: snapshot.clone(),
-        })
-        .unwrap();
-    assert_eq!(
-        store
-            .blocked_run_resume_status(run)
-            .unwrap()
-            .unwrap()
-            .eligibility,
-        BlockedRunResumeEligibility::Safe
-    );
-    store
-        .admit_blocked_generate(&ResumeBlockedGenerateInput {
-            command_id: CommandId::new(),
-            external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
-                b"safe briefing continuation",
-            )),
-            run,
-            attempt: AttemptId::new(),
-            route: route_snapshot(),
-            fence,
-            transcript_records: records,
-            transcript_snapshot: snapshot,
-        })
-        .unwrap();
-    assert!(store.blocked_run_resume_status(run).unwrap().is_none());
-}
-
-fn prepare_uncertain_briefing_retry(
-    store: &Store,
-    run: RunId,
-    attempt: AttemptId,
-    fence: OwnerFence,
-) -> AttemptId {
-    interrupt_briefing_run(store, run, attempt, fence);
-    let retry_attempt = AttemptId::new();
-    let payload = GeneratePayloadHashV1(ContentHash::sha256(b"tracked retry payload"));
-    store
-        .admit_interrupted_generate_with_dispatch_tracking(
-            CommandId::new(),
-            &payload,
-            run,
-            retry_attempt,
-            &route_snapshot(),
-            fence,
-        )
-        .unwrap();
-    store
-        .mark_provider_dispatch_possible(CommandId::new(), run, retry_attempt, fence)
-        .unwrap();
-    retry_attempt
-}
-
-fn block_uncertain_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
-    let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
-    store
-        .block_interrupted_run(&BlockInterruptedRunInput {
-            command_id: CommandId::new(),
-            run,
-            attempt,
-            fence,
-            transcript_records: records.clone(),
-            transcript_snapshot: snapshot.clone(),
-        })
-        .unwrap();
-    let eligibility = store
-        .blocked_run_resume_status(run)
-        .unwrap()
-        .unwrap()
-        .eligibility;
-    assert!(matches!(
-        eligibility,
-        BlockedRunResumeEligibility::Unavailable { ref reasons }
-            if reasons.contains(&BlockedRunResumeUnavailableReason::ProviderMayHaveDispatched)
-    ));
-    assert!(matches!(
-        store.admit_blocked_generate(&ResumeBlockedGenerateInput {
-            command_id: CommandId::new(),
-            external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
-                b"unsafe briefing continuation",
-            )),
-            run,
-            attempt: AttemptId::new(),
-            route: route_snapshot(),
-            fence,
-            transcript_records: records,
-            transcript_snapshot: snapshot,
-        },),
-        Err(StoreError::InvalidTransition)
-    ));
-}
-
 fn assert_briefing_history_pages(
     store: &Store,
     project: ProjectId,
@@ -524,17 +386,11 @@ fn assert_briefing_history_pages(
 }
 
 #[test]
-fn public_store_briefing_lists_blocked_history_and_legacy_interruption_conservatively() {
+fn public_store_briefing_lists_an_interrupted_run_as_uncertain() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("blocked-briefing.sqlite3")).unwrap();
-    let project = create_project(&store, "Blocked briefing history");
-
-    let safe_owner = SeatId::new();
-    let (_, _, safe_run, safe_attempt, safe_fence) = start_tracked_run(&store, project, safe_owner);
-    let unsafe_owner = SeatId::new();
-    let (_, _, unsafe_run, unsafe_attempt, unsafe_fence) = start_run(&store, project, unsafe_owner);
-    let legacy_owner = SeatId::new();
-    let (_, _, legacy_run, legacy_attempt, legacy_fence) = start_run(&store, project, legacy_owner);
+    let store = Store::open(directory.path().join("interrupted-briefing.sqlite3")).unwrap();
+    let project = create_project(&store, "Interrupted briefing history");
+    let (_, _, run, attempt, fence) = start_run(&store, project, SeatId::new());
 
     let interval = AwayIntervalId::new();
     store
@@ -547,32 +403,9 @@ fn public_store_briefing_lists_blocked_history_and_legacy_interruption_conservat
         })
         .unwrap();
 
-    block_safe_briefing_run(&store, safe_run, safe_attempt, safe_fence);
+    interrupt_briefing_run(&store, run, attempt, fence);
 
-    let tracked_retry_attempt =
-        prepare_uncertain_briefing_retry(&store, unsafe_run, unsafe_attempt, unsafe_fence);
-    block_uncertain_briefing_run(&store, unsafe_run, tracked_retry_attempt, unsafe_fence);
-
-    interrupt_briefing_run(&store, legacy_run, legacy_attempt, legacy_fence);
-
-    assert!(
-        store
-            .blocked_run_resume_status(legacy_run)
-            .unwrap()
-            .is_none()
-    );
-
-    assert_briefing_history_pages(
-        &store,
-        project,
-        interval,
-        &[
-            (BriefingKind::Blocked, safe_run),
-            (BriefingKind::Uncertain, unsafe_run),
-            (BriefingKind::Blocked, unsafe_run),
-            (BriefingKind::Uncertain, legacy_run),
-        ],
-    );
+    assert_briefing_history_pages(&store, project, interval, &[(BriefingKind::Uncertain, run)]);
 }
 
 #[test]
