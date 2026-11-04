@@ -2,7 +2,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectId,
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, Timestamp, TokenUsage, ToolCall, ToolOutcome, ToolSchema,
+    TaskId, TokenUsage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -14,7 +14,6 @@ use hull_runtime::{
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
 };
 use hull_store::Store;
-use rusqlite::{Connection, params};
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -233,20 +232,6 @@ fn runtime_for_child(root: &Path, mode: ProviderMode) -> Runtime {
     .expect("build Runtime")
 }
 
-fn expire_owner_lease_after_child_exit(database_path: &Path, seat: SeatId) {
-    let database = Connection::open(database_path).expect("test Store database opens");
-    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
-        .as_utc()
-        .to_rfc3339();
-    let updated = database
-        .execute(
-            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
-            params![expired_at, seat.to_string()],
-        )
-        .expect("test owner lease expires");
-    assert_eq!(updated, 1, "the exited child owner lease must be expired");
-}
-
 #[derive(Clone, Copy)]
 struct Identity {
     project: ProjectId,
@@ -364,9 +349,23 @@ async fn run_first_child(root: &Path, ids: Identity) {
     }
 }
 
+async fn pipe_prompt_reconciles_after_kill(runtime: &Runtime, root: &Path, project: ProjectId) {
+    let artifact_root = root.join("artifacts");
+    let pipe_error = hull_runtime::cli::run_pipe_prompt(
+        runtime,
+        project,
+        root,
+        &artifact_root,
+        "continue after restart",
+    )
+    .await
+    .expect_err("the test intentionally has no provider route configured");
+    assert!(pipe_error.to_string().contains("default route"));
+}
+
 async fn recover_and_retry(root: &Path, ids: Identity) {
     let runtime = runtime_for_child(root, ProviderMode::CompleteRetry);
-    runtime.reconcile_startup(ids.project, 256).await.unwrap();
+    pipe_prompt_reconciles_after_kill(&runtime, root, ids.project).await;
     let recovered = runtime.startup_snapshot(ids.project, 256).await.unwrap();
     assert!(recovered.runs.iter().any(|record| {
         record.context.run == ids.run && record.state == hull_core::RunState::Interrupted
@@ -480,7 +479,7 @@ async fn f5c_interrupted_child_process_entrypoint() {
 }
 
 #[test]
-fn runtime_child_kill_reopens_interrupted_run_and_explicit_retry_does_not_repeat_settled_effect() {
+fn pipe_startup_recovers_a_killed_owner_without_repeating_settled_effect() {
     let root = TempDir::new().expect("isolated SQLite/project root");
     let ids = Identity {
         project: ProjectId::new(),
@@ -511,9 +510,7 @@ fn runtime_child_kill_reopens_interrupted_run_and_explicit_retry_does_not_repeat
         !status.success(),
         "first Runtime must be killed before terminal settlement"
     );
-    // kill9_and_wait has reaped the owner process, so this persisted lease is now stale.
-    expire_owner_lease_after_child_exit(&root.path().join("store.sqlite"), ids.owner);
-
+    // kill9_and_wait has reaped the owner process; startup should recover the still-unexpired lease.
     let output = child_command("recover-and-retry", root.path(), ids)
         .output()
         .expect("open the same SQLite project in a new Runtime process");

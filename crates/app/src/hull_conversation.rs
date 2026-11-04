@@ -152,7 +152,7 @@ pub(crate) struct HullConversationView {
     streaming_text: String,
     stream_sequence: u64,
     partial_text: HashMap<CommandId, String>,
-    local_errors: HashSet<CommandId>,
+    local_errors: HashMap<CommandId, String>,
     stream_unavailable: HashSet<CommandId>,
     stream_generation: u64,
     stream_reconciling: HashSet<CommandId>,
@@ -235,7 +235,7 @@ impl HullConversationView {
             streaming_text: String::new(),
             stream_sequence: 0,
             partial_text: HashMap::new(),
-            local_errors: HashSet::new(),
+            local_errors: HashMap::new(),
             stream_unavailable: HashSet::new(),
             stream_generation: 0,
             stream_reconciling: HashSet::new(),
@@ -744,12 +744,14 @@ impl HullConversationView {
         if turn.state == HostConversationTurnState::Completed {
             self.apply_completed_turn_effects(command, cx);
         }
-        self.submitted_draft = None;
-        self.submitted_draft_edit_generation = None;
+        if turn.state == HostConversationTurnState::Completed {
+            self.submitted_draft = None;
+            self.submitted_draft_edit_generation = None;
+            self.local_errors.remove(&command);
+        }
         self.send_completed_for = None;
         self.stream_reconciling.remove(&command);
         self.stream_unavailable.remove(&command);
-        self.local_errors.remove(&command);
         if turn.state == HostConversationTurnState::Completed {
             self.partial_text.remove(&command);
         } else if !self.streaming_text.is_empty() {
@@ -831,7 +833,7 @@ impl HullConversationView {
         if self.streaming_command != Some(command)
             || self.stream_generation != generation
             || self.send_completed_for != Some(command)
-            || !self.local_errors.contains(&command)
+            || !self.local_errors.contains_key(&command)
             || self.partial_text.contains_key(&command)
             || !self.streaming_text.is_empty()
         {
@@ -874,14 +876,10 @@ impl HullConversationView {
                         cx,
                     );
                 }
-                let submitted_edit_generation = self.submitted_draft_edit_generation;
                 let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft
-                    && submitted_edit_generation == Some(self.composer_edit_generation);
+                    && self.submitted_draft_edit_generation == Some(self.composer_edit_generation);
                 self.submission_notice = Some(
                     if draft_unchanged {
-                        if let Some(edit_generation) = submitted_edit_generation {
-                            self.clear_submitted_draft(submitted_draft, edit_generation, cx);
-                        }
                         UNADMITTED_SEND_NOTICE
                     } else {
                         CHANGED_DRAFT_NOTICE
@@ -990,7 +988,7 @@ impl HullConversationView {
                     self.accept_settled_turn(command, turn, cx);
                 }
             }
-            Err(_error) => {
+            Err(error) => {
                 let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
                 let completed = durable_turn.is_some_and(|turn| {
                     turn.command_id == command && turn.state == HostConversationTurnState::Completed
@@ -1018,7 +1016,7 @@ impl HullConversationView {
                     self.partial_text
                         .insert(command, std::mem::take(&mut self.streaming_text));
                 }
-                self.local_errors.insert(command);
+                self.local_errors.insert(command, error.to_string());
                 self.stream_reconciling.insert(command);
                 self.refresh_turn_row(command);
             }
@@ -1612,7 +1610,7 @@ struct FindPresentation<'a> {
 
 struct TurnPresentation<'a> {
     copied_command: Option<CommandId>,
-    local_errors: &'a HashSet<CommandId>,
+    local_errors: &'a HashMap<CommandId, String>,
     stream_unavailable: &'a HashSet<CommandId>,
     sending: bool,
     composer_has_draft: bool,
@@ -1628,7 +1626,8 @@ fn render_turn(
 ) -> gpui::Div {
     let command = turn.command_id;
     let copied = presentation.copied_command == Some(command);
-    let local_error = presentation.local_errors.contains(&command);
+    let local_error_message = presentation.local_errors.get(&command).map(String::as_str);
+    let local_error = local_error_message.is_some();
     let retry_status = local_error || presentation.stream_unavailable.contains(&command);
     let sending = presentation.sending;
     let composer_has_draft = presentation.composer_has_draft;
@@ -1672,7 +1671,7 @@ fn render_turn(
                 turn,
                 theme,
                 weak,
-                local_error,
+                local_error_message,
                 retry_status,
                 sending,
                 composer_has_draft,
@@ -1762,12 +1761,14 @@ fn render_turn_status(
     turn: &HostConversationTurn,
     theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
-    local_error: bool,
+    local_error_message: Option<&str>,
     retry_status: bool,
     sending: bool,
     composer_has_draft: bool,
 ) -> Option<gpui::Div> {
-    let retry_selector = format!("hull-refresh-status-{}", turn.command_id);
+    let command = turn.command_id;
+    let local_error = local_error_message.is_some();
+    let retry_selector = format!("hull-refresh-status-{command}");
     let has_status = turn.state == HostConversationTurnState::Pending
         || retry_status
         || turn.state == HostConversationTurnState::Uncertain
@@ -1805,8 +1806,17 @@ fn render_turn_status(
                         .child(
                             div()
                                 .text_size(px(META_SIZE))
-                                .text_color(theme.status_waiting)
-                                .child("Could not confirm the reply. This message was not resent."),
+                                .debug_selector(|| "hull-runtime-error".to_owned())
+                                .text_color(if local_error_message.is_some() {
+                                    theme.status_error
+                                } else {
+                                    theme.status_waiting
+                                })
+                                .child(
+                                    local_error_message
+                                        .unwrap_or("Could not confirm the reply. This message was not resent.")
+                                        .to_owned(),
+                                ),
                         )
                         .child(
                             Button::new(retry_selector.clone())
@@ -1828,14 +1838,18 @@ fn render_turn_status(
                         ),
                 )
             })
-            .when(turn.state == HostConversationTurnState::Uncertain, |this| {
-                this.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_waiting)
-                        .child("Could not confirm the reply. This message was not resent."),
-                )
-            })
+            .when(
+                turn.state == HostConversationTurnState::Uncertain && !local_error,
+                |this| {
+                    this.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .debug_selector(|| "hull-unconfirmed-status".to_owned())
+                            .text_color(theme.status_waiting)
+                            .child("Could not confirm the reply. This message was not resent."),
+                    )
+                },
+            )
             .when(turn.state == HostConversationTurnState::Failed, |this| {
                 this.child(
                     div()
@@ -2213,7 +2227,9 @@ mod tests {
             !view.sending
                 && view.stop_requested_for.is_none()
                 && view.stop_failure_for == Some(command)
-                && view.local_errors.contains(&command)
+                && view.local_errors.contains_key(&command)
+                && view.local_errors.get(&command)
+                    == Some(&hull_runtime::RuntimeError::StoreWorkerFailed.to_string())
                 && view.stream_reconciling.contains(&command)
         }));
         window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
@@ -2221,6 +2237,26 @@ mod tests {
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert!(window.debug_bounds("hull-chat-stop-failure").is_some());
         assert!(window.debug_bounds(retry_id).is_some());
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.accept_settled_turn(
+                    command,
+                    HostConversationTurn {
+                        command_id: command,
+                        user_text: "failed message".to_owned(),
+                        assistant_text: None,
+                        state: HostConversationTurnState::Uncertain,
+                        failure: None,
+                    },
+                    cx,
+                );
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("hull-runtime-error").is_some());
+        assert!(window.debug_bounds("hull-unconfirmed-status").is_none());
     }
 
     #[gpui::test]
@@ -2266,7 +2302,7 @@ mod tests {
             (
                 view.editor.read(cx).value().to_string(),
                 view.unread,
-                view.local_errors.contains(&first),
+                view.local_errors.contains_key(&first),
             )
         });
         assert_eq!(first_state, (String::new(), true, false));
@@ -2341,7 +2377,7 @@ mod tests {
             (
                 view.editor.read(cx).value().to_string(),
                 view.unread,
-                view.local_errors.contains(&command),
+                view.local_errors.contains_key(&command),
                 view.streaming_command,
             )
         });
@@ -2486,7 +2522,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn durable_unadmitted_turn_clears_only_the_matching_draft(test_cx: &mut gpui::TestAppContext) {
+    fn durable_unadmitted_turn_preserves_matching_draft(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
         let (_root, _executor, controller) = test_controller();
         let command = CommandId::new();
@@ -2554,7 +2590,7 @@ mod tests {
         assert_eq!(
             recovered,
             (
-                String::new(),
+                "original message".to_owned(),
                 Some(UNADMITTED_SEND_NOTICE.to_owned()),
                 HostConversationTurnState::Failed,
             )

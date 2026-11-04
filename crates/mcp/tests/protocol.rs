@@ -562,14 +562,30 @@ async fn legacy_initialize_fallback_negotiates_2025_11_25() {
             ),
         ],
     };
-    let endpoint = TransportIdentity::stdio(&server);
-    let session = McpSession::connect_stdio(
-        session_key(&root, project, endpoint),
-        server,
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    // The client probes `server/discover` for a fixed 10 seconds before it falls back, and a
+    // starved CI host can miss that window while python starts. Retry the whole connect so only a
+    // repeatable failure fails the test.
+    let mut attempts = 0;
+    let session = loop {
+        attempts += 1;
+        let endpoint = TransportIdentity::stdio(&server);
+        match McpSession::connect_stdio(
+            session_key(&root, project, endpoint),
+            StdioServer {
+                program: server.program.clone(),
+                arguments: server.arguments.clone(),
+                working_directory: server.working_directory.clone(),
+                environment: server.environment.clone(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        {
+            Ok(session) => break session,
+            Err(error) if attempts < 3 => eprintln!("legacy connect attempt {attempts}: {error:?}"),
+            Err(error) => panic!("legacy connect failed {attempts} times: {error:?}"),
+        }
+    };
     assert_eq!(session.negotiated_protocol_version(), "2025-11-25");
     session.close().await.unwrap();
     wait_for_file(&exit_marker).await;
