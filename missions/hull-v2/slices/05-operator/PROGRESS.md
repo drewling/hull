@@ -2,11 +2,12 @@
 
 PR #1097 merged as `3a0c55c5`: startup preserves work with an unexpired persisted owner lease while the existing exclusive Store lock remains. This does not establish concurrent-host safety. Slice 05 acceptance remains open.
 
+The default Store-designated Lead is seeded as the operator role and receives operator instructions in Runtime generation. Scratch-Store proof remains open.
+
 ## Next, in order
 
-1. Run one durable operator as a second headless `hull` process against the app's same SQLite Store. Establish shared-host ownership/recovery fencing so either host can close without stealing or interrupting the other's live work.
-2. Add one operator prompt and staffing path that consumes lead-authored seat definitions, uses existing trusted team tools, and reports when current staffing is enough.
-3. Repair through existing tools, then restart only the intended app using process/project/data-directory identity. Persist intent, stop gracefully, verify actual readiness, and keep the operator alive with its task/transcript. Show truthful sidebar/briefing reasons and costs and use existing undo where available.
+1. Prove hire, delegation, one real repair, and briefing on a scratch Store with Haiku low. Never use the normal Store.
+2. Keep second-process Store access and app-restart behavior open per Decision C; no shared-host fencing or restart path is implemented by this increment.
 
 ## Open gaps
 
