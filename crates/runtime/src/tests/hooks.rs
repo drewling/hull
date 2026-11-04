@@ -84,13 +84,22 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
         &project_root,
         &serde_json::json!({
             "hooks": {
-                "SessionStart": [{
-                    "matcher": "startup",
-                    "hooks": [{
-                        "type": "command",
-                        "command": "printf x >> .hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"HOOK_SECRET_CONTEXT_MARKER\"}}'"
-                    }]
-                }]
+                "SessionStart": [
+                    {
+                        "matcher": "startup",
+                        "hooks": [{
+                            "type": "command",
+                            "command": "printf x >> .hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"HOOK_SECRET_CONTEXT_MARKER\"}}'"
+                        }]
+                    },
+                    {
+                        "matcher": "unsupported-mode",
+                        "hooks": [{
+                            "type": "command",
+                            "command": "printf y >> .hook-count"
+                        }]
+                    }
+                ]
             }
         }),
     );
@@ -180,6 +189,11 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
     assert!(!requests[0].iter().any(|message| {
         message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text } if text.contains("HOOK_SECRET_CONTEXT_MARKER"))
+        })
+    }));
+    assert!(!requests[0].iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("unsupported SessionStart matcher was ignored"))
         })
     }));
     assert!(!requests[0].iter().any(|message| {

@@ -832,7 +832,6 @@ mod tests {
                 "project.create_pod",
                 hull_core::ContentHash::sha256(br#"{"name":"Late pod"}"#),
                 authority.fence,
-                &authority.operation_ref,
                 project,
             )
             .unwrap();
@@ -875,7 +874,6 @@ mod tests {
                 "project.create_mission",
                 hull_core::ContentHash::sha256(br#"{"name":"Lead mission"}"#),
                 authority.fence,
-                &authority.operation_ref,
                 project,
             )
             .unwrap();

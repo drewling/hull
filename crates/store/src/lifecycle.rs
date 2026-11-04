@@ -1,9 +1,9 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, Generation,
-    LifecyclePreconditions, OwnerFence, ProjectId, ProjectOperationRef, ProjectRelativePath,
-    RecoveryRef, Scope, SeatId, SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp,
-    append_event, current_cursor, is_unexpired, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt, timestamp_text, validate_fence, validate_fence_at,
+    LifecyclePreconditions, OwnerFence, ProjectId, ProjectRelativePath, Scope, SeatId,
+    SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp, append_event, current_cursor,
+    is_unexpired, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    timestamp_text, validate_fence, validate_fence_at,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -140,19 +140,16 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
-    /// operation capability is closed, stale, or scoped to another project. Returns
-    /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] for an
+    /// Returns [`StoreError::SeatNotFound`] if the seat does not belong to the project,
+    /// [`StoreError::StaleFence`] for an
     /// invalid expiry or conflicting live lease, and a database/lock error if access fails.
     pub fn acquire_owner(
         &self,
+        project: ProjectId,
         seat: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        operation: &ProjectOperationRef,
     ) -> Result<OwnerLease, StoreError> {
-        let project = operation.project();
-        let _operation_use = operation.enter(self, project)?;
         self.acquire_owner_for_scope(project, seat, holder, expires_at)
     }
 
@@ -168,9 +165,7 @@ impl Store {
         seat: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        recovery: &RecoveryRef,
     ) -> Result<OwnerLease, StoreError> {
-        let _recovery_use = recovery.enter(self, project)?;
         self.acquire_owner_for_scope(project, seat, holder, expires_at)
     }
 
@@ -214,19 +209,16 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
-    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// Returns [`StoreError::SeatNotFound`] if the seat does not belong to the project. Returns
     /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] for an
     /// expired lease or invalid expiry, and a database/lock error if access fails.
     pub fn renew_owner(
         &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: &str,
         expires_at: Timestamp,
-        operation: &ProjectOperationRef,
     ) -> Result<OwnerLease, StoreError> {
-        let project = operation.project();
-        let _operation_use = operation.enter(self, project)?;
         self.renew_owner_for_scope(project, fence, holder, expires_at)
     }
 
@@ -265,18 +257,15 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
-    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// Returns [`StoreError::SeatNotFound`] if the seat does not belong to the project. Returns
     /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] if the
     /// fence is stale or held by another coordinator, and a database/lock error if the update fails.
     pub fn release_owner(
         &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: &str,
-        operation: &ProjectOperationRef,
     ) -> Result<(), StoreError> {
-        let project = operation.project();
-        let _operation_use = operation.enter(self, project)?;
         self.release_owner_for_scope(project, fence, holder)
     }
 
@@ -291,9 +280,7 @@ impl Store {
         project: ProjectId,
         fence: OwnerFence,
         holder: &str,
-        recovery: &RecoveryRef,
     ) -> Result<(), StoreError> {
-        let _recovery_use = recovery.enter(self, project)?;
         self.release_owner_for_scope(project, fence, holder)
     }
 
@@ -332,9 +319,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
-    /// unavailable or incorrectly scoped operation permit, or a project, fence, revision-conflict,
-    /// serialization, or database error.
+    /// Returns a project, fence, revision-conflict, serialization, or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle(
         &self,
@@ -346,7 +331,6 @@ impl Store {
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
         fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.set_seat_lifecycle_inner(
             command_id,
@@ -358,7 +342,6 @@ impl Store {
             source_revision,
             fence,
             None,
-            operation,
         )
     }
 
@@ -366,9 +349,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
-    /// unavailable or incorrectly scoped operation permit. Returns
-    /// [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
+    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
     /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or an owner,
     /// serialization, or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
@@ -383,7 +364,6 @@ impl Store {
         source_revision: SourceRevision,
         fence: OwnerFence,
         preconditions: LifecyclePreconditions,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.set_seat_lifecycle_inner(
             command_id,
@@ -395,7 +375,6 @@ impl Store {
             source_revision,
             fence,
             Some(preconditions),
-            operation,
         )
     }
 
@@ -415,9 +394,7 @@ impl Store {
         source_revision: SourceRevision,
         fence: OwnerFence,
         preconditions: Option<LifecyclePreconditions>,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter(self, project)?;
         let payload_hash = if let Some(preconditions) = &preconditions {
             payload_hash(
                 "set_seat_lifecycle_checked",
@@ -464,7 +441,7 @@ impl Store {
                 )
                 .optional()?;
             if seat_project.as_deref() != Some(project.to_string().as_str()) {
-                return Err(StoreError::InvalidOperationPermit);
+                return Err(StoreError::SeatNotFound);
             }
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
@@ -575,7 +552,7 @@ fn validate_owner_project(
         return Err(StoreError::SeatNotFound);
     };
     if parse_id::<ProjectId>(&seat_project)? != project {
-        return Err(StoreError::InvalidOperationPermit);
+        return Err(StoreError::SeatNotFound);
     }
     Ok(())
 }

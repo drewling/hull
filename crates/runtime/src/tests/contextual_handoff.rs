@@ -263,12 +263,11 @@ async fn worker_can_hand_off_active_work_with_context() {
     let operation_first_context = first_context.clone();
     let operation_final_context = final_context.clone();
     *runtime.inner.wake_after_claim_hook.lock().unwrap() =
-        Some(Box::new(move |operation, target_fence| {
+        Some(Box::new(move |project, target_fence| {
             Box::pin(async move {
-                let handoff_operation = operation.clone();
                 runtime_for_hook
                     .store_call(move |store| {
-                        store.handoff_with_context_and_permit(
+                        store.handoff_with_context(
                             CommandId::new(),
                             task,
                             original_successor,
@@ -277,26 +276,24 @@ async fn worker_can_hand_off_active_work_with_context() {
                             intermediate,
                             target_fence,
                             &operation_first_context,
-                            &handoff_operation,
                         )
                     })
                     .await
                     .unwrap();
-                let acquire_operation = operation.clone();
                 let intermediate_lease = runtime_for_hook
                     .store_call(move |store| {
                         store.acquire_owner(
+                            project,
                             intermediate,
                             "handoff-race-intermediate",
                             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-                            &acquire_operation,
                         )
                     })
                     .await
                     .unwrap();
                 runtime_for_hook
                     .store_call(move |store| {
-                        store.handoff_with_context_and_permit(
+                        store.handoff_with_context(
                             CommandId::new(),
                             task,
                             first_interleaved_successor,
@@ -305,7 +302,6 @@ async fn worker_can_hand_off_active_work_with_context() {
                             to,
                             intermediate_lease.fence,
                             &operation_final_context,
-                            &operation,
                         )
                     })
                     .await

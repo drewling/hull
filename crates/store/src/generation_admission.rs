@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent,
-    Generation, OwnerFence, ProjectId, ProjectOperationRef, RunContext, RunId, RunState, Scope,
-    SeatId, SeatMessageAdmissionInput, SourceRevision, Store, StoreError, TaskId, Timestamp,
+    Generation, OwnerFence, ProjectId, RunContext, RunId, RunState, Scope, SeatId,
+    SeatMessageAdmissionInput, SourceRevision, Store, StoreError, TaskId, Timestamp,
     TransactionBehavior, WakeId, append_event, current_control_revision,
     current_human_control_revision, execution, is_unexpired, load_run_context, params, parse_id,
     payload_hash, replay_receipt, routine, save_receipt, seat_message_hold_reason, seat_view,
@@ -35,6 +35,81 @@ pub enum SeatMessageAdmission {
         receipt: CommitReceipt,
     },
     Admitted(GenerateAdmission),
+}
+
+impl Store {
+    /// Verifies that a failed run admission left no partial attempt or staged install behind.
+    ///
+    /// Existing uncertain effects are deliberately preserved. They remain durable startup
+    /// blockers and are never rewritten as part of this rejected-admission cleanup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidTransition`] if the rejected admission left partial run,
+    /// attempt, or staged-install state. Database and decoding failures are returned unchanged.
+    pub fn validate_rejected_run_admission(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let other_project_run: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND project_id<>?2)",
+                params![run.to_string(), project.to_string()],
+                |row| row.get(0),
+            )?;
+            if other_project_run {
+                return Err(StoreError::InvalidTransition);
+            }
+            let record: Option<(String, bool)> = transaction
+                .query_row(
+                    "SELECT r.state,
+                     EXISTS(SELECT 1 FROM attempts a WHERE a.run_id=r.id AND a.state='running')
+                     FROM runs r WHERE r.id=?1 AND r.project_id=?2",
+                    params![run.to_string(), project.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let requested_attempt_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+                params![run.to_string(), attempt.to_string()],
+                |row| row.get(0),
+            )?;
+            let pending_install: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1 AND state='pending')",
+                params![run.to_string(), project.to_string()],
+                |row| row.get(0),
+            )?;
+            if requested_attempt_exists {
+                return Err(StoreError::InvalidTransition);
+            }
+            if let Some((state, running_attempt)) = record {
+                if matches!(
+                    super::parse_run_state(&state)?,
+                    hull_core::RunState::Running | hull_core::RunState::Uncertain
+                ) || running_attempt
+                    || pending_install
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+            } else {
+                let orphaned_state: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1)
+                     OR EXISTS(SELECT 1 FROM effects WHERE run_id=?1)
+                     OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1)",
+                    params![run.to_string(), project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if orphaned_state || pending_install {
+                    return Err(StoreError::InvalidTransition);
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
 }
 
 /// Existing wake claim and pinned input required to admit its linked work without a new lease.
@@ -90,7 +165,6 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         control: GenerateSeatModelControl<'_>,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if let Some(message) = control.seat_message
             && (message.source.actor != Actor::User || message.source.command != command_id)
@@ -111,7 +185,6 @@ impl Store {
             control.held,
             control.wake,
             control.seat_message,
-            operation,
             Some(control.selection),
         )
     }
@@ -141,7 +214,6 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -157,7 +229,6 @@ impl Store {
             None,
             None,
             None,
-            operation,
             None,
         )
         .and_then(expect_generate_admission)
@@ -182,7 +253,6 @@ impl Store {
         owner: SeatId,
         expires_at: Timestamp,
         held: &WakeGenerateAdmission,
-        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -198,7 +268,6 @@ impl Store {
             None,
             Some(held),
             None,
-            operation,
             None,
         )
         .and_then(expect_generate_admission)
@@ -226,7 +295,6 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         held: &super::seat_view::HeldGenerateAdmission,
-        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -242,7 +310,6 @@ impl Store {
             Some(held),
             None,
             None,
-            operation,
             None,
         )
         .and_then(expect_generate_admission)
@@ -267,7 +334,6 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         message: &SeatMessageAdmissionInput,
-        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if message.source.actor != Actor::User || message.source.command != command_id {
             return Err(StoreError::InvalidTransition);
@@ -286,7 +352,6 @@ impl Store {
             None,
             None,
             Some(message),
-            operation,
             None,
         )
     }
@@ -307,19 +372,10 @@ impl Store {
         held: Option<&seat_view::HeldGenerateAdmission>,
         wake: Option<&WakeGenerateAdmission>,
         seat_message: Option<&SeatMessageAdmissionInput>,
-        operation: &ProjectOperationRef,
         seat_model_admission: Option<&super::SeatModelAdmission>,
     ) -> Result<SeatMessageAdmission, StoreError> {
-        if scope.project() != operation.project() {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        let _operation_use = if seat_message.is_some() {
-            operation.enter(self, scope.project())?
-        } else {
-            operation.enter_run(self, run)?
-        };
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
-        let admission = self.with_connection(|connection| {
+        self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project_text: Option<String> = transaction
             .query_row(
@@ -373,7 +429,7 @@ impl Store {
             {
                 return Err(StoreError::CommandPayloadConflict);
             }
-            execution::validate_operation_run(&transaction, run, operation.project())?;
+            execution::validate_run_project(&transaction, run, scope.project())?;
             let context = load_run_context(&transaction, run)?;
             transaction.commit()?;
             return Ok(SeatMessageAdmission::Admitted(GenerateAdmission {
@@ -772,14 +828,6 @@ impl Store {
             attempt,
             newly_admitted: true,
         }))
-    })?;
-        if matches!(admission, SeatMessageAdmission::Admitted(_)) {
-            // The durable run may already be committed. Bind before returning it to the caller so
-            // complete_without_generation cannot release this operation as a held-message path.
-            // If the owner was abandoned while the synchronous Store call was in flight, binding
-            // fails and the abandoned permit keeps the project closed for recovery.
-            operation.bind_generation(self, run, attempt)?;
-        }
-        Ok(admission)
+        })
     }
 }

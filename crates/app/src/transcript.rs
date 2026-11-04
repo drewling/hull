@@ -1204,9 +1204,6 @@ impl TranscriptView {
         if self.run_waiting() || self.tool_activity_active() {
             return None;
         }
-        if self.history_load_state == TranscriptHistoryLoadState::Loading && self.rows.is_empty() {
-            return Some("Loading transcript history".to_owned());
-        }
         if matches!(self.older_run_load_state, OlderRunLoadState::Loading(_)) {
             return Some("Loading older transcript".to_owned());
         }

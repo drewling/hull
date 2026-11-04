@@ -5,7 +5,6 @@ use hull_core::{
     ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, OwnerFence, ProjectId,
     ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
 };
-use hull_store::ProjectOperationRef;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -66,7 +65,7 @@ impl Runtime {
         sequence: u64,
         message: Message,
         fence: OwnerFence,
-        operation: ProjectOperationRef,
+        _operation: ProjectId,
     ) -> Result<ArtifactRef, RuntimeError> {
         let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
         let path = ProjectRelativePath::new(format!(
@@ -84,14 +83,7 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         };
         self.store_call(move |store| {
-            store.commit_transcript(
-                CommandId::new(),
-                run,
-                artifact.clone(),
-                sequence,
-                fence,
-                &operation,
-            )?;
+            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
             Ok(artifact)
         })
         .await

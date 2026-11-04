@@ -1,7 +1,5 @@
 use super::{ToolBackend, ToolRegistration, schema};
-use crate::{
-    CommandId, ContentBlock, ProjectOperationRef, Runtime, RuntimeError, ToolExecutionContext,
-};
+use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
 use hull_store::QueueItemState;
 use serde::Deserialize;
@@ -58,7 +56,6 @@ pub(crate) async fn complete_work(
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
-    operation: ProjectOperationRef,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Unknown {
@@ -118,7 +115,7 @@ pub(crate) async fn complete_work(
     }
     match runtime
         .store_call(move |store| {
-            store.declare_work_completed_with_permit(
+            store.declare_work_completed(
                 command_id,
                 task,
                 item,
@@ -128,7 +125,6 @@ pub(crate) async fn complete_work(
                 fence,
                 result,
                 evidence,
-                &operation,
             )
         })
         .await

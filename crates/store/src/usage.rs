@@ -1,4 +1,3 @@
-use super::recovery_gate::ProjectOperationRef;
 use super::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt,
@@ -25,9 +24,7 @@ impl Store {
         command_id: CommandId,
         usage: UsageRecord,
         attempt_fence: OwnerFence,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter_run(self, usage.run)?;
         let payload_hash = payload_hash("record_usage", &(&usage, attempt_fence))?;
         if usage.report_key.trim().is_empty()
             || (usage.status == UsageStatus::Unknown
@@ -38,7 +35,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, usage.run)?;
-            super::execution::validate_operation_run(&transaction, usage.run, operation.project())?;
             if usage.scope != context.scope {
                 return Err(StoreError::WrongOwner);
             }

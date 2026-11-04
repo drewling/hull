@@ -264,8 +264,6 @@ impl Store {
             payload_hash("create_project", &(project, &name))?
         };
         let created_at = Timestamp::now();
-        let mut gate = self.lock_recovery_gate()?;
-        let mut created = false;
         let receipt = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -289,7 +287,6 @@ impl Store {
                     sort_order
                 ],
             )?;
-            created = true;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let root = root.map(Path::to_path_buf);
             let cursor = append_event(
@@ -315,9 +312,6 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })?;
-        if created {
-            gate.mark_new_project_ready(project)?;
-        }
         Ok(receipt)
     }
 
