@@ -151,9 +151,7 @@ fn merge_run_descriptor(
     refreshed: &SeatTranscriptRun,
 ) -> SeatTranscriptRun {
     let mut merged = refreshed.clone();
-    if merged.run == existing.run
-        && merged.task == existing.task
-        && merged.user_messages.is_empty()
+    if merged.run == existing.run && merged.task == existing.task && merged.user_messages.is_empty()
     {
         merged.user_messages.clone_from(&existing.user_messages);
     }
@@ -2640,8 +2638,8 @@ pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
-        apply_activity_attempt_change, inbox_question_result_for_message, message_text,
-        merge_run_descriptor, research_result_for_message, research_result_from_json,
+        apply_activity_attempt_change, inbox_question_result_for_message, merge_run_descriptor,
+        message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
         transcript_truncation_notice,

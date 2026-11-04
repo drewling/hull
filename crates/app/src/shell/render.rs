@@ -724,12 +724,9 @@ impl AppShell {
                     self.seat_view = Some(view.clone());
                     view
                 };
-                if let Some(started) = self
-                    .pending_run_stream
-                    .take_if(|pending| {
-                        pending.run.project == target.project && pending.run.owner == target.seat
-                    })
-                {
+                if let Some(started) = self.pending_run_stream.take_if(|pending| {
+                    pending.run.project == target.project && pending.run.owner == target.seat
+                }) {
                     view.update(cx, |view, cx| {
                         view.attach_started_run(started.run, started.authored_message, cx);
                     });
