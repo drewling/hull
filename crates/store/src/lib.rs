@@ -427,8 +427,6 @@ pub enum StoreError {
     AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("briefing cursor is invalid for this interval and authorization")]
-    InvalidBriefingCursor,
     #[error("briefings require the user actor")]
     BriefingNotAuthorized,
     #[error("user-model mutation is not authorized for this actor or fence")]
