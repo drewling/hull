@@ -43,13 +43,9 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     assert_eq!(policy.active_interval, Some(interval));
 
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let page = runtime
-        .briefing_page(&context, interval, None, 20)
-        .await
-        .unwrap();
+    let page = runtime.briefing_page(&context, interval).await.unwrap();
     assert_eq!(page.interval, interval);
     assert_eq!(page.items, Vec::new());
-    assert!(page.next.is_none());
 
     runtime
         .set_presence(SetPresenceInput {

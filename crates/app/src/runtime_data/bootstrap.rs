@@ -56,8 +56,7 @@ use hull_core::{
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
     ProjectListChangePage, ProjectListEventSubscription, ProjectListPage, ProjectListSnapshot,
-    ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_project_free_host_runtime,
+    ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, open_project_free_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -1167,17 +1166,6 @@ impl RuntimeHostData {
         .await
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consumed by the connected-provider sidebar surface"
-    )]
-    pub async fn provider_usage_snapshot(
-        &self,
-    ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        self.run_tracked_read(async move { runtime.provider_usage_snapshot() })
-            .await
-    }
     pub async fn submit_project_command(
         &self,
         command: RuntimeCommand,

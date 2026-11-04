@@ -1,5 +1,5 @@
-use super::Secret;
 use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
+use super::{Secret, oauth_callback::wait_for_callback};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -15,12 +15,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-    sync::Mutex as AsyncMutex,
-    time::timeout,
-};
+use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
 use url::Url;
 
 const AUTHORIZATION_ENDPOINT: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -30,9 +25,6 @@ const DISCOVERY_ENDPOINT: &str = "https://auth.openai.com/.well-known/openid-con
 const ISSUER: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const CALLBACK_PATH: &str = "/auth/callback";
-const CALLBACK_LIMIT: usize = 8 * 1024;
-const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
-const MAX_CALLBACK_ATTEMPTS: usize = 5;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const REQUIRED_SCOPES: [&str; 2] = ["resource.invoke", "chatgpt.tokens.use.direct"];
@@ -384,7 +376,9 @@ impl OpenAiSiwcSessionManager {
                 return Err(OpenAiSiwcError::Other);
             }
         }
-        let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri).await?;
+        let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
+            .await
+            .ok_or(OpenAiSiwcError::Other)?;
         if callback.state != attempt.state {
             return Err(OpenAiSiwcError::Other);
         }
@@ -855,156 +849,6 @@ struct IdTokenClaims {
 struct ValidatedIdentity {
     subject: String,
     email: Option<String>,
-}
-
-struct Callback {
-    state: String,
-    code: Option<String>,
-    client_id: Option<String>,
-    error: Option<String>,
-}
-
-async fn wait_for_callback(
-    listener: TcpListener,
-    redirect_uri: &str,
-) -> Result<Callback, OpenAiSiwcError> {
-    timeout(CALLBACK_TIMEOUT, async move {
-        for _ in 0..MAX_CALLBACK_ATTEMPTS {
-            let (stream, address) = listener
-                .accept()
-                .await
-                .map_err(OpenAiSiwcError::with_source)?;
-            if !address.ip().is_loopback() {
-                continue;
-            }
-            if let Ok(callback) = parse_callback(stream, redirect_uri).await {
-                return Ok(callback);
-            }
-        }
-        Err(OpenAiSiwcError::Other)
-    })
-    .await
-    .map_err(OpenAiSiwcError::with_source)?
-}
-
-async fn parse_callback(
-    mut stream: TcpStream,
-    redirect_uri: &str,
-) -> Result<Callback, OpenAiSiwcError> {
-    let result = parse_callback_request(&mut stream, redirect_uri).await;
-    let (status, body) = if result.is_ok() {
-        ("200 OK", "Hull sign-in received. Return to Hull.")
-    } else {
-        ("400 Bad Request", "Sign-in request rejected.")
-    };
-    let response = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream
-        .write_all(response.as_bytes())
-        .await
-        .map_err(OpenAiSiwcError::with_source)?;
-    result
-}
-
-async fn parse_callback_request(
-    stream: &mut TcpStream,
-    redirect_uri: &str,
-) -> Result<Callback, OpenAiSiwcError> {
-    let mut headers = Vec::with_capacity(1024);
-    let mut chunk = [0_u8; 1024];
-    while !headers.windows(4).any(|window| window == b"\r\n\r\n") {
-        let remaining = CALLBACK_LIMIT.saturating_sub(headers.len());
-        if remaining == 0 {
-            return Err(OpenAiSiwcError::Other);
-        }
-        let read_limit = remaining.min(chunk.len());
-        let count = stream
-            .read(&mut chunk[..read_limit])
-            .await
-            .map_err(OpenAiSiwcError::with_source)?;
-        if count == 0 || headers.len().saturating_add(count) > CALLBACK_LIMIT {
-            return Err(OpenAiSiwcError::Other);
-        }
-        headers.extend_from_slice(&chunk[..count]);
-    }
-    let header_end = headers
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .ok_or(OpenAiSiwcError::Other)?;
-    if header_end + 4 != headers.len() {
-        return Err(OpenAiSiwcError::Other);
-    }
-    let request =
-        std::str::from_utf8(&headers[..header_end]).map_err(OpenAiSiwcError::with_source)?;
-    let mut lines = request.split("\r\n");
-    let parts: Vec<_> = lines
-        .next()
-        .ok_or(OpenAiSiwcError::Other)?
-        .split_ascii_whitespace()
-        .collect();
-    if parts.len() != 3 || parts[0] != "GET" || parts[2] != "HTTP/1.1" {
-        return Err(OpenAiSiwcError::Other);
-    }
-    let redirect = Url::parse(redirect_uri).map_err(OpenAiSiwcError::with_source)?;
-    let expected_host = format!(
-        "{}:{}",
-        redirect.host_str().ok_or(OpenAiSiwcError::Other)?,
-        redirect.port().ok_or(OpenAiSiwcError::Other)?
-    );
-    let mut host = None;
-    let mut content_length = None;
-    for line in lines {
-        let (name, value) = line.split_once(':').ok_or(OpenAiSiwcError::Other)?;
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("host") {
-            if host.replace(value).is_some() || !value.eq_ignore_ascii_case(&expected_host) {
-                return Err(OpenAiSiwcError::Other);
-            }
-        } else if name.eq_ignore_ascii_case("content-length") {
-            if content_length.is_some() || value.parse::<u64>().ok() != Some(0) {
-                return Err(OpenAiSiwcError::Other);
-            }
-            content_length = Some(());
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            return Err(OpenAiSiwcError::Other);
-        }
-    }
-    if host.is_none() || parts[1].starts_with("//") {
-        return Err(OpenAiSiwcError::Other);
-    }
-    let callback_url = redirect
-        .join(parts[1])
-        .map_err(OpenAiSiwcError::with_source)?;
-    if callback_url.scheme() != redirect.scheme()
-        || callback_url.host_str() != redirect.host_str()
-        || callback_url.port() != redirect.port()
-        || callback_url.path() != CALLBACK_PATH
-    {
-        return Err(OpenAiSiwcError::Other);
-    }
-    let pairs: Vec<_> = callback_url.query_pairs().collect();
-    let one = |name: &str| -> Result<Option<String>, OpenAiSiwcError> {
-        let values: Vec<_> = pairs
-            .iter()
-            .filter(|(key, _)| key == name)
-            .map(|(_, value)| value.to_string())
-            .collect();
-        match values.as_slice() {
-            [] => Ok(None),
-            [value] => Ok(Some(value.clone())),
-            _ => Err(OpenAiSiwcError::Other),
-        }
-    };
-    Ok(Callback {
-        state: one("state")?
-            .filter(|value| !value.trim().is_empty())
-            .ok_or(OpenAiSiwcError::Other)?,
-        code: one("code")?.filter(|value| !value.trim().is_empty()),
-        client_id: one("client_id")?.filter(|value| !value.trim().is_empty()),
-        error: one("error")?,
-    })
 }
 
 fn random_value() -> Result<String, OpenAiSiwcError> {

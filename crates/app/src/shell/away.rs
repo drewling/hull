@@ -4,8 +4,8 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingIncomplete, BriefingItem,
-    BriefingKind, EventCursor, PresenceMode, SetPresenceInput,
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingIncomplete, BriefingItem, BriefingKind,
+    EventCursor, PresenceMode, SetPresenceInput,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -30,7 +30,6 @@ pub(super) struct AwayUiState {
     returned_interval: ReturnedIntervalState,
     context: Option<DecisionReadContext>,
     items: Vec<BriefingItem>,
-    next: Option<BriefingCursor>,
     briefing_incomplete: Option<BriefingIncomplete>,
     page_loading: bool,
     briefing_error: Option<String>,
@@ -91,7 +90,7 @@ fn should_mark_snapshot_seen(
         && !away.page_loading
         && away.briefing_error.is_none()
         && away.briefing_incomplete.is_none()
-        && (!away.items.is_empty() || away.next.is_some())
+        && !away.items.is_empty()
 }
 
 impl AwayUiState {
@@ -113,7 +112,6 @@ impl AwayUiState {
         self.returned_interval = ReturnedIntervalState::Unchecked;
         self.context = None;
         self.items.clear();
-        self.next = None;
         self.briefing_incomplete = None;
         self.page_loading = false;
         self.briefing_error = None;
@@ -223,15 +221,12 @@ impl AwayUiState {
         &mut self,
         snapshot: (AwayIntervalId, EventCursor),
         has_activity: bool,
-        append: bool,
     ) -> bool {
         if !self.open_after_return {
             return false;
         }
         let should_open = has_unseen_return_activity(snapshot, self.seen_snapshot, has_activity);
-        if has_activity || !append {
-            self.open_after_return = false;
-        }
+        self.open_after_return = false;
         should_open
     }
 
@@ -271,32 +266,8 @@ impl AppShell {
     }
 
     #[cfg(test)]
-    pub(super) fn prepare_partial_away_capture_for_test(&mut self) {
-        let Some(fixture) = AwayCaptureData::new(AwayCaptureScenario::Partial) else {
-            return;
-        };
-        self.capture_mode = true;
-        self.destination = AppDestination::AwayBriefing;
-        self.away.return_destination = Some(AppDestination::ProjectHome);
-        self.away.capture_scenario = Some(AwayCaptureScenario::Partial);
-        self.away.capture_project = Some(fixture.project);
-        self.away.capture_interval = Some(fixture.interval.clone());
-        self.away.context = DecisionReadContext::for_local_user(vec![fixture.project]).ok();
-        self.away.interval = Some(fixture.interval);
-        self.away.items = fixture.items;
-        self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
-        self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
-        self.away.focus_done_pending = true;
-    }
-
-    #[cfg(test)]
     pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
         self.away.items.len() == 4 && self.away.briefing_error.is_none()
-    }
-
-    #[cfg(test)]
-    pub(super) fn away_capture_page_loading_for_test(&self) -> bool {
-        self.away.page_loading
     }
 
     #[cfg(test)]
@@ -310,11 +281,6 @@ impl AppShell {
             self.away.page_loading,
             self.away.briefing_request_id,
         )
-    }
-
-    #[cfg(test)]
-    pub(super) fn away_retry_has_loaded_page_for_test(&self) -> bool {
-        !self.away.items.is_empty() && self.away.next.is_some()
     }
 
     #[cfg(feature = "offscreen-capture")]
@@ -349,10 +315,6 @@ impl AppShell {
                 }
                 AwayCaptureScenario::Partial => {
                     self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
-                    self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
-                }
-                AwayCaptureScenario::Paged => {
-                    self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
                 }
                 _ => {}
             }
@@ -580,7 +542,6 @@ impl AppShell {
                             shell.away.interval = None;
                             shell.away.context = None;
                             shell.away.items.clear();
-                            shell.away.next = None;
                             shell.away.snapshot_high_water = None;
                             shell.load_latest_returned_interval(data.clone(), cx);
                         } else if !is_present {
@@ -588,7 +549,6 @@ impl AppShell {
                             shell.away.interval = None;
                             shell.away.context = None;
                             shell.away.items.clear();
-                            shell.away.next = None;
                         }
                     }
                     Err(error) => {
@@ -627,13 +587,12 @@ impl AppShell {
                             shell.away.clear_return_intent();
                         }
                         shell.away.interval = Some(interval.clone());
-                        shell.load_away_briefing(data.clone(), interval.id, None, false, cx);
+                        shell.load_away_briefing(data.clone(), interval.id, cx);
                     }
                     Ok(None) => {
                         shell.away.interval = None;
                         shell.away.context = None;
                         shell.away.items.clear();
-                        shell.away.next = None;
                         shell.away.briefing_incomplete = None;
                         shell.away.clear_return_intent();
                     }
@@ -654,8 +613,6 @@ impl AppShell {
         &mut self,
         data: RuntimeHostData,
         interval: AwayIntervalId,
-        cursor: Option<BriefingCursor>,
-        append: bool,
         cx: &mut Context<Self>,
     ) {
         let request_id = self.away.begin_briefing_request();
@@ -667,13 +624,13 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = match context {
                 Some(context) => data
-                    .load_away_briefing_page(context, interval, cursor)
+                    .load_away_briefing_page(context, interval)
                     .await
                     .map(|page| (None, page)),
                 None => match data.load_away_decision_context().await {
                     Ok(context) => {
                         let page_result = data
-                            .load_away_briefing_page(context.clone(), interval, cursor)
+                            .load_away_briefing_page(context.clone(), interval)
                             .await;
                         page_result.map(|page| (Some(context), page))
                     }
@@ -697,36 +654,25 @@ impl AppShell {
                 match result {
                     Ok((context, page)) => {
                         let snapshot = (page.interval, page.high_water);
-                        let has_activity = !page.items.is_empty()
-                            || page.next.is_some()
-                            || page.incomplete.is_some();
+                        let has_activity = !page.items.is_empty() || page.incomplete.is_some();
                         let incomplete = page.incomplete;
                         if let Some(context) = context {
                             shell.away.context = Some(context);
                         }
-                        if !append {
-                            shell.away.items.clear();
-                            shell.away.snapshot_high_water = Some(snapshot);
-                        }
+                        shell.away.items.clear();
+                        shell.away.snapshot_high_water = Some(snapshot);
                         shell.away.items.extend(page.items);
-                        shell.away.next = if incomplete.is_some() {
-                            None
-                        } else {
-                            page.next
-                        };
                         shell.away.briefing_incomplete = incomplete;
                         shell.away.briefing_error = None;
                         if shell
                             .away
-                            .finish_return_briefing_load(snapshot, has_activity, append)
+                            .finish_return_briefing_load(snapshot, has_activity)
                         {
                             shell.set_destination(AppDestination::AwayBriefing, cx);
                         }
                     }
                     Err(_error) => {
-                        if !append {
-                            shell.away.clear_return_intent();
-                        }
+                        shell.away.clear_return_intent();
                         tracing::warn!("could not load Away briefing page");
                         shell.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
                     }
@@ -737,53 +683,22 @@ impl AppShell {
         .detach();
     }
 
-    fn request_more_away_briefing(&mut self, cx: &mut Context<Self>) {
-        #[cfg(any(test, feature = "offscreen-capture"))]
-        if self.capture_mode
-            && matches!(
-                self.away.capture_scenario,
-                Some(AwayCaptureScenario::Paged | AwayCaptureScenario::Partial)
-            )
-        {
-            self.request_more_away_capture(cx);
-            return;
-        }
-        let (Some(data), Some(interval), Some(cursor)) = (
-            self.host_runtime_data(),
-            self.away.interval.as_ref().map(|interval| interval.id),
-            self.away.next.clone(),
-        ) else {
-            return;
-        };
-        self.load_away_briefing(data, interval, Some(cursor), true, cx);
-    }
-
     pub(super) fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
         #[cfg(any(test, feature = "offscreen-capture"))]
-        if self.capture_mode {
-            match self.away.capture_scenario {
-                Some(AwayCaptureScenario::Failed) => {
-                    self.away.focus_done_pending = true;
-                    self.away.capture_scenario = Some(AwayCaptureScenario::Rows);
-                    self.away.briefing_error = None;
-                    self.away.interval = self.away.capture_interval.clone();
-                    if let Some(project) = self.away.capture_project {
-                        self.away.items = away_capture::rows(project, 0..4);
-                    }
-                    self.away.context = self.away.capture_project.and_then(|project| {
-                        DecisionReadContext::for_local_user(vec![project]).ok()
-                    });
-                    cx.notify();
-                    return;
-                }
-                Some(AwayCaptureScenario::Partial) => {
-                    self.away.focus_done_pending = true;
-                    self.request_more_away_capture(cx);
-                    cx.notify();
-                    return;
-                }
-                _ => {}
+        if self.capture_mode && self.away.capture_scenario == Some(AwayCaptureScenario::Failed) {
+            self.away.focus_done_pending = true;
+            self.away.capture_scenario = Some(AwayCaptureScenario::Rows);
+            self.away.briefing_error = None;
+            self.away.interval = self.away.capture_interval.clone();
+            if let Some(project) = self.away.capture_project {
+                self.away.items = away_capture::rows(project, 0..4);
             }
+            self.away.context = self
+                .away
+                .capture_project
+                .and_then(|project| DecisionReadContext::for_local_user(vec![project]).ok());
+            cx.notify();
+            return;
         }
         let Some(data) = self.host_runtime_data() else {
             self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
@@ -798,53 +713,8 @@ impl AppShell {
             cx.notify();
             return;
         };
-        if self.away.context.is_none() {
-            self.away.items.clear();
-            self.away.next = None;
-        }
-        let cursor = self.away.next.clone();
-        let append = cursor.is_some();
-        self.load_away_briefing(data, interval, cursor, append, cx);
+        self.load_away_briefing(data, interval, cx);
         cx.notify();
-    }
-
-    #[cfg(any(test, feature = "offscreen-capture"))]
-    fn request_more_away_capture(&mut self, cx: &mut Context<Self>) {
-        let (Some(interval), Some(project)) = (
-            self.away.interval.as_ref().map(|interval| interval.id),
-            self.away.capture_project,
-        ) else {
-            return;
-        };
-        let request_id = self.away.begin_briefing_request();
-        let navigation_generation = self.away.navigation_generation;
-        let host_generation = self.away.host_generation;
-        let weak = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(2))
-                .await;
-            let _ = weak.update(cx, |shell, cx| {
-                if shell.away.host_generation != host_generation
-                    || !shell.away.is_current_briefing_request(request_id)
-                    || shell.away.navigation_generation != navigation_generation
-                    || shell
-                        .away
-                        .interval
-                        .as_ref()
-                        .is_none_or(|current| current.id != interval)
-                {
-                    return;
-                }
-                shell.away.items.extend(away_capture::rows(project, 4..8));
-                shell.away.next = None;
-                shell.away.briefing_error = None;
-                shell.away.capture_scenario = Some(AwayCaptureScenario::Rows);
-                shell.away.page_loading = false;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn render_away_content(
@@ -1001,41 +871,13 @@ impl AppShell {
                 "Loading what happened while you were away…",
                 theme,
             ));
-        } else if self.away.items.is_empty()
-            && self.away.context.is_some()
-            && self.away.next.is_none()
-        {
+        } else if self.away.items.is_empty() && self.away.context.is_some() {
             content = content.child(empty_state(
                 IconName::Inbox,
                 "Nothing to show from your time away.",
                 "",
                 theme,
             ));
-        }
-        if self.away.next.is_some() {
-            content = content.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(format!("{} shown", self.away.items.len()))
-                    .child(
-                        Button::new("away-briefing-more")
-                            .label(if self.away.page_loading {
-                                "Loading…"
-                            } else {
-                                "Load more"
-                            })
-                            .small()
-                            .ghost()
-                            .disabled(self.away.page_loading)
-                            .on_click(cx.listener(|shell, _, _, cx| {
-                                shell.request_more_away_briefing(cx);
-                            })),
-                    ),
-            );
         }
         content
     }
@@ -1064,10 +906,6 @@ impl AppShell {
         message.push_str(" Not fully scanned project IDs: ");
         message.push_str(&unscanned_projects);
         message.push('.');
-        if incomplete.additional_items_omitted {
-            message
-                .push_str(" The page limit also hides additional results from the readable scope.");
-        }
         if incomplete.tool_activity_may_be_incomplete {
             message.push_str(" Tool activity summaries may also be incomplete.");
         }
@@ -1376,9 +1214,6 @@ mod tests {
         let snapshot = (AwayIntervalId::new(), EventCursor::new(42));
         let away = AwayUiState {
             context: Some(DecisionReadContext::for_local_user(vec![project]).unwrap()),
-            next: Some(BriefingCursor::from_encoded(
-                "unsafe-continuation".to_owned(),
-            )),
             briefing_incomplete: Some(BriefingIncomplete {
                 blocked_project: project,
                 blocked_cursor: EventCursor::new(43),
@@ -1388,7 +1223,6 @@ mod tests {
                 fully_scanned_projects: Vec::new(),
                 projects_not_fully_scanned: vec![project],
                 tool_activity_may_be_incomplete: true,
-                additional_items_omitted: false,
             }),
             snapshot_high_water: Some(snapshot),
             ..AwayUiState::default()

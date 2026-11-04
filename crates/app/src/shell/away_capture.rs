@@ -11,7 +11,6 @@ pub(super) enum AwayCaptureScenario {
     None,
     Failed,
     Partial,
-    Paged,
     Long,
 }
 
@@ -25,7 +24,6 @@ impl AwayCaptureScenario {
             Ok("none") => Some(Self::None),
             Ok("failed") => Some(Self::Failed),
             Ok("partial") => Some(Self::Partial),
-            Ok("paged") => Some(Self::Paged),
             Ok("long") => Some(Self::Long),
             _ => None,
         }
@@ -68,7 +66,7 @@ impl AwayCaptureData {
             match scenario {
                 AwayCaptureScenario::Long => 0..30,
                 AwayCaptureScenario::Rows => 0..5,
-                AwayCaptureScenario::Partial | AwayCaptureScenario::Paged => 0..4,
+                AwayCaptureScenario::Partial => 0..4,
                 _ => 0..0,
             },
         );
@@ -168,14 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn away_capture_scenarios_cover_loading_empty_and_paging_states() {
+    fn away_capture_scenarios_cover_loading_empty_and_partial_states() {
         for scenario in [AwayCaptureScenario::Loading, AwayCaptureScenario::None] {
             assert!(!scenario.has_interval());
             assert!(AwayCaptureData::new(scenario).is_some());
         }
-        for scenario in [AwayCaptureScenario::Partial, AwayCaptureScenario::Paged] {
-            assert!(scenario.has_interval());
-            assert!(AwayCaptureData::new(scenario).is_some());
-        }
+        assert!(AwayCaptureScenario::Partial.has_interval());
+        assert!(AwayCaptureData::new(AwayCaptureScenario::Partial).is_some());
     }
 }
