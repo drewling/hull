@@ -29,6 +29,8 @@ Any link to Settings, Shortcuts reads as text with an underline on hover, `accen
 - **Empty.** "Nothing learned yet" and one muted line, no button. Hull learns from corrections and what it has seen. There is no import path: Import decisions was removed.
 - **Loading.** Skeleton list rows. "Loading what Hull has learned…" is the accessible label.
 - **Error.** "Couldn't load what Hull has learned." with ghost small Retry in place of the list.
+- **More evidence.** When the Runtime reports a next page, an outline small "Load more evidence" button sits under the evidence rows, disabled while the page or a change is busy. Loading shows "Loading more evidence…" in its place. Failure, including a stale cursor, shows "Couldn't load more evidence." with Retry and keeps every row already loaded. A scope or belief switch drops a late page.
+- **Scrolling.** The page is one scroll viewport. "Show all N" and "Show fewer" keep the focused button on screen after the list grows or shrinks.
 - **Choices unavailable / changed elsewhere.** Keep existing copy, one muted line.
 
 ## Keyboard
