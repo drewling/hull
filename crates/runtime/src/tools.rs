@@ -564,22 +564,7 @@ impl ToolRegistration {
                 "properties": {
                     "path": {"type": "string"},
                     "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer"},
-                    "cursor": {
-                        "type": "object",
-                        "description": "The continuation cursor returned by a previous listing. Pass it unchanged.",
-                        "properties": {
-                            "version": {"type": "integer"},
-                            "root": {"type": "string"},
-                            "scope": {"type": "string"},
-                            "depth": {"type": "integer"},
-                            "walk_after": {"type": "string"},
-                            "replay": {"type": "boolean"},
-                            "shown": {"type": "array", "items": {"type": "string"}},
-                            "seen_directories": {"type": "array", "items": {"type": "string"}},
-                            "seen_collapsed": {"type": "array", "items": {"type": "string"}}
-                        }
-                    }
+                    "max_entries": {"type": "integer"}
                 },
                 "additionalProperties": false
             }),
@@ -1185,44 +1170,6 @@ mod tests {
     use super::{ToolBackend, ToolRegistration};
     use hull_core::ProjectId;
     use std::path::PathBuf;
-
-    #[test]
-    fn project_list_dir_cursor_schema_accepts_returned_cursor_objects() {
-        let registration =
-            ToolRegistration::project_list_dir(ProjectId::new(), PathBuf::from("/fixture/project"));
-        for cursor in [
-            serde_json::json!({
-                "version": 1,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "after": "a.txt"
-            }),
-            serde_json::json!({
-                "version": 2,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "walk_after": "a.txt"
-            }),
-            serde_json::json!({
-                "version": 2,
-                "root": "root-id",
-                "scope": ".",
-                "depth": 2,
-                "walk_after": "",
-                "replay": true,
-                "shown": ["b/"],
-                "seen_directories": ["b"],
-                "seen_collapsed": []
-            }),
-        ] {
-            assert!(crate::tool_schema::tool_arguments_match(
-                &registration.schema().schema,
-                &serde_json::json!({"cursor": cursor})
-            ));
-        }
-    }
 
     #[test]
     fn skill_registration_accepts_default_list_and_optional_name_or_cursor() {
