@@ -14,15 +14,14 @@ impl TranscriptView {
         let run_waiting_with_content = self.run_waiting() && !self.rows.is_empty();
         let tool_activity_with_content = self.tool_activity_active()
             && (!self.rows.is_empty() || !self.provisional_text.is_empty());
-        if self.run.is_none()
-            && self.page_label().is_none()
-            && !run_waiting_with_content
-            && !tool_activity_with_content
-            && (self.list.is_following_tail() || self.rows.is_empty())
-            && self.current_cursor().is_none()
-            && !self.current_page_state().is_loading()
-            && self.error.is_none()
-        {
+        let has_content = self.page_label().is_some()
+            || run_waiting_with_content
+            || tool_activity_with_content
+            || !(self.list.is_following_tail() || self.rows.is_empty())
+            || self.current_cursor().is_some()
+            || self.current_page_state().is_loading()
+            || self.error.is_some();
+        if self.run.is_none() && !has_content {
             return div();
         }
         // Keep the conversation at the same vertical position when work ends.
@@ -35,8 +34,7 @@ impl TranscriptView {
             .items_center()
             .gap_2()
             .px_4()
-            .border_b_1()
-            .border_color(theme.border)
+            .when(has_content, |row| row.border_b_1().border_color(theme.border))
             .child(div().flex_1());
         toolbar = Self::append_activity_statuses(
             toolbar,
