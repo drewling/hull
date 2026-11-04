@@ -1,4 +1,4 @@
-//! Compatibility path: unpaged requests retain newest-first ordering.
+//! Newest-first path globbing with a bounded result list.
 use super::{
     MAX_VISITED_ENTRIES, compile_relative_glob, is_confined_file, relative_display, resolve_base,
     walker,
@@ -48,10 +48,10 @@ pub(super) fn glob_sync(
         .map(|(_, path)| path)
         .collect();
     if truncated_walk {
-        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown. Use order=path for continuation.]"));
+        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown. Narrow the pattern or path.]"));
     } else if omitted > 0 {
         output.push(format!(
-            "[{omitted} results omitted; use order=path for continuation]"
+            "[{omitted} results omitted; narrow the pattern or path]"
         ));
     }
     Ok(if output.is_empty() {
