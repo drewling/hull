@@ -5,6 +5,7 @@ use crate::{
     context_compaction::{
         CompactionLimits, CountRequest, SplitRequest, SummaryRequest, split_for_compaction,
     },
+    transcript_artifacts::ManualCompactionSummaryWriteRequest,
 };
 use hull_core::{
     AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, Scope, SeatId, TerminalReason,
@@ -104,14 +105,16 @@ impl Runtime {
             .high_water
             .map_or(Some(0), |high_water| high_water.checked_add(1))
             .ok_or(RuntimeError::ContextCompactionUnavailable)?;
-        self.persist_compaction_summary(
-            input.project,
-            prepared.source.source_run(),
-            prepared.source.source_attempt(),
+        self.persist_manual_compaction_summary(ManualCompactionSummaryWriteRequest {
+            project: input.project,
+            run: prepared.source.source_run(),
+            attempt: prepared.source.source_attempt(),
             sequence,
-            summary,
-            prepared.source.source_attempt_owner(),
-        )
+            message: summary,
+            current_owner: input.owner,
+            source_owner: prepared.source.source_attempt_owner(),
+            expected_source: prepared.source.transcript_snapshot().clone(),
+        })
         .await?;
 
         let source_attempt_owner = prepared.source.source_attempt_owner();
