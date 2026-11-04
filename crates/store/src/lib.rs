@@ -52,7 +52,6 @@ mod project_recently_done;
 mod project_tree;
 mod project_work;
 mod receipts;
-mod recovery_gate;
 mod routine;
 mod run_state;
 mod schema_migration;
@@ -145,10 +144,6 @@ pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
     replay_receipt, save_receipt,
 };
-pub use recovery_gate::{
-    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, RecoveryLease, RecoveryRef,
-    RecoveryStart, RecoveryUse,
-};
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
@@ -239,20 +234,6 @@ pub enum StoreError {
     Serialization(#[from] serde_json::Error),
     #[error("database mutex was poisoned")]
     Poisoned,
-    #[error("project recovery is required before new work can be admitted")]
-    RecoveryRequired,
-    #[error("project recovery is blocked by active work or unresolved durable state")]
-    RecoveryBlocked,
-    #[error("another Runtime currently owns project recovery")]
-    RecoveryInProgress,
-    #[error("operation permit does not authorize this project or operation")]
-    InvalidOperationPermit,
-    #[error("no live recovery is registered for this project")]
-    InvalidRecoveryLease,
-    #[error("operation or worker has not reached quiescence")]
-    OperationNotQuiescent,
-    #[error("recovery token space is exhausted")]
-    RecoveryTokenExhausted,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
     #[error("host conversation turn is invalid or has an incompatible state")]
@@ -506,7 +487,6 @@ pub struct Store {
 
 struct StoreInner {
     connection: Mutex<Connection>,
-    recovery_gate: Mutex<recovery_gate::RecoveryGate>,
     _coordinator_lock: File,
 }
 
@@ -1078,7 +1058,7 @@ mod store_error_tests {
     use std::error::Error as _;
 
     #[test]
-    fn poisoned_store_mutexes_keep_diagnostic_source_and_public_context() {
+    fn poisoned_database_mutex_keeps_diagnostic_source_and_public_context() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("poisoned.sqlite3")).unwrap();
         let poisoned = store.clone();
@@ -1089,26 +1069,6 @@ mod store_error_tests {
         assert!(join.join().is_err());
 
         let error = store.verify_durability().unwrap_err();
-        assert_eq!(error.to_string(), "database mutex was poisoned");
-        assert!(error.is_kind(&StoreError::Poisoned));
-        assert!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
-                .is_some_and(|source| source.0.contains("poisoned lock"))
-        );
-
-        let poisoned = store.clone();
-        let join = std::thread::spawn(move || {
-            let _gate = poisoned.inner.recovery_gate.lock().unwrap();
-            panic!("poison recovery gate");
-        });
-        assert!(join.join().is_err());
-
-        let error = store
-            .lock_recovery_gate()
-            .err()
-            .expect("a poisoned recovery gate should retain a typed store error");
         assert_eq!(error.to_string(), "database mutex was poisoned");
         assert!(error.is_kind(&StoreError::Poisoned));
         assert!(

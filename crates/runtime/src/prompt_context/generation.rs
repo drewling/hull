@@ -65,7 +65,7 @@ pub(crate) async fn prepare_generation_instructions(
                 sequence,
                 message.clone(),
                 activation.lease.fence,
-                activation.operation.reference(),
+                activation.scope.project(),
             )
             .await?;
         activation.prior_transcript_sequence = sequence;

@@ -1,8 +1,7 @@
 use super::{
     CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, OwnerFence,
-    ProjectId, ProjectOperationRef, SeatId, Store, StoreError, Timestamp, Transaction,
-    TransactionBehavior, params, parse_id, parse_timestamp, payload_hash, replay_receipt,
-    save_receipt, validate_fence,
+    ProjectId, SeatId, Store, StoreError, Timestamp, Transaction, TransactionBehavior, params,
+    parse_id, parse_timestamp, payload_hash, replay_receipt, save_receipt, validate_fence,
 };
 
 impl Store {
@@ -10,17 +9,15 @@ impl Store {
     ///
     /// Setting a lease pauses selected automatic admissions but does not establish worker
     /// quiescence or grant exclusive human custody. Revoking the marker can reopen automatic work,
-    /// so it requires a valid counted operation and holds the Ready gate through the durable
-    /// commit. It does not claim quiescence; use the seat-control custody API for that.
+    /// so it is rejected while durable project work remains. It does not claim quiescence; use the
+    /// seat-control custody API for that.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] when
-    /// the operation capability is closed or does not match the seat's project. Revocation also
-    /// returns [`StoreError::RecoveryRequired`] or [`StoreError::RecoveryInProgress`] if the
-    /// project is not Ready at commit authorization. Returns
-    /// [`StoreError::RevisionConflict`] for a stale control revision, [`StoreError::StaleFence`]
-    /// for an expired lease or invalid owner generation, or a project/database error.
+    /// Returns [`StoreError::SeatNotFound`] when the seat does not belong to the project.
+    /// Revocation returns [`StoreError::WorkBlocked`] while durable project work remains.
+    /// Returns [`StoreError::RevisionConflict`] for a stale control revision,
+    /// [`StoreError::StaleFence`] for an expired lease or invalid owner generation, or a project/database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
@@ -29,7 +26,6 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         lease: Option<HumanControlLease>,
-        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
             "set_human_control_lease",
@@ -56,7 +52,7 @@ impl Store {
             if let Some(seat_project) = seat_project
                 && parse_id::<ProjectId>(&seat_project)? != project
             {
-                return Err(StoreError::InvalidOperationPermit);
+                return Err(StoreError::SeatNotFound);
             }
             if lease
                 .as_ref()
@@ -82,6 +78,11 @@ impl Store {
                 .unwrap_or(0);
             if stored_revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
+            }
+            if lease.is_none()
+                && crate::startup_snapshot::project_has_recovery_blockers(&transaction, project)?
+            {
+                return Err(StoreError::WorkBlocked);
             }
             if lease
                 .as_ref()
@@ -147,49 +148,7 @@ impl Store {
             Ok(receipt)
         })
         };
-        if lease.is_some() {
-            let _operation_use = operation.enter(self, project)?;
-            transition()
-        } else {
-            if operation.project() != project {
-                return Err(StoreError::InvalidOperationPermit);
-            }
-            let mut gate = self.lock_recovery_gate()?;
-            let state = gate
-                .projects
-                .get_mut(&project)
-                .ok_or(StoreError::InvalidOperationPermit)?;
-            if state.admission != crate::recovery_gate::AdmissionState::Ready {
-                return Err(if state.recovery.is_some() {
-                    StoreError::RecoveryInProgress
-                } else {
-                    StoreError::RecoveryRequired
-                });
-            }
-            if state.recovery.is_some() {
-                return Err(StoreError::RecoveryInProgress);
-            }
-            let current = state
-                .operations
-                .get_mut(&operation.token)
-                .filter(|current| current.owner_live)
-                .ok_or(StoreError::InvalidOperationPermit)?;
-            current.in_flight = current
-                .in_flight
-                .checked_add(1)
-                .ok_or(StoreError::RecoveryTokenExhausted)?;
-
-            let result = transition();
-
-            if let Some(current) = gate
-                .projects
-                .get_mut(&project)
-                .and_then(|state| state.operations.get_mut(&operation.token))
-            {
-                current.in_flight = current.in_flight.saturating_sub(1);
-            }
-            result
-        }
+        transition()
     }
 
     /// Returns a human-control lease only while it is active at `now`.

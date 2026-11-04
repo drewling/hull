@@ -713,7 +713,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             "fixture-tool",
             ContentHash::sha256(b"arguments"),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -727,7 +726,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         )
         .unwrap();
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence),
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(
@@ -1029,7 +1028,6 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"result",
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     let target = project_root.path().join("nested/result.txt");
@@ -1046,12 +1044,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         )
         .unwrap();
     assert!(matches!(
-        store.install_staged_write(
-            project_root.path(),
-            write_command,
-            fence,
-            &operation.as_ref()
-        ),
+        store.install_staged_write(project_root.path(), write_command, fence,),
         Err(StoreError::WorkBlocked)
     ));
     assert!(!target.exists());
@@ -1067,7 +1060,6 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"blocked",
             fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -1076,12 +1068,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
         .unwrap();
     let installed = store
-        .install_staged_write(
-            project_root.path(),
-            write_command,
-            fence,
-            &operation.as_ref(),
-        )
+        .install_staged_write(project_root.path(), write_command, fence)
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(std::fs::read(target).unwrap(), b"result");
@@ -1310,7 +1297,6 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"blocked result",
             fence,
-            &blocked_operation.as_ref(),
         )
         .unwrap();
 
@@ -1340,7 +1326,6 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"normal result",
             fence,
-            &normal_operation.as_ref(),
         )
         .unwrap();
     store

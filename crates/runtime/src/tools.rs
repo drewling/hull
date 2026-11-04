@@ -3,7 +3,6 @@ use hull_core::{
 };
 use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
-use hull_store::ProjectOperationRef;
 use std::{
     future::Future,
     path::PathBuf,
@@ -116,30 +115,15 @@ pub trait RuntimeTool: Send + Sync {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_>;
 
-    /// Invokes a host tool with the project operation protecting its dispatch.
-    ///
-    /// Tools that start work which may outlive the invocation should enter this reference in the
-    /// Store worker before dispatching that work. Ordinary host tools can use the default.
-    fn invoke_with_project_operation(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-        _operation: ProjectOperationRef,
-    ) -> ToolFuture<'_> {
-        self.invoke(context, call, cancellation)
-    }
-
-    /// Invokes a host tool with the selected route's narrow native-search capability, if any.
+    /// Invokes a host tool with its selected native-search capability, if any.
     fn invoke_with_native_search(
         &self,
         context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
         _native_search: Option<NativeSearchContext>,
     ) -> ToolFuture<'_> {
-        self.invoke_with_project_operation(context, call, cancellation, operation)
+        self.invoke(context, call, cancellation)
     }
 }
 

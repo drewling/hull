@@ -351,7 +351,7 @@ impl Runtime {
             .lock()
             .map_err(|_| hull_store::StoreError::Poisoned)?
             .values()
-            .any(|run| run.operation.project() == project);
+            .any(|run| run.project == project);
         if runtime_quiescent {
             self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
                 .await?;
@@ -445,30 +445,8 @@ impl Runtime {
         command_id: CommandId,
         input: AcquireSeatControlInput,
     ) -> Result<hull_store::AcquireSeatControlResult, RuntimeError> {
-        match self
-            .store_call({
-                let input = input.clone();
-                move |store| store.acquire_seat_control(command_id, input)
-            })
+        self.store_call(move |store| store.acquire_seat_control(command_id, input))
             .await
-        {
-            Ok(acquired) => Ok(acquired),
-            Err(RuntimeError::Store(hull_store::StoreError::RecoveryBlocked))
-                if input.runtime_quiescent =>
-            {
-                // The quiescent gate atomically observed a live Store permit. Retry the exact
-                // command through the status-only gate so takeover records Blocked durably.
-                // If the permit drains before this retry, remain conservative and require a new
-                // request rather than retroactively issuing a lease.
-                let status_input = AcquireSeatControlInput {
-                    runtime_quiescent: false,
-                    ..input
-                };
-                self.store_call(move |store| store.acquire_seat_control(command_id, status_input))
-                    .await
-            }
-            Err(error) => Err(error),
-        }
     }
 
     /// Explicitly hands control back. The durable guard is released before this returns, so any
@@ -498,16 +476,9 @@ impl Runtime {
             runtime_epoch: lease.runtime_epoch,
             lease_hash: ContentHash::sha256(lease.token.to_string().as_bytes()),
         };
-        let operation = self.begin_project_operation(lease.project).await?;
-        let operation_ref = operation.reference();
-        let result = self
-            .store_call(move |store| store.release_seat_control(command_id, input, &operation_ref))
-            .await;
-        let completion = operation.complete_without_generation(self).await;
-        let status = match (result, completion) {
-            (Ok(status), Ok(())) => status,
-            (Err(error), _) | (_, Err(error)) => return Err(error),
-        };
+        let status = self
+            .store_call(move |store| store.release_seat_control(command_id, input))
+            .await?;
         self.inner
             .active_control
             .lock()
@@ -637,7 +608,7 @@ impl Runtime {
                 observed.map_or(DeliveryGuardState::Unknown, |value| value.1);
             let locally_active = active
                 .values()
-                .any(|run| run.operation.project() == project && run.fence.seat == seat.seat);
+                .any(|run| run.project == project && run.fence.seat == seat.seat);
             if locally_active {
                 seat.delivery.execution = ExecutionState::Active;
                 seat.delivery.quiescence = QuiescenceState::Pending;

@@ -1,6 +1,6 @@
 use super::super::{
     ContentHash, FileWriteReceipt, OwnerFence, PortableDefinitionEntity, PortableSourceReference,
-    ProjectId, ProjectOperationRef, ProjectRelativePath, RunId, SeatId, Store, StoreError,
+    ProjectId, ProjectRelativePath, RunId, SeatId, Store, StoreError,
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,6 @@ impl Store {
     pub fn prepare_lead_seat_instruction_write(
         &self,
         input: PrepareLeadSeatInstructionWrite,
-        operation: &ProjectOperationRef,
     ) -> Result<FileWriteReceipt, StoreError> {
         let PortableDefinitionEntity::Seat(seat) = input.expected_source.entity else {
             return Err(StoreError::InvalidProjectDefinition);
@@ -45,7 +44,6 @@ impl Store {
             Some(source.content_hash),
             &input.bytes,
             input.fence,
-            operation,
             input.tool_round,
             Some(seat),
         )
@@ -217,19 +215,16 @@ mod tests {
 
         let command_id = CommandId::new();
         store
-            .prepare_lead_seat_instruction_write(
-                PrepareLeadSeatInstructionWrite {
-                    command_id,
-                    project,
-                    run,
-                    project_root: root.clone(),
-                    expected_source: expected,
-                    bytes: b"installed instructions".to_vec(),
-                    fence,
-                    tool_round: None,
-                },
-                &operation_ref,
-            )
+            .prepare_lead_seat_instruction_write(PrepareLeadSeatInstructionWrite {
+                command_id,
+                project,
+                run,
+                project_root: root.clone(),
+                expected_source: expected,
+                bytes: b"installed instructions".to_vec(),
+                fence,
+                tool_round: None,
+            })
             .expect("prepare source write");
 
         let (entered_tx, entered_rx) = mpsc::channel();
@@ -238,11 +233,10 @@ mod tests {
             staged_write_install_pause::arm_settlement(project, run, entered_tx, resume_rx);
         let worker_store = store.clone();
         let worker_root = root.clone();
-        let worker_operation = operation_ref.clone();
         let (installed_tx, installed_rx) = mpsc::channel();
         let installer = std::thread::spawn(move || {
             let result = worker_store
-                .install_staged_write(&worker_root, command_id, fence, &worker_operation)
+                .install_staged_write(&worker_root, command_id, fence)
                 .map(|record| record.status)
                 .map_err(|error| error.to_string());
             let _ = installed_tx.send(result);

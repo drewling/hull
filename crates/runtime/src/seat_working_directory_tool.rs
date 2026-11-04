@@ -2,9 +2,7 @@ use crate::{Runtime, RuntimeError, StoreError};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
-use hull_store::{
-    ProjectOperationRef, SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput,
-};
+use hull_store::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -23,7 +21,6 @@ pub(crate) async fn set_working_directory(
     attempt: AttemptId,
     call: &ToolCall,
     cancellation: CancellationToken,
-    operation: ProjectOperationRef,
 ) -> ToolOutcome {
     let Ok(arguments) =
         serde_json::from_value::<SetWorkingDirectoryArguments>(call.arguments().clone())
@@ -48,6 +45,7 @@ pub(crate) async fn set_working_directory(
 
     let input = SetSeatWorkingDirectoryForRunInput {
         command_id: CommandId::from_uuid(call.id().as_uuid()),
+        project: context.scope.project(),
         run: context.run,
         attempt,
         fence: context.owner,
@@ -57,11 +55,8 @@ pub(crate) async fn set_working_directory(
 
     // Exact replays return their original result before consulting the mutable filesystem.
     let replay_input = input.clone();
-    let replay_operation = operation.clone();
     match runtime
-        .store_call(move |store| {
-            store.replay_seat_working_directory_for_run(&replay_input, &replay_operation)
-        })
+        .store_call(move |store| store.replay_seat_working_directory_for_run(&replay_input))
         .await
     {
         Ok(Some(receipt)) => return success(receipt),
@@ -86,7 +81,7 @@ pub(crate) async fn set_working_directory(
     }
 
     match runtime
-        .store_call(move |store| store.set_seat_working_directory_for_run(input, &operation))
+        .store_call(move |store| store.set_seat_working_directory_for_run(input))
         .await
     {
         Ok(receipt) => success(receipt),
@@ -153,9 +148,9 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
             "this command ID was already used with different working-directory arguments",
         ),
         RuntimeError::Store(
-            StoreError::InvalidOperationPermit
-            | StoreError::WrongOwner
+            StoreError::WrongOwner
             | StoreError::StaleFence
+            | StoreError::ProjectNotFound
             | StoreError::RunNotFound
             | StoreError::AttemptNotFound
             | StoreError::InvalidTransition,

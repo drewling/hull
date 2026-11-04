@@ -606,7 +606,6 @@ impl RuntimeTool for WebSearchTool {
         _context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
-        _operation: hull_store::ProjectOperationRef,
         native_search: Option<NativeSearchContext>,
     ) -> ToolFuture<'_> {
         self.invoke_search(call, cancellation, native_search)
