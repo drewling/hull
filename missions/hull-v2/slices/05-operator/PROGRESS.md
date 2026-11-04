@@ -2,7 +2,7 @@
 
 PR #1097 merged as `3a0c55c5`: startup preserves work with an unexpired persisted owner lease while the existing exclusive Store lock remains. This does not establish concurrent-host safety. Slice 05 acceptance remains open.
 
-The default Store-designated Lead is seeded as the operator role and receives operator instructions in Runtime generation. Scratch-Store proof remains open.
+Runtime's `designated_lead_can_create_seat_and_manage_project_pods` test (4 Nov 2026, temporary Store and fake provider) now asserts the designated Lead receives operator guidance as a System message. Real scratch-Store proof remains open.
 
 ## Next, in order
 
