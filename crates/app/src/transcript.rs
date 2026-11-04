@@ -54,6 +54,7 @@ pub(crate) struct TranscriptView {
     history_load_state: TranscriptHistoryLoadState,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
+    history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
     request_generation: u64,
@@ -281,6 +282,7 @@ impl TranscriptView {
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
+            history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
             request_generation: 0,
@@ -357,6 +359,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
         self.error =
@@ -439,6 +442,7 @@ impl TranscriptView {
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata =
             run_metadata_with_authored_message(started.run, started.task, authored_message);
@@ -678,6 +682,9 @@ impl TranscriptView {
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
+                }
+                if std::mem::take(&mut this.history_reload_pending) {
+                    this.load_history(cx);
                 }
                 cx.notify();
             });
@@ -1065,6 +1072,8 @@ impl TranscriptView {
             .any(|loaded| loaded.page_load_state.is_loading())
         {
             self.load_history(cx);
+        } else if self.history_load_state == TranscriptHistoryLoadState::Loading {
+            self.history_reload_pending = true;
         }
         cx.notify();
     }
@@ -1299,7 +1308,7 @@ impl TranscriptView {
         weak: &gpui::WeakEntity<Self>,
     ) -> gpui::Div {
         if self.run.is_none() && self.rows.is_empty() {
-            return self.render_no_run_content(theme);
+            return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
             if self.run_waiting() {
@@ -1322,7 +1331,7 @@ impl TranscriptView {
         self.render_transcript_rows(theme, weak)
     }
 
-    fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
+    fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
             return div().flex_1().p_4().child(crate::components::loading_state(
                 "Loading transcript history…",
@@ -1349,17 +1358,29 @@ impl TranscriptView {
                             )),
                     );
             }
-            return div()
+            let mut failed = div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap_2()
                 .text_color(theme.text_muted)
                 .child(self.error.unwrap_or(if self.history_lookup_allowed {
                     "No completed run is available for this seat."
                 } else {
                     "No transcript is available because this seat has no current run."
                 }));
+            if self.error.is_some() && self.history_lookup_allowed {
+                failed = failed.child(
+                    Button::new("transcript-history-retry")
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                );
+            }
+            return failed;
         }
         div()
     }
@@ -1698,7 +1719,7 @@ fn render_message_row(
     let weak = render_context.weak;
     let copied_target = render_context.copied_target;
     let expanded_tool_details = render_context.expanded_tool_details;
-    let role = role_label(message.role());
+    let (role, display_text) = transcript_display_message(message);
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
@@ -1709,7 +1730,7 @@ fn render_message_row(
                 .as_ref()
                 .map(|result| result.summary.to_owned())
         })
-        .unwrap_or_else(|| message_text(message));
+        .unwrap_or(display_text);
     let copy_body = if inbox_question.is_some() {
         message_text(message)
     } else {
@@ -2581,6 +2602,105 @@ fn role_label(role: Role) -> &'static str {
     }
 }
 
+fn transcript_display_message(message: &Message) -> (&'static str, String) {
+    let text = message_text(message);
+    if let Some(summary) = hook_event_summary(message.role(), &text) {
+        return ("Hook", summary);
+    }
+    if message.role() == Role::Tool
+        && let Some(summary) = file_tool_result_summary(&text)
+    {
+        return ("Tool", summary);
+    }
+    (role_label(message.role()), text)
+}
+
+fn hook_event_summary(role: Role, text: &str) -> Option<String> {
+    if role == Role::Assistant
+        && let Some(event) = text.strip_prefix("Tool call: hull_hook.")
+    {
+        return Some(event.to_owned());
+    }
+    if role != Role::System {
+        return None;
+    }
+
+    if let Some(detail) = text.strip_prefix("Hook diagnostic from ")
+        && let Some((_, detail)) = detail.split_once(": ")
+        && let Some((event, command)) = detail.split_once(" hook '")
+    {
+        let end = command
+            .rfind("' failed")
+            .or_else(|| command.rfind("' timed out"))?;
+        let action = if event == "PreToolUse" {
+            "Blocked"
+        } else {
+            "Failed"
+        };
+        return Some(format!("{action}: {}", &command[..end]));
+    }
+
+    for (prefix, event) in [
+        ("hull_hook.UserPromptSubmitComplete:", "UserPromptSubmit"),
+        ("hull_hook.SessionStartComplete:", "SessionStart"),
+    ] {
+        if let Some(status) = text.strip_prefix(prefix).map(str::trim) {
+            let action = match status {
+                "vetoed" => "Blocked",
+                "failed" | "unknown" => "Failed",
+                _ => "Completed",
+            };
+            return Some(format!("{action}: {event}"));
+        }
+    }
+
+    text.strip_prefix("hull_hook.PreCompactContext:")
+        .map(|_| "Context prepared: PreCompact".to_owned())
+}
+
+fn file_tool_result_summary(text: &str) -> Option<String> {
+    if let Some(installed) = text.strip_prefix("installed ")
+        && let Some((start, end)) = sha256_span(installed)
+    {
+        let path = installed[..start].trim_end();
+        if path.is_empty() {
+            return None;
+        }
+        let suffix = installed[end..].trim();
+        return Some(if suffix.is_empty() {
+            format!("Wrote {path}")
+        } else {
+            format!("Wrote {path}. {suffix}")
+        });
+    }
+
+    let operation = text.to_ascii_lowercase();
+    if !(operation.contains("undo")
+        || operation.contains("restor")
+        || operation.contains("write_file")
+        || operation.starts_with("write "))
+    {
+        return None;
+    }
+    let (start, end) = sha256_span(text)?;
+    Some(format!("{}[hash hidden]{}", &text[..start], &text[end..]))
+}
+
+fn sha256_span(text: &str) -> Option<(usize, usize)> {
+    const SHA256_HEX_LENGTH: usize = 64;
+    let bytes = text.as_bytes();
+    if bytes.len() < SHA256_HEX_LENGTH {
+        return None;
+    }
+    (0..=bytes.len() - SHA256_HEX_LENGTH).find_map(|start| {
+        let end = start + SHA256_HEX_LENGTH;
+        let is_hex = bytes[start..end].iter().all(u8::is_ascii_hexdigit);
+        let starts_token = start == 0 || !bytes[start - 1].is_ascii_hexdigit();
+        let ends_token = end == bytes.len() || !bytes[end].is_ascii_hexdigit();
+        (is_hex && starts_token && ends_token).then_some((start, end))
+    })
+}
+
 fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
     has_more.then_some("More transcript entries are available.")
 }
@@ -2641,12 +2761,12 @@ pub(crate) mod tests {
         apply_activity_attempt_change, inbox_question_result_for_message, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
-        transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_segments,
-        transcript_truncation_notice,
+        transcript_blocks_without_repeated_hook_configuration_diagnostics,
+        transcript_display_message, transcript_segments, transcript_truncation_notice,
     };
     use hull_core::{
-        AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCallId, ToolOutcome,
-        ToolResult,
+        AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
+        ToolOutcome, ToolResult,
     };
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
 
@@ -2724,6 +2844,63 @@ pub(crate) mod tests {
             vec![transcript_block(7, repeated)],
         );
         assert_eq!(next_page, Vec::new());
+    }
+
+    #[test]
+    fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
+        let hash = "ab".repeat(32);
+        let hook_call = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(
+                    ToolCallId::new(),
+                    "hull_hook.PreToolUse",
+                    serde_json::json!({}),
+                )
+                .unwrap(),
+            )],
+        );
+        assert_eq!(
+            transcript_display_message(&hook_call),
+            ("Hook", "PreToolUse".to_owned())
+        );
+
+        let hook = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
+            }],
+        );
+        assert_eq!(
+            transcript_display_message(&hook),
+            ("Hook", "Blocked: policy gate".to_owned())
+        );
+
+        let write = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::Text {
+                text: format!("installed src/notes.md {hash}"),
+            }],
+        );
+        assert_eq!(
+            transcript_display_message(&write),
+            ("Tool", "Wrote src/notes.md".to_owned())
+        );
+
+        let undo = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::Text {
+                text: format!("Restored src/notes.md after undo; SHA-256: {hash}"),
+            }],
+        );
+        let (_, display) = transcript_display_message(&undo);
+        assert!(display.contains("src/notes.md"));
+        assert!(display.contains("[hash hidden]"));
+        assert!(!display.contains(&hash));
     }
 
     #[test]

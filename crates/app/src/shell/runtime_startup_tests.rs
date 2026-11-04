@@ -270,11 +270,7 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
             .filter_map(|snapshot| snapshot.label().map(str::to_owned))
             .collect::<Vec<_>>()
     });
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == "Runtime could not start")
-    );
+    assert!(labels.iter().any(|label| label == "Hull could not start"));
     assert!(
         labels
             .iter()

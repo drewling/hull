@@ -346,13 +346,13 @@ mod tests {
             .expect_err("dropping the sender closes the completion channel");
         let error = WorkStartError::completion_channel(
             "confirm_run",
-            "The Runtime stopped before the run could be confirmed.",
+            "Hull stopped before the run could be confirmed.",
             cause,
         );
 
         assert_eq!(
             error.to_string(),
-            "The Runtime stopped before the run could be confirmed."
+            "Hull stopped before the run could be confirmed."
         );
         assert!(
             Error::source(&error)

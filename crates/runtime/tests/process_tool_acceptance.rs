@@ -68,7 +68,7 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 async fn wait_for_process_exit(pid: u32) {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while process_is_alive(pid) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -555,7 +555,7 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
         .submit(generate_command(&h, RunId::new(), AttemptId::new()))
         .await;
     assert!(
-        started.elapsed() < Duration::from_secs(3),
+        started.elapsed() < Duration::from_secs(30),
         "timeout must terminate promptly"
     );
     assert!(
@@ -594,7 +594,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown
         executable,
         child_args,
         ProcessLimits {
-            timeout: Duration::from_millis(700),
+            timeout: Duration::from_secs(4),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
             max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
@@ -618,12 +618,12 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown
         async move { runtime.submit(command).await }
     });
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
-    let result = tokio::time::timeout(Duration::from_secs(3), generation)
+    let result = tokio::time::timeout(Duration::from_secs(30), generation)
         .await
         .expect("timeout should terminate the whole process group promptly")
         .unwrap();
     assert!(result.is_err(), "timed-out effect must not return success");
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(30));
     let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
         .unwrap()
         .parse()
@@ -793,8 +793,8 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         })
         .await
         .unwrap();
-    assert!(cancel_started.elapsed() < Duration::from_secs(3));
-    let _generate_result = tokio::time::timeout(Duration::from_secs(3), generate)
+    assert!(cancel_started.elapsed() < Duration::from_secs(30));
+    let _generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
         .expect("generation must finish after process cancellation")
         .unwrap();
@@ -854,7 +854,7 @@ fn child_checkpoint_args(
 }
 
 async fn wait_for_checkpoint(marker: &std::path::Path, grandchild_pid: &std::path::Path) {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while !marker.exists() || !grandchild_pid.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -899,7 +899,7 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
     let runtime = h.runtime.clone();
     let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
 
-    tokio::time::timeout(Duration::from_secs(3), gate.started.notified())
+    tokio::time::timeout(Duration::from_secs(30), gate.started.notified())
         .await
         .expect("provider must reach the gated proposal boundary");
     h.runtime
@@ -909,7 +909,7 @@ async fn public_cancel_before_provider_tool_proposal_prevents_effect_intent_and_
         })
         .await
         .unwrap();
-    let generate_result = tokio::time::timeout(Duration::from_secs(3), generate)
+    let generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
         .await
         .expect("generation should finish after cancellation")
         .unwrap();

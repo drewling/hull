@@ -1252,7 +1252,7 @@ fn clock_label(hour: i8, minute: i8) -> String {
 #[cfg(test)]
 mod tests {
     use super::presentation::{
-        editor_frequency_label, one_off_last_run_display, recurrence_zone_name,
+        editor_frequency_label, local_zone_label, one_off_last_run_display, recurrence_zone_name,
     };
     use super::{
         EditorKeyAction, FrequencyChange, append_zone_label, command_submission_allowed,
@@ -1957,6 +1957,14 @@ mod tests {
         );
         assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
         assert_eq!(short_zone_label("America/New_York"), "ET");
+    }
+
+    #[test]
+    fn local_zone_labels_use_the_offset_when_the_zone_name_is_unavailable() {
+        assert_eq!(local_zone_label(None, -21_600), "UTC-6");
+        assert_eq!(local_zone_label(None, 19_800), "UTC+5:30");
+        assert_eq!(local_zone_label(Some("Australia/Sydney"), 36_000), "UTC+10");
+        assert_eq!(local_zone_label(Some("America/Chicago"), -18_000), "CT");
     }
 
     #[gpui::test]
