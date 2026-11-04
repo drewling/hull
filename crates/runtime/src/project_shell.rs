@@ -82,7 +82,7 @@ impl Runtime {
                 let Ok(handle) = manager.start(project, context.owner, context.run) else {
                     return ToolOutcome::Error {
                         code: "shell_task_capacity".into(),
-                        message: "background task capacity is full".into(),
+                        message: "active background task capacity is full".into(),
                     };
                 };
                 let id = handle.id.clone();
