@@ -12,7 +12,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
 | Lifecycle, human control and roster | [lifecycle.rs](src/lifecycle.rs), [human_control.rs](src/human_control.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents, staged-write lifecycle and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
-| Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
+| Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs), which rejects older nonzero schema versions |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
 | Return briefing query and event projection | [briefing.rs](src/briefing.rs), [briefing/projection.rs](src/briefing/projection.rs) |
 | Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
