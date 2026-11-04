@@ -2,7 +2,7 @@
 
 ## Current state
 
-Saved seat plans, lead reads, seat and project views, the open-todos nudge, shell and background task handling, and shared app/CLI tool registration are implemented. Existing evidence includes a fake-provider app flow and a real-model CLI flow; it does not establish a live-model app flow. See [SPEC](SPEC.md) for the capability and proof contract.
+Saved seat plans, lead reads, seat and project views, the open-todos nudge, shell and background task handling, and shared app/CLI tool registration are implemented. Invalid active-item counts now tell the model the exact `in_progress` rule and observed count. Existing evidence includes a fake-provider app flow and a real-model CLI flow; it does not establish a live-model app flow. See [SPEC](SPEC.md) for the capability and proof contract.
 
 ## Next and acceptance gaps
 
