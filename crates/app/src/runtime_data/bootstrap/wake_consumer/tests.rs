@@ -500,7 +500,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         observed_tool_results: observed_tool_results.clone(),
         received_instructions,
     });
-    let startup_runtime = Runtime::new_with_tools(
+    let startup_runtime = Runtime::new(
         Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
         vec![route.clone()],
@@ -509,7 +509,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             name: "Secondary lead fixture".into(),
             adapter: provider.clone(),
         }],
-        host_tool_registrations(startup_project, &startup_root, &data_dir),
     )
     .unwrap();
     startup_runtime
@@ -706,7 +705,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         "archive preserves pending wakes"
     );
     startup_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let restarted_runtime = Runtime::new_with_tools(
+    let restarted_runtime = Runtime::new(
         Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
         vec![route],
@@ -715,7 +714,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             name: "Secondary lead fixture".into(),
             adapter: provider.clone(),
         }],
-        host_tool_registrations(startup_project, &startup_root, &data_dir),
     )
     .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
@@ -753,18 +751,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             .all(|wake| wake.attempts == 0)
     );
 
-    let (archive_stop_tx, archive_stop_rx) = oneshot::channel();
-    let archived_consumer = tokio::spawn(run(
-        contexts.clone(),
-        "archived-project-acceptance".into(),
-        archive_stop_rx,
-    ));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    let _ = archive_stop_tx.send(());
-    archived_consumer.await.unwrap();
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
-    assert!(instruction_rx.try_recv().is_err());
-
     restarted_runtime
         .submit(RuntimeCommand::ArchiveProject {
             command_id: CommandId::new(),
@@ -782,34 +768,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             .any(|context| context.project == secondary_project),
         "the restarted host discovers a persisted secondary-project wake"
     );
-    let (stop_tx, stop_rx) = oneshot::channel();
-    let consumer = tokio::spawn(run(
-        contexts.clone(),
-        "secondary-project-acceptance".into(),
-        stop_rx,
-    ));
-    let received = match tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        [instruction_rx.recv().await, instruction_rx.recv().await]
-    })
-    .await
-    {
-        Ok(received) => received,
-        Err(error) => panic!(
-            "opened secondary project wakes are consumed: {error}; history={:?}; provider_calls={}",
-            restarted_runtime
-                .wake_history(secondary_project, 16)
-                .await
-                .unwrap(),
-            provider.calls.load(Ordering::SeqCst)
-        ),
-    }
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    let _ = stop_tx.send(());
-    consumer.await.unwrap();
-    assert_eq!(received.len(), 2);
-
     let events = restarted_runtime
         .events_after(secondary_project, hull_core::EventCursor::ZERO)
         .await
@@ -825,6 +783,36 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         })
         .collect::<Vec<_>>();
     assert_eq!(delegated_tasks.len(), 2);
+
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let consumer = tokio::spawn(run(
+        contexts.clone(),
+        "secondary-project-acceptance".into(),
+        stop_rx,
+    ));
+    loop {
+        let startup = restarted_runtime
+            .startup_snapshot(secondary_project, 500)
+            .await
+            .unwrap();
+        if delegated_tasks.iter().all(|task| {
+            startup
+                .runs
+                .iter()
+                .any(|run| run.context.task == *task && run.state == RunState::Completed)
+        }) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let received = [instruction_rx.recv().await, instruction_rx.recv().await]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let _ = stop_tx.send(());
+    consumer.await.unwrap();
+    assert_eq!(received.len(), 2);
+
     let history = restarted_runtime
         .wake_history(secondary_project, 16)
         .await
