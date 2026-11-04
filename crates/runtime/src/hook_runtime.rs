@@ -5,7 +5,7 @@ use super::{
     Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolResult, hook_diagnostic_message, hooks,
     project_shell_environment, tool_outcome_class, tool_schema,
 };
-use hull_store::ProjectOperationRef;
+use crate::ProjectId;
 
 mod audit;
 mod precompact;
@@ -18,7 +18,7 @@ struct HookExecutionSpec<'a> {
     context: &'a RunContext,
     attempt: AttemptId,
     event_input: serde_json::Value,
-    operation: ProjectOperationRef,
+    operation: ProjectId,
 }
 
 struct PreparedHookInvocation {
@@ -70,7 +70,7 @@ impl Runtime {
                 *sequence,
                 message,
                 context.owner,
-                operation.clone(),
+                operation,
             )
             .await?;
         }
@@ -98,7 +98,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: input,
-                        operation: operation.clone(),
+                        operation,
                     },
                     sequence,
                     cancellation.clone(),
@@ -158,7 +158,7 @@ impl Runtime {
         mut sequence: u64,
         prompt: String,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
@@ -172,7 +172,7 @@ impl Runtime {
                 sequence,
                 message.clone(),
                 context.owner,
-                operation.clone(),
+                operation,
             )
             .await?;
             transcript.push(message);
@@ -195,7 +195,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: serde_json::json!({ "prompt": &prompt }),
-                        operation: operation.clone(),
+                        operation,
                     },
                     &mut sequence,
                     cancellation.clone(),
@@ -228,7 +228,7 @@ impl Runtime {
                         sequence,
                         diagnostic.clone(),
                         context.owner,
-                        operation.clone(),
+                        operation,
                     )
                     .await?;
                     transcript.push(diagnostic);
@@ -237,7 +237,7 @@ impl Runtime {
                         attempt,
                         &mut sequence,
                         "failed",
-                        operation.clone(),
+                        operation,
                     )
                     .await?;
                     return Err(RuntimeError::HookFailed);
@@ -265,7 +265,7 @@ impl Runtime {
         tool_outcome: &ToolOutcome,
         sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<Vec<Message>, RuntimeError> {
         let Some(paths) = self.hook_paths_for_project(context.scope.project()) else {
             return Ok(Vec::new());
@@ -280,7 +280,7 @@ impl Runtime {
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
-                operation.clone(),
+                operation,
             )
             .await?;
         }
@@ -307,7 +307,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input,
-                        operation: operation.clone(),
+                        operation,
                     },
                     sequence,
                     cancellation.clone(),
@@ -334,7 +334,7 @@ impl Runtime {
                         *sequence,
                         message.clone(),
                         context.owner,
-                        operation.clone(),
+                        operation,
                     )
                     .await?;
                     visible_messages.push(message);
@@ -348,7 +348,7 @@ impl Runtime {
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
-                        operation.clone(),
+                        operation,
                     )
                     .await?;
                 }
@@ -366,7 +366,7 @@ impl Runtime {
         event_input: serde_json::Value,
         sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<Option<String>, RuntimeError> {
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
@@ -378,7 +378,7 @@ impl Runtime {
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
-                operation.clone(),
+                operation,
             )
             .await?;
         }
@@ -396,7 +396,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: event_input.clone(),
-                        operation: operation.clone(),
+                        operation,
                     },
                     sequence,
                     cancellation.clone(),
@@ -415,7 +415,7 @@ impl Runtime {
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
-                        operation.clone(),
+                        operation,
                     )
                     .await?;
                 }
@@ -430,7 +430,7 @@ impl Runtime {
                     "Stop hook",
                     "continuation was not admitted because the run was cancelled",
                     &mut visible_messages,
-                    operation.clone(),
+                    operation,
                 )
                 .await?;
                 return Ok(None);
@@ -450,7 +450,7 @@ impl Runtime {
         source: &'static str,
         reason: &'static str,
         visible_messages: &mut Vec<Message>,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
         let message = hook_diagnostic_message(source, reason);
         *sequence = sequence.saturating_add(1);
@@ -511,7 +511,7 @@ impl Runtime {
             operation,
         } = spec;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
-        self.record_hook_invocation(context, attempt, sequence, &invocation, operation.clone())
+        self.record_hook_invocation(context, attempt, sequence, &invocation, operation)
             .await?;
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
@@ -641,7 +641,7 @@ impl Runtime {
         attempt: AttemptId,
         sequence: &mut u64,
         invocation: &PreparedHookInvocation,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
         *sequence = sequence.saturating_add(1);
         self.persist_transcript(
@@ -651,7 +651,7 @@ impl Runtime {
             *sequence,
             invocation.call_message.clone(),
             context.owner,
-            operation.clone(),
+            operation,
         )
         .await?;
         let Some(ContentBlock::ToolCall(call)) = invocation.call_message.content().first() else {
@@ -693,7 +693,7 @@ impl Runtime {
         attempt: AttemptId,
         sequence: &mut u64,
         status: &str,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
         *sequence = sequence.saturating_add(1);
         let message = Message::new(
@@ -729,7 +729,7 @@ impl Runtime {
         matcher: &str,
         mut sequence: u64,
         cancellation: CancellationToken,
-        operation: ProjectOperationRef,
+        operation: ProjectId,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
@@ -753,7 +753,7 @@ impl Runtime {
                 sequence,
                 message.clone(),
                 context.owner,
-                operation.clone(),
+                operation,
             )
             .await?;
             transcript.push(message);
@@ -780,7 +780,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: serde_json::json!({ "matcher": matcher }),
-                        operation: operation.clone(),
+                        operation,
                     },
                     &mut sequence,
                     cancellation.clone(),
@@ -815,7 +815,7 @@ impl Runtime {
                     sequence,
                     diagnostic.clone(),
                     context.owner,
-                    operation.clone(),
+                    operation,
                 )
                 .await?;
                 transcript.push(diagnostic);
@@ -837,7 +837,7 @@ impl Runtime {
                     sequence,
                     message.clone(),
                     context.owner,
-                    operation.clone(),
+                    operation,
                 )
                 .await?;
                 transcript.push(message);

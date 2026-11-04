@@ -42,6 +42,11 @@ impl Store {
     ///
     /// Existing uncertain effects are deliberately preserved. They remain durable startup
     /// blockers and are never rewritten as part of this rejected-admission cleanup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidTransition`] if the rejected admission left partial run,
+    /// attempt, or staged-install state. Database and decoding failures are returned unchanged.
     pub fn validate_rejected_run_admission(
         &self,
         project: ProjectId,

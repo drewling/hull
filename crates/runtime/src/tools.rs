@@ -3,7 +3,6 @@ use hull_core::{
 };
 use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
-use hull_store::ProjectOperationRef;
 use std::{
     future::Future,
     path::PathBuf,

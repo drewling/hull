@@ -46,7 +46,6 @@ mod project_list_dir;
 mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
-mod project_operation;
 mod project_recently_done;
 mod project_search;
 mod project_shell;
@@ -194,14 +193,13 @@ pub use hull_store::{
     ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord,
-    ProjectRoster, ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput,
-    RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecentlyDoneCompletion,
+    ProjectRecentlyDoneItem, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
+    ProposalTerminalTransition, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -573,6 +571,7 @@ pub struct ProviderRegistration {
 struct ActiveRun {
     cancellation: CancellationToken,
     fence: OwnerFence,
+    project: ProjectId,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
     cancellation_receipt: Arc<Mutex<Option<CommandReceipt>>>,
@@ -582,7 +581,6 @@ struct ActiveRun {
     generation_finished: Arc<AtomicBool>,
     cancel_waiters: Arc<AtomicUsize>,
     finalization: Arc<AsyncMutex<()>>,
-    operation: crate::project_operation::ProjectOperationOwner,
 }
 
 struct RunReservation {
@@ -726,10 +724,7 @@ type RuntimeTestGate = (
 
 #[cfg(test)]
 type WakeAfterClaimHook = Box<
-    dyn FnOnce(
-            hull_store::ProjectOperationRef,
-            hull_core::OwnerFence,
-        ) -> futures_util::future::BoxFuture<'static, ()>
+    dyn FnOnce(ProjectId, hull_core::OwnerFence) -> futures_util::future::BoxFuture<'static, ()>
         + Send,
 >;
 
@@ -781,7 +776,7 @@ struct PreToolUseSpec<'a> {
     call: ToolCall,
     sequence: &'a mut u64,
     cancellation: CancellationToken,
-    operation: hull_store::ProjectOperationRef,
+    operation: ProjectId,
 }
 
 #[derive(Clone)]
@@ -1078,9 +1073,8 @@ impl Runtime {
             active_run,
             _active_guard,
             heartbeat,
-            operation: operation_owner,
         } = activation;
-        let operation_ref = operation_owner.reference();
+        let operation_ref = scope.project();
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1100,7 +1094,7 @@ impl Runtime {
                     event_matcher,
                     prior_transcript_sequence,
                     cancellation.clone(),
-                    operation_ref.clone(),
+                    operation_ref,
                 )
                 .await?;
             prior_transcript_sequence = next_sequence;
@@ -1121,7 +1115,7 @@ impl Runtime {
                 prior_transcript_sequence,
                 notice.clone(),
                 lease.fence,
-                operation_ref.clone(),
+                operation_ref,
             )
             .await?;
             transcript_history.push(notice);
@@ -1139,7 +1133,7 @@ impl Runtime {
                         prior_transcript_sequence,
                         prompt,
                         cancellation.clone(),
-                        operation_ref.clone(),
+                        operation_ref,
                     )
                     .await?;
                 prior_transcript_sequence = next_sequence;
@@ -1160,7 +1154,7 @@ impl Runtime {
                         prior_transcript_sequence,
                         message.clone(),
                         lease.fence,
-                        operation_ref.clone(),
+                        operation_ref,
                     )
                     .await?;
                     transcript_history.push(message);
@@ -1547,7 +1541,7 @@ impl Runtime {
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
                             let what_to_keep = compaction_hooks.prepare(
                                 self, &context, attempt, &source_prefix,
-                                &mut transcript_sequence, cancellation.clone(), operation_ref.clone(),
+                                &mut transcript_sequence, cancellation.clone(), operation_ref,
                             ).await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {
@@ -1810,7 +1804,7 @@ impl Runtime {
                                 transcript_sequence,
                                 note,
                                 lease.fence,
-                                operation_ref.clone(),
+                                operation_ref,
                             )
                             .await?;
                         }
@@ -1842,7 +1836,7 @@ impl Runtime {
                                     }),
                                     &mut transcript_sequence,
                                     cancellation.clone(),
-                                    operation_ref.clone(),
+                                    operation_ref,
                                 )
                                 .await?
                         {
@@ -1891,7 +1885,7 @@ impl Runtime {
                                     transcript_sequence,
                                     continuation.clone(),
                                     lease.fence,
-                                    operation_ref.clone(),
+                                    operation_ref,
                                 )
                                 .await
                                 {
@@ -1916,7 +1910,7 @@ impl Runtime {
                                 "Stop hook",
                                 "continuation was not admitted because the remaining turn budget is exhausted",
                                 &mut diagnostics,
-                                operation_ref.clone(),
+                                operation_ref,
                             )
                             .await?;
                         }
@@ -1943,7 +1937,7 @@ impl Runtime {
                         transcript_sequence,
                         assistant_message.clone(),
                         lease.fence,
-                        operation_ref.clone(),
+                        operation_ref,
                     )
                     .await?;
                     for call in &turn.tool_calls {
@@ -2052,7 +2046,7 @@ impl Runtime {
                                     tool_round,
                                     &mut transcript_sequence,
                                     cancellation.clone(),
-                                    operation_ref.clone(),
+                                    operation_ref,
                                     native_search,
                                 )
                                 .await
@@ -2091,7 +2085,7 @@ impl Runtime {
                                 transcript_sequence,
                                 result_message.clone(),
                                 lease.fence,
-                                operation_ref.clone(),
+                                operation_ref,
                             )
                             .await
                         {
@@ -2159,7 +2153,7 @@ impl Runtime {
                                 &outcome,
                                 &mut transcript_sequence,
                                 cancellation.clone(),
-                                operation_ref.clone(),
+                                operation_ref,
                             )
                             .await?;
                         protected_context.extend(feedback.iter().cloned());
@@ -2277,7 +2271,6 @@ impl Runtime {
                 }
                 if finalization_error.is_none() {
                     let failed_attempt = attempt;
-                    let operation = operation_ref.clone();
                     if let Err(error) = self
                         .store_call(move |store| {
                             store.transition_attempt(
@@ -2286,7 +2279,6 @@ impl Runtime {
                                 failed_attempt,
                                 AttemptState::Failed,
                                 lease.fence,
-                                &operation,
                             )
                         })
                         .await
@@ -2307,7 +2299,6 @@ impl Runtime {
                         credential_ref: None,
                     };
                     let next_attempt_id = *next_attempt;
-                    let operation = operation_ref.clone();
                     match self
                         .store_call(move |store| {
                             store.validate_owner(
@@ -2320,7 +2311,6 @@ impl Runtime {
                                 next_attempt_id,
                                 next_snapshot,
                                 lease.fence,
-                                &operation,
                             )
                         })
                         .await
@@ -2330,6 +2320,7 @@ impl Runtime {
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
                                 fence: lease.fence,
+                                project: active_run.project,
                                 attempt: Some(next_attempt_id),
                                 cancellation_committed: active_run.cancellation_committed.clone(),
                                 cancellation_receipt: active_run.cancellation_receipt.clone(),
@@ -2339,7 +2330,6 @@ impl Runtime {
                                 generation_finished: active_run.generation_finished.clone(),
                                 cancel_waiters: active_run.cancel_waiters.clone(),
                                 finalization: active_run.finalization.clone(),
-                                operation: operation_owner.clone(),
                             };
                             if let Ok(mut active) = self.inner.active.lock() {
                                 active.insert(run, next_active);
@@ -2375,7 +2365,7 @@ impl Runtime {
                         transcript_sequence,
                         message,
                         lease.fence,
-                        operation_ref.clone(),
+                        operation_ref,
                     )
                     .await
                 {
@@ -2395,7 +2385,7 @@ impl Runtime {
                         0,
                         default_system_message.clone(),
                         lease.fence,
-                        operation_ref.clone(),
+                        operation_ref,
                     )
                     .await
             {
@@ -2487,7 +2477,6 @@ impl Runtime {
                     run,
                     attempt,
                     fence: lease.fence,
-                    operation: operation_ref.clone(),
                     transition: if cancellation_committed {
                         generation_finalization::TerminalTransition::CancellationAlreadyCommitted
                     } else if attempt_settled_for_fallback {
@@ -2531,32 +2520,16 @@ impl Runtime {
             }
             heartbeat.stop().await;
             let release_holder = holder_for_lease;
-            let operation = operation_ref.clone();
+            let release_project = project;
             if let Err(error) = self
                 .store_call(move |store| {
-                    store.release_owner(lease.fence, &release_holder, &operation)
+                    store.release_owner(release_project, lease.fence, &release_holder)
                 })
                 .await
             {
                 finalization_error.get_or_insert(error);
             }
 
-            if finalization_error.is_none()
-                && let Err(error) = operation_owner.complete_generation(self).await
-            {
-                // An uncertain run is deliberately not completable: Store leaves the project
-                // closed for recovery and reports either a non-quiescent run or unresolved work.
-                let durable_uncertainty_blocks_completion = effect_uncertain
-                    && matches!(
-                        &error,
-                        RuntimeError::Store(
-                            StoreError::OperationNotQuiescent | StoreError::RecoveryBlocked
-                        )
-                    );
-                if !durable_uncertainty_blocks_completion {
-                    return Err(error);
-                }
-            }
             if was_cancelled && !takeover_finished {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
@@ -2582,9 +2555,7 @@ impl Runtime {
         attempt: AttemptId,
         fence: OwnerFence,
         holder: String,
-        operation: crate::project_operation::ProjectOperationOwner,
     ) -> Result<(), RuntimeError> {
-        let operation_ref = operation.reference();
         let mut attempt_was_persisted = false;
         let cleanup_result = async {
             let snapshot = self
@@ -2595,9 +2566,7 @@ impl Runtime {
             };
             if let Some(attempt_record) = snapshot.requested_attempt {
                 attempt_was_persisted = true;
-                operation.bind_generation(run, attempt)?;
                 if attempt_record.state == AttemptState::Running {
-                    let operation = operation_ref.clone();
                     self.store_call(move |store| {
                         store.transition_attempt(
                             CommandId::new(),
@@ -2605,16 +2574,14 @@ impl Runtime {
                             attempt,
                             AttemptState::Failed,
                             fence,
-                            &operation,
                         )
                     })
                     .await?;
                 }
             }
             if run_record.state == RunState::Running {
-                let operation = operation_ref.clone();
                 self.store_call(move |store| {
-                    store.transition_run(CommandId::new(), run, RunState::Failed, fence, &operation)
+                    store.transition_run(CommandId::new(), run, RunState::Failed, fence)
                 })
                 .await?;
             }
@@ -2622,16 +2589,11 @@ impl Runtime {
         }
         .await;
         let release_result = self
-            .store_call({
-                let operation = operation_ref.clone();
-                move |store| store.release_owner(fence, &holder, &operation)
-            })
+            .store_call(move |store| store.release_owner(project, fence, &holder))
             .await;
         cleanup_result?;
         release_result?;
-        if attempt_was_persisted {
-            operation.complete_generation(self).await?;
-        } else {
+        if !attempt_was_persisted {
             self.store_call(move |store| {
                 store.validate_rejected_run_admission(project, run, attempt)
             })
@@ -2732,10 +2694,10 @@ impl Runtime {
 
     fn start_lease_heartbeat(
         &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: String,
         cancellation: CancellationToken,
-        operation: hull_store::ProjectOperationRef,
     ) -> LeaseHeartbeat {
         let runtime = self.clone();
         let stop = CancellationToken::new();
@@ -2747,13 +2709,12 @@ impl Runtime {
                     () = tokio::time::sleep(std::time::Duration::from_secs(OWNER_RENEW_INTERVAL_SECONDS)) => {}
                 }
                 let holder = holder.clone();
-                let operation = operation.clone();
                 let renewed = runtime
                     .store_call(move |store| {
                         let expires_at = Timestamp::from_utc(
                             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
                         );
-                        store.renew_owner(fence, &holder, expires_at, &operation)
+                        store.renew_owner(project, fence, &holder, expires_at)
                     })
                     .await;
                 if renewed.is_err() {

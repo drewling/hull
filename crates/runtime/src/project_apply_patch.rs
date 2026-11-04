@@ -10,9 +10,7 @@ use thiserror::Error;
 
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
-use hull_store::{
-    ProjectMutationAfterImage, ProjectMutationCapture, ProjectOperationRef, Store, StoreError,
-};
+use hull_store::{ProjectMutationAfterImage, ProjectMutationCapture, StoreError};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -186,39 +184,6 @@ fn tool_outcome_message(outcome: ToolOutcome) -> String {
 }
 
 impl Runtime {
-    fn require_patch_recovery(
-        &self,
-        operation: &ProjectOperationRef,
-        outcome: ToolOutcome,
-    ) -> ToolOutcome {
-        let ToolOutcome::Error { code, message } = outcome else {
-            return outcome;
-        };
-        if code != "patch_rollback" {
-            return ToolOutcome::Error { code, message };
-        }
-        let store = match self.inner.store.lock() {
-            Ok(slot) => slot.as_ref().cloned(),
-            Err(error) => {
-                return patch_error(
-                    "patch_rollback",
-                    &format!(
-                        "{message}; could not close project admission: Store mutex is poisoned: {error}"
-                    ),
-                );
-            }
-        };
-        let Some(store) = store else {
-            return patch_error(
-                "patch_rollback",
-                &format!(
-                    "{message}; could not close project admission: Store is no longer available"
-                ),
-            );
-        };
-        require_patch_recovery(&store, operation, ToolOutcome::Error { code, message })
-    }
-
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,
@@ -262,7 +227,7 @@ impl Runtime {
                     self.discard_patch_captures(project, context, &captures)
                         .await;
                 }
-                return self.require_patch_recovery(&context.operation, error);
+                return error;
             }
         };
         if cancellation.is_cancelled() {
@@ -271,7 +236,7 @@ impl Runtime {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return self.require_patch_recovery(&context.operation, outcome);
+            return outcome;
         }
         if let Err(error) = self
             .complete_patch_snapshots(project, context, &staged)
@@ -296,7 +261,7 @@ impl Runtime {
                 self.discard_patch_captures(project, context, &captures)
                     .await;
             }
-            return self.require_patch_recovery(&context.operation, outcome);
+            return outcome;
         }
 
         ToolOutcome::Success {
@@ -549,25 +514,6 @@ fn install_failure_outcome(failure: &InstallFailure) -> ToolOutcome {
 
 fn is_unverified_patch_rollback(outcome: &ToolOutcome) -> bool {
     matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
-}
-
-fn require_patch_recovery(
-    store: &Store,
-    operation: &ProjectOperationRef,
-    outcome: ToolOutcome,
-) -> ToolOutcome {
-    match outcome {
-        ToolOutcome::Error { code, message } if code == "patch_rollback" => {
-            match operation.require_recovery(store) {
-                Ok(()) => patch_error("patch_rollback", &message),
-                Err(error) => patch_error(
-                    "patch_rollback",
-                    &format!("{message}; could not close project admission: {error}"),
-                ),
-            }
-        }
-        outcome => outcome,
-    }
 }
 
 fn display_paths(paths: &[ProjectRelativePath]) -> String {
@@ -1183,51 +1129,17 @@ fn cleanup_stages(staged: &[StagedChange]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, InstallFailure, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange,
-        create_private_temp_file, install_failure_outcome, install_one, install_staged_patch,
-        read_project_file, require_patch_recovery, restore_project_mutation_snapshots, stage_patch,
-        validate_patch, write_temporary,
+        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, create_private_temp_file,
+        install_one, install_staged_patch, read_project_file, restore_project_mutation_snapshots,
+        stage_patch, validate_patch, write_temporary,
     };
-    use hull_core::{
-        CommandId, ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, ToolOutcome,
-    };
-    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState, Store, StoreError};
+    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
     use std::collections::BTreeMap;
     use tempfile::TempDir;
 
     fn path(value: &str) -> ProjectRelativePath {
         ProjectRelativePath::new(value.to_owned()).unwrap()
-    }
-
-    #[test]
-    fn unverified_patch_rollback_closes_project_admission() {
-        let temporary = TempDir::new().unwrap();
-        let store = Store::open(temporary.path().join("patch-recovery.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(CommandId::new(), project, "Patch recovery")
-            .unwrap();
-        let permit = store.begin_project_operation(project).unwrap();
-        let operation = permit.as_ref();
-
-        let outcome = install_failure_outcome(&InstallFailure {
-            failed_path: path("failed.txt"),
-            rollback_failed_paths: vec![path("not-restored.txt")],
-        });
-        let outcome = require_patch_recovery(&store, &operation, outcome);
-
-        assert!(matches!(
-            outcome,
-            ToolOutcome::Error { ref code, .. } if code == "patch_rollback"
-        ));
-        assert!(matches!(
-            operation.enter(&store, project),
-            Err(StoreError::InvalidOperationPermit)
-        ));
-        assert!(matches!(
-            store.begin_project_operation(project),
-            Err(StoreError::RecoveryRequired)
-        ));
     }
 
     #[cfg(unix)]

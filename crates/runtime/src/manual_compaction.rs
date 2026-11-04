@@ -17,7 +17,6 @@ use hull_store::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointIntent,
     ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
-    ProjectOperationRef,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -79,51 +78,17 @@ impl Runtime {
         let _runtime_operation = self.begin_public_operation()?;
         self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        let operation = self.begin_project_operation(input.project).await?;
-        let prepared = self
-            .prepare_manual_compaction(&input, &operation.reference())
-            .await;
-        let (result, generation_bound) = match prepared {
-            Err(error) => (Err(error), false),
-            Ok(ManualCompactionPreparation::Replay(receipt)) => {
-                match operation.bind_generation(receipt.source_run, receipt.source_attempt) {
-                    Ok(()) => (Ok(*receipt), true),
-                    Err(error) => (Err(error), false),
-                }
+        match self.prepare_manual_compaction(&input).await? {
+            ManualCompactionPreparation::Replay(receipt) => Ok(*receipt),
+            ManualCompactionPreparation::Ready(prepared) => {
+                self.compact_context_under_operation(input, *prepared).await
             }
-            Ok(ManualCompactionPreparation::Ready(prepared)) => {
-                match operation.bind_generation(
-                    prepared.source.source_run(),
-                    prepared.source.source_attempt(),
-                ) {
-                    Ok(()) => (
-                        self.compact_context_under_operation(
-                            input,
-                            operation.reference(),
-                            *prepared,
-                        )
-                        .await,
-                        true,
-                    ),
-                    Err(error) => (Err(error), false),
-                }
-            }
-        };
-        let completion = if generation_bound {
-            operation.complete_generation(self).await
-        } else {
-            operation.complete_without_generation(self).await
-        };
-        match (result, completion) {
-            (Ok(receipt), Ok(())) => Ok(receipt),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
         }
     }
 
     async fn compact_context_under_operation(
         &self,
         input: CompactContextInput,
-        operation: ProjectOperationRef,
         prepared: PreparedManualCompaction,
     ) -> Result<ManualContextCheckpointReceipt, RuntimeError> {
         ensure_not_cancelled(&input.cancellation)?;
@@ -209,8 +174,11 @@ impl Runtime {
                     .map_err(RuntimeError::Store)
             })
             .await?;
-        self.store_call(move |store| store.record_usage(CommandId::new(), usage, input.owner))
-            .await?;
+        let source_attempt_owner = prepared.source.source_attempt_owner();
+        self.store_call(move |store| {
+            store.record_usage(CommandId::new(), usage, source_attempt_owner)
+        })
+        .await?;
         Ok(receipt)
     }
 
@@ -247,7 +215,6 @@ impl Runtime {
     async fn prepare_manual_compaction(
         &self,
         input: &CompactContextInput,
-        operation: &ProjectOperationRef,
     ) -> Result<ManualCompactionPreparation, RuntimeError> {
         ensure_not_cancelled(&input.cancellation)?;
         let intent = manual_intent(input)?;
@@ -261,7 +228,7 @@ impl Runtime {
             return Ok(ManualCompactionPreparation::Replay(Box::new(receipt)));
         }
         let (route, adapter) = self.compaction_route(&input.route)?;
-        let source = self.capture_compaction_source(input, operation).await?;
+        let source = self.capture_compaction_source(input).await?;
         let mut history = Vec::new();
         for chat_source in source.chat_history_sources() {
             let artifact_root = self.inner.artifact_root.clone();
@@ -348,7 +315,6 @@ impl Runtime {
     async fn capture_compaction_source(
         &self,
         input: &CompactContextInput,
-        operation: &ProjectOperationRef,
     ) -> Result<ManualContextCheckpointSourceSnapshot, RuntimeError> {
         let project = input.project;
         let seat = input.seat;

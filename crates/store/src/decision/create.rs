@@ -22,13 +22,12 @@ pub(super) fn create_decision_for_run(
     input: CreateDecisionForRunInput,
 ) -> Result<CommitReceipt, StoreError> {
     let project = store.with_connection(|connection| {
-        crate::execution::validate_run_attempt_fence(
-            connection,
-            input.run,
-            input.attempt,
-            input.fence,
-        )
-        .map(|(project, _)| project)
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let project =
+            crate::validate_run_attempt_fence(&transaction, input.run, input.attempt, input.fence)
+                .map(|(project, _)| project)?;
+        transaction.commit()?;
+        Ok(project)
     })?;
     let ordinary = CreateDecisionInput {
         command_id: input.command_id,

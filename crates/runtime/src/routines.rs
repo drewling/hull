@@ -296,25 +296,13 @@ impl Runtime {
     ) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
-        F: FnOnce(
-                &hull_store::Store,
-                &hull_store::ProjectOperationRef,
-            ) -> Result<T, hull_store::StoreError>
+        F: FnOnce(&hull_store::Store, ProjectId) -> Result<T, hull_store::StoreError>
             + Send
             + 'static,
     {
         self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        // Callers hold a RuntimeOperationGuard from their public entry point, before this closure
-        // can acquire its Store permit. Keeping registration there avoids a shutdown race without
-        // starting a nested admission after shutdown has begun.
-        self.store_call(move |store| {
-            let permit = store.begin_project_operation(project)?;
-            let result = action(&store, &permit.as_ref());
-            permit.complete_without_generation(&store)?;
-            result
-        })
-        .await
+        self.store_call(move |store| action(&store, project)).await
     }
 
     /// Reads one bounded, immutable-ID page for the scheduler.
@@ -387,9 +375,7 @@ impl Runtime {
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if routine_project != project {
-            return Err(RuntimeError::Store(
-                hull_store::StoreError::InvalidOperationPermit,
-            ));
+            return Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound));
         }
         if let Some(replayed) = self
             .store_call({
@@ -410,8 +396,8 @@ impl Runtime {
             )
             .await?;
         }
-        self.with_routine_admission(project, move |store, operation| {
-            store.admit_scheduled_occurrence(input, operation)
+        self.with_routine_admission(project, move |store, project| {
+            store.admit_scheduled_occurrence(input, project)
         })
         .await
     }
@@ -688,8 +674,8 @@ impl Runtime {
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision != input.expected_revision || item.deleted_at.is_some() {
             let outcome = self
-                .with_routine_admission(project, move |store, operation| {
-                    store.run_routine_now(input, operation)
+                .with_routine_admission(project, move |store, project| {
+                    store.run_routine_now(input, project)
                 })
                 .await?;
             self.inner.routine_scheduler_changed.notify_one();
@@ -702,8 +688,8 @@ impl Runtime {
         )
         .await?;
         let outcome = self
-            .with_routine_admission(project, move |store, operation| {
-                store.run_routine_now(input, operation)
+            .with_routine_admission(project, move |store, project| {
+                store.run_routine_now(input, project)
             })
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
