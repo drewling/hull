@@ -1303,7 +1303,8 @@ impl AppShell {
                 composer.open_for_project(project, project_name, window, cx);
             });
         } else {
-            self.new_work_notice = Some("Open a project to start work".to_owned());
+            self.new_work_notice =
+                Some("Open a project or reconnect to Hull to start work".to_owned());
             cx.notify();
         }
     }
