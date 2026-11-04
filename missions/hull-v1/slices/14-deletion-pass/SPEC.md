@@ -144,6 +144,8 @@ Reviewers already read the diff, so they apply it by asking "what failed?" when 
 
 Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
 
+Pruning rule for the big test files: tests assert behaviour and data, not markup, classes, layout or snapshots. Cut the ones that do.
+
 ## Proof
 
 Each PR states lines removed (`git diff --shortstat`) and what it deleted. Merge bar is fmt, strict Clippy and existing tests on the PR head. Each owner keeps one test each for send, save-draft, restart persistence and redaction in the area it touches.
