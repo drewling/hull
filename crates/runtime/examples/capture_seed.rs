@@ -573,13 +573,12 @@ fn seed_transcript(
     task: TaskId,
     include_ask_user_result: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let operation = store.begin_project_operation(project)?;
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "capture-seed",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )?
         .fence;
     let run = RunId::new();
@@ -596,7 +595,6 @@ fn seed_transcript(
             fence,
             vec![source_revision.clone()],
         ),
-        &operation.as_ref(),
     )?;
     let commit_message = |sequence, message: Message| -> Result<(), Box<dyn std::error::Error>> {
         let bytes = serde_json::to_vec(&message)?;
@@ -1145,13 +1143,12 @@ fn seed_question(
         review_links,
     } = fixture;
     let holder = format!("capture-seed-{asker}");
-    let operation = store.begin_project_operation(project)?;
     let fence = store
         .acquire_owner(
+            project,
             seat,
             &holder,
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )?
         .fence;
     let created_at = Timestamp::from_utc(chrono::Utc::now());
@@ -1217,7 +1214,6 @@ fn seed_question(
         fence: Some(fence),
         user_override_reason: None,
     })?;
-    store.release_owner(fence, &holder, &operation.as_ref())?;
-    operation.complete_without_generation(store)?;
+    store.release_owner(project, fence, &holder)?;
     Ok(request)
 }

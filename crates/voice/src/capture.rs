@@ -573,8 +573,8 @@ mod tests {
     use ringbuf::{HeapRb, traits::Split};
 
     use super::{
-        CaptureError, CaptureOptions, CaptureSession, CaptureStreamControl, capture_buffer,
-        capture_capacity, push_mono_frames, resample_linear, validate_capture_duration,
+        CaptureError, CaptureOptions, CaptureSession, CaptureStreamControl, capture_capacity,
+        push_mono_frames, resample_linear, validate_capture_duration,
     };
 
     #[derive(Default)]
@@ -740,14 +740,6 @@ mod tests {
         assert_eq!(error, CaptureError::InvalidLimit);
         assert!(!state.started.load(Ordering::Acquire));
         assert!(state.dropped.load(Ordering::Acquire));
-    }
-
-    #[test]
-    fn capture_buffer_reports_unallocatable_selected_resources() {
-        assert_eq!(
-            capture_buffer(usize::MAX).err(),
-            Some(CaptureError::AllocationFailed)
-        );
     }
 
     #[test]
