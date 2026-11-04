@@ -1150,10 +1150,13 @@ impl AnthropicStreamState {
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or(ProviderError::Protocol)?;
-            let name = self
-                .tool_names
-                .get(wire_name)
-                .ok_or(ProviderError::Protocol)?;
+            if wire_name.trim().is_empty() {
+                return Err(ProviderError::Protocol);
+            }
+            let requested_name = self.tool_names.get(wire_name);
+            let name = requested_name
+                .cloned()
+                .unwrap_or_else(|| wire_name.to_owned());
             let id = ProviderCallId::new(id).map_err(|source| {
                 ProviderError::with_source(ProviderErrorClass::Protocol, source)
             })?;
@@ -1170,6 +1173,10 @@ impl AnthropicStreamState {
                 provider_call_id: id,
                 name: name.clone(),
             }));
+            if requested_name.is_none() {
+                self.pending
+                    .push_back(Ok(ProviderEvent::ToolCallNotRequested { index }));
+            }
         } else if block_type != "text" {
             self.ignored_blocks.insert(index);
         }
