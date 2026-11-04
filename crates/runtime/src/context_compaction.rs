@@ -2,15 +2,14 @@
 
 use crate::{Runtime, RuntimeError, read_checkpoint_artifact_beneath as read_checkpoint_artifact};
 use hull_core::{
-    AttemptId, CheckpointInvalidationReason, CommandId, ContentBlock, ContentHash, Generation,
-    Message, MessageId, OwnerFence, ProjectId, ProjectRelativePath, Role, RunId, SeatId, Timestamp,
-    TokenUsage, ToolOutcome, ToolResult, ToolSchema,
+    AttemptId, ContentBlock, ContentHash, Generation, Message, MessageId, ProjectId,
+    ProjectRelativePath, Role, RunId, SeatId, TokenUsage, ToolOutcome, ToolResult, ToolSchema,
 };
 use hull_providers::{
     ModelCapabilities, Provider, ProviderEffort, ProviderError, ProviderRequest, Route,
     model_capabilities,
 };
-use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission, StoreError};
+use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -78,21 +77,6 @@ impl SummaryCheckpoint {
         let bytes = serde_json::to_vec(self).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         Ok(ContentHash::sha256(&bytes))
     }
-
-    pub(super) fn covers_prefix(&self, history: &[Message]) -> bool {
-        if self.format_version != CHECKPOINT_FORMAT_VERSION
-            || self.summary_version != SUMMARY_PROMPT_VERSION
-            || self.covered_message_count > history.len()
-            || self.covered_through
-                != history
-                    .get(self.covered_message_count.saturating_sub(1))
-                    .map(Message::id)
-        {
-            return false;
-        }
-        hash_messages(&history[..self.covered_message_count])
-            .is_ok_and(|hash| hash == self.source_prefix_hash)
-    }
 }
 
 pub(super) struct NewCheckpointInput<'a> {
@@ -116,32 +100,6 @@ pub(super) struct CheckpointCandidate {
     pub content_hash: ContentHash,
 }
 
-pub(super) struct CheckpointState {
-    pub candidate: Option<CheckpointCandidate>,
-}
-
-struct CheckpointAdmissionState {
-    admissions: Vec<ContextCheckpointAdmission>,
-    manual_admissions: Vec<ManualContextCheckpointAdmission>,
-    revision: u64,
-}
-
-fn latest_checkpoint_tip(
-    admissions: &[ContextCheckpointAdmission],
-    manual_admissions: &[ManualContextCheckpointAdmission],
-) -> Option<ContentHash> {
-    admissions
-        .iter()
-        .map(|admission| (admission.revision, &admission.checkpoint_hash))
-        .chain(
-            manual_admissions
-                .iter()
-                .map(|admission| (admission.revision, &admission.checkpoint_hash)),
-        )
-        .max_by_key(|(revision, _)| *revision)
-        .map(|(_, hash)| hash.clone())
-}
-
 /// A validated, directly readable seat continuity file selected from committed Store admissions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextCheckpointReference {
@@ -151,44 +109,6 @@ pub struct ContextCheckpointReference {
     pub checkpoint_hash: ContentHash,
     pub path: PathBuf,
     pub covered_message_count: u64,
-}
-
-/// Reuse the current-history summary that covers the most messages.
-/// Equal-coverage distinct summaries are ambiguous, so the caller uses the transcript.
-pub(super) fn select_checkpoint_candidate(
-    candidates: impl IntoIterator<Item = CheckpointCandidate>,
-    history: &[Message],
-    project: ProjectId,
-    seat: SeatId,
-) -> Option<CheckpointCandidate> {
-    let mut valid = candidates
-        .into_iter()
-        .filter(|candidate| {
-            candidate.checkpoint.project == project
-                && candidate.checkpoint.seat == seat
-                && candidate.checkpoint.covers_prefix(history)
-        })
-        .collect::<Vec<_>>();
-    let max_coverage = valid
-        .iter()
-        .map(|candidate| candidate.checkpoint.covered_message_count)
-        .max()?;
-    valid.retain(|candidate| candidate.checkpoint.covered_message_count == max_coverage);
-    valid.sort_by(|left, right| left.content_hash.cmp(&right.content_hash));
-    valid.dedup_by(|left, right| left.content_hash == right.content_hash);
-    (valid.len() == 1).then(|| valid.remove(0))
-}
-
-fn without_transcript_summaries(
-    mut candidates: Vec<CheckpointCandidate>,
-    history: &[Message],
-) -> Vec<CheckpointCandidate> {
-    candidates.retain(|candidate| {
-        !history
-            .iter()
-            .any(|message| message.id() == candidate.checkpoint.summary.id())
-    });
-    candidates
 }
 
 fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
@@ -435,36 +355,6 @@ pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
     projected
 }
 
-pub(super) fn checkpoint_projection(
-    protected_context: &[Message],
-    checkpoint: &SummaryCheckpoint,
-    history: &[Message],
-    todo_nudge: Option<&Message>,
-) -> Option<Vec<Message>> {
-    let mut messages = protected_context
-        .iter()
-        .filter(|message| message.role() == Role::System)
-        .cloned()
-        .collect::<Vec<_>>();
-    messages.push(checkpoint.summary.clone());
-    messages.extend(
-        history
-            .get(checkpoint.covered_message_count..)?
-            .iter()
-            .cloned(),
-    );
-    messages.extend(
-        protected_context
-            .iter()
-            .filter(|message| message.role() != Role::System)
-            .cloned(),
-    );
-    if let Some(nudge) = todo_nudge {
-        messages.push(nudge.clone());
-    }
-    Some(messages)
-}
-
 fn include_complete_tool_groups(messages: &[Message], mut split: usize) -> usize {
     loop {
         let mut required = split;
@@ -603,136 +493,6 @@ impl Runtime {
         );
         references.sort_by_key(|reference| reference.revision);
         Ok(references)
-    }
-
-    pub(super) async fn load_summary_candidate_for_generation(
-        &self,
-        request: LoadSummaryCandidateRequest,
-    ) -> Result<CheckpointState, RuntimeError> {
-        let LoadSummaryCandidateRequest {
-            project,
-            seat,
-            authority_run,
-            authority_attempt,
-            fence,
-            history,
-            finalization,
-            cancellation,
-        } = request;
-        let mut repairs = 0;
-        loop {
-            ensure_not_cancelled(&cancellation)?;
-            let Some(admission_state) = self.checkpoint_admission_state(project, seat).await?
-            else {
-                return Ok(CheckpointState { candidate: None });
-            };
-            let CheckpointAdmissionState {
-                admissions,
-                manual_admissions,
-                revision,
-            } = admission_state;
-            let artifact_root = self.inner.artifact_root.clone();
-            let read_admissions = admissions.clone();
-            let read = self
-                .blocking_call(move || {
-                    Ok(read_admitted_checkpoint_files_recoverable(
-                        &artifact_root,
-                        &read_admissions,
-                    ))
-                })
-                .await?;
-            match read {
-                Ok(files) => {
-                    let mut candidates = files
-                        .iter()
-                        .map(|(_, candidate, _)| candidate.clone())
-                        .collect::<Vec<_>>();
-                    self.append_manual_checkpoint_candidates(&mut candidates, manual_admissions)
-                        .await?;
-                    let candidates = without_transcript_summaries(candidates, &history);
-                    return Ok(CheckpointState {
-                        candidate: select_checkpoint_candidate(candidates, &history, project, seat),
-                    });
-                }
-                Err(AdmittedCheckpointReadFailure::Unavailable(error)) => return Err(error),
-                Err(AdmittedCheckpointReadFailure::Invalid { admission, reason }) => {
-                    if repairs >= 64 {
-                        return Err(RuntimeError::ContextCheckpointRecoveryRequired);
-                    }
-                    let expected_valid_tip = latest_checkpoint_tip(&admissions, &manual_admissions);
-                    let _finalization = finalization.lock().await;
-                    ensure_not_cancelled(&cancellation)?;
-                    let input = hull_store::InvalidateContextCheckpointInput {
-                        command_id: CommandId::new(),
-                        project,
-                        seat,
-                        authority_run,
-                        authority_attempt,
-                        owner: fence,
-                        expected_revision: revision,
-                        expected_valid_tip,
-                        observed_revision: admission.revision,
-                        observed_hash: admission.checkpoint_hash,
-                        reason,
-                        now: Timestamp::from_utc(chrono::Utc::now()),
-                    };
-                    match self
-                        .store_call(move |store| store.invalidate_context_checkpoint(&input))
-                        .await
-                    {
-                        Ok(_) | Err(RuntimeError::Store(StoreError::RevisionConflict)) => {
-                            repairs += 1;
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
-            }
-        }
-    }
-
-    async fn append_manual_checkpoint_candidates(
-        &self,
-        candidates: &mut Vec<CheckpointCandidate>,
-        admissions: Vec<ManualContextCheckpointAdmission>,
-    ) -> Result<(), RuntimeError> {
-        let artifact_root = self.inner.artifact_root.clone();
-        let manual_read = self
-            .blocking_call(move || {
-                Ok(read_admitted_manual_checkpoint_files(
-                    &artifact_root,
-                    &admissions,
-                ))
-            })
-            .await?;
-        candidates.extend(manual_read?);
-        Ok(())
-    }
-
-    async fn checkpoint_admission_state(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Option<CheckpointAdmissionState>, RuntimeError> {
-        let registered = self
-            .store_call(move |store| store.context_checkpoint_subject_is_registered(project, seat))
-            .await?;
-        if !registered {
-            return Ok(None);
-        }
-        let admissions = self
-            .store_call(move |store| store.context_checkpoint_admissions(project, seat))
-            .await?;
-        let manual_admissions = self
-            .store_call(move |store| store.manual_context_checkpoint_admissions(project, seat))
-            .await?;
-        let revision = self
-            .store_call(move |store| store.context_checkpoint_revision(project, seat))
-            .await?;
-        Ok(Some(CheckpointAdmissionState {
-            admissions,
-            manual_admissions,
-            revision,
-        }))
     }
 
     pub(super) async fn summarize_history_prefix(
@@ -962,19 +722,14 @@ fn read_admitted_checkpoint_files(
 ) -> Result<Vec<(ContextCheckpointAdmission, CheckpointCandidate, PathBuf)>, RuntimeError> {
     read_admitted_checkpoint_files_recoverable(artifact_root, admissions).map_err(|failure| {
         match failure {
-            AdmittedCheckpointReadFailure::Invalid { .. } => {
-                RuntimeError::ContextCheckpointUnavailable
-            }
+            AdmittedCheckpointReadFailure::Invalid => RuntimeError::ContextCheckpointUnavailable,
             AdmittedCheckpointReadFailure::Unavailable(error) => error,
         }
     })
 }
 
 enum AdmittedCheckpointReadFailure {
-    Invalid {
-        admission: Box<ContextCheckpointAdmission>,
-        reason: CheckpointInvalidationReason,
-    },
+    Invalid,
     Unavailable(RuntimeError),
 }
 
@@ -997,7 +752,6 @@ fn read_admitted_checkpoint_files_recoverable(
             AdmittedCheckpointReadFailure::Unavailable(RuntimeError::ContextCheckpointUnavailable)
         })?;
         let mut selected = None;
-        let mut invalid_reason = None;
         let mut unavailable = None;
         for relative in [&current, &legacy] {
             match read_checkpoint_candidate(artifact_root, relative, admission) {
@@ -1005,10 +759,7 @@ fn read_admitted_checkpoint_files_recoverable(
                     selected = Some((relative.clone(), candidate));
                     break;
                 }
-                Ok(None) => {}
-                Err(AdmittedCheckpointReadFailure::Invalid { reason, .. }) => {
-                    invalid_reason.get_or_insert(reason);
-                }
+                Ok(None) | Err(AdmittedCheckpointReadFailure::Invalid) => {}
                 Err(AdmittedCheckpointReadFailure::Unavailable(error)) => {
                     unavailable.get_or_insert(error);
                 }
@@ -1018,10 +769,7 @@ fn read_admitted_checkpoint_files_recoverable(
             if let Some(error) = unavailable {
                 return Err(AdmittedCheckpointReadFailure::Unavailable(error));
             }
-            return Err(AdmittedCheckpointReadFailure::Invalid {
-                admission: Box::new(admission.clone()),
-                reason: invalid_reason.unwrap_or(CheckpointInvalidationReason::ArtifactMissing),
-            });
+            return Err(AdmittedCheckpointReadFailure::Invalid);
         };
         candidates.push((
             admission.clone(),
@@ -1038,28 +786,18 @@ fn read_checkpoint_candidate(
     admission: &ContextCheckpointAdmission,
 ) -> Result<Option<CheckpointCandidate>, AdmittedCheckpointReadFailure> {
     let Some(bytes) = read_checkpoint_artifact(artifact_root, relative)
-        .map_err(|error| artifact_failure_for_admission(admission, error))?
+        .map_err(artifact_failure_for_admission)?
     else {
         return Ok(None);
     };
     let content_hash = ContentHash::sha256(&bytes);
     if content_hash != admission.checkpoint_hash {
-        return Err(AdmittedCheckpointReadFailure::Invalid {
-            admission: Box::new(admission.clone()),
-            reason: CheckpointInvalidationReason::ContentMismatch,
-        });
+        return Err(AdmittedCheckpointReadFailure::Invalid);
     }
-    let checkpoint = serde_json::from_slice::<SummaryCheckpoint>(&bytes).map_err(|_| {
-        AdmittedCheckpointReadFailure::Invalid {
-            admission: Box::new(admission.clone()),
-            reason: CheckpointInvalidationReason::ContentMismatch,
-        }
-    })?;
+    let checkpoint = serde_json::from_slice::<SummaryCheckpoint>(&bytes)
+        .map_err(|_| AdmittedCheckpointReadFailure::Invalid)?;
     if !checkpoint_matches_admission(&checkpoint, admission) {
-        return Err(AdmittedCheckpointReadFailure::Invalid {
-            admission: Box::new(admission.clone()),
-            reason: CheckpointInvalidationReason::ContentMismatch,
-        });
+        return Err(AdmittedCheckpointReadFailure::Invalid);
     }
     Ok(Some(CheckpointCandidate {
         checkpoint,
@@ -1068,14 +806,10 @@ fn read_checkpoint_candidate(
 }
 
 fn artifact_failure_for_admission(
-    admission: &ContextCheckpointAdmission,
     error: crate::CheckpointArtifactReadError,
 ) -> AdmittedCheckpointReadFailure {
     match error {
-        crate::CheckpointArtifactReadError::Unsafe => AdmittedCheckpointReadFailure::Invalid {
-            admission: Box::new(admission.clone()),
-            reason: CheckpointInvalidationReason::UnsafeArtifact,
-        },
+        crate::CheckpointArtifactReadError::Unsafe => AdmittedCheckpointReadFailure::Invalid,
         crate::CheckpointArtifactReadError::Unavailable(error) => {
             AdmittedCheckpointReadFailure::Unavailable(error)
         }
@@ -1127,17 +861,6 @@ pub(super) struct SummaryRequest {
     pub dispatch_context: crate::dispatch_certainty::ProviderDispatchContext,
 }
 
-pub(super) struct LoadSummaryCandidateRequest {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub authority_run: RunId,
-    pub authority_attempt: AttemptId,
-    pub fence: OwnerFence,
-    pub history: Vec<Message>,
-    pub finalization: Arc<tokio::sync::Mutex<()>>,
-    pub cancellation: CancellationToken,
-}
-
 pub(super) struct SummaryFailure {
     pub error: RuntimeError,
     pub usage: Option<TokenUsage>,
@@ -1148,79 +871,23 @@ mod tests {
     use super::{
         CheckpointCandidate, CompactionLimits, ContextCheckpointAdmission, CountRequest,
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
-        count_request_input, covered_summary_projection, latest_checkpoint_tip,
-        prune_old_tool_outputs, read_admitted_summary_candidates, select_checkpoint_candidate,
-        split_at_complete_tool_groups, split_for_compaction, without_transcript_summaries,
+        count_request_input, covered_summary_projection, prune_old_tool_outputs,
+        read_admitted_summary_candidates, split_at_complete_tool_groups, split_for_compaction,
     };
     use crate::{ContextSourceCause, RuntimeError};
     use futures_util::stream;
     use hull_core::{
-        AttemptId, CommandId, ContentBlock, ContentHash, EffectId, EventCursor, Generation,
-        Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId, SeatId, ToolCall,
-        ToolOutcome, ToolResult,
+        AttemptId, ContentBlock, ContentHash, EffectId, Generation, Message, MessageId, ProjectId,
+        ProjectRelativePath, Role, RunId, SeatId, ToolCall, ToolOutcome, ToolResult,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
         ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
-    use hull_store::ManualContextCheckpointAdmission;
     use serde_json::json;
     use std::{collections::BTreeSet, fs, sync::Arc};
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
-
-    #[test]
-    fn invalidation_tip_includes_a_newer_manual_checkpoint() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run_hash = ContentHash::sha256(b"automatic checkpoint");
-        let manual_hash = ContentHash::sha256(b"manual checkpoint");
-        let run_admission = ContextCheckpointAdmission {
-            project,
-            seat,
-            revision: 1,
-            checkpoint_hash: run_hash,
-            parent_hash: None,
-            authority_run: RunId::new(),
-            authority_attempt: AttemptId::new(),
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: None,
-            source_transcript_fingerprint: ContentHash::sha256(b"run transcript"),
-            covered_message_count: 1,
-            covered_through: Some(MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"run prefix"),
-            owner_generation: Generation::FIRST,
-            format_version: 1,
-            summary_version: 1,
-        };
-        let manual_admission = ManualContextCheckpointAdmission {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            revision: 2,
-            checkpoint_hash: manual_hash.clone(),
-            parent_hash: Some(run_admission.checkpoint_hash.clone()),
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: None,
-            source_transcript_fingerprint: ContentHash::sha256(b"manual transcript"),
-            source_event_cursor: EventCursor::ZERO,
-            covered_message_count: 1,
-            covered_through: Some(MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"manual prefix"),
-            owner_generation: Generation::FIRST.next().unwrap(),
-            format_version: 1,
-            summary_version: 1,
-            cursor: EventCursor::ZERO,
-        };
-
-        assert_eq!(
-            latest_checkpoint_tip(&[run_admission], &[manual_admission]),
-            Some(manual_hash),
-            "recovery CAS must use the active mixed-lineage tip, not only run admissions"
-        );
-    }
 
     struct CountingProvider {
         started: Option<Arc<Notify>>,
@@ -1288,44 +955,6 @@ mod tests {
                 text: text.to_owned(),
             }],
         )
-    }
-
-    #[test]
-    fn transcript_summary_suppresses_only_its_matching_checkpoint_candidate() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let covered = text_message("covered source");
-        let transcript_summary = text_message("summary").with_covered_up_to(covered.id());
-        let legacy_summary = text_message("legacy summary").with_covered_up_to(covered.id());
-        let make_candidate = |summary: Message| {
-            let prefix = vec![covered.clone()];
-            let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
-                project,
-                seat,
-                source_run: RunId::new(),
-                source_attempt: AttemptId::new(),
-                source_high_water: None,
-                source_transcript_fingerprint: ContentHash::sha256(b"transcript"),
-                owner_generation: Generation::FIRST,
-                source_prefix: &prefix,
-                parent_checkpoint_hash: None,
-                model: "fixture-model".to_owned(),
-                summary,
-                summary_usage: None,
-            })
-            .unwrap();
-            CheckpointCandidate {
-                checkpoint,
-                content_hash: ContentHash::sha256(b"checkpoint"),
-            }
-        };
-        let duplicate = make_candidate(transcript_summary.clone());
-        let legacy = make_candidate(legacy_summary.clone());
-        let retained =
-            without_transcript_summaries(vec![duplicate, legacy], &[covered, transcript_summary]);
-
-        assert_eq!(retained.len(), 1);
-        assert_eq!(retained[0].checkpoint.summary.id(), legacy_summary.id());
     }
 
     #[test]
@@ -1489,56 +1118,6 @@ mod tests {
             panic!("text output retained")
         };
         assert!(text.ends_with("\n[truncated]"));
-    }
-
-    #[test]
-    fn checkpoint_selection_uses_current_history_not_lineage_or_generation() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let history = vec![text_message("one"), text_message("two")];
-        let shorter = checkpoint_candidate(
-            project,
-            seat,
-            Generation::new(2).expect("newer owner generation"),
-            &history[..1],
-            "short",
-        );
-        let longer = checkpoint_candidate_with_parent(
-            project,
-            seat,
-            Generation::FIRST,
-            &history,
-            "long",
-            Some(ContentHash::sha256(b"not an admitted checkpoint")),
-        );
-
-        let selected =
-            select_checkpoint_candidate([shorter, longer.clone()], &history, project, seat)
-                .expect("longer current-history summary needs no admitted parent");
-
-        assert_eq!(selected.content_hash, longer.content_hash);
-
-        let left = checkpoint_candidate(project, seat, Generation::FIRST, &history, "left");
-        let right = checkpoint_candidate(
-            project,
-            seat,
-            Generation::FIRST.next().expect("newer owner generation"),
-            &history,
-            "right",
-        );
-        assert!(select_checkpoint_candidate([left, right], &history, project, seat).is_none());
-    }
-
-    #[test]
-    fn checkpoint_selection_ignores_candidates_for_changed_or_unrelated_history() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let original = vec![text_message("original")];
-        let changed = vec![text_message("replacement")];
-        let candidate =
-            checkpoint_candidate(project, seat, Generation::FIRST, &original, "summary");
-
-        assert!(select_checkpoint_candidate([candidate], &changed, project, seat).is_none());
     }
 
     #[test]
@@ -1720,36 +1299,6 @@ mod tests {
             owner_generation: generation,
             source_prefix,
             parent_checkpoint_hash: None,
-            model: "gpt-6-luna".to_owned(),
-            summary: text_message(summary),
-            summary_usage: None,
-        })
-        .expect("checkpoint encodes");
-        let content_hash = checkpoint.content_hash().expect("checkpoint hashes");
-        CheckpointCandidate {
-            checkpoint,
-            content_hash,
-        }
-    }
-
-    fn checkpoint_candidate_with_parent(
-        project: ProjectId,
-        seat: SeatId,
-        generation: Generation,
-        source_prefix: &[Message],
-        summary: &str,
-        parent_checkpoint_hash: Option<ContentHash>,
-    ) -> CheckpointCandidate {
-        let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
-            project,
-            seat,
-            source_run: RunId::new(),
-            source_attempt: AttemptId::new(),
-            source_high_water: Some(1),
-            source_transcript_fingerprint: ContentHash::sha256(b"source snapshot"),
-            owner_generation: generation,
-            source_prefix,
-            parent_checkpoint_hash,
             model: "gpt-6-luna".to_owned(),
             summary: text_message(summary),
             summary_usage: None,
