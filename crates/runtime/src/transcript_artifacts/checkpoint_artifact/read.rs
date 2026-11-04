@@ -99,7 +99,6 @@ mod tests {
     use hull_core::ProjectRelativePath;
 
     #[test]
-    #[test]
     fn private_checkpoint_read_rejects_symlink_replacement() {
         let root = tempfile::tempdir().unwrap();
         let path = ProjectRelativePath::new("requests/one.json").unwrap();
