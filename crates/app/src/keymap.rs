@@ -277,6 +277,11 @@ impl KeymapState {
             if inbox_local_key_conflict(id, &parsed_chord) {
                 return Err("Inbox choice and navigation keys are reserved".to_owned());
             }
+            if text_edit_chord(&parsed_chord) {
+                return Err(
+                    "Reserved for text editing (select all, copy, paste, cut, undo)".to_owned(),
+                );
+            }
             if let Some(conflict) = self.conflicting_action(id, &parsed_chord) {
                 let conflict = binding(conflict).map_or("Unknown action", |item| item.label);
                 return Err(conflict.to_owned());
@@ -366,6 +371,14 @@ impl KeymapState {
         self.file_error_line = None;
         Ok(())
     }
+}
+
+fn text_edit_chord(chord: &Keystroke) -> bool {
+    let modifiers = &chord.modifiers;
+    (modifiers.platform || modifiers.control)
+        && !modifiers.alt
+        && !modifiers.shift
+        && matches!(chord.key.as_str(), "a" | "c" | "v" | "x" | "z")
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
@@ -701,6 +714,24 @@ mod tests {
         assert_eq!(state.chord(ActionId::ToggleSidebar), None);
         let loaded = KeymapState::load_from_path(path);
         assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
+    }
+
+    #[test]
+    fn recording_refuses_text_editing_chords() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+        for chord in ["secondary-a", "secondary-c", "secondary-z", "ctrl-v"] {
+            assert!(
+                state
+                    .set(ActionId::OpenSettings, Some(chord.to_owned()))
+                    .is_err()
+            );
+        }
+        assert!(
+            state
+                .set(ActionId::OpenSettings, Some("secondary-shift-z".to_owned()))
+                .is_ok()
+        );
     }
 
     #[test]
