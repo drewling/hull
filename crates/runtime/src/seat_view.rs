@@ -234,7 +234,34 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
+        self.deliver_seat_message_inner(input, false).await
+    }
+
+    /// Atomically records a user message and admits it using the seat's saved model selection.
+    ///
+    /// Unlike [`Runtime::deliver_seat_message`], the route pins supplied in `execution` are
+    /// replaced by the current or pending seat selection during Runtime admission. This keeps
+    /// the selected route and message delivery in the same Store transaction.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Runtime::deliver_seat_message`], including when the selected
+    /// seat route is unavailable.
+    pub async fn deliver_seat_message_with_seat_model_selection(
+        &self,
+        input: DeliverSeatMessageInput,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
+        self.deliver_seat_message_inner(input, true).await
+    }
+
+    async fn deliver_seat_message_inner(
+        &self,
+        mut input: DeliverSeatMessageInput,
+        use_seat_model_selection: bool,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        if use_seat_model_selection {
+            input.execution.max_output_tokens = None;
+        }
         if input.execution.scope.project() != input.project
             || input.message.role() != hull_core::Role::User
             || input.message.content().is_empty()
@@ -272,7 +299,10 @@ impl Runtime {
         };
         let delivery = input.delivery;
         let run = input.execution.run;
-        match self.generate_for_seat_message(input, admission).await? {
+        match self
+            .generate_for_seat_message(input, admission, use_seat_model_selection)
+            .await?
+        {
             super::GenerateOutcome::Held { record, receipt } => {
                 Ok(SeatMessageDelivery::Held { record, receipt })
             }
