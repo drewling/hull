@@ -5,16 +5,15 @@ fn new_rostered_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
 ) -> gpui::Entity<super::super::AppShell> {
+    let mut snapshot = crate::fixtures::fixture_snapshot(crate::fixtures::AppScreen::Populated);
+    snapshot.seats.truncate(1);
     cx.new(|cx| {
         super::super::AppShell::new(
             window,
             cx,
             crate::launch::AppLaunch {
                 data_dir: None,
-                fixture: Some(crate::fixtures::fixture_snapshot_with_seat_count(
-                    crate::fixtures::AppScreen::Populated,
-                    1,
-                )),
+                fixture: Some(snapshot),
                 capture_decision: None,
                 capture_answered: false,
             },
