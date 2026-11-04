@@ -141,10 +141,7 @@ async fn cli_send_pins_full_input_before_route_race_and_persists_it_after_reopen
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let reopened = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider { calls: None }),
-    );
+    let reopened = test_runtime_with(root.path(), Arc::new(ScriptedProvider { calls: None }));
     let recovered = reopened.task_execution_input(project, task).await.unwrap();
     let recovered_messages = recovered.messages;
     assert_eq!(recovered_messages.len(), 1);

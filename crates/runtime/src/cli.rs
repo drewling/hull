@@ -9,9 +9,7 @@ use hull_core::{
     TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{
-    AnswerDecisionInput, HeldDeliveryInput,
-};
+use hull_store::{AnswerDecisionInput, HeldDeliveryInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -1072,5 +1070,4 @@ mod tests {
         assert_eq!(delta["tokens"]["output"], 1);
         assert!(delta["tokens"].get("cache_read").is_none());
     }
-
 }
