@@ -8,7 +8,7 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::NewWorkComposer;
-use crate::{shell::runtime_data::bootstrap::VoiceTaskError, voice_controls::VoiceControlState};
+use crate::voice_controls::{VoiceControlState, voice_error_message};
 
 pub(super) fn hold_press_handler(
     cx: &mut Context<NewWorkComposer>,
@@ -222,7 +222,7 @@ impl NewWorkComposer {
                                 this.voice_state = VoiceState::Idle;
                             } else {
                                 this.voice_state = VoiceState::Failed;
-                                this.status.error = Some(voice_error_message(&error));
+                                this.status.error = Some(voice_error_message(&error, "typed text"));
                             }
                         } else {
                             return;
@@ -377,7 +377,7 @@ impl NewWorkComposer {
                         Err(error) => {
                             this.voice_context = None;
                             this.voice_state = VoiceState::Failed;
-                            this.status.error = Some(voice_error_message(&error));
+                            this.status.error = Some(voice_error_message(&error, "typed text"));
                         }
                     }
                     app.notify();
@@ -516,31 +516,6 @@ fn voice_draft_restore_text(
     edited: bool,
 ) -> Option<String> {
     (!edited && current_text == inserted_text).then(|| previous_text.to_owned())
-}
-
-fn voice_error_message(error: &VoiceTaskError) -> String {
-    match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
-            crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned()
-        }
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => {
-            "The local voice model is unavailable. Check the installation and try again.".to_owned()
-        }
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => {
-            "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned()
-        }
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => {
-            "Another voice session is already active. Cancel it before recording again.".to_owned()
-        }
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::RuntimeStopping)
-        | VoiceTaskError::ExecutorStopped => {
-            "Hull is shutting down. Reopen New Work to record again.".to_owned()
-        }
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Cancelled) => {
-            "Recording was cancelled. Your typed text is unchanged.".to_owned()
-        }
-        _ => "Voice capture or local transcription failed. Your typed text is unchanged. Try again.".to_owned(),
-    }
 }
 
 #[cfg(test)]
