@@ -80,8 +80,8 @@ pub use completed_outcome_landing::{
     CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
 pub use context_compaction::{
-    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
-    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
+    ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
+    InvalidateContextCheckpointInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
@@ -166,7 +166,6 @@ pub use seat_view::{
     EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
     HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
     RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput, SeatTranscriptRunSource,
-    UpdateSeatControlOutcomeInput,
 };
 use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
