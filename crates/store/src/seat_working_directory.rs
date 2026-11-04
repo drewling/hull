@@ -56,39 +56,6 @@ impl Store {
         self.with_connection(|connection| load_working_directory(connection, project, seat))
     }
 
-    /// Replays an earlier working-directory request without inspecting the project filesystem.
-    ///
-    /// # Errors
-    /// Returns an error when the command ID was reused with another payload, or the persisted
-    /// receipt/event cannot be decoded.
-    pub fn replay_seat_working_directory_change(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_revision: u64,
-        path: Option<&ProjectRelativePath>,
-    ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
-        let command_hash = working_directory_command_hash(project, seat, expected_revision, path)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, command_id, &command_hash)?
-            else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let working_directory =
-                working_directory_from_command(&transaction, command_id, project, seat)?;
-            transaction.commit()?;
-            Ok(Some(SeatWorkingDirectoryReceipt {
-                receipt,
-                working_directory,
-            }))
-        })
-    }
-
     /// Saves or clears a seat's project-relative working-directory preference with CAS semantics.
     ///
     /// Runtime owns filesystem resolution and user authorization. This method persists only the
@@ -654,17 +621,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(setter_replay, first);
-        let replay = store
-            .replay_seat_working_directory_change(
-                first_command,
-                project,
-                seat,
-                initial.revision,
-                first.working_directory.path.as_ref(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(replay, first);
         let cleared = store
             .set_seat_working_directory(
                 CommandId::new(),
