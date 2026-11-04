@@ -261,7 +261,15 @@ fn tool_response(
             .tools()
             .iter()
             .any(|tool| tool.name == "project.list_seats");
-    let (name, arguments) = if listing_seats {
+    let (name, arguments) = if create_seat_on_invocation == Some(invocation) {
+        (
+            "project.create_seat",
+            serde_json::json!({
+                "name": "Analyst",
+                "instructions": "Inspect the queue and report readiness."
+            }),
+        )
+    } else if listing_seats {
         ("project.list_seats", serde_json::json!({}))
     } else if worker_turn && worker_create_seat {
         (
@@ -323,17 +331,6 @@ fn tool_response(
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
-            9 => (
-                "project.set_seat_pod",
-                serde_json::json!({"seat": seat.to_string(), "pod": null}),
-            ),
-            _ if create_seat_on_invocation == Some(invocation) => (
-                "project.create_seat",
-                serde_json::json!({
-                    "name": "Analyst",
-                    "instructions": "Inspect the queue and report readiness."
-                }),
-            ),
             _ => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": null}),
@@ -380,6 +377,260 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_create_slice(project),
         ToolRegistration::project_read_seat_plan(project),
     ]
+}
+
+struct InstructionsPathProvider {
+    calls: Arc<AtomicUsize>,
+    saw_tool_result: Arc<AtomicBool>,
+    saw_path_schema: Arc<AtomicBool>,
+    saw_invalid_command: Arc<AtomicBool>,
+    instructions_path: String,
+}
+
+impl Provider for InstructionsPathProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        let saw_tool_result = self.saw_tool_result.clone();
+        let saw_path_schema = self.saw_path_schema.clone();
+        let saw_invalid_command = self.saw_invalid_command.clone();
+        let path = self.instructions_path.clone();
+        Box::pin(async move {
+            saw_path_schema.store(
+                request.tools().iter().any(|tool| {
+                    tool.name == "project.create_seat"
+                        && tool.schema["properties"]["instructions_path"].is_object()
+                }),
+                Ordering::SeqCst,
+            );
+            if invocation > 0 {
+                let saw_result = request.messages().iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::ToolResult(result)
+                            if matches!(result.outcome(), ToolOutcome::Success { .. } | ToolOutcome::Error { .. }))
+                    })
+                });
+                let saw_error = request.messages().iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::ToolResult(result)
+                            if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_seat_command"))
+                    })
+                });
+                saw_tool_result.store(saw_result, Ordering::SeqCst);
+                saw_invalid_command.store(saw_error, Ordering::SeqCst);
+                return Ok(text_response());
+            }
+            let name = "project.create_seat";
+            let arguments = serde_json::json!({
+                "name": "Path worker",
+                "instructions_path": path
+            });
+            let provider_call_id = ProviderCallId::new("instructions-path-call")
+                .map_err(|_| ProviderError::Transient)?;
+            let fragment =
+                serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::ToolCallStarted {
+                    index: 0,
+                    provider_call_id: provider_call_id.clone(),
+                    name: name.into(),
+                }),
+                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                Ok(ProviderEvent::ToolCallComplete {
+                    index: 0,
+                    provider_call_id,
+                    name: name.into(),
+                    arguments,
+                }),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+async fn run_create_seat_with_instructions_path(
+    instructions_path: &str,
+    fixture_path: &str,
+    fixture_content: &str,
+) -> (
+    tempfile::TempDir,
+    Runtime,
+    ProjectId,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<Runtime>>>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("workspace");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let fixture = project_root.join(fixture_path);
+    std::fs::create_dir_all(fixture.parent().unwrap()).unwrap();
+    std::fs::write(fixture, fixture_content).unwrap();
+
+    let project = ProjectId::new();
+    let task = TaskId::new();
+    let observed_runtime = Arc::new(Mutex::new(None));
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_tool_result = Arc::new(AtomicBool::new(false));
+    let saw_path_schema = Arc::new(AtomicBool::new(false));
+    let saw_invalid_command = Arc::new(AtomicBool::new(false));
+    let provider = Arc::new(InstructionsPathProvider {
+        calls: provider_calls,
+        saw_tool_result: saw_tool_result.clone(),
+        saw_path_schema: saw_path_schema.clone(),
+        saw_invalid_command: saw_invalid_command.clone(),
+        instructions_path: instructions_path.to_owned(),
+    });
+    let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Create seat from project instructions".into(),
+            root: Some(project_root),
+        })
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Create a worker from its instruction file".into(),
+            queue_item: QueueItemId::new(),
+            owner: lead,
+        })
+        .await
+        .unwrap();
+    *observed_runtime.lock().unwrap() = Some(runtime.clone());
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lead,
+            MessageId::new(),
+            "Create a worker using the project instruction file.",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    (
+        root,
+        runtime,
+        project,
+        saw_tool_result,
+        saw_path_schema,
+        saw_invalid_command,
+        observed_runtime,
+    )
+}
+
+#[tokio::test]
+async fn create_seat_reads_in_project_instructions_as_durable_first_work() {
+    let instructions = "Review the active queue and summarize readiness.";
+    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
+        run_create_seat_with_instructions_path(
+            "instructions/worker.md",
+            "instructions/worker.md",
+            instructions,
+        )
+        .await;
+
+    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert!(saw_path_schema.load(Ordering::SeqCst));
+    assert!(!saw_invalid.load(Ordering::SeqCst));
+    let roster = runtime.project_roster(project, 20).await.unwrap();
+    let worker = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Path worker")
+        .unwrap();
+    let snapshot = runtime.snapshot(project).await.unwrap();
+    let task = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.title == "Initial seat instructions")
+        .unwrap();
+    assert_eq!(task.queue_items.first().unwrap().owner, worker.id);
+    let input = runtime
+        .task_execution_input(project, task.id)
+        .await
+        .unwrap();
+    assert!(input.messages.iter().any(|message| {
+        message
+            .content()
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if text == instructions))
+    }));
+
+    *observed.lock().unwrap() = None;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let reopened = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider { calls: None }),
+        team_tools(project),
+    );
+    let persisted = reopened
+        .task_execution_input(project, task.id)
+        .await
+        .unwrap();
+    assert!(persisted.messages.iter().any(|message| {
+        message
+            .content()
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if text == instructions))
+    }));
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn create_seat_rejects_traversing_instructions_path() {
+    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
+        run_create_seat_with_instructions_path(
+            "../outside.md",
+            "../outside.md",
+            "This content must not become seat instructions.",
+        )
+        .await;
+
+    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert!(saw_path_schema.load(Ordering::SeqCst));
+    assert!(saw_invalid.load(Ordering::SeqCst));
+    let roster = runtime.project_roster(project, 20).await.unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert!(
+        runtime
+            .snapshot(project)
+            .await
+            .unwrap()
+            .tasks
+            .iter()
+            .all(|task| task.title != "Initial seat instructions")
+    );
+    *observed.lock().unwrap() = None;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(root);
 }
 
 #[tokio::test]
