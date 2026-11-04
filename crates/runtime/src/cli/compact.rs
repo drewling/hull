@@ -39,16 +39,15 @@ pub(super) fn owner_holder(command: CommandId) -> String {
 async fn dispatch(runtime: &Runtime, input: CompactContextInput) -> Result<Value, CliError> {
     let command = input.command_id;
     let seat = input.seat;
-    let receipt = runtime.compact_context(input).await.map_err(|error| {
+    let covered_messages = runtime.compact_context(input).await.map_err(|error| {
         CliError(format!(
-            "Conversation compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying."
+            "Conversation compaction failed for {command}: {error}. The summary may already be saved. Check the conversation before retrying."
         ))
     })?;
     Ok(json!({
         "compacted": true,
         "command_id": command,
         "seat": seat,
-        "revision": receipt.revision,
-        "covered_messages": receipt.covered_message_count,
+        "covered_messages": covered_messages,
     }))
 }
