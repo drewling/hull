@@ -14,7 +14,6 @@ struct Fixture {
     seat: SeatId,
     run: RunId,
     fence: OwnerFence,
-    operation: hull_store::ProjectOperationPermit,
 }
 
 fn fixture() -> Fixture {
@@ -29,13 +28,12 @@ fn fixture() -> Fixture {
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "todo-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -64,7 +62,6 @@ fn fixture() -> Fixture {
                     ContentHash::sha256(b"todo fixture"),
                 )],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     Fixture {
@@ -75,7 +72,6 @@ fn fixture() -> Fixture {
         seat,
         run,
         fence,
-        operation,
     }
 }
 
@@ -140,7 +136,7 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
         .unwrap();
 
     // Keep this permit alive; dropping it requires recovery before the worker run.
-    let (lead_run, lead_fence, _lead_operation) =
+    let (lead_run, lead_fence) =
         active_run(&store, project, lead, "lead-plan-test", "Read team plan");
 
     let plan = store
@@ -159,7 +155,7 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
     assert!(matches!(foreign_error, StoreError::SeatNotFound));
     assert!(matches!(missing_error, StoreError::SeatNotFound));
 
-    let (worker_run, worker_fence, _worker_operation) = active_run(
+    let (worker_run, worker_fence) = active_run(
         &store,
         project,
         worker,
@@ -178,14 +174,13 @@ fn active_run(
     seat: SeatId,
     owner: &str,
     title: &str,
-) -> (RunId, OwnerFence, hull_store::ProjectOperationPermit) {
-    let operation = store.begin_project_operation(project).unwrap();
+) -> (RunId, OwnerFence) {
     let fence = store
         .acquire_owner(
+            project,
             seat,
             owner,
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -214,10 +209,9 @@ fn active_run(
                     ContentHash::sha256(title.as_bytes()),
                 )],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
-    (run, fence, operation)
+    (run, fence)
 }
 
 #[test]
@@ -432,7 +426,6 @@ fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
     let replay = replace(&fixture, command, 0, content).unwrap();
     assert_eq!(replay.receipt, first.receipt);
     assert_eq!(replay.plan, later.plan);
-    drop(fixture.operation);
     drop(fixture.store);
 
     let reopened = Store::open(&fixture.database).unwrap();
@@ -475,7 +468,6 @@ fn large_seat_todo_plan_survives_reopen_and_rejects_a_stale_replacement() {
         saved
     );
 
-    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let restored = reopened

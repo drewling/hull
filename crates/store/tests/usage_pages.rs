@@ -40,17 +40,16 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     let foreign = SeatId::new();
     create_roster(&store, foreign_project, &[foreign]);
     assert_initial_page_boundaries(&store, project, seat, empty, foreign);
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "usage-reader",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
-    let (run, attempt, run_operation) = start_usage_attempt(&store, project, seat, fence);
+    let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
     let mut report = UsageRecord {
         report_key: "a".into(),
         run,
