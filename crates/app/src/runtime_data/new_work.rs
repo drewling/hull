@@ -629,6 +629,19 @@ impl NewWorkComposer {
     }
 }
 
+fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
+    match picker.chip_state() {
+        ModelChipState::Loading => Some(
+            picker
+                .status
+                .clone()
+                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
+        ),
+        ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
+        ModelChipState::Ready => picker.notice(),
+    }
+}
+
 impl Render for NewWorkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
@@ -649,16 +662,7 @@ impl Render for NewWorkComposer {
         let handlers = Self::render_handlers(cx);
         let model_picker = self.model_picker.read(cx);
         let model_chip_state = model_picker.chip_state();
-        let model_status = match model_chip_state {
-            ModelChipState::Loading => Some(
-                model_picker
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
-            ),
-            ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
-            ModelChipState::Ready => model_picker.notice(),
-        };
+        let model_status = model_status(model_picker);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),

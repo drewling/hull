@@ -900,42 +900,7 @@ impl ComposerPill {
         )
     }
 
-    fn status_messages(&self, window: &Window, theme: &Theme) -> Vec<gpui::AnyElement> {
-        let mut messages = Vec::new();
-        if let Some(state) = crate::voice_controls::capture_fixture_state() {
-            let mut row = div()
-                .id(format!("{}.status-0", self.props.id_prefix))
-                .w_full()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(crate::voice_controls::simulated_marker(
-                    theme,
-                    &self.props.id_prefix,
-                ));
-            if let Some(label) = match state {
-                VoiceControlState::Recording => Some("Recording"),
-                VoiceControlState::Transcribing => Some("Transcribing…"),
-                _ => None,
-            } {
-                row = row.child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(label),
-                );
-            }
-            messages.push(row.into_any_element());
-        } else if let Some(status) = self.voice_status.clone() {
-            messages.push(crate::voice_controls::status_line(
-                status,
-                theme,
-                &self.props.id_prefix,
-                self.voice_state != VoiceControlState::Recording,
-            ));
-        }
+    fn model_status_message(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
         if self.props.reserve_model_status_line || self.props.model_status.is_some() {
             let warning = self.props.model_chip_state == ModelChipState::Unavailable;
             let mut row = div()
@@ -1006,7 +971,49 @@ impl ComposerPill {
                     .child(crate::theme::focus_ring(button, focus, window, theme));
                 row = row.child(sign_in);
             }
+            return Some(row.into_any_element());
+        }
+        None
+    }
+
+    fn status_messages(&self, window: &Window, theme: &Theme) -> Vec<gpui::AnyElement> {
+        let mut messages = Vec::new();
+        if let Some(state) = crate::voice_controls::capture_fixture_state() {
+            let mut row = div()
+                .id(format!("{}.status-0", self.props.id_prefix))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(crate::voice_controls::simulated_marker(
+                    theme,
+                    &self.props.id_prefix,
+                ));
+            if let Some(label) = match state {
+                VoiceControlState::Recording => Some("Recording"),
+                VoiceControlState::Transcribing => Some("Transcribing…"),
+                _ => None,
+            } {
+                row = row.child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(label),
+                );
+            }
             messages.push(row.into_any_element());
+        } else if let Some(status) = self.voice_status.clone() {
+            messages.push(crate::voice_controls::status_line(
+                status,
+                theme,
+                &self.props.id_prefix,
+                self.voice_state != VoiceControlState::Recording,
+            ));
+        }
+        if let Some(model_status) = self.model_status_message(window, theme) {
+            messages.push(model_status);
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
