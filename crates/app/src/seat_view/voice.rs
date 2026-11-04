@@ -263,7 +263,10 @@ impl SeatView {
                 } else {
                     VoiceModelAvailability::Available
                 };
-                self.composer_error = Some(voice_error_message(error));
+                self.composer_error = Some(crate::voice_controls::voice_error_message(
+                    error,
+                    "typed text",
+                ));
                 if start_availability_watch {
                     self.watch_for_voice_model(cx);
                 }
@@ -408,7 +411,7 @@ impl SeatView {
                             } else {
                                 VoiceModelAvailability::Available
                             };
-                            this.composer_error = Some(voice_error_message(&error));
+                            this.composer_error = Some(crate::voice_controls::voice_error_message(&error, "typed text"));
                             if start_availability_watch {
                                 this.watch_for_voice_model(app);
                             }
@@ -527,18 +530,6 @@ fn transcription_completion_is_current(
 ) -> bool {
     context_attempt == completion_attempt
         && matches!(state, SeatVoiceState::Transcribing { session } if session == completion_session)
-}
-
-fn voice_error_message(error: &VoiceTaskError) -> String {
-    match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => MODEL_MISSING_MESSAGE.to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => "The local voice model is unavailable. Check the installation and try again.".to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => "Another voice session is already active. Cancel it before recording again.".to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::RuntimeStopping) | VoiceTaskError::ExecutorStopped => "Hull is shutting down. Reopen the seat composer to record again.".to_owned(),
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Cancelled) => "Recording was cancelled. Your typed text is unchanged.".to_owned(),
-        _ => "Voice capture or local transcription failed. Your typed text is unchanged. Try again.".to_owned(),
-    }
 }
 
 fn is_model_missing(error: &VoiceTaskError) -> bool {
