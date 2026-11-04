@@ -572,6 +572,25 @@ impl AppShell {
     }
 
     fn render_inbox_main_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.snapshot.screen == AppScreen::NoProject {
+            return empty_state(
+                "No project open",
+                "Open a project folder to see its Inbox.",
+                theme,
+            )
+            .child(
+                Button::new("inbox-open-folder")
+                    .label("Open folder")
+                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                        button.child(Kbd::new(shortcut))
+                    })
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.create_project_from_picker(cx);
+                    })),
+            )
+            .into_any_element();
+        }
         if let Some(inbox) = &self.inbox {
             return div()
                 .flex_1()
