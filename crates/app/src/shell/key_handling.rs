@@ -228,10 +228,10 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if self.handle_inbox_shortcut(event, window, cx) {
-            return true;
-        }
-        if self.handle_away_shortcut(event, window, cx) {
+        if self.handle_open_project_folder_shortcut(event, window, cx)
+            || self.handle_inbox_shortcut(event, window, cx)
+            || self.handle_away_shortcut(event, window, cx)
+        {
             return true;
         }
         if self.schedule_shortcut_requested(event, window, cx) {
@@ -278,6 +278,24 @@ impl AppShell {
         }
         window.prevent_default();
         cx.notify();
+        true
+    }
+
+    fn handle_open_project_folder_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.is_held
+            || !cx.try_global::<KeymapState>().is_some_and(|state| {
+                keymap::matches_state(event, ActionId::OpenProjectFolder, state)
+            })
+        {
+            return false;
+        }
+        self.create_project_from_picker(cx);
+        window.prevent_default();
         true
     }
 
