@@ -64,6 +64,7 @@ mod team_composition;
 mod todo;
 mod tool_activity;
 mod transcript;
+pub use transcript::CommitManualCompactionSummaryInput;
 mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
@@ -799,6 +800,7 @@ fn start_attempt_in_transaction(
             run,
             attempt,
             state: AttemptState::Running,
+            failure_detail: None,
         },
     )?;
     let receipt = CommitReceipt {

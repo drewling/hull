@@ -258,7 +258,37 @@ impl Store {
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        self.transition_attempt_for_project(command_id, run, attempt, state, fence, None, false)
+        self.transition_attempt_for_project(
+            command_id, run, attempt, state, fence, None, None, false,
+        )
+    }
+
+    /// Applies a failed attempt transition with a pre-sanitized provider diagnostic.
+    ///
+    /// The diagnostic is persisted in the attempt transition event. Callers must only pass
+    /// ordinary provider error display text, never credentials, headers, or request content.
+    ///
+    /// # Errors
+    /// Returns a [`StoreError`] if the run is missing, the transition is invalid, or persistence fails.
+    pub fn fail_attempt_with_detail(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        failure_detail: String,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.ensure_run_exists(run)?;
+        self.transition_attempt_for_project(
+            command_id,
+            run,
+            attempt,
+            AttemptState::Failed,
+            fence,
+            Some(failure_detail),
+            None,
+            false,
+        )
     }
 
     /// Applies a recovery-owned terminal attempt transition while project admission is closed.
@@ -294,6 +324,7 @@ impl Store {
             attempt,
             state,
             fence,
+            None,
             Some(project),
             true,
         )
@@ -310,10 +341,19 @@ impl Store {
         attempt: AttemptId,
         state: AttemptState,
         fence: OwnerFence,
+        failure_detail: Option<String>,
         expected_project: Option<ProjectId>,
         recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("transition_attempt", &(run, attempt, state, fence))?;
+        if failure_detail.is_some() && state != AttemptState::Failed {
+            return Err(StoreError::InvalidTransition);
+        }
+        let payload_hash = match &failure_detail {
+            Some(detail) => {
+                payload_hash("fail_attempt_with_detail", &(run, attempt, detail, fence))?
+            }
+            None => payload_hash("transition_attempt", &(run, attempt, state, fence))?,
+        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -379,7 +419,12 @@ impl Store {
                 next_aggregate_version(&transaction, "attempt", &attempt.to_string())?,
                 command_id,
                 Actor::Seat(fence.seat),
-                DomainEvent::AttemptTransitioned { run, attempt, state },
+                DomainEvent::AttemptTransitioned {
+                    run,
+                    attempt,
+                    state,
+                    failure_detail,
+                },
             )?;
             let receipt = CommitReceipt {
                 command_id,
@@ -486,6 +531,7 @@ impl Store {
                     run,
                     attempt,
                     state: AttemptState::Cancelled,
+                    failure_detail: None,
                 },
             )?;
             let receipt = CommitReceipt {

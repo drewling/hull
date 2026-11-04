@@ -126,6 +126,7 @@ fn match_stop_events(
                 run,
                 attempt,
                 state: AttemptState::Interrupted,
+                ..
             },
         ) if aggregate_attempt == attempt => (*run, *attempt),
         _ => return None,

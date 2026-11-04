@@ -704,6 +704,7 @@ fn validate_evidence_provenance(
                 run,
                 attempt,
                 state: AttemptState::Completed,
+                ..
             },
         ) => {
             let project = project_id(&input.scope).map(|project| project.to_string());
@@ -725,6 +726,7 @@ fn validate_evidence_provenance(
                 run,
                 attempt,
                 state: AttemptState::Completed,
+                ..
             },
         ) => {
             let project = project_id(&input.scope).map(|project| project.to_string());

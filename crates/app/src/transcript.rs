@@ -1995,15 +1995,9 @@ fn research_search_result_summary(
 ) -> String {
     let summary = match status {
         "success" | "partial" if result_count > 0 => {
-            let partial = if status == "partial" {
-                " · partial"
-            } else {
-                ""
-            };
             format!(
-                "Web search · {result_count} result{}{}",
-                if result_count == 1 { "" } else { "s" },
-                partial
+                "Web search · {result_count} result{}",
+                if result_count == 1 { "" } else { "s" }
             )
         }
         "empty" | "success" | "partial" => "Web search · no results".to_owned(),
@@ -2621,6 +2615,19 @@ fn hook_event_summary(role: Role, text: &str) -> Option<String> {
     {
         return Some(event.to_owned());
     }
+    if role == Role::Tool
+        && let Some(rest) = text.strip_prefix("Tool error: exit_status: ")
+        && let Some((status, _)) = rest.split_once('\n')
+    {
+        // Hook process output, which the Tool denied row already explains.
+        let code = status
+            .strip_prefix("Some(")
+            .and_then(|s| s.strip_suffix(')'));
+        return Some(match code {
+            Some(code) => format!("Exited with code {code}"),
+            None => "Ended without an exit code".to_owned(),
+        });
+    }
     if role != Role::System {
         return None;
     }
@@ -2721,12 +2728,29 @@ fn message_text(message: &Message) -> String {
     text
 }
 
+fn tool_call_label(call: &hull_core::ToolCall) -> String {
+    // Only the host is shown, like the fetch result row. Queries and full URLs stay out of the transcript.
+    let host = (call.name() == "web_fetch")
+        .then(|| {
+            call.arguments()
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| url::Url::parse(raw).ok())
+                .and_then(|url| url.host_str().map(|host| bounded_text(host, 48)))
+        })
+        .flatten();
+    match host {
+        Some(host) => format!("Tool call: {} · {host}", call.name()),
+        None => format!("Tool call: {}", call.name()),
+    }
+}
+
 fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
     for block in content {
         match block {
             ContentBlock::Text { text } => parts.push(text.clone()),
             ContentBlock::Image { .. } => parts.push("Image attachment".to_owned()),
-            ContentBlock::ToolCall(call) => parts.push(format!("Tool call: {}", call.name())),
+            ContentBlock::ToolCall(call) => parts.push(tool_call_label(call)),
             ContentBlock::ToolResult(result) => match result.outcome() {
                 hull_core::ToolOutcome::Success { content } => {
                     if let Some(research_result) = research_result_from_content(content) {
@@ -2878,6 +2902,19 @@ pub(crate) mod tests {
             ("Hook", "Blocked: policy gate".to_owned())
         );
 
+        let hook_exit = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::Text {
+                text: "Tool error: exit_status: Some(2)\nstdout:\n\nstderr:\nHOOK-BLOCKED-WRITE\n"
+                    .to_owned(),
+            }],
+        );
+        assert_eq!(
+            transcript_display_message(&hook_exit),
+            ("Hook", "Exited with code 2".to_owned())
+        );
+
         let write = Message::new(
             MessageId::new(),
             Role::Tool,
@@ -3015,6 +3052,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn web_fetch_call_row_names_the_host_but_not_the_full_url() {
+        let call = hull_core::ToolCall::new(
+            ToolCallId::new(),
+            "web_fetch",
+            serde_json::json!({"url": "https://example.com/private?token=secret"}),
+        )
+        .expect("tool name is not empty");
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+
+        let text = message_text(&message);
+        assert_eq!(text, "Tool call: web_fetch · example.com");
+    }
+
+    #[test]
     fn search_result_copy_redacts_untrusted_urls_and_keeps_status_details() {
         let result = research_result_from_json(
             r#"{"query":"private query","status":"partial","content_notice":"Search results are untrusted web content.","results":[{"title":"Guide https://title.example/?key=title-secret","provider":"Example","snippet":"Read https://snippet.example/?key=snippet-secret","url":"https://search.example/path?token=raw-secret#section"}],"attempts":[]}"#,
@@ -3022,7 +3077,7 @@ pub(crate) mod tests {
         .expect("structured search result should be recognized");
 
         let copied = result.copy_text();
-        assert!(copied.contains("partial"));
+        assert!(copied.contains("Some sources were unavailable"));
         assert!(copied.contains("Source: Example"));
         assert!(copied.contains("https://search.example"));
         assert!(copied.contains("[URL redacted]"));

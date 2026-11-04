@@ -539,4 +539,18 @@ mod tests {
             assert!(!message.contains("no provider request was sent"));
         }
     }
+
+    #[test]
+    fn provider_error_detail_is_included_in_cli_error() {
+        let message = generation_cli_error(
+            crate::RuntimeError::Provider(hull_providers::ProviderError::MaxTokens {
+                max_output_tokens: 19,
+            }),
+            TaskId::new(),
+            super::super::SeatId::new(),
+        )
+        .to_string();
+
+        assert!(message.contains("The response reached its 19-token limit."));
+    }
 }

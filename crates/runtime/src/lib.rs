@@ -93,7 +93,6 @@ mod web_fetch;
 mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
-pub use context_compaction::ContextCheckpointReference;
 pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
@@ -693,8 +692,6 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     #[cfg(target_os = "macos")]
     voice: voice::VoiceRuntime,
-    #[cfg(test)]
-    checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
@@ -2220,15 +2217,27 @@ impl Runtime {
                 }
                 if finalization_error.is_none() {
                     let failed_attempt = attempt;
+                    let failure_detail =
+                        generation_finalization::provider_failure_detail(provider_error.as_ref());
                     if let Err(error) = self
                         .store_call(move |store| {
-                            store.transition_attempt(
-                                CommandId::new(),
-                                run,
-                                failed_attempt,
-                                AttemptState::Failed,
-                                lease.fence,
-                            )
+                            if let Some(detail) = failure_detail {
+                                store.fail_attempt_with_detail(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    detail,
+                                    lease.fence,
+                                )
+                            } else {
+                                store.transition_attempt(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    AttemptState::Failed,
+                                    lease.fence,
+                                )
+                            }
                         })
                         .await
                     {
@@ -2476,16 +2485,24 @@ impl Runtime {
                             },
                         )
                     } else {
+                        let attempt = if was_cancelled {
+                            AttemptState::Cancelled
+                        } else if effect_uncertain || predispatch_failure {
+                            AttemptState::Interrupted
+                        } else if completed {
+                            AttemptState::Completed
+                        } else {
+                            AttemptState::Failed
+                        };
+                        let failure_detail = if attempt == AttemptState::Failed {
+                            generation_finalization::provider_failure_detail(
+                                provider_error.as_ref(),
+                            )
+                        } else {
+                            None
+                        };
                         generation_finalization::TerminalTransition::AttemptAndRun {
-                            attempt: if was_cancelled {
-                                AttemptState::Cancelled
-                            } else if effect_uncertain || predispatch_failure {
-                                AttemptState::Interrupted
-                            } else if completed {
-                                AttemptState::Completed
-                            } else {
-                                AttemptState::Failed
-                            },
+                            attempt,
                             run: if was_cancelled {
                                 RunState::Cancelled
                             } else if effect_uncertain {
@@ -2497,6 +2514,7 @@ impl Runtime {
                             } else {
                                 RunState::Failed
                             },
+                            failure_detail,
                         }
                     },
                 },
@@ -2745,9 +2763,10 @@ impl Runtime {
     }
 }
 
+pub(crate) use transcript_artifacts::write_artifact;
+#[cfg(test)]
 pub(crate) use transcript_artifacts::{
-    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, verify_private_artifact_beneath,
-    write_artifact, write_private_artifact_beneath,
+    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
 };
 
 fn has_hook_completion(messages: &[Message]) -> bool {

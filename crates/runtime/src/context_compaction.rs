@@ -1,23 +1,28 @@
 //! Prompt-only history compaction helpers. Durable transcript messages are never rewritten here.
 
-use crate::{Runtime, RuntimeError, read_checkpoint_artifact_beneath as read_checkpoint_artifact};
+#[cfg(test)]
+use crate::read_checkpoint_artifact_beneath as read_checkpoint_artifact;
+use crate::{Runtime, RuntimeError};
 use hull_core::{
-    AttemptId, ContentBlock, ContentHash, Generation, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunId, SeatId, TokenUsage, ToolOutcome, ToolResult, ToolSchema,
+    AttemptId, ContentBlock, Message, MessageId, Role, RunId, TokenUsage, ToolOutcome, ToolResult,
+    ToolSchema,
 };
+#[cfg(test)]
+use hull_core::{ContentHash, Generation, ProjectId, ProjectRelativePath, SeatId};
 use hull_providers::{
     ModelCapabilities, Provider, ProviderEffort, ProviderError, ProviderRequest, Route,
     model_capabilities,
 };
-use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission};
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(test)]
+use hull_store::ContextCheckpointAdmission;
+#[cfg(test)]
+use std::path::{Path, PathBuf};
+use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
 pub(super) const CHECKPOINT_FORMAT_VERSION: u32 = 1;
+#[cfg(test)]
 pub(super) const SUMMARY_PROMPT_VERSION: u32 = 1;
 
 const UNKNOWN_MODEL_CONTEXT_TOKENS: u32 = 32_000;
@@ -27,6 +32,7 @@ const TOOL_OUTPUT_HEAD_CHARS: usize = 2_000;
 
 /// A summary candidate is immutable. It is admitted only when its covered source prefix still
 /// matches the durable transcript being projected for this generation.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(super) struct SummaryCheckpoint {
     pub format_version: u32,
@@ -49,6 +55,7 @@ pub(super) struct SummaryCheckpoint {
     pub summary_usage: Option<TokenUsage>,
 }
 
+#[cfg(test)]
 impl SummaryCheckpoint {
     pub(super) fn new(input: NewCheckpointInput<'_>) -> Result<Self, RuntimeError> {
         let source_prefix_hash = hash_messages(input.source_prefix)?;
@@ -79,6 +86,7 @@ impl SummaryCheckpoint {
     }
 }
 
+#[cfg(test)]
 pub(super) struct NewCheckpointInput<'a> {
     pub project: ProjectId,
     pub seat: SeatId,
@@ -94,23 +102,14 @@ pub(super) struct NewCheckpointInput<'a> {
     pub summary_usage: Option<TokenUsage>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct CheckpointCandidate {
     pub checkpoint: SummaryCheckpoint,
     pub content_hash: ContentHash,
 }
 
-/// A validated, directly readable seat continuity file selected from committed Store admissions.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ContextCheckpointReference {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub revision: u64,
-    pub checkpoint_hash: ContentHash,
-    pub path: PathBuf,
-    pub covered_message_count: u64,
-}
-
+#[cfg(test)]
 fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
     let bytes = serde_json::to_vec(messages).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
     Ok(ContentHash::sha256(&bytes))
@@ -427,74 +426,6 @@ pub(super) fn prune_old_tool_outputs(messages: &mut [Message]) {
 }
 
 impl Runtime {
-    /// List validated admitted continuity files for one project seat.
-    ///
-    /// The returned paths are canonical paths beneath this Runtime's artifact root. This lists
-    /// only Store-admitted files; it does not make an unadmitted file authoritative.
-    ///
-    /// # Errors
-    /// Returns an error if Store admissions or any referenced checkpoint file are unavailable,
-    /// malformed, or fail their content-hash and containment checks.
-    pub async fn context_checkpoint_references(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Vec<ContextCheckpointReference>, RuntimeError> {
-        let (admissions, manual_admissions) = self
-            .store_call(move |store| {
-                Ok((
-                    store.context_checkpoint_admissions(project, seat)?,
-                    store.manual_context_checkpoint_admissions(project, seat)?,
-                ))
-            })
-            .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let manual_admissions_for_read = manual_admissions.clone();
-        let (files, manual_files) = self
-            .blocking_call(move || {
-                Ok((
-                    read_admitted_checkpoint_files(&artifact_root, &admissions)?,
-                    read_admitted_manual_checkpoint_files(
-                        &artifact_root,
-                        &manual_admissions_for_read,
-                    )?,
-                ))
-            })
-            .await?;
-        let mut references = files
-            .into_iter()
-            .map(
-                |(admission, _checkpoint, path)| ContextCheckpointReference {
-                    project: admission.project,
-                    seat: admission.seat,
-                    revision: admission.revision,
-                    checkpoint_hash: admission.checkpoint_hash,
-                    path,
-                    covered_message_count: admission.covered_message_count,
-                },
-            )
-            .collect::<Vec<_>>();
-        references.extend(
-            manual_admissions
-                .into_iter()
-                .zip(manual_files)
-                .map(|(admission, _checkpoint)| {
-                    let relative = checkpoint_relative_path_for_manual_admission(&admission)?;
-                    Ok(ContextCheckpointReference {
-                        project: admission.project,
-                        seat: admission.seat,
-                        revision: admission.revision,
-                        checkpoint_hash: admission.checkpoint_hash,
-                        path: self.inner.artifact_root.join(relative.as_str()),
-                        covered_message_count: admission.covered_message_count,
-                    })
-                })
-                .collect::<Result<Vec<_>, RuntimeError>>()?,
-        );
-        references.sort_by_key(|reference| reference.revision);
-        Ok(references)
-    }
-
     pub(super) async fn summarize_history_prefix(
         &self,
         request: SummaryRequest,
@@ -656,66 +587,7 @@ fn read_admitted_summary_candidates(
     })
 }
 
-fn read_admitted_manual_checkpoint_files(
-    artifact_root: &Path,
-    admissions: &[ManualContextCheckpointAdmission],
-) -> Result<Vec<CheckpointCandidate>, RuntimeError> {
-    admissions
-        .iter()
-        .map(|admission| {
-            let relative = checkpoint_relative_path_for_manual_admission(admission)?;
-            let bytes = read_checkpoint_artifact(artifact_root, &relative)
-                .map_err(|_| RuntimeError::ContextCheckpointUnavailable)?
-                .ok_or(RuntimeError::ContextCheckpointUnavailable)?;
-            let content_hash = ContentHash::sha256(&bytes);
-            if content_hash != admission.checkpoint_hash {
-                return Err(RuntimeError::ContextCheckpointUnavailable);
-            }
-            let checkpoint = serde_json::from_slice::<SummaryCheckpoint>(&bytes)
-                .map_err(|_| RuntimeError::ContextCheckpointUnavailable)?;
-            if !checkpoint_matches_manual_admission(&checkpoint, admission) {
-                return Err(RuntimeError::ContextCheckpointUnavailable);
-            }
-            Ok(CheckpointCandidate {
-                checkpoint,
-                content_hash,
-            })
-        })
-        .collect()
-}
-
-fn checkpoint_relative_path_for_manual_admission(
-    admission: &ManualContextCheckpointAdmission,
-) -> Result<ProjectRelativePath, RuntimeError> {
-    ProjectRelativePath::new(format!(
-        "seats/{project}/{seat}/continuity/{checkpoint_hash}.json",
-        project = admission.project,
-        seat = admission.seat,
-        checkpoint_hash = admission.checkpoint_hash,
-    ))
-    .map_err(|_| RuntimeError::ContextCheckpointUnavailable)
-}
-
-fn checkpoint_matches_manual_admission(
-    checkpoint: &SummaryCheckpoint,
-    admission: &ManualContextCheckpointAdmission,
-) -> bool {
-    checkpoint.project == admission.project
-        && checkpoint.seat == admission.seat
-        && checkpoint.source_run == admission.source_run
-        && checkpoint.source_attempt == admission.source_attempt
-        && checkpoint.source_high_water == admission.source_high_water
-        && checkpoint.source_transcript_fingerprint == admission.source_transcript_fingerprint
-        && u64::try_from(checkpoint.covered_message_count).ok()
-            == Some(admission.covered_message_count)
-        && checkpoint.covered_through == admission.covered_through
-        && checkpoint.source_prefix_hash == admission.source_prefix_hash
-        && checkpoint.owner_generation == admission.owner_generation
-        && checkpoint.format_version == admission.format_version
-        && checkpoint.summary_version == admission.summary_version
-        && checkpoint.parent_checkpoint_hash == admission.parent_hash
-}
-
+#[cfg(test)]
 fn read_admitted_checkpoint_files(
     artifact_root: &Path,
     admissions: &[ContextCheckpointAdmission],
@@ -728,11 +600,13 @@ fn read_admitted_checkpoint_files(
     })
 }
 
+#[cfg(test)]
 enum AdmittedCheckpointReadFailure {
     Invalid,
     Unavailable(RuntimeError),
 }
 
+#[cfg(test)]
 fn read_admitted_checkpoint_files_recoverable(
     artifact_root: &Path,
     admissions: &[ContextCheckpointAdmission],
@@ -780,6 +654,7 @@ fn read_admitted_checkpoint_files_recoverable(
     Ok(candidates)
 }
 
+#[cfg(test)]
 fn read_checkpoint_candidate(
     artifact_root: &Path,
     relative: &ProjectRelativePath,
@@ -805,6 +680,7 @@ fn read_checkpoint_candidate(
     }))
 }
 
+#[cfg(test)]
 fn artifact_failure_for_admission(
     error: crate::CheckpointArtifactReadError,
 ) -> AdmittedCheckpointReadFailure {
@@ -816,6 +692,7 @@ fn artifact_failure_for_admission(
     }
 }
 
+#[cfg(test)]
 fn checkpoint_relative_path_for_admission(
     admission: &ContextCheckpointAdmission,
 ) -> Result<ProjectRelativePath, RuntimeError> {
@@ -828,6 +705,7 @@ fn checkpoint_relative_path_for_admission(
     .map_err(|_| RuntimeError::ContextCheckpointUnavailable)
 }
 
+#[cfg(test)]
 fn checkpoint_matches_admission(
     checkpoint: &SummaryCheckpoint,
     admission: &ContextCheckpointAdmission,
