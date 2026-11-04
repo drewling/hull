@@ -4,7 +4,7 @@ User job: "Go to any project and see what needs me." The sidebar is a standard c
 
 ## Display only
 
-Agents manage the team: they create, rename and remove pods, seats, missions and slices (Tayo, 2026-10-26). The sidebar shows the team and never edits it. No manage-pods screen, no New pod, New seat or New mission buttons, no rename, no drag to move a seat between pods. The one manual team control is a seat's provider and model: the seat row's `...` menu has "Change model", which opens the same provider and model picker the composer uses. Project rows keep their own menu (Rename, Archive, Settings, Open in Finder), since a project is a folder, not part of the team.
+Agents manage the team: they create, rename and remove pods, seats, missions and slices (Tayo, 2026-10-26). The sidebar shows the team and never edits it. No manage-pods screen, no New pod, New seat or New mission buttons, no rename, no drag to move a seat between pods. The one manual team control is a seat's provider and model: the seat row's `...` menu has "Change model", which opens the same provider and model picker the composer uses. Project rows keep their own menu (Rename, Archive/Restore), since a project is a folder, not part of the team. Project order is not editable from the sidebar.
 
 ## Words
 
@@ -65,18 +65,18 @@ Up and Down move between visible rows. Right opens a closed row, or moves to its
 
 ## Project actions menu (open state)
 
-Today the `...` button toggles an inline row of four small ghost buttons under the project row (Move up, Rename, Move down, Archive or Restore). It is not a menu, it pushes the tree down, and it was never captured open. Build target is a real popover menu. The actions stay as they are, nothing is added.
+The `...` button opens a popover menu, also available from the project row's context menu. The menu retains Rename and Archive/Restore. Project order follows Runtime's list order and cannot be changed from the sidebar. The menu does not reveal the project folder in Finder; Project Home's folder path remains the route for opening it.
 
 - **Trigger.** The `...` button at the right of the project row, tooltip and accessible name "Project actions". Hidden until row hover, row selected, keyboard focus or menu open, as today. While the menu is open it stays visible with the selected fill.
 - **Surface.** gpui-component popover menu anchored below the trigger, right edge aligned to the trigger, `SURFACE_RADIUS`, 1 px `border`, `raised` fill, shadow as other popovers. Width fits the longest label, minimum 160 px. Items at `CONTROL_HEIGHT` 28, `BODY_SIZE`, `spacing::SM` side padding, full-width hover on the item. No icons. The tree below does not move.
-- **Items, in order.** 1 Rename. 2 Move up. 3 Move down. Divider. 4 Archive (Restore for an archived project). Same order as the Zed and Linear context menus put reorder and edit actions first and the state change last after a divider.
+- **Items, in order.** 1 Rename. Divider. 2 Archive (Restore for an archived project).
 - **Destructive styling.** None. Archive is reversible, so it keeps normal ink, not red, and needs no confirm. If a delete is ever added it goes last, red, with its own divider and a confirm.
-- **Disabled.** Move up is disabled on the first project, Move down on the last, shown muted rather than hidden, with a tooltip "Already first" or "Already last". All items disabled with the shared loader on the trigger while a project command runs.
+- **Disabled.** Both actions are disabled while a project command runs, with the shared loader on the trigger.
 - **Keyboard.** Enter or Space on the focused trigger opens it with focus on Rename. Up and Down move, Enter runs and closes, Esc closes and returns focus to the trigger, Tab closes. Typing a letter jumps to the item starting with it. Menu stays open on hover-out until a click outside or Esc.
 - **Rename** closes the menu and opens the existing rename dialog.
-- **Evidence.** Window-only light and dark frames from the shared dev build: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
+- **Evidence.** Window-only light and dark frames from the shared dev build showing the two remaining menu actions, the Archive/Restore state, and keyboard focus on an item.
 
-Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code today: `crates/app/src/shell/sidebar_rendering.rs` (`project_menu`).
+Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code: `crates/app/src/shell/sidebar_project_menu.rs` (`project_actions_menu`), wired from `sidebar_rendering.rs`.
 
 ## Data today
 
