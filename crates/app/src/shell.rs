@@ -49,6 +49,8 @@ use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 
+pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
+
 mod away;
 #[cfg(any(test, feature = "offscreen-capture"))]
 mod away_capture;
@@ -586,7 +588,9 @@ impl AppShell {
         self.project_list_loading = true;
         self.project_list_error = false;
         let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_project_list_snapshot(offset, 500).await;
+            let outcome = data
+                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
+                .await;
             let _ = this.update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx));
         });
         self.project_list_task = Some(task);

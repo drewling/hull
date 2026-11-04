@@ -1,11 +1,10 @@
-use super::AppShell;
 use super::runtime_data::RuntimeHostData;
+use super::{AppShell, PROJECT_PAGE_SIZE};
 use crate::shell::runtime_data::ProjectLoadError;
 use gpui::Context;
 use hull_core::EventCursor;
 use hull_runtime::ProjectListItem;
 
-const PROJECT_PAGE_SIZE: usize = 500;
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
 
 struct ProjectListWindow {
@@ -357,7 +356,6 @@ mod tests {
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
-    use std::time::{Duration, Instant};
 
     struct ProjectListHarness {
         shell: gpui::Entity<AppShell>,
@@ -397,11 +395,8 @@ mod tests {
         project_id: ProjectId,
         expected_name: &str,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            executor.block_on(async {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            });
+        for _ in 0..128 {
+            executor.block_on(tokio::task::yield_now());
             window.run_until_parked();
             let refreshed = window.update(|_, cx| {
                 let shell = harness.read(cx).shell.read(cx);
@@ -413,11 +408,8 @@ mod tests {
             if refreshed {
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "sidebar did not apply the external project-list change"
-            );
         }
+        panic!("sidebar did not apply the external project-list change after 128 executor pumps");
     }
 
     #[gpui::test]
