@@ -44,6 +44,18 @@ fn authored_message_for_started_task(
         .map(|plan| plan.authored_message.clone())
 }
 
+fn started_work(
+    project_name: String,
+    run: crate::shell::runtime_data::StartedRun,
+    authored_message: Option<hull_core::Message>,
+) -> StartedWork {
+    StartedWork {
+        project_name,
+        run,
+        authored_message,
+    }
+}
+
 pub(super) fn work_input(
     draft: &WorkDraft,
     owner: SeatId,
@@ -288,11 +300,7 @@ impl NewWorkComposer {
                             this.editor.update(cx, |editor, cx| {
                                 editor.set_value(String::new(), window, cx);
                             });
-                            this.status.started_work = Some(StartedWork {
-                                project_name,
-                                run,
-                                authored_message: None,
-                            });
+                            this.status.started_work = Some(started_work(project_name, run, None));
                             this.close(window, cx);
                         }
                         Ok((_, SeatMessageResult::Compacted)) => {
@@ -448,11 +456,7 @@ impl NewWorkComposer {
                     authored_message_for_started_task(self.status.pending.as_ref(), task);
                 self.status.pending = None;
                 self.status.seat_ready_for_pending = false;
-                self.status.started_work = Some(StartedWork {
-                    project_name,
-                    run,
-                    authored_message,
-                });
+                self.status.started_work = Some(started_work(project_name, run, authored_message));
                 self.close(window, cx);
             }
             Ok(WorkStartOutcome::Queued {
