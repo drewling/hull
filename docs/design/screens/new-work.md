@@ -63,7 +63,7 @@ Seen on a fresh store: "Loading model…" plus a status line for 10 s or more, t
 
 - **One footprint.** The chip row and the status line each keep their height in every state. Resolving never moves the field, the chip row or Send. Chip width is fixed to the longest label, "Saved model unavailable", or the label truncates with an ellipsis at that width.
 - **Loading.** Chip reads "Loading model…" with a small spinner in place of the icon and no chevron. The status line is empty, not "Loading saved model selection…". Send stays enabled only if a model is already chosen.
-- **Unavailable.** Chip uses `status_warning` text and border, warning icon, label "Saved model unavailable", no chevron. The status line says why in one short sentence ("No signed-in provider for this model."). An outlined "Sign in" button sits next to the chip and opens Settings > Providers. Send is disabled with the tooltip "Choose a model first".
+- **Unavailable.** Chip uses `status_waiting` text and border (the existing amber token), warning icon, label "Saved model unavailable", no chevron. The status line says why in one short sentence ("No signed-in provider for this model."). An outlined "Sign in" button sits next to the chip and opens Settings > Providers. Send is disabled with the tooltip "Choose a model first".
 - **Available.** Chip is the normal outline with a chevron and opens the model menu.
 - **Chevron rule.** A chevron means the chip opens something. Loading and unavailable never show one.
 - **Keyboard.** The unavailable chip and "Sign in" are Tab stops. Enter on "Sign in" opens Settings and returns focus to the chip row when Settings closes.
