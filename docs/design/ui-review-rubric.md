@@ -1,23 +1,28 @@
 # UI review rubric
 
-Every PR gets the machinery check. Every UI PR also gets scored against this rubric. A UI PR merges only at a score of 9 or above. Applies to UX and UI together.
+Applies to every UI PR, UX and UI together. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
 
-## Machinery check (all PRs)
+A UI PR merges only when every screen it touches scores 9 or above as a whole. Not the diff, not the delta: the screen as a person sees it after the PR.
 
-Does the diff do what the title says and no more? Block on unrequested layers, files, settings, state, abstractions or dependencies. Extra work goes in a follow-up, not this PR.
+## How to review
 
-## Scoring a UI PR
+1. **Use the running app, not only the frame.** Open the build, do the PR's job as a user would, then look at the frame. A frame that exists but was not looked at does not count.
+2. **Put the whole screen beside the closest reference** (Zed, Zeron, Linear, Claude Code, ChatGPT, per `docs/design/ia.md`; crops live in `docs/design/ia/`). A chat should be compared with a real agent chat, line by line.
+3. **Check it against the screen's spec** in `docs/design/screens/` and the shared patterns in `docs/design/patterns.md`. Every place the running screen contradicts the spec is a defect, whether or not this PR caused it.
+4. **Score each measure 0 to 10 on what you see.** Any score of 7 or more names the specific thing it matches in the reference. A score of 9 means level with the reference.
+5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list (location, reference, fix), and a verdict.
 
-1. Open the actual screenshot of the running app. A frame that exists but was not looked at does not count.
-2. Put it beside the closest reference (Zed, Zeron, Linear, per `docs/design/ia.md`; crops live in `docs/design/ia/`).
-3. Score the screens the PR touches on the 10 measures, 0 to 10 each. Any score under 9 names a location in the screenshot, the reference it falls short of, and a fix.
-4. Post one comment: the 10 scores, a ranked gap list, and a verdict.
+## Pass rule
 
-Pass: score only what the PR changes or adds. Each of those measures must reach 9 (average 9 or higher, none under 8), with none of the automatic fails below. Components and screens the PR leaves unchanged keep their baseline score and do not fail it, but the PR must not lower any score. Report the unchanged gaps in the comment and file them in the UI queue as one named item, worst first, so old gaps do get fixed.
+- Every touched screen scores 9 or above on average, no measure under 8.
+- Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
+- Gaps found on screens the PR does not touch are not blockers. File them as one UI queue item, worst first, and name the owner. A gap with no owner is not filed.
 
-Automatic fail: false or misleading content, a contradiction of the screen's spec in `docs/design/screens/`, a regression, internal detail shown to the user (hook lines, hashes, raw ids), or no screenshot.
+Automatic fails: false or misleading content, a contradiction of the screen's spec, a regression, internal detail shown to the user (hook lines, hashes, raw ids, process output), a duplicate or dead control, or no screenshot.
 
-Product questions come first. Before pixels, ask whether this should exist like this at all. If the answer needs Tayo, route it to product-partner with a recommendation.
+## Product questions come first
+
+Before pixels, ask whether this should exist like this at all: is it needed, is it discoverable, does the user understand why it is there. If the answer needs Tayo, route it to product-partner with a recommendation. Pixel fixes on something that should not exist are wasted work.
 
 ## The 10 measures
 
@@ -37,4 +42,4 @@ UI
 
 ## Calibration
 
-9 means level with the reference, not "fine". When unsure, score the reference's equivalent screen first and compare. Review comments stay in concise plain English per AGENTS.md.
+9 means level with the reference, not "fine". When unsure, score the reference's equivalent screen first and compare. Be hyper critical: a reviewer who finds few gaps has not looked hard enough. Review comments stay in concise plain English per AGENTS.md.
