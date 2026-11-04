@@ -4,7 +4,8 @@ use crate::{
     SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
-    ContentBlock, Message, MessageId, MissionId, QueueItemId, Role, Scope, SliceId, TaskId, WakeId,
+    ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
+    SliceId, TaskId, WakeId,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -113,7 +114,8 @@ struct CreateSliceArguments {
 #[serde(deny_unknown_fields)]
 struct CreateSeatArguments {
     name: String,
-    instructions: String,
+    instructions: Option<String>,
+    instructions_path: Option<String>,
     pod: Option<PodId>,
 }
 
@@ -236,34 +238,42 @@ pub(super) async fn create_seat(
     else {
         return invalid_seat_arguments();
     };
-    if arguments.name.trim().is_empty()
-        || arguments.instructions.trim().is_empty()
-        || arguments.instructions.len() > crate::MAX_PROJECT_FILE_BYTES
-    {
+    if arguments.name.trim().is_empty() {
         return invalid_seat_arguments();
     }
 
-    if let Some(pod) = arguments.pod {
-        match runtime
-            .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
-            .await
-        {
-            Ok(roster)
-                if roster.project.id == project && roster.pods.iter().any(|row| row.id == pod) => {}
-            Ok(roster) if roster.project.id == project => {
-                return ToolOutcome::Error {
-                    code: "invalid_team_command".into(),
-                    message: "the requested pod was not found in this project".into(),
-                };
-            }
-            Ok(_) | Err(_) => {
-                return ToolOutcome::Error {
-                    code: "project_roster_unavailable".into(),
-                    message: "the current project roster is unavailable".into(),
-                };
-            }
-        }
+    let roster = match seat_creation_roster(
+        runtime,
+        project,
+        arguments.pod.is_some() || arguments.instructions_path.is_some(),
+    )
+    .await
+    {
+        Ok(roster) => roster,
+        Err(outcome) => return outcome,
+    };
+    if let Some(pod) = arguments.pod
+        && !roster
+            .as_ref()
+            .is_some_and(|roster| roster.pods.iter().any(|row| row.id == pod))
+    {
+        return ToolOutcome::Error {
+            code: "invalid_team_command".into(),
+            message: "the requested pod was not found in this project".into(),
+        };
     }
+
+    let project_root = roster.and_then(|roster| roster.project.root);
+    let instructions = match resolve_seat_instructions(
+        arguments.instructions,
+        arguments.instructions_path,
+        project_root,
+    )
+    .await
+    {
+        Ok(instructions) => instructions,
+        Err(outcome) => return outcome,
+    };
     if cancellation.is_cancelled() {
         return ToolOutcome::Unknown {
             reason: "seat creation did not start; no change was applied".into(),
@@ -311,7 +321,7 @@ pub(super) async fn create_seat(
         run,
         fence,
         call_uuid,
-        arguments.instructions,
+        instructions,
     )
     .await
     {
@@ -322,6 +332,63 @@ pub(super) async fn create_seat(
     success(format!(
         "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
     ))
+}
+
+async fn seat_creation_roster(
+    runtime: &Runtime,
+    project: ProjectId,
+    required: bool,
+) -> Result<Option<crate::ProjectRoster>, ToolOutcome> {
+    if !required {
+        return Ok(None);
+    }
+    match runtime
+        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+        .await
+    {
+        Ok(roster) if roster.project.id == project => Ok(Some(roster)),
+        Ok(_) | Err(_) => Err(project_roster_unavailable()),
+    }
+}
+
+async fn resolve_seat_instructions(
+    instructions: Option<String>,
+    instructions_path: Option<String>,
+    project_root: Option<std::path::PathBuf>,
+) -> Result<String, ToolOutcome> {
+    let instructions = match (instructions, instructions_path) {
+        (Some(instructions), None) => instructions,
+        (None, Some(path)) => {
+            let Ok(relative) = ProjectRelativePath::new(path) else {
+                return Err(invalid_seat_arguments());
+            };
+            let Some(root) = project_root else {
+                return Err(ToolOutcome::Error {
+                    code: "project_root_unavailable".into(),
+                    message: "the current project root is unavailable for seat instructions".into(),
+                });
+            };
+            match tokio::task::spawn_blocking(move || {
+                crate::project_file_read::read_project_text(&root, &relative)
+            })
+            .await
+            {
+                Ok(Ok(instructions)) => instructions,
+                Ok(Err(_)) | Err(_) => {
+                    return Err(ToolOutcome::Error {
+                        code: "seat_instructions_unavailable".into(),
+                        message: "seat instructions could not be read from the current project"
+                            .into(),
+                    });
+                }
+            }
+        }
+        _ => return Err(invalid_seat_arguments()),
+    };
+    if instructions.trim().is_empty() || instructions.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err(invalid_seat_arguments());
+    }
+    Ok(instructions)
 }
 
 async fn create_first_instruction_work(
@@ -711,9 +778,14 @@ fn invalid_arguments() -> ToolOutcome {
 fn invalid_seat_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_seat_command".into(),
-        message:
-            "seat creation requires a nonempty name and instructions within the project file limit"
-                .into(),
+        message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
+    }
+}
+
+fn project_roster_unavailable() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "project_roster_unavailable".into(),
+        message: "the current project roster is unavailable".into(),
     }
 }
 
