@@ -276,7 +276,6 @@ impl Runtime {
                 #[cfg(test)]
                 checkpoint_after_write_hook: Mutex::new(None),
                 #[cfg(test)]
-                checkpoint_after_verify_hook: Mutex::new(None),
                 #[cfg(test)]
                 wake_after_claim_hook: Mutex::new(None),
                 #[cfg(test)]

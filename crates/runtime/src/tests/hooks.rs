@@ -74,7 +74,7 @@ async fn run_hooked_project_write(
     clippy::too_many_lines,
     reason = "This public Runtime journey verifies hook execution, prompt context, and audit isolation together."
 )]
-async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() {
+async fn session_start_hook_runs_once_preserves_model_context_and_hides_audit_records() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("workspace");
     let user_data_dir = root.path().join("user");
@@ -139,6 +139,7 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
+    let run = RunId::new();
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -163,7 +164,7 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
     runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
+            run,
             AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
@@ -179,27 +180,52 @@ async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() 
         std::fs::read_to_string(project_root.join(".hook-count")).unwrap(),
         "x"
     );
-    let requests = requests.lock().unwrap();
-    assert!(requests[0].iter().any(|message| {
+    {
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text }
+                        if text == "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER")
+                })
+        }));
+        assert!(requests[0].iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("HOOK_SECRET_CONTEXT_MARKER"))
+            })
+        }));
+        assert!(!requests[0].iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("unsupported SessionStart matcher was ignored"))
+            })
+        }));
+        assert!(!requests[0].iter().any(|message| {
+            message.content().iter().any(|block| match block {
+                ContentBlock::ToolCall(call) => call.name() == "hull_hook.SessionStart",
+                ContentBlock::ToolResult(_) => true,
+                _ => false,
+            })
+        }));
+    }
+
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
         message.role() == Role::System
             && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text == "[redacted sensitive hook output]")
+                matches!(block, ContentBlock::Text { text }
+                    if text == "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER")
             })
     }));
-    assert!(!requests[0].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("HOOK_SECRET_CONTEXT_MARKER"))
-        })
-    }));
-    assert!(!requests[0].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("unsupported SessionStart matcher was ignored"))
-        })
-    }));
-    assert!(!requests[0].iter().any(|message| {
+    assert!(transcript.iter().any(|message| {
         message.content().iter().any(|block| match block {
-            ContentBlock::ToolCall(call) => call.name() == "hull_hook.SessionStart",
-            ContentBlock::ToolResult(_) => true,
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text }
+                        if text.contains("[redacted sensitive hook output]")
+                            && !text.contains("HOOK_SECRET_CONTEXT_MARKER"))
+                }),
+                _ => false,
+            },
             _ => false,
         })
     }));
@@ -532,6 +558,141 @@ async fn user_prompt_submit_failure_reports_status_and_redacts_stderr() {
                     && !text.contains("TOPSECRET"))
         })
     }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This Runtime journey checks hook output handling, failed-run finalization, and the next turn."
+)]
+async fn user_prompt_submit_empty_output_continues_and_invalid_json_fails_only_its_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{"type": "command", "command": "cat >/dev/null"}]
+                }]
+            }
+        }),
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let empty_output = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Continue after empty hook output",
+            Some(32),
+        ))
+        .await;
+    assert!(
+        empty_output.is_ok(),
+        "empty output should continue: {empty_output:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{"type": "command", "command": "printf '%s' 'not-json'"}]
+                }]
+            }
+        }),
+    );
+    let malformed_run = RunId::new();
+    let malformed_attempt = AttemptId::new();
+    let malformed_output = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            malformed_run,
+            malformed_attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Fail this turn on malformed hook output",
+            Some(32),
+        ))
+        .await;
+    assert!(matches!(
+        malformed_output,
+        Err(RuntimeError::HookFailed(detail)) if detail.contains("not valid JSON")
+    ));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let failed = runtime
+        .store_call(move |store| {
+            store.generation_retry_snapshot(project, malformed_run, malformed_attempt)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        failed.run.expect("run record exists").state,
+        RunState::Failed
+    );
+    assert_eq!(
+        failed
+            .requested_attempt
+            .expect("attempt record exists")
+            .state,
+        AttemptState::Failed
+    );
+
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "hooks": [{"type": "command", "command": "printf '%s' '{}'"}]
+                }]
+            }
+        }),
+    );
+    let following_turn = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Continue on a new turn",
+            Some(32),
+        ))
+        .await;
+    assert!(
+        following_turn.is_ok(),
+        "new turn should proceed: {following_turn:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

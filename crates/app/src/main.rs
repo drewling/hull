@@ -35,6 +35,7 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod voice_capture;
 mod voice_controls;
 mod voice_preferences;
 mod waiting_mark;
