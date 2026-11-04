@@ -322,6 +322,39 @@ impl ReadTracker {
         })
     }
 
+    async fn begin_when_available(self: &Arc<Self>) -> Option<ReadGuard> {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+
+            let acquired = {
+                let mut reads = self
+                    .reads
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !reads.accepting {
+                    return None;
+                }
+                if reads.foreground < MAX_ACTIVE_READS {
+                    reads.active += 1;
+                    reads.foreground += 1;
+                    true
+                } else {
+                    false
+                }
+            };
+            if acquired {
+                return Some(ReadGuard {
+                    tracker: self.clone(),
+                    foreground: true,
+                    cancellable_id: None,
+                });
+            }
+            changed.await;
+        }
+    }
+
     fn is_accepting(&self) -> bool {
         self.reads
             .lock()
