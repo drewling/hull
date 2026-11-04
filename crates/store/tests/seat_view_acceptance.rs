@@ -41,7 +41,7 @@ fn start_usage_attempt(
     project: ProjectId,
     seat: SeatId,
     fence: OwnerFence,
-) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
+) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
         .create_task(
@@ -58,7 +58,6 @@ fn start_usage_attempt(
         ContentHash::sha256(b"usage projection instructions"),
     );
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -69,7 +68,6 @@ fn start_usage_attempt(
                 fence,
                 vec![source.clone()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -86,10 +84,9 @@ fn start_usage_attempt(
                 credential_ref: None,
             },
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt, operation)
+    (run, attempt)
 }
 
 #[test]
@@ -182,7 +179,6 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         ContentHash::sha256(b"guarded instructions"),
     );
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     let result = store.admit_generate(
         CommandId::new(),
         &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
@@ -194,7 +190,6 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         seat,
         "guarded-admission-test",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        &operation.as_ref(),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(
@@ -255,19 +250,10 @@ fn durable_pause_blocks_direct_begin_run_admission() {
             ContentHash::sha256(b"direct paused run"),
         )],
     );
-    let operation = store.begin_project_operation(project).unwrap();
     assert!(matches!(
-        store.begin_run(CommandId::new(), context, &operation.as_ref()),
+        store.begin_run(CommandId::new(), context),
         Err(StoreError::ControlBlocked)
     ));
-    drop(operation);
-    let recovery = match store.begin_project_recovery(project).unwrap() {
-        hull_store::RecoveryStart::Lease(recovery) => recovery,
-        hull_store::RecoveryStart::AlreadyReady => {
-            panic!("abandoned run admission must close the gate")
-        }
-    };
-    recovery.finish(&store).unwrap();
     assert_eq!(
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
         before
@@ -327,7 +313,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"user seat message"));
     let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1));
-    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -341,7 +326,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
-            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, receipt } = admission else {
@@ -355,9 +339,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         Err(StoreError::RunNotFound)
     ));
 
-    operation
-        .complete_without_generation(&store)
-        .expect("held delivery command completes without leaving the project closed");
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -368,7 +349,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             DeliveryPolicy::Automatic,
         )
         .unwrap();
-    let replay_operation = store.begin_project_operation(project).unwrap();
     let replay = store
         .admit_seat_message(
             command,
@@ -382,7 +362,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
-            &replay_operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -390,9 +369,6 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         SeatMessageAdmission::Held { record, receipt },
         "replay preserves the original held disposition and receipt"
     );
-    replay_operation
-        .complete_without_generation(&store)
-        .expect("held delivery command completes without leaving the project closed");
 }
 
 #[test]
@@ -452,7 +428,6 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         ProjectRelativePath::new("route.json").unwrap(),
         ContentHash::sha256(b"busy seat route"),
     );
-    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -466,16 +441,12 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
             "busy-seat-admission-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
             &message,
-            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, .. } = admission else {
         panic!("a busy seat should hold the message instead of starting a run");
     };
     assert_eq!(record.reason, HeldDeliveryReason::SeatBusy);
-    operation
-        .complete_without_generation(&store)
-        .expect("held message operation completes without a run");
 
     let active = store.recovery_snapshot(project).unwrap();
     assert_eq!(
@@ -557,12 +528,11 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     .unwrap()
     .fence;
 
-    let mut operations = Vec::new();
     for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
         .into_iter()
         .enumerate()
     {
-        let (run, attempt, operation) = start_usage_attempt(&store, project, seat, fence);
+        let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
         let usage = UsageRecord {
             report_key: format!("usage-{index}"),
             run,
@@ -592,7 +562,6 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             terminal_reason: TerminalReason::Completed,
         };
         store.record_usage(CommandId::new(), usage, fence).unwrap();
-        operations.push(operation);
     }
     let complete_usage = store
         .seat_view_snapshot(project, 10)
@@ -609,8 +578,7 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     assert_eq!(complete_tokens.cache_read, Some(4));
     assert_eq!(complete_tokens.cache_write, Some(12));
 
-    let (_, _, missing_usage_operation) = start_usage_attempt(&store, project, seat, fence);
-    operations.push(missing_usage_operation);
+    let (_, _) = start_usage_attempt(&store, project, seat, fence);
 
     let usage = store
         .seat_view_snapshot(project, 10)
@@ -676,7 +644,6 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         ContentHash::sha256(b"transcript instructions"),
     );
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -687,7 +654,6 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
                 fence,
                 vec![source],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
 
@@ -719,7 +685,6 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     store
         .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
         .unwrap();
-    drop(operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -808,7 +773,7 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
             project,
             seat,
             None,
-            0,
+            1,
             DeliveryPolicy::Automatic,
         )
         .unwrap();

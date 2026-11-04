@@ -3,18 +3,10 @@ use hull_core::{
     ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, TaskId, Timestamp,
 };
-use hull_store::{ProjectOperationPermit, RecoveryStart, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-fn setup(
-    store: &Store,
-) -> (
-    ProjectId,
-    RunId,
-    OwnerFence,
-    AttemptRouteSnapshot,
-    ProjectOperationPermit,
-) {
+fn setup(store: &Store) -> (ProjectId, RunId, OwnerFence, AttemptRouteSnapshot) {
     let project = ProjectId::new();
     store
         .create_project(CommandId::new(), project, "Restart recovery project")
@@ -34,13 +26,12 @@ fn setup(
             seat,
         )
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
+            project,
             seat,
             "restart-recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -56,9 +47,7 @@ fn setup(
         vec![source_revision.clone()],
     );
     let run = context.run;
-    store
-        .begin_run(CommandId::new(), context, &operation.as_ref())
-        .unwrap();
+    store.begin_run(CommandId::new(), context).unwrap();
     let route = AttemptRouteSnapshot {
         provider: "fixture".into(),
         route: "fixture-route".into(),
@@ -66,7 +55,7 @@ fn setup(
         source_revision,
         credential_ref: None,
     };
-    (project, run, fence, route, operation)
+    (project, run, fence, route)
 }
 
 #[test]
@@ -78,17 +67,10 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, fence, route, operation) = setup(&store);
+    let (project, run, fence, route) = setup(&store);
     let first_attempt = AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            first_attempt,
-            route.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .start_attempt(CommandId::new(), run, first_attempt, route.clone(), fence)
         .unwrap();
     store
         .transition_attempt(
@@ -97,30 +79,17 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             first_attempt,
             AttemptState::Interrupted,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
 
     let interrupted_command = CommandId::new();
     let interrupted_receipt = store
-        .transition_run(
-            interrupted_command,
-            run,
-            RunState::Interrupted,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(interrupted_command, run, RunState::Interrupted, fence)
         .unwrap();
     assert_eq!(interrupted_receipt.command_id, interrupted_command);
-    drop(operation);
     drop(store);
 
     let store = Store::open(&database).unwrap();
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("reopened project requires startup recovery");
-    };
-    recovery.finish(&store).unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert!(
         snapshot
@@ -142,13 +111,7 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             .any(|record| record.context.run == run && record.state == RunState::Interrupted)
     );
     assert!(matches!(
-        store.transition_run(
-            CommandId::new(),
-            run,
-            RunState::Running,
-            fence,
-            &operation.as_ref(),
-        ),
+        store.transition_run(CommandId::new(), run, RunState::Running, fence,),
         Err(StoreError::InvalidTransition)
     ));
 
@@ -162,32 +125,18 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             retry_attempt,
             retry_route.clone(),
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(retry_receipt.command_id, retry_command);
     assert_eq!(
         store
-            .start_attempt(
-                retry_command,
-                run,
-                retry_attempt,
-                retry_route,
-                fence,
-                &operation.as_ref(),
-            )
+            .start_attempt(retry_command, run, retry_attempt, retry_route, fence,)
             .unwrap(),
         retry_receipt
     );
     assert_eq!(
         store
-            .transition_run(
-                interrupted_command,
-                run,
-                RunState::Interrupted,
-                fence,
-                &operation.as_ref(),
-            )
+            .transition_run(interrupted_command, run, RunState::Interrupted, fence,)
             .unwrap(),
         interrupted_receipt
     );
@@ -264,17 +213,10 @@ fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, fence, route, operation) = setup(&store);
+    let (project, run, fence, route) = setup(&store);
     let attempt = AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            route,
-            fence,
-            &operation.as_ref(),
-        )
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
         .unwrap();
 
     // Simulate a crash after the attempt transition commits but before the run transition.
@@ -285,10 +227,8 @@ fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
             attempt,
             AttemptState::Interrupted,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
-    drop(operation);
     drop(store);
 
     let store = Store::open(&database).unwrap();
@@ -313,7 +253,7 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, original_fence, route, operation) = setup(&store);
+    let (project, run, original_fence, route) = setup(&store);
     let first_attempt = AttemptId::new();
     store
         .start_attempt(
@@ -322,7 +262,6 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
             first_attempt,
             route.clone(),
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -332,17 +271,10 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
             first_attempt,
             AttemptState::Interrupted,
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            original_fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Interrupted, original_fence)
         .unwrap();
 
     rusqlite::Connection::open(&database)
@@ -357,10 +289,10 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
         .unwrap();
     let retry_fence = store
         .acquire_owner(
+            project,
             original_fence.seat,
             "retry-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -368,14 +300,7 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
 
     let retry_attempt = AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            retry_attempt,
-            route,
-            retry_fence,
-            &operation.as_ref(),
-        )
+        .start_attempt(CommandId::new(), run, retry_attempt, route, retry_fence)
         .unwrap();
     let retry_snapshot = store
         .generation_retry_snapshot(project, run, retry_attempt)
@@ -389,7 +314,6 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
             retry_attempt,
             AttemptState::Completed,
             original_fence,
-            &operation.as_ref(),
         ),
         Err(StoreError::StaleFence | StoreError::WrongOwner)
     ));
@@ -401,17 +325,10 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
             retry_attempt,
             AttemptState::Completed,
             retry_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            retry_fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Completed, retry_fence)
         .unwrap();
 
     let connection = rusqlite::Connection::open(&database).unwrap();
@@ -445,7 +362,7 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, original_fence, route, operation) = setup(&store);
+    let (project, run, original_fence, route) = setup(&store);
     let first_attempt = AttemptId::new();
     store
         .start_attempt(
@@ -454,7 +371,6 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
             first_attempt,
             route.clone(),
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -464,54 +380,35 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
             first_attempt,
             AttemptState::Interrupted,
             original_fence,
-            &operation.as_ref(),
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            original_fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Interrupted, original_fence)
         .unwrap();
     expire_owner_lease(&database, original_fence.seat);
     let retry_fence = store
         .acquire_owner(
+            project,
             original_fence.seat,
             "retry-recovery-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
         )
         .unwrap()
         .fence;
     let retry_attempt = AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            retry_attempt,
-            route,
-            retry_fence,
-            &operation.as_ref(),
-        )
+        .start_attempt(CommandId::new(), run, retry_attempt, route, retry_fence)
         .unwrap();
-    drop(operation);
     drop(store);
 
     expire_owner_lease(&database, original_fence.seat);
     let store = Store::open(&database).unwrap();
-    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
-        panic!("running retry must require startup recovery");
-    };
     let replacement_fence = store
         .acquire_owner_during_recovery(
             project,
             original_fence.seat,
             "replacement-recovery-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &recovery.as_ref(),
         )
         .unwrap()
         .fence;
@@ -524,7 +421,6 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
             retry_attempt,
             AttemptState::Interrupted,
             replacement_fence,
-            &recovery.as_ref(),
         )
         .unwrap();
     store
@@ -534,10 +430,8 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
             run,
             RunState::Interrupted,
             replacement_fence,
-            &recovery.as_ref(),
         )
         .unwrap();
-    recovery.finish(&store).unwrap();
 
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     let recovered = snapshot
@@ -572,26 +466,13 @@ fn expire_owner_lease(database: &std::path::Path, seat: SeatId) {
 fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let (_project, run, fence, route, operation) = setup(&store);
+    let (_project, run, fence, route) = setup(&store);
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
         .unwrap();
 
     assert!(matches!(
-        store.start_attempt(
-            CommandId::new(),
-            run,
-            AttemptId::new(),
-            route,
-            fence,
-            &operation.as_ref(),
-        ),
+        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence,),
         Err(StoreError::InvalidTransition)
     ));
 }
@@ -600,17 +481,10 @@ fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
 fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let (project, run, fence, route, operation) = setup(&store);
+    let (project, run, fence, route) = setup(&store);
     let attempt = AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            route.clone(),
-            fence,
-            &operation.as_ref(),
-        )
+        .start_attempt(CommandId::new(), run, attempt, route.clone(), fence)
         .unwrap();
     let effect = hull_core::EffectId::new();
     store
@@ -632,28 +506,14 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
             attempt,
             AttemptState::Interrupted,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     assert!(matches!(
-        store.transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            fence,
-            &operation.as_ref(),
-        ),
+        store.transition_run(CommandId::new(), run, RunState::Interrupted, fence,),
         Err(StoreError::InvalidTransition)
     ));
     assert!(matches!(
-        store.start_attempt(
-            CommandId::new(),
-            run,
-            AttemptId::new(),
-            route,
-            fence,
-            &operation.as_ref(),
-        ),
+        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence,),
         Err(StoreError::InvalidTransition)
     ));
     let snapshot = store.recovery_snapshot(project).unwrap();

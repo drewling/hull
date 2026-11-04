@@ -494,5 +494,4 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
             .len(),
         0
     );
-    recovery.finish(&store).expect("finish source recovery");
 }
