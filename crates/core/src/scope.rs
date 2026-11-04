@@ -19,10 +19,6 @@ struct ScopeRepr {
 pub enum ScopeError {
     #[error("a slice requires a mission")]
     SliceWithoutMission,
-    #[error("mission does not belong to the scope project")]
-    ForeignMission,
-    #[error("slice does not belong to the scope mission")]
-    ForeignSlice,
 }
 
 impl Scope {
@@ -59,26 +55,6 @@ impl Scope {
     #[must_use]
     pub const fn slice(&self) -> Option<SliceId> {
         self.slice
-    }
-
-    /// Checks persisted ancestry before accepting a scope from another record.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScopeError::ForeignMission`] or [`ScopeError::ForeignSlice`] when a supplied
-    /// mission or slice does not have the expected parent.
-    pub fn validate_parentage(
-        &self,
-        mission_project: Option<ProjectId>,
-        slice_mission: Option<MissionId>,
-    ) -> Result<(), ScopeError> {
-        if self.mission.is_some() && mission_project != Some(self.project) {
-            return Err(ScopeError::ForeignMission);
-        }
-        if self.slice.is_some() && slice_mission != self.mission {
-            return Err(ScopeError::ForeignSlice);
-        }
-        Ok(())
     }
 }
 

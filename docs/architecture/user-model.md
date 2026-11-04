@@ -10,8 +10,8 @@ The model helps propose and make ordinary decisions. Its measured quality and un
 
 ## Ownership
 
-- Core owns the typed model, source, evidence, proposal and confidence values, with no SQL or provider dependencies.
-- Store owns episodes, complete model replacements, proposal history, source removal, command receipts and event cursors. Provider calls do not run inside transactions.
+- Core owns the typed model, source, evidence and confidence values, with no SQL or provider dependencies.
+- Store owns episodes, complete model replacements, source removal, command receipts and event cursors. Provider calls do not run inside transactions.
 - Runtime owns ingestion, bounded model jobs, request assembly, configured provider dispatch, usage accounting and restart-safe cleanup through the existing harness. Ordinary in-project data use does not require a separate disclosure/consent prompt.
 - App reads and mutates through Runtime. It shows the model, sources, corrections, uncertainty and automatic-answer history. Import selection and preview are useful user controls, not a per-tool permission matrix.
 - QA's existing evaluation measures real answer quality. Synthetic fixtures prove mechanics, not that Hull understands this owner. This contract does not create a separate quality-acceptance gate.
@@ -40,7 +40,7 @@ Source removal is a soft status change, not a row deletion. The Store explicitly
 
 Learn controls exist at different levels. A per-source learn-permission transition on an already-active source has no Store command; registration requires the existing active source to match, and reactivation uses a fresh cursor. Keep that source-permission transition unsupported and deferred. Separately, the model-level `LearningControls.learn_enabled` false-to-true transition is implemented: `set_learning_controls` advances each registered source's `enable_cursor` and `checkpoint_cursor` to the current event head for that source's project. Events committed while model learning is off are therefore not backfilled when it is re-enabled. The Store regression `source_registration_starts_at_head_and_reenable_moves_learning_floor` covers this boundary; do not conflate it with source-permission mutation.
 
-Proposals retain request identity, answer value, model reference, concise basis, evidence links and actual run/attempt provenance. Do not display a model self-rating as calibrated confidence. A removed source cannot be presented as current evidence. Ordinary answers do not require policy/evaluation permission pins or repeated revision checks as an autonomy gate. Keep request consistency so an already resolved question cannot receive a second initial answer.
+Proposed answers are deferred; the code is in git history. Keep request consistency so an already resolved question cannot receive a second initial answer.
 
 ## One answer and continuation path
 

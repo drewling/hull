@@ -22,29 +22,11 @@ fn opaque_ids_are_distinct_and_json_round_trip() {
 }
 
 #[test]
-fn scope_rejects_slice_without_mission_and_foreign_parentage() {
+fn scope_rejects_slice_without_mission() {
     let project = ProjectId::new();
-    let mission = hull_core::MissionId::new();
     let slice = SliceId::new();
 
     assert!(Scope::new(project, None, Some(slice)).is_err());
-
-    let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
-    assert!(
-        scope
-            .validate_parentage(Some(ProjectId::new()), Some(mission))
-            .is_err()
-    );
-    assert!(
-        scope
-            .validate_parentage(Some(project), Some(hull_core::MissionId::new()))
-            .is_err()
-    );
-    assert!(
-        scope
-            .validate_parentage(Some(project), Some(mission))
-            .is_ok()
-    );
 
     let invalid_wire_scope = json!({
         "project": ProjectId::new(),
