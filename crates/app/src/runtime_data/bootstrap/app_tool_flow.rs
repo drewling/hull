@@ -328,6 +328,9 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             has_credential_metadata: true,
         }],
     };
+    runtime
+        .set_initial_host_provider_route_settings(data.route_settings.clone())
+        .unwrap();
     let task = TaskId::new();
     let run = RunId::new();
     let started = data
