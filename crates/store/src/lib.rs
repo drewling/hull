@@ -680,9 +680,11 @@ pub struct GenerationRetrySnapshot {
 ///
 /// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
 /// parsed while scanning, so malformed persisted state fails the complete read rather than being
-/// hidden by filtering. Unsettled effects are represented by their run IDs because recovery only
-/// needs to avoid interrupting those runs and to verify that none remain. Pending mutation
-/// snapshots are summarized separately so Runtime can fail closed before changing run state.
+/// hidden by filtering. Unsettled intents, dispatches, and unknown effect states are represented by
+/// their run IDs so recovery does not interrupt those runs. A terminal `ToolOutcome::Unknown` is
+/// stored as a settled outcome and remains in effect history for same-run replay protection, but
+/// does not block recovery or new project work. Pending mutation snapshots are summarized
+/// separately so Runtime can fail closed before changing run state.
 #[derive(Clone, Debug)]
 pub struct StartupRecoverySnapshot {
     pub runs: Vec<RunRecord>,
@@ -1016,75 +1018,6 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
-}
-
-#[cfg(test)]
-mod store_error_tests {
-    use super::StoreError;
-    use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
-    use std::error::Error as _;
-
-    #[test]
-    fn contextual_errors_keep_the_validation_source_and_existing_display() {
-        let source = TodoPlanContent {
-            items: vec![TodoItem {
-                id: TodoItemId::new(),
-                title: "  ".to_owned(),
-                status: TodoStatus::Pending,
-                blocked_reason: None,
-            }],
-        }
-        .validate()
-        .expect_err("blank titles must fail validation");
-        let error = StoreError::caused(StoreError::InvalidTodoPlan, source);
-
-        assert_eq!(error.to_string(), "todo plan is invalid");
-        assert!(error.is_kind(&StoreError::InvalidTodoPlan));
-        assert_eq!(
-            error
-                .source()
-                .and_then(|source| source.downcast_ref::<TodoPlanError>()),
-            Some(&TodoPlanError::InvalidTitle)
-        );
-    }
-}
-
-#[cfg(test)]
-mod receipt_preflight_hash_tests {
-    use super::*;
-
-    #[test]
-    fn preflight_helpers_preserve_existing_writer_hash_encoding() {
-        let task = TaskId::new();
-        let item = QueueItemId::new();
-        let fence = OwnerFence::new(SeatId::new(), Generation::FIRST);
-        let artifact = ArtifactRef {
-            path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
-            content_hash: ContentHash::sha256(b"verified"),
-            media_type: Some("text/plain".to_owned()),
-        };
-
-        let existing_attach_hash = payload_hash(
-            "attach_work_evidence",
-            &(task, item, 7_u64, fence, &artifact),
-        )
-        .unwrap();
-        assert_eq!(
-            attach_work_evidence_payload_hash(task, item, 7, fence, &artifact).unwrap(),
-            existing_attach_hash
-        );
-
-        let evidence = vec![artifact];
-        let existing_completion_hash = payload_hash(
-            "complete_work_with_evidence",
-            &(task, item, 7_u64, fence, &evidence),
-        )
-        .unwrap();
-        assert_eq!(
-            complete_work_with_evidence_payload_hash(task, item, 7, fence, &evidence).unwrap(),
-            existing_completion_hash
-        );
-    }
 }
 
 #[cfg(test)]

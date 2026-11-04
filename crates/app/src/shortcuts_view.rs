@@ -35,10 +35,16 @@ pub(crate) struct ShortcutsView {
     notice: Option<(ActionId, String)>,
     provider_profiles: provider_profiles::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
+    shell: gpui::WeakEntity<crate::shell::AppShell>,
+    runtime_starting: bool,
 }
 
 impl ShortcutsView {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        shell: gpui::WeakEntity<crate::shell::AppShell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
@@ -70,15 +76,25 @@ impl ShortcutsView {
             notice: None,
             provider_profiles: provider_profiles::ProviderProfiles::default(),
             window_handle,
+            shell,
+            runtime_starting: false,
         }
     }
 
-    pub(crate) fn set_provider_data(
+    pub(crate) fn set_runtime_state(
         &mut self,
         data: Option<crate::shell::runtime_data::RuntimeHostData>,
+        runtime_starting: bool,
         cx: &mut Context<Self>,
     ) {
+        self.runtime_starting = runtime_starting;
         self.provider_profiles.set_data(data, cx);
+    }
+
+    pub(super) fn retry_runtime(&mut self, cx: &mut Context<Self>) {
+        let _ = self
+            .shell
+            .update(cx, crate::shell::AppShell::retry_runtime_host);
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -397,7 +413,10 @@ impl Render for ShortcutsView {
                     .flex_col()
                     .gap(px(spacing::MD))
                     .child(render_settings_title(&theme))
-                    .child(self.provider_profiles.render(&theme, cx))
+                    .child(
+                        self.provider_profiles
+                            .render(&theme, self.runtime_starting, cx),
+                    )
                     .child(render_shortcuts_section_header(
                         keymap.file_error_line.is_none(),
                         &theme,

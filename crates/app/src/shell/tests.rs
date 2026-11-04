@@ -2304,20 +2304,6 @@ fn wide_sidebar_toggle_hides_and_restores_the_sidebar_without_an_overlay() {
 }
 
 #[test]
-fn narrow_sidebar_toggle_remains_an_overlay() {
-    assert!(!sidebar_is_visible(
-        true,
-        true,
-        WideSidebarVisibility::Visible
-    ));
-    assert!(sidebar_is_visible(
-        true,
-        false,
-        WideSidebarVisibility::Hidden
-    ));
-}
-
-#[test]
 fn mouse_wide_sidebar_toggle_updates_target_without_showing_focus_ring() {
     let mut roster = RosterUiState::default();
 

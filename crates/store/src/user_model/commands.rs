@@ -220,7 +220,6 @@ impl super::super::Store {
                 || input.source.revision() != input.episode.source_revision()
                 || input.episode.actor() != input.actor
                 || input.source.status() != SourceStatus::Active
-                || input.episode.trust() == EvidenceTrust::ImportedAttributed
             {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
