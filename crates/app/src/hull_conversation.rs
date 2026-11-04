@@ -745,7 +745,7 @@ impl HullConversationView {
             return;
         }
         if turn.state == HostConversationTurnState::Completed {
-            self.apply_completed_turn_effects(command, cx);
+            self.apply_completed_turn_effects(command);
         }
         if turn.state == HostConversationTurnState::Completed {
             self.submitted_draft = None;
@@ -772,7 +772,7 @@ impl HullConversationView {
         }
     }
 
-    fn apply_completed_turn_effects(&mut self, command: CommandId, cx: &mut Context<Self>) {
+    fn apply_completed_turn_effects(&mut self, command: CommandId) {
         if self.completion_effects_for == Some(command) {
             return;
         }
@@ -1023,7 +1023,7 @@ impl HullConversationView {
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
                     if completed {
-                        self.apply_completed_turn_effects(command, cx);
+                        self.apply_completed_turn_effects(command);
                     }
                     cx.notify();
                     return;
