@@ -1036,20 +1036,31 @@ fn load_completed_chat_history_sources(
             row.get::<_, String>(2)?,
         ))
     })?;
-    let mut sources = Vec::new();
-    let mut seen_tasks = std::collections::HashSet::new();
+    let mut sources: Vec<ChatHistorySource> = Vec::new();
+    let mut task_sources: std::collections::HashMap<TaskId, usize> =
+        std::collections::HashMap::new();
     for row in rows {
         let (run_id, task_id, artifact_json) = row?;
         let task = parse_id::<TaskId>(&task_id)?;
-        if !seen_tasks.insert(task) || !is_queue_less_execution_task(transaction, task)? {
+        if !is_queue_less_execution_task(transaction, task)? {
             continue;
         }
         let run = parse_id::<RunId>(&run_id)?;
         let (transcripts, _) = super::context_compaction::load_transcript_source(transaction, run)?;
-        sources.push(ChatHistorySource {
-            input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
-            transcripts,
-        });
+        if let Some(source_index) = task_sources.get(&task).copied() {
+            sources
+                .get_mut(source_index)
+                .ok_or(StoreError::MalformedRecord)?
+                .transcripts
+                .extend(transcripts);
+        } else {
+            let source_index = sources.len();
+            task_sources.insert(task, source_index);
+            sources.push(ChatHistorySource {
+                input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
+                transcripts,
+            });
+        }
     }
     Ok(sources)
 }
