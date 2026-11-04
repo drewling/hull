@@ -58,14 +58,12 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
             source_revision: None,
         })
         .unwrap();
-    let operation = store.begin_project_operation(project).unwrap();
-    let operation_ref = operation.as_ref();
     let lease = store
         .acquire_owner(
+            project,
             seat,
             "seat-start-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation_ref,
         )
         .unwrap();
     let source = SourceRevision::new(
@@ -82,7 +80,6 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
                 lease.fence,
                 vec![source],
             ),
-            &operation_ref,
         )
         .unwrap();
 }
