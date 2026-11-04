@@ -211,7 +211,10 @@ impl SeatView {
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
-            self.role.clone(),
+            self.role.as_deref().map(|role| match role {
+                "operator" => "Project lead".to_owned(),
+                other => other.to_owned(),
+            }),
             Some(self.data.project_name().to_owned()),
             self.model_label().map(str::to_owned),
             self.cost_label(),
