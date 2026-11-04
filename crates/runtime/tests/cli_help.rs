@@ -79,6 +79,43 @@ pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
 }
 
 #[test]
+fn global_help_and_version_succeed_while_bare_voice_reports_usage() {
+    let root = fixture();
+
+    for argument in ["--help", "help"] {
+        let output = command(root.path()).arg(argument).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{argument}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).starts_with("Usage: hull "));
+        assert_eq!(output.stderr.as_slice(), b"");
+    }
+
+    let output = command(root.path()).arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        format!("hull {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+    assert_eq!(output.stderr.as_slice(), b"");
+
+    let output = command(root.path()).arg("voice").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout.as_slice(), b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: hull "));
+
+    let output = command(root.path())
+        .args(["voice", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout.as_slice(), b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: hull "));
+}
+
+#[test]
 fn voice_install_help_prints_subcommand_usage_without_installing_model() {
     let root = fixture();
     let output = command(root.path())

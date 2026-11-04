@@ -213,7 +213,7 @@ impl SeatView {
         let title = self.task_title().to_owned();
         let metadata = [
             self.role.as_deref().map(|role| match role {
-                "operator" => "Project lead".to_owned(),
+                "operator" | "lead" => "Project lead".to_owned(),
                 other => other.to_owned(),
             }),
             Some(self.data.project_name().to_owned()),
