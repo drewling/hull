@@ -335,11 +335,11 @@ async fn idle_read_timeout_maps_to_transient_error() {
     let (endpoint, finish, server) = stalled_stream_fixture(&sse(
         &json!({"type":"response.output_text.delta","delta":"before stall"}),
     ));
-    let adapter = OpenAiAdapter::new_with_idle_timeout(
+    let adapter = OpenAiAdapter::new_with_timeouts(
         ProviderId::from("openai"),
         endpoint.clone(),
         Arc::new(FixtureCredentials),
-        // Wide enough that a loaded machine accepts the response before the idle timer fires.
+        Duration::from_secs(10),
         Some(Duration::from_secs(1)),
     );
     let mut stream = adapter
