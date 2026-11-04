@@ -48,7 +48,7 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
     if unfinished.len() > SAVED_PLAN_ITEM_WINDOW {
         let _ = writeln!(
             text,
-            "- {} more unfinished items are saved. Use the todo action `read_page` to inspect the plan in bounded pages, and continue with `next_cursor` to stay on this revision.",
+            "- {} more unfinished items are saved. Use the todo action `read` to see the whole plan.",
             unfinished.len() - SAVED_PLAN_ITEM_WINDOW
         );
     }
@@ -167,8 +167,7 @@ mod tests {
             12
         );
         assert!(text.contains("- 2 more unfinished items are saved."));
-        assert!(text.contains("todo action `read_page`"));
-        assert!(text.contains("`next_cursor`"));
+        assert!(text.contains("todo action `read`"));
         let mut previous_position = 0;
         for id in &pending_ids[..11] {
             let position = text
