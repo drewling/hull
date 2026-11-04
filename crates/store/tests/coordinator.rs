@@ -150,6 +150,47 @@ fn seed_project_with_seat(store: &Store) -> (ProjectId, SeatId, TaskId) {
     (project, seat, task)
 }
 
+#[test]
+fn recovery_owner_replacement_requires_the_exact_observed_lease() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let (project, seat, _) = seed_project_with_seat(&store);
+    let original = acquire_owner(&store, project, seat, "prior-owner");
+    let replacement_expiry = expiry();
+
+    assert!(matches!(
+        store.replace_owner_during_recovery(
+            project,
+            &original,
+            "different-holder",
+            "recovery-holder",
+            replacement_expiry,
+        ),
+        Err(StoreError::StaleFence)
+    ));
+
+    let replacement = store
+        .replace_owner_during_recovery(
+            project,
+            &original,
+            "prior-owner",
+            "recovery-holder",
+            replacement_expiry,
+        )
+        .unwrap();
+    assert!(replacement.fence.generation > original.fence.generation);
+    assert!(matches!(
+        store.replace_owner_during_recovery(
+            project,
+            &original,
+            "prior-owner",
+            "second-recovery-holder",
+            replacement_expiry,
+        ),
+        Err(StoreError::StaleFence)
+    ));
+}
+
 fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
     let project = ProjectId::new();
     store
