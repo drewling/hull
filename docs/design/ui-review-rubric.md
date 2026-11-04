@@ -13,7 +13,7 @@ Does the diff do what the title says and no more? Block on unrequested layers, f
 3. Score the screens the PR touches on the 10 measures, 0 to 10 each. Any score under 9 names a location in the screenshot, the reference it falls short of, and a fix.
 4. Post one comment: the 10 scores, a ranked gap list, and a verdict.
 
-Pass: average 9 or higher, no single measure under 8, and none of the automatic fails below. Pre-existing gaps on the screen do not fail the PR. The PR must not lower any score, and older gaps go to the UI queue worst first.
+Pass: score only what the PR changes or adds. Each of those measures must reach 9 (average 9 or higher, none under 8), with none of the automatic fails below. Components and screens the PR leaves unchanged keep their baseline score and do not fail it, but the PR must not lower any score. Report the unchanged gaps in the comment and file them in the UI queue as one named item, worst first, so old gaps do get fixed.
 
 Automatic fail: false or misleading content, a contradiction of the screen's spec in `docs/design/screens/`, a regression, internal detail shown to the user (hook lines, hashes, raw ids), or no screenshot.
 
