@@ -283,7 +283,7 @@ fn locally_active_running_runs(
                 .find(|run| run.context.run == *run_id)?;
             let has_matching_running_attempt = snapshot.attempts.iter().any(|attempt| {
                 attempt.run == *run_id
-                    && attempt.attempt == *attempt_id
+                    && attempt.attempt == attempt_id
                     && attempt.state == AttemptState::Running
             });
             let has_matching_live_owner = snapshot
