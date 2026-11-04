@@ -2,6 +2,8 @@ use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
 use gpui_component::kbd::Kbd;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+const MAX_KEYMAP_CHORD_CHARS: usize = 64;
+
 gpui::actions!(hull_keymap, [OpenSettings]);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -252,7 +254,12 @@ impl KeymapState {
             Ok(overrides) => {
                 state.overrides = overrides
                     .into_iter()
-                    .filter(|(key, _)| ACTION_BINDINGS.iter().any(|item| item.id.key() == key))
+                    .filter(|(key, chord)| {
+                        ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
+                            && chord
+                                .as_ref()
+                                .is_none_or(|chord| chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS)
+                    })
                     .collect();
             }
             Err(error) => state.file_error_line = Some(error.line()),
@@ -532,6 +539,26 @@ mod tests {
         }));
         assert!(matches_state(&event, ActionId::StartWork, &state));
         assert!(!matches_state(&event, ActionId::Dictate, &state));
+    }
+
+    #[test]
+    fn loading_ignores_overlong_chords_and_preserves_other_overrides() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"open_settings":"{}","toggle_sidebar":"secondary-b","open_project_folder":null}}"#,
+                "a".repeat(MAX_KEYMAP_CHORD_CHARS + 1)
+            ),
+        )
+        .expect("write keymap overrides");
+
+        let state = KeymapState::load_from_path(path);
+
+        assert_eq!(state.chord(ActionId::OpenSettings), Some("secondary-,"));
+        assert_eq!(state.chord(ActionId::ToggleSidebar), Some("secondary-b"));
+        assert_eq!(state.chord(ActionId::OpenProjectFolder), None);
     }
 
     #[test]
