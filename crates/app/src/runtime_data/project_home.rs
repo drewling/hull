@@ -92,7 +92,8 @@ impl RuntimeProjectData {
             .await
         });
         task.await.unwrap_or_else(|error| {
-            ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
+            let error = std::sync::Arc::new(error);
+            ProjectHomeLoadOutcome::task_failed(selection, &error)
         })
     }
 
@@ -406,16 +407,19 @@ impl ProjectHomeLoadOutcome {
         }
     }
 
-    fn task_failed(selection: super::ProjectSelection, error: Arc<tokio::task::JoinError>) -> Self {
+    fn task_failed(
+        selection: super::ProjectSelection,
+        error: &Arc<tokio::task::JoinError>,
+    ) -> Self {
         Self {
             selection,
-            roster: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            roster: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
+            todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(error))),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
