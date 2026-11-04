@@ -24,6 +24,13 @@ shift 2
 
 failed=$(for f in "$@"; do [ -f "$f" ] && grep -E '^test .* FAILED' "$f"; done | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
 errors=$(for f in "$@"; do [ -f "$f" ] && grep -E '^error(\[E[0-9]+\])?:' "$f"; done | sort -u | head -5)
+# Infra failures (a clobbered or missing build dir) are not the author's fault.
+for f in "$@"; do
+    if [ -f "$f" ] && grep -q 'error\[E0463\]' "$f"; then
+        echo "infra failure (E0463), not filing an item"
+        exit 0
+    fi
+done
 what="${failed:+Failing tests: $failed. }${errors:+Errors: $errors. }"
 [ -n "$what" ] || what="Nothing parsed from the logs (fmt or setup failed). "
 

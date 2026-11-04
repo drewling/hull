@@ -80,7 +80,14 @@ impl RoutinesView {
             .into_any_element();
         let next = self.render_next_run_cell(routine, theme, cx);
         let result_last_run = last_run;
-        let last_run = render_last_run(last_run, routine.id, compact, theme).into_any_element();
+        let queued = accepted_run_is_queued(
+            self.accepted_runs.get(&routine.id).copied(),
+            self.selection,
+            routine.id,
+            last_run,
+        );
+        let last_run =
+            render_last_run(last_run, routine.id, compact, queued, theme).into_any_element();
         let expanded = detail.is_some();
         let actions =
             Self::render_routine_actions(routine, result_last_run, expanded, cx).into_any_element();
@@ -1384,17 +1391,28 @@ fn render_last_run(
     last_run: Option<hull_runtime::RoutineLastRun>,
     routine_id: RoutineId,
     compact: bool,
+    queued: bool,
     theme: &Theme,
 ) -> impl IntoElement {
-    let failed = last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
-    let uncertain =
-        last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Uncertain);
-    let run_label = if uncertain {
+    let failed = !queued
+        && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
+    let uncertain = !queued
+        && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Uncertain);
+    let run_label = if queued {
+        "Run status"
+    } else if uncertain {
         "Latest run"
     } else {
         "Last confirmed run"
     };
-    let (label, full_tooltip) = last_run_display(last_run, Timestamp::now(), &chrono::Local);
+    let (label, full_tooltip) = if queued {
+        (
+            "Queued".to_owned(),
+            Some("Run now was accepted. The row updates when the run completes.".to_owned()),
+        )
+    } else {
+        last_run_display(last_run, Timestamp::now(), &chrono::Local)
+    };
     div()
         .id(format!("routine-last-run-{routine_id}"))
         .when(compact, gpui::Styled::w_full)
@@ -1427,7 +1445,7 @@ fn render_last_run(
                 .text_size(px(META_SIZE))
                 .text_color(if failed {
                     theme.status_error
-                } else if uncertain {
+                } else if uncertain || queued {
                     theme.status_waiting
                 } else {
                     theme.text_muted
