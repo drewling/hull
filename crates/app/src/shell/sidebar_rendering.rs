@@ -280,7 +280,7 @@ pub(super) fn project_navigation_rows(
     let weak_routines = shell.clone();
     let routines = crate::hull_row::HullRow::new("project-routines", theme)
         .selected(selection.destination == super::AppDestination::Routines)
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
         .px(px(crate::sidebar::ROW_PAD_X))
@@ -298,7 +298,10 @@ pub(super) fn project_navigation_rows(
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .child(Icon::new(IconName::Calendar).size(px(16.))),
+                        .child(
+                            Icon::new(IconName::Calendar)
+                                .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE)),
+                        ),
                 )
                 .child(div().min_w_0().truncate().child("Routines")),
         )
@@ -308,7 +311,7 @@ pub(super) fn project_navigation_rows(
     let weak_user_model = shell.clone();
     let user_model = crate::hull_row::HullRow::new("project-user-model", theme)
         .selected(has_project && selection.destination == super::AppDestination::UserModel)
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
         .px(px(crate::sidebar::ROW_PAD_X))
@@ -326,13 +329,15 @@ pub(super) fn project_navigation_rows(
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .child(Icon::new(IconName::CircleUser).size(px(16.))),
+                        .child(
+                            Icon::new(IconName::CircleUser)
+                                .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE)),
+                        ),
                 )
                 .child(div().min_w_0().truncate().child("What Hull has learned")),
         )
         .when(!has_project, |row| {
-            row.opacity(0.5)
-                .tooltip("Select a project to view what Hull has learned")
+            row.tooltip("Select a project to view what Hull has learned")
         })
         .on_click(move |_, window, cx| {
             if has_project {
@@ -343,6 +348,18 @@ pub(super) fn project_navigation_rows(
         .w_full()
         .flex()
         .flex_col()
+        .child(
+            div()
+                .h(px(crate::theme::SIDEBAR_HEADER_HEIGHT))
+                .mt(px(spacing::SM))
+                .px(px(crate::theme::SIDEBAR_HEADER_INSET_X))
+                .flex()
+                .items_center()
+                .text_size(px(LABEL_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_faint)
+                .child("TOOLS"),
+        )
         .child(routines)
         .child(user_model)
 }

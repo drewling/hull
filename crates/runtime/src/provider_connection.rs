@@ -233,7 +233,10 @@ impl Runtime {
     }
 
     /// Installs host selection metadata into the same snapshot as its routes and adapters.
-    pub(crate) fn set_initial_host_provider_route_settings(
+    ///
+    /// # Errors
+    /// Returns an error if the route registry lock is unavailable.
+    pub fn set_initial_host_provider_route_settings(
         &self,
         settings: HostProviderRouteSettings,
     ) -> Result<(), RuntimeError> {

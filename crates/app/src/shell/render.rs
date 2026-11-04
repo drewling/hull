@@ -192,7 +192,7 @@ impl Render for AppShell {
                 if let Some(composer) = this.new_work.clone() {
                     let shell = cx.entity().downgrade();
                     window.defer(cx, move |window, cx| {
-                        let _ = composer.update(cx, |composer, cx| composer.close(window, cx));
+                        composer.update(cx, |composer, cx| composer.close(window, cx));
                         let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
                     });
                 } else {
@@ -307,6 +307,7 @@ impl AppShell {
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,
                     focus.project_switcher,
+                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,
@@ -415,6 +416,7 @@ impl AppShell {
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,
                     focus.project_switcher,
+                    self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
                     theme,

@@ -10,6 +10,7 @@ pub(super) fn project_switcher_header(
     project_command_busy: bool,
     menu_open: bool,
     focused: bool,
+    active_home: bool,
     appearance_override: Option<WindowAppearance>,
     increase_contrast: bool,
     theme: &Theme,
@@ -49,7 +50,10 @@ pub(super) fn project_switcher_header(
         .justify_start()
         .when(compact, gpui::Styled::justify_center)
         .when(focused, |this| this.border_1().border_color(theme.focus))
-        .when(menu_open, |this| this.bg(theme.selected))
+        .when(menu_open || (compact && active_home), |this| {
+            this.bg(theme.selected)
+        })
+        .when(compact, |this| this.tooltip("Project switcher"))
         .focus(|style| style.border_1().border_color(theme.focus))
         .accessibility_label(format!(
             "Project switcher, {project_name}. Press Command-Shift-O to open."
@@ -65,7 +69,7 @@ pub(super) fn project_switcher_header(
                     div()
                         .size(px(crate::theme::SIDEBAR_MARK_BOX_SIZE))
                         .rounded(px(crate::theme::CONTROL_RADIUS))
-                        .bg(theme.raised)
+                        .when(!compact, |tile| tile.bg(theme.raised))
                         .flex()
                         .items_center()
                         .justify_center()
