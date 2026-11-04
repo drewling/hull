@@ -6,8 +6,8 @@ The default Store-designated Lead is seeded as the operator role and receives op
 
 ## Next, in order
 
-1. Prove hire, delegation, one real repair, and briefing on a scratch Store with Haiku low. Never use the normal Store.
-2. Keep second-process Store access and app-restart behavior open per Decision C; no shared-host fencing or restart path is implemented by this increment.
+1. Prove hire, delegation, one real repair, and briefing on a scratch Store with GPT-6 Luna low. Never use the normal Store.
+2. Keep app self-restart open unless the complete persisted-intent, graceful-close, same-`--data-dir` OS relaunch, and readiness/reporting path fits the approved ~100-line limit and is proven. Headless `hull` may take the exclusive Store lock only while the app is closed.
 
 ## Open gaps
 

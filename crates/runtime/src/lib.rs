@@ -1464,6 +1464,8 @@ impl Runtime {
                     let full_projection = context_compaction::complete_projection(
                         &protected_context,
                         &prompt_history,
+                        &messages,
+                        &raw_projected_transcript,
                         todo_nudge.as_ref(),
                     );
                     conversation.clone_from(&full_projection);
@@ -1579,12 +1581,16 @@ impl Runtime {
                                 .map(Message::id)
                                 .ok_or(RuntimeError::ContextWindowExceeded)?;
                             let summary_message = summary.with_covered_up_to(covered_through);
-                            let mut compacted = protected_context.clone();
-                            compacted.push(summary_message.clone());
-                            compacted.extend(recent);
-                            if let Some(nudge) = &todo_nudge {
-                                compacted.push(nudge.clone());
-                            }
+                            let compacted_history = std::iter::once(summary_message.clone())
+                                .chain(recent)
+                                .collect::<Vec<_>>();
+                            let compacted = context_compaction::complete_projection(
+                                &protected_context,
+                                &compacted_history,
+                                &messages,
+                                &raw_projected_transcript,
+                                todo_nudge.as_ref(),
+                            );
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),

@@ -12,6 +12,7 @@ use hull_providers::{
 };
 use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission, StoreError};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -350,14 +351,118 @@ pub(super) fn split_at_complete_tool_groups(
 pub(super) fn complete_projection(
     protected_context: &[Message],
     history: &[Message],
+    request_messages: &[Message],
+    current_transcript: &[Message],
     todo_nudge: Option<&Message>,
 ) -> Vec<Message> {
-    let mut messages = protected_context.to_vec();
-    messages.extend(history.iter().cloned());
+    let request_ids = request_messages
+        .iter()
+        .map(Message::id)
+        .collect::<HashSet<_>>();
+    let current_transcript_ids = current_transcript
+        .iter()
+        .map(Message::id)
+        .collect::<HashSet<_>>();
+    let mut messages = protected_context
+        .iter()
+        .filter(|message| !request_ids.contains(&message.id()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let current_history_start = history
+        .iter()
+        .position(|message| {
+            current_transcript_ids.contains(&message.id())
+                || message
+                    .covered_up_to()
+                    .is_some_and(|covered_up_to| current_transcript_ids.contains(&covered_up_to))
+        })
+        .unwrap_or(history.len());
+    messages.extend(history[..current_history_start].iter().cloned());
+    messages.extend(request_messages.iter().cloned());
+    messages.extend(history[current_history_start..].iter().cloned());
     if let Some(nudge) = todo_nudge {
         messages.push(nudge.clone());
     }
     messages
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::complete_projection;
+    use hull_core::{ContentBlock, Message, MessageId, Role};
+
+    fn message(role: Role, text: &str) -> Message {
+        Message::new(
+            MessageId::new(),
+            role,
+            vec![ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        )
+    }
+
+    #[test]
+    fn projection_keeps_request_between_prior_history_and_current_transcript() {
+        let system = message(Role::System, "system");
+        let prior_user = message(Role::User, "prior user");
+        let prior_assistant = message(Role::Assistant, "prior answer");
+        let request = message(Role::User, "current request");
+        let current_assistant = message(Role::Assistant, "current response");
+        let protected_context = vec![system.clone(), request.clone()];
+        let history = vec![
+            prior_user.clone(),
+            prior_assistant.clone(),
+            current_assistant.clone(),
+        ];
+
+        let projection = complete_projection(
+            &protected_context,
+            &history,
+            std::slice::from_ref(&request),
+            std::slice::from_ref(&current_assistant),
+            None,
+        );
+
+        assert_eq!(
+            projection.iter().map(Message::id).collect::<Vec<_>>(),
+            vec![
+                system.id(),
+                prior_user.id(),
+                prior_assistant.id(),
+                request.id(),
+                current_assistant.id(),
+            ]
+        );
+    }
+
+    #[test]
+    fn projection_keeps_request_after_summary_of_prior_history() {
+        let system = message(Role::System, "system");
+        let prior_user = message(Role::User, "prior user");
+        let summary = message(Role::Assistant, "summary").with_covered_up_to(prior_user.id());
+        let request = message(Role::User, "current request");
+        let current_assistant = message(Role::Assistant, "current response");
+        let protected_context = vec![system.clone(), request.clone()];
+        let history = vec![summary.clone(), current_assistant.clone()];
+
+        let projection = complete_projection(
+            &protected_context,
+            &history,
+            std::slice::from_ref(&request),
+            std::slice::from_ref(&current_assistant),
+            None,
+        );
+
+        assert_eq!(
+            projection.iter().map(Message::id).collect::<Vec<_>>(),
+            vec![
+                system.id(),
+                summary.id(),
+                request.id(),
+                current_assistant.id()
+            ]
+        );
+    }
 }
 
 /// Replaces the covered prefix with the newest summary that still points into this history.
