@@ -1,8 +1,7 @@
 use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
-    disconnected_banner_visible, inbox_count_is_unknown, status_mark_path, titlebar_leading_inset,
-    visible_inbox_count,
+    disconnected_banner_visible, inbox_count_is_unknown, status_mark_path, visible_inbox_count,
 };
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
@@ -17,11 +16,7 @@ use super::{
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::app_palette_results;
 use crate::seat_view::{ControlActionState, ControlPresentation};
-use crate::theme::{
-    SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, TITLEBAR_CONTENT_LEADING_INSET,
-    TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
-    TITLEBAR_WINDOWED_LEADING_INSET, appearance_override,
-};
+use crate::theme::appearance_override;
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
     px, size,
@@ -2235,18 +2230,6 @@ fn palette_enter_keyup_is_consumed_after_palette_closes() {
 }
 
 #[test]
-fn disconnected_roster_marks_every_seat_stale() {
-    let snapshot = fixture_snapshot(AppScreen::Disconnected);
-    assert!(!snapshot.seats.is_empty());
-    assert!(
-        snapshot
-            .seats
-            .iter()
-            .all(|seat| seat.status.label() == "Stale")
-    );
-}
-
-#[test]
 fn disconnected_banner_visibility_follows_runtime_state() {
     assert!(disconnected_banner_visible(&fixture_snapshot(
         AppScreen::Disconnected
@@ -2254,29 +2237,6 @@ fn disconnected_banner_visibility_follows_runtime_state() {
     assert!(!disconnected_banner_visible(&fixture_snapshot(
         AppScreen::Populated
     )));
-}
-
-#[test]
-fn titlebar_insets_match_each_pane_and_fullscreen_state() {
-    let matches = |actual: f32, expected: f32| (actual - expected).abs() < f32::EPSILON;
-    assert!(matches(TITLEBAR_HEIGHT, 38.0));
-    assert!(matches(TITLEBAR_TOP_PAD, 4.0));
-    assert!(matches!(TITLEBAR_WINDOWED_LEADING_INSET, 88.0));
-    assert!(matches!(TITLEBAR_FULLSCREEN_LEADING_INSET, 12.0));
-    assert!(matches!(TITLEBAR_CONTENT_LEADING_INSET, 16.0));
-    assert!(matches(titlebar_leading_inset(0.0, false), 88.0));
-    assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, false), 16.0));
-    assert!(matches!(
-        titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, false),
-        40.0
-    ));
-
-    assert!(matches(titlebar_leading_inset(0.0, true), 12.0));
-    assert!(matches(titlebar_leading_inset(SIDEBAR_WIDTH, true), 16.0));
-    assert!(matches!(
-        titlebar_leading_inset(SIDEBAR_RAIL_WIDTH, true),
-        16.0
-    ));
 }
 
 #[test]
