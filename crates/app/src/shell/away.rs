@@ -1159,6 +1159,7 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
             div()
                 .w_full()
                 .min_w_0()
+                .truncate()
                 .text_size(px(BODY_SIZE))
                 .child(summary.clone()),
         );
@@ -1170,6 +1171,7 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .min_w_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
+                .line_clamp(2)
                 .child(detail.clone()),
         );
     }
