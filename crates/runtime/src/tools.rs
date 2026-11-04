@@ -426,12 +426,9 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. Pages never authorize whole-file edits.",
+                "description": "Read UTF-8 project text. Small files are returned whole. Files over the size cap return their first 64 KiB with a truncation note and never authorize whole-file edits.",
                 "properties": {
-                    "path": {"type": "string"},
-                    "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
-                    "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
-                    "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
+                    "path": {"type": "string"}
                 },
                 "required": ["path"],
                 "additionalProperties": false
