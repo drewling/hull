@@ -2,6 +2,7 @@
 
 use super::{DecisionsView, detail};
 use crate::theme::INBOX_DETAIL_BREAKPOINT;
+use crate::voice_capture::VoiceHost;
 use gpui::{Context, Focusable, Window, px};
 use std::time::Instant;
 
@@ -96,19 +97,20 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.handle_dictate_key_down(event, window, cx) {
+        if self.dictate_key_down(event, window, cx) {
             return true;
         }
         let voice_active = self.inbox_voice.capture.state.is_active();
-        if !event.is_held && key == "escape" && (self.inbox_voice.dictate_pending || voice_active) {
+        if !event.is_held
+            && key == "escape"
+            && (self.inbox_voice.capture.hold_pending() || voice_active)
+        {
             if voice_active {
                 self.notices
                     .confirm_action("Dictation discarded", Instant::now());
                 self.cancel_answer_recording(cx);
             } else {
-                self.inbox_voice.dictate_pending = false;
-                self.inbox_voice.dictate_generation =
-                    self.inbox_voice.dictate_generation.wrapping_add(1);
+                self.cancel_pending_hold();
             }
             window.prevent_default();
             cx.stop_propagation();
