@@ -344,6 +344,20 @@ impl SeatView {
         )
     }
 
+    fn model_load_disabled_reason(
+        recovery: bool,
+        model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
+    ) -> Option<String> {
+        if recovery {
+            return None;
+        }
+
+        model_picker
+            .submission_blocker()
+            .or_else(|| model_picker.first_load_blocker())
+            .map(str::to_owned)
+    }
+
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let feedback = self.composer_control_feedback();
         let recovery_notice = self.recovery_notice(cx);
@@ -369,7 +383,7 @@ impl SeatView {
             project: None,
             seat: None,
             model: model_picker.label(),
-            model_chip_state: crate::composer_pill::ModelChipState::Ready,
+            model_chip_state: model_picker.chip_state(),
             model_status: None,
             reserve_model_status_line: false,
             model_choices: model_picker.choices(),
@@ -388,20 +402,14 @@ impl SeatView {
                 .or_else(|| self.composer_error.clone())
                 .or_else(|| self.active_stop_error())
                 .or_else(|| model_picker.error.clone()),
-            send_disabled_reason: if recovery {
-                None
-            } else {
-                model_picker
-                    .submission_blocker()
-                    .map(str::to_owned)
-                    .or(feedback.disabled_reason)
-                    .or_else(|| {
-                        self.provider_recovery
-                            .as_ref()
-                            .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                            .map(|recovery| recovery.message.clone())
-                    })
-            },
+            send_disabled_reason: Self::model_load_disabled_reason(recovery, model_picker)
+                .or(feedback.disabled_reason)
+                .or_else(|| {
+                    self.provider_recovery
+                        .as_ref()
+                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                        .map(|recovery| recovery.message.clone())
+                }),
             notice: self
                 .composer_notice
                 .clone()
