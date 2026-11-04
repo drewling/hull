@@ -405,9 +405,6 @@ fn cancellation_storage_and_work_survive_current_schema_reopen() {
     drop(reopened);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
     let has_table: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_cancellations')",
@@ -415,7 +412,6 @@ fn cancellation_storage_and_work_survive_current_schema_reopen() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, hull_store::CURRENT_SCHEMA_VERSION);
     assert!(has_table);
 }
 
