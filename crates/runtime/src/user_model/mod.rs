@@ -304,6 +304,20 @@ impl crate::Runtime {
             .await
     }
 
+    /// Reads only the requested evidence identities through the Store's model-scoped identity index.
+    ///
+    /// # Errors
+    /// Returns a Store error for invalid IDs or a mismatched model scope, or `ShuttingDown` if unavailable.
+    pub async fn user_model_evidence_by_ids(
+        &self,
+        model: UserModelId,
+        scope: ModelScope,
+        ids: Vec<EvidenceEpisodeId>,
+    ) -> Result<Vec<EvidenceEpisode>, crate::RuntimeError> {
+        self.store_call(move |store| store.evidence_by_ids(model, scope, ids))
+            .await
+    }
+
     /// Reads a bounded source page, continuing only within its pinned source-set boundary.
     ///
     /// # Errors
