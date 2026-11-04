@@ -216,6 +216,20 @@ impl Provider for ManualSummaryProvider {
                         matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent"))
                     })
                 }), "the pinned chat task input must be included in compact history");
+                assert_eq!(
+                    messages
+                        .iter()
+                        .flat_map(Message::content)
+                        .filter(|block| matches!(block, ContentBlock::Text { text } if text.contains("Authored compact intent")))
+                        .count(),
+                    1,
+                    "the task input must not be repeated for each completed run"
+                );
+                assert!(messages.iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Earlier completed run transcript"))
+                    })
+                }), "transcript records from an earlier run of the task must be included");
             }
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
@@ -550,7 +564,7 @@ async fn seed_interrupted_compaction_run_with_history(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
+async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -627,6 +641,80 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let lease = runtime
         .acquire_owner(project, seat, holder.clone(), expires_at)
+        .await
+        .unwrap();
+    let earlier_run = RunId::new();
+    let earlier_attempt = AttemptId::new();
+    let earlier_scope = Scope::new(project, None, None).unwrap();
+    let earlier_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"keep the migration reversible"),
+    );
+    runtime
+        .store_call(move |store| {
+            store.begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    earlier_run,
+                    task,
+                    earlier_scope,
+                    lease.fence,
+                    vec![earlier_revision.clone()],
+                ),
+            )?;
+            store.start_attempt(
+                CommandId::new(),
+                earlier_run,
+                earlier_attempt,
+                AttemptRouteSnapshot {
+                    provider: "scripted".into(),
+                    route: "scripted-route".into(),
+                    model: "test-model".into(),
+                    source_revision: earlier_revision,
+                    credential_ref: None,
+                },
+                lease.fence,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    runtime
+        .persist_transcript(
+            project,
+            earlier_run,
+            earlier_attempt,
+            1,
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Earlier completed run transcript: preserve the staged cutover decision."
+                        .into(),
+                }],
+            ),
+            lease.fence,
+            project,
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                earlier_run,
+                earlier_attempt,
+                AttemptState::Completed,
+                lease.fence,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                earlier_run,
+                RunState::Completed,
+                lease.fence,
+            )?;
+            Ok(())
+        })
         .await
         .unwrap();
     let source_revision = SourceRevision::new(
@@ -711,37 +799,36 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         })
         .await
         .unwrap();
+    runtime
+        .release_owner(project, lease.fence, holder.clone())
+        .await
+        .unwrap();
+    let compactor_holder = format!("manual-compaction:{run}");
+    let compactor_lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            compactor_holder.clone(),
+            Timestamp::from_utc(
+                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+            ),
+        )
+        .await
+        .unwrap();
     let input = CompactContextInput {
         command_id: CommandId::new(),
         project,
         seat,
-        owner: lease.fence,
+        owner: compactor_lease.fence,
         route: RouteId::from("scripted-route"),
         what_to_keep: Some("Preserve the decision and next action".into()),
         effort: None,
         max_output_tokens: None,
         cancellation: CancellationToken::new(),
     };
-    let receipt = runtime.compact_context(input.clone()).await.unwrap();
-    assert_eq!(receipt.revision, 1);
-    assert_eq!(receipt.source_run, run);
+    let covered_message_count = runtime.compact_context(input).await.unwrap();
+    assert!(covered_message_count > 0);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let manual_references = runtime
-        .context_checkpoint_references(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(manual_references.len(), 1);
-    assert_eq!(
-        manual_references[0].checkpoint_hash,
-        receipt.checkpoint_hash
-    );
-    let replay = runtime.compact_context(input).await.unwrap();
-    assert_eq!(replay, receipt);
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        1,
-        "receipt replay must not summarize again"
-    );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -758,7 +845,7 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
             ))
             .count(),
         1,
-        "successful manual compaction records one provider usage row, including on replay"
+        "successful manual compaction records one provider usage row"
     );
 
     let durable_history_after = runtime.load_transcript_history(run).await.unwrap();
@@ -777,16 +864,29 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         .count();
     assert_eq!(
         durable_summary_count, 1,
-        "receipt replay must not append a second transcript summary"
+        "manual compaction appends one transcript summary"
     );
     let history = runtime
         .load_completed_chat_history(project, seat, task)
         .await
         .unwrap();
+    for turn in [
+        "Earlier completed run transcript",
+        "Next, verify rollback against the staging snapshot.",
+    ] {
+        assert!(
+            history.iter().any(|message| {
+                message.content().iter().any(
+                    |block| matches!(block, ContentBlock::Text { text } if text.contains(turn)),
+                )
+            }),
+            "completed transcript turn is missing from chat history: {turn}"
+        );
+    }
     assert_eq!(
         history.len(),
-        source_history.len() + 2,
-        "chat history keeps the authored intent and one transcript-backed summary"
+        source_history.len() + 3,
+        "chat history keeps the authored intent, both run transcripts, and one transcript-backed summary"
     );
     let transcript_summary = history
         .iter()
@@ -800,13 +900,12 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         1,
         "the saved summary appears once in completed chat history"
     );
-    assert!(receipt.covered_message_count > 0);
-    assert!(usize::try_from(receipt.covered_message_count).unwrap() < history.len());
+    assert!(covered_message_count < history.len());
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
     runtime
-        .release_owner(project, lease.fence, holder)
+        .release_owner(project, compactor_lease.fence, compactor_holder)
         .await
         .unwrap();
     let request = Message::new(
@@ -863,7 +962,7 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
         1,
         "the saved transcript summary is sent once"
     );
-    for covered in &history[..usize::try_from(receipt.covered_message_count).unwrap()] {
+    for covered in &history[..covered_message_count] {
         assert!(
             !next_request
                 .iter()
@@ -871,7 +970,7 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
             "covered transcript message must not be replayed beside its checkpoint summary"
         );
     }
-    for uncovered in &history[usize::try_from(receipt.covered_message_count).unwrap()..] {
+    for uncovered in &history[covered_message_count..] {
         assert!(
             next_request
                 .iter()
@@ -892,7 +991,7 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
             matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved checkpoint"))
         })
     }), "current user request is sent");
-    for uncovered in &history[usize::try_from(receipt.covered_message_count).unwrap()..] {
+    for uncovered in &history[covered_message_count..] {
         let tail_index = next_request
             .iter()
             .position(|message| message.id() == uncovered.id())
@@ -1533,13 +1632,9 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swapped() {
-    use std::os::unix::fs::symlink;
-
+async fn automatic_compaction_decline_preserves_generation_without_checkpoint() {
     let root = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
     let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
@@ -1554,15 +1649,6 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let artifact_root = root.path().join("artifacts");
-    let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
-    let moved = continuity.with_file_name("continuity-detached");
-    let outside_path = outside.path().to_path_buf();
-    *runtime.inner.checkpoint_after_write_hook.lock().unwrap() = Some(Box::new(move || {
-        std::fs::rename(&continuity, &moved).expect("detach published checkpoint directory");
-        symlink(&outside_path, &continuity).expect("replace checkpoint path with symlink");
-    }));
-
     let source_message = Message::new(
         MessageId::new(),
         Role::User,
@@ -1601,7 +1687,7 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
     );
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     let references = runtime
-        .context_checkpoint_references(project, seat)
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
         .await
         .unwrap();
     assert_eq!(references, Vec::new());
@@ -1609,7 +1695,7 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
 
     let reopened = test_runtime(root.path());
     let reopened_references = reopened
-        .context_checkpoint_references(project, seat)
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
         .await
         .unwrap();
     assert_eq!(reopened_references, Vec::new());

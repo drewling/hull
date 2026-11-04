@@ -81,8 +81,12 @@ impl RuntimeProjectData {
                 })
             })
             .await
-            .map_err(|_| "Hull stopped before returning a checkpoint receipt.".to_owned())?;
-        result?;
+            .map_err(|_| {
+                format!("Hull stopped before returning the compaction result for {command}. Check the conversation before retrying.")
+            })?
+            .map_err(|error| {
+                format!("Compaction failed for {command}: {error}. The summary may already be saved. Check the conversation before retrying.")
+            })?;
         Ok(())
     }
 }

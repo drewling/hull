@@ -15,7 +15,7 @@ use crate::{
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, MissedRunPolicy,
     ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -193,7 +193,10 @@ async fn create_due_routine(
         .expect("routine occurrence creates a wake")
 }
 
-async fn seed_awake_lifecycle(fixture: &ForegroundFixture) {
+async fn seed_lifecycle(
+    fixture: &ForegroundFixture,
+    idle_after: chrono::Duration,
+) -> crate::lifecycle::IdleDecision {
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
     let holder = "foreground-idle-test-seed";
     let lease = fixture
@@ -206,7 +209,7 @@ async fn seed_awake_lifecycle(fixture: &ForegroundFixture) {
         )
         .await
         .expect("acquire lifecycle seed lease");
-    fixture
+    let decision = fixture
         .runtime
         .reconcile_seat_idle(
             CommandId::new(),
@@ -218,49 +221,89 @@ async fn seed_awake_lifecycle(fixture: &ForegroundFixture) {
             Some(now),
             crate::lifecycle::IdlePolicy {
                 enabled: true,
-                idle_after: chrono::Duration::minutes(5),
+                idle_after,
             },
             16,
         )
         .await
-        .expect("seed awake lifecycle state");
+        .expect("seed lifecycle state");
     fixture
         .runtime
         .release_owner(fixture.project, lease.fence, holder.into())
         .await
         .expect("release lifecycle seed lease");
+    decision
 }
 
 #[tokio::test]
-async fn foreground_tick_dispatches_an_already_overdue_routine() {
+async fn routine_wakes_dormant_seat() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
+    assert_eq!(
+        seed_lifecycle(&fixture, chrono::Duration::zero()).await,
+        crate::lifecycle::IdleDecision::Dormant
+    );
+
+    let before = fixture
+        .runtime
+        .seat_view_snapshot(fixture.project, 16)
+        .await
+        .expect("read dormant seat");
+    assert_eq!(
+        before
+            .seats
+            .iter()
+            .find(|seat| seat.seat == fixture.seat)
+            .expect("routine target is present")
+            .lifecycle,
+        hull_core::ViewAvailability::Available(SeatLifecycleState::Dormant)
+    );
+
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
+    let scheduled_at = Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1));
     create_due_routine(
         &fixture.runtime,
         fixture.project,
         fixture.seat,
-        Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(2)),
+        scheduled_at,
         now,
     )
     .await;
 
+    let mut retry_after = HashMap::new();
     super::pipe::process_foreground_tick(
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
-        "foreground-overdue-test",
+        "foreground-dormant-routine-test",
         &fixture.source_revision,
         crate::lifecycle::IdlePolicy {
-            enabled: false,
-            idle_after: chrono::Duration::zero(),
+            enabled: true,
+            idle_after: chrono::Duration::minutes(5),
         },
-        &mut HashMap::new(),
+        &mut retry_after,
     )
     .await
-    .expect("dispatch overdue routine through foreground tick");
+    .expect("dispatch routine wake through foreground tick");
 
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    let after = fixture
+        .runtime
+        .seat_view_snapshot(fixture.project, 16)
+        .await
+        .expect("read awakened seat");
+    let lifecycle = &after
+        .seats
+        .iter()
+        .find(|seat| seat.seat == fixture.seat)
+        .expect("routine target remains present")
+        .lifecycle;
+    assert!(matches!(
+        lifecycle,
+        hull_core::ViewAvailability::Available(
+            SeatLifecycleState::Awake | SeatLifecycleState::IdlePending,
+        )
+    ));
     assert_eq!(
         fixture
             .runtime
@@ -284,7 +327,7 @@ async fn foreground_tick_dispatches_an_already_overdue_routine() {
 async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
-    seed_awake_lifecycle(&fixture).await;
+    seed_lifecycle(&fixture, chrono::Duration::minutes(5)).await;
     let idle_policy = crate::lifecycle::IdlePolicy {
         enabled: true,
         idle_after: chrono::Duration::minutes(5),
