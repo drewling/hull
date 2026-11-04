@@ -467,7 +467,6 @@ mod tests {
                             | PaletteCommandId::OpenInbox
                             | PaletteCommandId::OpenSettings
                             | PaletteCommandId::OpenShortcuts
-                            | PaletteCommandId::SwitchProject
                     )
                 )
         }));
