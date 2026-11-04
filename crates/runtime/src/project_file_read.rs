@@ -60,9 +60,16 @@ impl Runtime {
             .map_err(project_read_worker_failure);
         }
         let read_path = relative.clone();
-        let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
-            .await
-            .map_err(project_read_worker_failure)??;
+        let read_cancellation = cancellation.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            read_project_text_or_first_page(&root, &read_path, &read_cancellation)
+        })
+        .await
+        .map_err(project_read_worker_failure)??;
+        let text = match result {
+            DefaultProjectRead::Full(text) => text,
+            DefaultProjectRead::Page(outcome) => return Ok(outcome),
+        };
         crate::project_edit::record_read(
             self,
             project,
@@ -76,6 +83,25 @@ impl Runtime {
             content: vec![ContentBlock::Text { text }],
         })
     }
+}
+
+enum DefaultProjectRead {
+    Full(String),
+    Page(ToolOutcome),
+}
+
+fn read_project_text_or_first_page(
+    root: &Path,
+    relative: &ProjectRelativePath,
+    cancellation: &CancellationToken,
+) -> Result<DefaultProjectRead, RuntimeError> {
+    let file = open_project_file(root, relative)?;
+    if file.metadata().map_err(project_read_cause)?.len() > MAX_PROJECT_FILE_BYTES as u64 {
+        let outcome = paging::read(root, relative, &paging::Request::first_page(), cancellation)
+            .unwrap_or_else(|error| error.outcome());
+        return Ok(DefaultProjectRead::Page(outcome));
+    }
+    read_project_text(root, relative).map(DefaultProjectRead::Full)
 }
 
 pub(super) fn read_project_text(
