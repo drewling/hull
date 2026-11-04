@@ -45,7 +45,7 @@ impl AuthProvider {
         match value {
             "openai" => Ok(Self::OpenAi),
             "anthropic" => Ok(Self::Anthropic),
-            _ => Err(AuthError::UnsupportedProvider),
+            _ => Err(AuthError::UnsupportedProvider(value.to_owned())),
         }
     }
 
@@ -137,6 +137,7 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
         .as_slice()
     {
         ["auth", "status"] => Ok(AuthCommand::Status),
+        ["auth", "login"] => Err(AuthError::MissingProvider { command: "login" }),
         ["auth", "login", provider] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
             route: None,
@@ -145,6 +146,7 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
             provider: AuthProvider::parse(provider)?,
             route: Some((*route).to_owned()),
         }),
+        ["auth", "logout"] => Err(AuthError::MissingProvider { command: "logout" }),
         ["auth", "logout", provider] => Ok(AuthCommand::Logout {
             provider: AuthProvider::parse(provider)?,
             route: None,
@@ -153,14 +155,20 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
             provider: AuthProvider::parse(provider)?,
             route: Some((*route).to_owned()),
         }),
-        _ => Err(AuthError::UnsupportedProvider),
+        _ => Err(AuthError::Usage),
     }
 }
 
 #[derive(Debug, Error)]
 pub enum AuthError {
-    #[error("unsupported provider; choose openai or anthropic")]
-    UnsupportedProvider,
+    #[error(
+        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status"
+    )]
+    Usage,
+    #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
+    MissingProvider { command: &'static str },
+    #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
+    UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
@@ -864,8 +872,39 @@ mod tests {
         );
         assert!(matches!(
             AuthProvider::parse("other"),
-            Err(AuthError::UnsupportedProvider)
+            Err(AuthError::UnsupportedProvider(provider)) if provider == "other"
         ));
+    }
+
+    #[test]
+    fn auth_parser_explains_usage_and_missing_provider() {
+        let usage = parse_args(&["auth".into()]).unwrap_err();
+        assert_eq!(
+            usage.to_string(),
+            "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status"
+        );
+        assert!(crate::cli::is_usage_error(&usage.to_string()));
+
+        let missing = parse_args(&["auth".into(), "login".into()]).unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "missing provider for `hull auth login`; choose `openai` or `anthropic`"
+        );
+        assert!(crate::cli::is_usage_error(&missing.to_string()));
+
+        let missing_logout = parse_args(&["auth".into(), "logout".into()]).unwrap_err();
+        assert_eq!(
+            missing_logout.to_string(),
+            "missing provider for `hull auth logout`; choose `openai` or `anthropic`"
+        );
+
+        let unsupported =
+            parse_args(&["auth".into(), "login".into(), "unknown".into()]).unwrap_err();
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported provider 'unknown'; choose 'openai' or 'anthropic'"
+        );
+        assert!(!crate::cli::is_usage_error(&unsupported.to_string()));
     }
 
     #[tokio::test]

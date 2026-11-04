@@ -438,7 +438,7 @@ impl AppShell {
         }
         empty_state(
             "Routines unavailable",
-            "Connect to Runtime to view project routines.",
+            "Connect Hull to view project routines.",
             theme,
         )
         .into_any_element()
@@ -484,7 +484,7 @@ impl AppShell {
                 || {
                     empty_state(
                         "Hull conversation unavailable",
-                        "Connect to Runtime to open the host conversation.",
+                        "Connect Hull to open the conversation.",
                         theme,
                     )
                     .into_any_element()
@@ -588,7 +588,7 @@ impl AppShell {
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(loading_state("Connecting to Runtime…", theme))
+            .child(loading_state("Connecting to Hull…", theme))
             .child(
                 div().flex().child(
                     Button::new("inbox-runtime-open-settings")
@@ -621,7 +621,7 @@ impl AppShell {
             .gap(px(spacing::SM))
             .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
-                "Runtime could not start",
+                "Hull could not start",
                 retry_disabled,
                 move |_, _, app| {
                     let _ = shell.update(app, super::AppShell::retry_runtime_host);
@@ -759,7 +759,7 @@ fn render_user_model_content(
         || {
             empty_state(
                 "What Hull has learned unavailable",
-                "Connect to Runtime to inspect the user model.",
+                "Connect Hull to see what it has learned.",
                 theme,
             )
             .into_any_element()

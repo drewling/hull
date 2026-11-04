@@ -126,7 +126,6 @@ impl WorkStartError {
             match error {
                 RuntimeError::Store(_) => "Store",
                 RuntimeError::Provider(_) => "Provider",
-                RuntimeError::BlockedRunRequiresSafeResume => "BlockedRunRequiresSafeResume",
                 RuntimeError::DispatchCertaintyPersistFailed(_) => "DispatchCertaintyPersistFailed",
                 RuntimeError::SavedPlanRefreshFailed(_) => "SavedPlanRefreshFailed",
                 RuntimeError::ProviderRoutePreflight(_) => "ProviderRoutePreflight",

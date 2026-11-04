@@ -199,7 +199,7 @@ struct Endpoints {
 impl Endpoints {
     fn production() -> Self {
         Self {
-            // These are checked-in production URL literals, not project or user configuration.
+            // Fixed, checked-in URL literals, not user configuration. Invalid literals are programmer errors.
             authorization: Url::parse(AUTHORIZATION_URL).expect("valid authorization endpoint"),
             token: Url::parse(TOKEN_URL).expect("valid token endpoint"),
         }

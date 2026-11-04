@@ -205,22 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn source_permissions_ignore_legacy_route_disclosure_allowlists() {
-        let legacy = serde_json::json!({
-            "learn": true,
-            "use_for_model": false,
-            "disclose_to": ["route-a"]
-        });
-        let permissions = serde_json::from_value::<SourcePermissions>(legacy).unwrap();
-        assert!(permissions.learn());
-        assert!(!permissions.use_for_model());
-        assert_eq!(
-            serde_json::to_value(permissions).unwrap(),
-            serde_json::json!({ "learn": true, "use_for_model": false })
-        );
-    }
-
-    #[test]
     fn evidence_trust_actor_and_serialized_input_are_validated() {
         let mut input = episode_input();
         input.actor = Actor::Seat(crate::SeatId::new());

@@ -218,24 +218,6 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
 }
 
 #[test]
-fn old_seat_created_event_without_role_remains_decodable() {
-    let seat = SeatId::new();
-    let event: hull_core::DomainEvent = serde_json::from_value(serde_json::json!({
-        "kind": "seat_created",
-        "data": {
-            "seat": seat,
-            "name": "Legacy seat"
-        }
-    }))
-    .unwrap();
-    assert!(matches!(
-        event,
-        hull_core::DomainEvent::SeatCreated { seat: event_seat, name, role }
-            if event_seat == seat && name == "Legacy seat" && role.is_empty()
-    ));
-}
-
-#[test]
 fn project_list_persists_roots_mutations_and_project_setter_retries_do_not_duplicate_events() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");

@@ -55,7 +55,7 @@ impl Notices {
     }
     pub fn banner(&self) -> Option<&'static str> {
         self.disconnected
-            .then_some("Runtime disconnected. Answers are disabled until reconnect.")
+            .then_some("Hull is disconnected. Answers are disabled until it reconnects.")
     }
 }
 #[cfg(test)]

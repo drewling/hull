@@ -2,6 +2,8 @@ use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
 use gpui_component::kbd::Kbd;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+const MAX_KEYMAP_CHORD_CHARS: usize = 64;
+
 gpui::actions!(hull_keymap, [OpenSettings]);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -252,7 +254,12 @@ impl KeymapState {
             Ok(overrides) => {
                 state.overrides = overrides
                     .into_iter()
-                    .filter(|(key, _)| ACTION_BINDINGS.iter().any(|item| item.id.key() == key))
+                    .filter(|(key, chord)| {
+                        ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
+                            && chord
+                                .as_ref()
+                                .is_none_or(|chord| chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS)
+                    })
                     .collect();
             }
             Err(error) => state.file_error_line = Some(error.line()),
@@ -276,6 +283,11 @@ impl KeymapState {
                 .map_err(|_| "That key combination cannot be used".to_owned())?;
             if inbox_local_key_conflict(id, &parsed_chord) {
                 return Err("Inbox choice and navigation keys are reserved".to_owned());
+            }
+            if text_edit_chord(&parsed_chord) {
+                return Err(
+                    "Reserved for text editing (select all, copy, paste, cut, undo)".to_owned(),
+                );
             }
             if let Some(conflict) = self.conflicting_action(id, &parsed_chord) {
                 let conflict = binding(conflict).map_or("Unknown action", |item| item.label);
@@ -366,6 +378,14 @@ impl KeymapState {
         self.file_error_line = None;
         Ok(())
     }
+}
+
+fn text_edit_chord(chord: &Keystroke) -> bool {
+    let modifiers = &chord.modifiers;
+    (modifiers.platform || modifiers.control)
+        && !modifiers.alt
+        && !modifiers.shift
+        && matches!(chord.key.as_str(), "a" | "c" | "v" | "x" | "z")
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
@@ -535,6 +555,26 @@ mod tests {
     }
 
     #[test]
+    fn loading_ignores_overlong_chords_and_preserves_other_overrides() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"open_settings":"{}","toggle_sidebar":"secondary-b","open_project_folder":null}}"#,
+                "a".repeat(MAX_KEYMAP_CHORD_CHARS + 1)
+            ),
+        )
+        .expect("write keymap overrides");
+
+        let state = KeymapState::load_from_path(path);
+
+        assert_eq!(state.chord(ActionId::OpenSettings), Some("secondary-,"));
+        assert_eq!(state.chord(ActionId::ToggleSidebar), Some("secondary-b"));
+        assert_eq!(state.chord(ActionId::OpenProjectFolder), None);
+    }
+
+    #[test]
     fn switch_project_scope_discloses_new_work_exclusion_and_stays_global_for_conflicts() {
         assert_eq!(
             binding(ActionId::SwitchProject).map(|binding| binding.context),
@@ -701,6 +741,24 @@ mod tests {
         assert_eq!(state.chord(ActionId::ToggleSidebar), None);
         let loaded = KeymapState::load_from_path(path);
         assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
+    }
+
+    #[test]
+    fn recording_refuses_text_editing_chords() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+        for chord in ["secondary-a", "secondary-c", "secondary-z", "ctrl-v"] {
+            assert!(
+                state
+                    .set(ActionId::OpenSettings, Some(chord.to_owned()))
+                    .is_err()
+            );
+        }
+        assert!(
+            state
+                .set(ActionId::OpenSettings, Some("secondary-shift-z".to_owned()))
+                .is_ok()
+        );
     }
 
     #[test]

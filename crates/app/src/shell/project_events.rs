@@ -721,7 +721,7 @@ mod tests {
                 state
             }));
         }
-        for state in [RunState::Running, RunState::Blocked, RunState::Interrupted] {
+        for state in [RunState::Running, RunState::Interrupted] {
             assert!(!run_terminal_event(&DomainEvent::RunTransitioned {
                 run,
                 state
