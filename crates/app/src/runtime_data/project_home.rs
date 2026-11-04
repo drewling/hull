@@ -8,10 +8,7 @@ use super::{
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_runtime::{
-    ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot,
-    ProjectRecentlyDoneSnapshot, WorkSnapshot,
-};
+use hull_runtime::{ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,7 +22,6 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
-    pub recently_done: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     /// False when the Store root or filesystem health could not be conclusively observed.
     pub folder_health_confirmed: bool,
@@ -43,29 +39,6 @@ pub(crate) struct ProjectHomeTodo {
 }
 
 impl RuntimeProjectData {
-    /// Reads the durable work record through Runtime for an opened Recently done detail.
-    pub async fn work_snapshot(
-        &self,
-        task: hull_core::TaskId,
-    ) -> Result<WorkSnapshot, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .work_snapshot(project, task, 100)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(super::map_join_error)?
-    }
-
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
     pub async fn load_project_home(
@@ -284,12 +257,6 @@ async fn load_project_home_sources(
             Err(_) => runtime.project_active_work_snapshot(project).await,
         }
     };
-    let recently_done = async {
-        runtime
-            .project_recently_done(project)
-            .await
-            .map_err(ProjectLoadError::from)
-    };
     let lead_designation = runtime.project_lead_designation(project);
     let todo_plans = async {
         match &seat_view {
@@ -302,14 +269,13 @@ async fn load_project_home_sources(
             Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
     };
-    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans, recently_done) = tokio::join!(
+    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans) = tokio::join!(
         roster,
         mission_tree,
         active_work,
         lead_designation,
         needs_you,
-        todo_plans,
-        recently_done
+        todo_plans
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
@@ -344,7 +310,6 @@ async fn load_project_home_sources(
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
-        recently_done,
         folder_issue,
         folder_health_confirmed,
         legacy_rootless_fallback_path,
@@ -388,7 +353,6 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
-            recently_done: Err(ProjectLoadError::Busy),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -408,7 +372,6 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
-            recently_done: Err(ProjectLoadError::ExecutorStopped),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -428,7 +391,6 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            recently_done: Err(ProjectLoadError::TaskFailed(error)),
             folder_issue: None,
             folder_health_confirmed: false,
             legacy_rootless_fallback_path: None,
@@ -626,12 +588,6 @@ mod tests {
         assert_eq!(active_work.project, data.project());
         assert_eq!(active_work.items, Vec::new());
         assert!(!active_work.has_more);
-        let recently_done = outcome
-            .recently_done
-            .expect("Recently done projection loads");
-        assert_eq!(recently_done.project, data.project());
-        assert_eq!(recently_done.items.len(), 0);
-        assert!(!recently_done.has_more);
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
         assert!(matches!(missions.missions.as_slice(), []));
