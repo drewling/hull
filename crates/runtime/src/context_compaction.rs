@@ -372,9 +372,9 @@ pub(super) fn complete_projection(
         .iter()
         .position(|message| {
             current_transcript_ids.contains(&message.id())
-                || message.covered_up_to().is_some_and(|covered_up_to| {
-                    current_transcript_ids.contains(&covered_up_to)
-                })
+                || message
+                    .covered_up_to()
+                    .is_some_and(|covered_up_to| current_transcript_ids.contains(&covered_up_to))
         })
         .unwrap_or(history.len());
     messages.extend(history[..current_history_start].iter().cloned());
