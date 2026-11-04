@@ -491,6 +491,7 @@ impl Provider for OpenAiAdapter {
                         ProviderError::Authentication => ProviderError::HttpResponse {
                             status,
                             error_type: "authentication_error",
+                            message: crate::SafeProviderHttpErrorMessage::default(),
                             source: Box::new(ProviderError::Authentication),
                         },
                         other => other,

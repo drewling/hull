@@ -933,7 +933,10 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
     ] {
         let body = serde_json::json!({
             "type": "error",
-            "error": { "type": wire_error_type, "message": "sensitive provider response" }
+            "error": {
+                "type": wire_error_type,
+                "message": "messages.0.content.0.type: Extra inputs are not permitted; api_key=sk-ant-secret"
+            }
         })
         .to_string();
         let (endpoint, captured, server) = fixture(status_line, body, retry_after);
@@ -958,6 +961,7 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
             status: response_status,
             error_type,
             source,
+            ..
         } = &error
         else {
             panic!("expected HTTP diagnostic metadata");
@@ -968,8 +972,18 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         assert_eq!(**source, expected);
         assert_eq!(error.failure_kind(), expected_failure_kind);
         let rendered = format!("{error:?} {error}");
+        assert!(rendered.contains(wire_error_type));
+        assert!(rendered.contains("messages.0.content.0.type: extra inputs are not permitted"));
         assert!(!rendered.contains("test-key"));
-        assert!(!rendered.contains("sensitive provider response"));
+        assert!(!rendered.contains("sk-ant-secret"));
+        assert!(!rendered.contains("api_key"));
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            let rendered_source = cause.to_string();
+            assert!(!rendered_source.contains("sk-ant-secret"));
+            assert!(!rendered_source.contains("api_key"));
+            source = std::error::Error::source(cause);
+        }
     }
 }
 
@@ -1037,6 +1051,7 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
             status: 401,
             error_type: "authentication_error",
             source,
+            ..
         } if **source == ProviderError::Authentication
     ));
     assert_eq!(error.failure_kind(), crate::FailureKind::Authentication);
