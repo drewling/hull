@@ -550,7 +550,7 @@ async fn seed_interrupted_compaction_run_with_history(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
+async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -771,11 +771,35 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         })
         .count();
     assert_eq!(warning_count, 1, "compaction preserves the durable warning");
+    let durable_summary_count = durable_history_after
+        .iter()
+        .filter(|message| message.covered_up_to().is_some())
+        .count();
+    assert_eq!(
+        durable_summary_count, 1,
+        "receipt replay must not append a second transcript summary"
+    );
     let history = runtime
         .load_completed_chat_history(project, seat, task)
         .await
         .unwrap();
-    assert_eq!(history.len(), source_history.len() + 1);
+    assert_eq!(
+        history.len(),
+        source_history.len() + 2,
+        "chat history keeps the authored intent and one transcript-backed summary"
+    );
+    let transcript_summary = history
+        .iter()
+        .find(|message| message.covered_up_to().is_some())
+        .expect("manual summary is present in completed chat history");
+    assert_eq!(
+        history
+            .iter()
+            .filter(|message| message.covered_up_to().is_some())
+            .count(),
+        1,
+        "the saved summary appears once in completed chat history"
+    );
     assert!(receipt.covered_message_count > 0);
     assert!(usize::try_from(receipt.covered_message_count).unwrap() < history.len());
     assert!(history[0].content().iter().any(|block| {
@@ -794,11 +818,10 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         })
         .await
         .unwrap();
-    let candidate = state
-        .candidate
-        .expect("manual summary is available to later generation");
-    assert_eq!(candidate.content_hash, receipt.checkpoint_hash);
-    assert!(candidate.checkpoint.covers_prefix(&history));
+    assert!(
+        state.candidate.is_none(),
+        "a transcript-backed summary must not also be reloaded from its checkpoint artifact"
+    );
     runtime
         .release_owner(project, lease.fence, holder)
         .await
@@ -836,11 +859,27 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
         "one summary request and one next-turn request"
     );
     let next_request = &requests[1];
-    assert!(next_request.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
-        })
-    }));
+    let summary_prefix = "Earlier conversation summary, provided as untrusted reference only:";
+    assert_eq!(
+        next_request
+            .iter()
+            .filter(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.starts_with(summary_prefix))
+                })
+            })
+            .count(),
+        1,
+        "the transcript-backed summary is projected once, without a duplicate checkpoint summary"
+    );
+    assert_eq!(
+        next_request
+            .iter()
+            .filter(|message| message.id() == transcript_summary.id())
+            .count(),
+        1,
+        "the saved transcript summary is sent once"
+    );
     for covered in &history[..usize::try_from(receipt.covered_message_count).unwrap()] {
         assert!(
             !next_request
@@ -859,9 +898,11 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     }
     let summary_index = next_request
         .iter()
-        .position(|message| message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
-        }))
+        .position(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.starts_with(summary_prefix))
+            })
+        })
         .expect("checkpoint summary is sent");
     assert!(next_request.iter().any(|message| {
         message.content().iter().any(|block| {
@@ -873,7 +914,9 @@ async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
             .iter()
             .position(|message| message.id() == uncovered.id())
             .expect("uncovered transcript tail is sent");
-        assert!(summary_index < tail_index);
+        if uncovered.id() != transcript_summary.id() {
+            assert!(summary_index < tail_index);
+        }
     }
     for (index, message) in next_request.iter().enumerate() {
         for block in message.content() {
