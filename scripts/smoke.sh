@@ -12,6 +12,7 @@ echo "{\"mcpServers\":{\"fx\":{\"command\":\"python3\",\"args\":[\"$PWD/crates/m
 export HULL_DATA_DIR=$D/data MCP_CALL_LOG=$D/mcp.log MCP_EXIT_MARKER=$D/mcp.exit; cd $R
 FAIL=0; run() { timeout 120 $H -p "$1" 2>&1; }
 check() { if echo "$2" | grep -q "$3"; then echo "PASS $1"; else echo "FAIL $1: $(echo "$2" | tail -2 | cut -c1-160)"; FAIL=1; fi; }
+check_send() { if output=$(run "$2") && echo "$output" | grep -q "$3"; then echo "PASS $1"; else echo "FAIL $1: $(echo "$output" | tail -2 | cut -c1-160)"; FAIL=1; fi; }
 check skill "$(run 'Write a two line poem about the sea, following the house style skill.')" SKILL-STYLE-4417
 check command "$(run '/ping hello')" COMMAND-OK-9921
 check hook-block "$(run 'Run the shell command: echo smoke-block > x.txt. Then say what the tool result said.')" BLOCKED-7731
@@ -24,4 +25,6 @@ S=$($H seats | grep '"seat":' | head -1 | sed 's/.*: "\(.*\)".*/\1/'); $H seat $
 run 'Use project.ask_user to ask: red or blue? Options red and blue. Then wait.' > /dev/null
 I=$($H inbox | jq -r '.decisions[0].request.id'); O=$($H inbox | jq -r '.decisions[0].request.response_options[0].id')
 check ask_user "$($H inbox answer $I $O 2>&1)" '.'
+check_send second-send-first 'Reply with only SECOND-SEND-FIRST-4417.' SECOND-SEND-FIRST-4417
+check_send second-send-second 'Reply with only SECOND-SEND-SECOND-4417.' SECOND-SEND-SECOND-4417
 rm -rf "$D"; exit $FAIL
