@@ -19,7 +19,7 @@ For example, a project `hooks.json` can contain:
       {
         "matcher": "project.write_file",
         "hooks": [
-          { "type": "command", "command": "./scripts/check-write.sh", "timeout": 30 }
+          { "type": "command", "command": "printf '%s\\n' 'project.write_file hook ran'", "timeout": 30 }
         ]
       }
     ]
