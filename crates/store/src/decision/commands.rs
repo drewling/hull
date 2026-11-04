@@ -152,6 +152,7 @@ impl Store {
                     run: input.run,
                     attempt: input.attempt,
                     state: AttemptState::Interrupted,
+                    failure_detail: None,
                 },
             )?;
 

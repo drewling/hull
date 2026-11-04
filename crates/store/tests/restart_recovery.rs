@@ -152,6 +152,7 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             run: event_run,
             attempt: event_attempt,
             state: AttemptState::Interrupted,
+            ..
         } if event_run == run && event_attempt == first_attempt
     )));
     assert!(events.events.iter().any(|event| matches!(
@@ -165,6 +166,7 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             run: event_run,
             attempt: event_attempt,
             state: hull_core::AttemptState::Running,
+            failure_detail: None,
         } if event_run == run && event_attempt == retry_attempt
     )));
     let resumed_run_position = events
@@ -188,6 +190,7 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
                     run: event_run,
                     attempt: event_attempt,
                     state: AttemptState::Running,
+                    ..
                 } if event_run == run && event_attempt == retry_attempt
             )
         })
