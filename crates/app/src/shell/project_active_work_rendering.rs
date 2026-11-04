@@ -20,19 +20,19 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Loading => {
             project_home_loading_section("Active work", theme).into_any_element()
         }
-        ProjectHomeSection::Failed(error) => {
-            project_home_error_section("Active work", error, theme, shell).into_any_element()
+        ProjectHomeSection::Failed(_) => {
+            project_home_error_section("Active work", theme, shell).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
-                "Active work",
+                active_work_heading(snapshot.items.len(), snapshot.has_more),
                 project_home_active_work_empty(theme, shell),
                 theme,
             )
             .into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => project_home_section(
-            "Active work",
+            active_work_heading(snapshot.items.len(), snapshot.has_more),
             project_home_active_work_rows(snapshot, model, theme),
             theme,
         )
@@ -56,21 +56,21 @@ fn project_home_active_work_rows(
     for (index, item) in snapshot.items.iter().enumerate() {
         list = list.child(project_home_active_work_row(index, item, model, theme));
     }
-    let mut content = div()
+    let content = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
         .child(list);
-    if snapshot.has_more {
-        content = content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("More active work is not shown here."),
-        );
-    }
     content
+}
+
+fn active_work_heading(item_count: usize, has_more: bool) -> String {
+    if has_more {
+        "Active work".to_owned()
+    } else {
+        format!("Active work · {item_count}")
+    }
 }
 
 fn project_home_active_work_row(
@@ -292,6 +292,18 @@ fn active_work_status_label(
         return "Pending";
     }
     "Status unknown"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::active_work_heading;
+
+    #[test]
+    fn active_work_count_is_shown_only_when_the_result_is_complete() {
+        assert_eq!(active_work_heading(3, false), "Active work · 3");
+        assert_eq!(active_work_heading(3, true), "Active work");
+        assert_eq!(active_work_heading(0, false), "Active work · 0");
+    }
 }
 
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
