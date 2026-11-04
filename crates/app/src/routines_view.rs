@@ -50,6 +50,8 @@ use crate::{
 };
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
+const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
+const ROUTINES_WINDOW_SIDE_GUTTER: f32 = 48.;
 
 pub(crate) fn is_routine_revision_conflict(error: &ProjectCommandError) -> bool {
     matches!(error, ProjectCommandError::Runtime(error) if error.is_revision_conflict())
