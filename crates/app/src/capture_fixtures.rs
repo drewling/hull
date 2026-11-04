@@ -9,19 +9,6 @@ pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
     fixture_snapshot_from_seats(screen, seats)
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_snapshot_with_seat_count(
-    screen: AppScreen,
-    seat_count: usize,
-) -> AppSnapshot {
-    let seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
-        fixture_seats(seat_count)
-    } else {
-        Vec::new()
-    };
-    fixture_snapshot_from_seats(screen, seats)
-}
-
 fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> AppSnapshot {
     if screen == AppScreen::Disconnected {
         for seat in &mut seats {
@@ -42,11 +29,6 @@ fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> Ap
         },
         seats,
     }
-}
-
-#[cfg(test)]
-fn fixture_seats(count: usize) -> Vec<AppSeat> {
-    realistic_fixture_seats().into_iter().take(count).collect()
 }
 
 fn realistic_fixture_seats() -> Vec<AppSeat> {
