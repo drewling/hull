@@ -2552,11 +2552,17 @@ fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
 fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
     append_content(&mut parts, message.content());
-    if parts.is_empty() {
+    let text = if parts.is_empty() {
         "No text content".to_owned()
     } else {
         parts.join("\n")
+    };
+    if message.role() == Role::System
+        && let Some(display_copy) = hull_runtime::session_start_context_display_copy(&text)
+    {
+        return display_copy;
     }
+    text
 }
 
 fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
@@ -2707,6 +2713,28 @@ pub(crate) mod tests {
             message_text(&message),
             "first line\nsecond line\nImage attachment"
         );
+    }
+
+    #[test]
+    fn session_start_context_is_redacted_only_in_the_transcript_display_copy() {
+        let context =
+            "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line";
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: context.to_owned(),
+            }],
+        );
+
+        assert_eq!(
+            message_text(&message),
+            "Context from SessionStart hooks:\n[redacted sensitive hook output]\nKeep this line"
+        );
+        assert!(matches!(
+            &message.content()[0],
+            ContentBlock::Text { text } if text == context
+        ));
     }
 
     #[test]
