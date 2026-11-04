@@ -2,8 +2,8 @@ use super::*;
 use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
-    ContentHash, EffectId, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
-    QueueItemCloseReason, Role, ToolCallId, ToolOutcome, ToolResult, ToolSchema,
+    ContentHash, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
+    QueueItemCloseReason, Role, ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
@@ -50,8 +50,6 @@ mod cli_task_input;
 mod context_compaction_runtime;
 #[path = "tests/contextual_handoff.rs"]
 mod contextual_handoff;
-#[path = "tests/control_replay.rs"]
-mod control_replay;
 #[path = "tests/generation_routes.rs"]
 mod generation_routes;
 #[path = "tests/hooks.rs"]
@@ -270,11 +268,6 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
 
 struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
-}
-
-struct RetryHistoryProvider {
-    calls: Arc<AtomicUsize>,
-    saw_committed_tool_history: Arc<AtomicBool>,
 }
 
 struct ToolLoopProvider {
@@ -922,48 +915,6 @@ impl Provider for ScriptedProvider {
                     cache_write: Some(0),
                     cache_write_details: None,
                 })),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
-impl Provider for RetryHistoryProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let calls = self.calls.clone();
-        let saw_committed_tool_history = self.saw_committed_tool_history.clone();
-        Box::pin(async move {
-            let messages = request.messages();
-            let tool_call_position = messages.iter().position(|message| {
-                message
-                    .content()
-                    .iter()
-                    .any(|block| matches!(block, ContentBlock::ToolCall(_)))
-            });
-            let tool_result_position = messages.iter().position(|message| {
-                message
-                    .content()
-                    .iter()
-                    .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-            });
-            saw_committed_tool_history.store(
-                matches!(
-                    (tool_call_position, tool_result_position),
-                    (Some(call), Some(result)) if call < result
-                ),
-                Ordering::SeqCst,
-            );
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta("retry completed".to_owned())),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
