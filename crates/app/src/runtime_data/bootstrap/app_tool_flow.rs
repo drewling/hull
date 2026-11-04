@@ -88,6 +88,38 @@ struct AppToolFlowProvider {
     observed_nudges: Arc<Mutex<Vec<String>>>,
 }
 
+struct ParallelSeatProvider {
+    calls: AtomicUsize,
+}
+
+impl Provider for ParallelSeatProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let turn = self.calls.fetch_add(1, Ordering::SeqCst);
+        let events = if turn == 0 {
+            tool_events(
+                turn,
+                vec![("shell", json!({"action": "run", "command": "sleep 12"}))],
+            )
+        } else {
+            vec![
+                Ok(ProviderEvent::TextDelta("Second seat started".into())),
+                Ok(ProviderEvent::Completed),
+            ]
+        };
+        Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
+    }
+}
+
 impl Provider for AppToolFlowProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming, Capability::ToolCalls]
@@ -469,6 +501,165 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             "transcript missing {expected}"
         );
     }
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One regression scenario exercises app dispatch and cross-seat Runtime admission with a local fake shell task."
+)]
+async fn different_seats_start_while_a_long_shell_tool_is_running() {
+    let temp = tempfile::tempdir().unwrap();
+    let project_root = temp.path().join("project");
+    let data_dir = temp.path().join("data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    let project = ProjectId::new();
+    let seat_a = SeatId::new();
+    let seat_b = SeatId::new();
+    let route_id = RouteId::from("parallel-seat-route");
+    let provider_id = ProviderId::from("parallel-seat-provider");
+    let route = Route::new(
+        route_id.clone(),
+        provider_id.clone(),
+        "https://example.invalid",
+        "fixture-model",
+        Some(CredentialRef::from("fixture-credential")),
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([
+                Capability::Streaming,
+                Capability::ToolCalls,
+            ]),
+        },
+    );
+    let store = Store::open(temp.path().join("store.sqlite")).unwrap();
+    let runtime = Runtime::new_with_tools(
+        store.clone(),
+        temp.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Parallel seat fake provider".into(),
+            adapter: Arc::new(ParallelSeatProvider {
+                calls: AtomicUsize::new(0),
+            }),
+        }],
+        host_tool_registrations(project, &project_root, &data_dir),
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Parallel seat test".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    for (seat, name, role) in [(seat_a, "Seat A", "lead"), (seat_b, "Seat B", "worker")] {
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: name.to_owned(),
+                role: role.to_owned(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let mut data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        tokio::runtime::Handle::current(),
+        project,
+        "Parallel seat test",
+    );
+    data.route_settings = HostProviderRouteSettings {
+        default_route: Some(route_id.clone()),
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("routes/parallel-seat.toml").unwrap(),
+            ContentHash::sha256(b"parallel seat route"),
+        )),
+        request_defaults: Vec::new(),
+        configured_routes: vec![route_id.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route_id,
+            provider_id: "parallel-seat-provider".into(),
+            model: "fixture-model".into(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            has_credential_metadata: true,
+        }],
+    };
+    runtime
+        .set_initial_host_provider_route_settings(data.route_settings.clone())
+        .unwrap();
+
+    let make_plan = |seat: SeatId, text: &str| {
+        let task = TaskId::new();
+        WorkStartPlan {
+            create: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: text.into(),
+                outcome: text.into(),
+                done_condition: "The task completes".into(),
+                first_obligation: QueueItemId::new(),
+                owner: seat,
+                source_revision: None,
+            },
+            seat_request_id: CommandId::new(),
+            explicit_seat: Some(seat),
+            authored_message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text: text.into() }],
+            ),
+            pin_command: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            generate_command: CommandId::new(),
+        }
+    };
+
+    let mut started_a = data
+        .start_work(make_plan(seat_a, "Run the long shell fixture"))
+        .await
+        .unwrap();
+    let activity = started_a
+        .tool_activity
+        .as_mut()
+        .expect("the first run has a tool activity subscription");
+    let receiver = activity.receiver_mut();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while receiver.borrow().phase != hull_runtime::ToolActivityPhase::Active {
+            receiver
+                .changed()
+                .await
+                .expect("tool activity remains open");
+        }
+    })
+    .await
+    .expect("seat A's shell tool becomes active");
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+    let started_b = data
+        .start_work(make_plan(seat_b, "Start independent work"))
+        .await
+        .unwrap_or_else(|error| {
+            panic!(
+                "seat B must start while seat A's shell tool is active; RuntimeError variant: {}",
+                error.runtime_error_variant()
+            )
+        });
+    started_b.completion.await.unwrap().unwrap();
+    started_a.completion.await.unwrap().unwrap();
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
