@@ -533,7 +533,6 @@ mod tests {
         BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeUnavailableReason,
         GeneratePayloadHashV1, ResumeBlockedGenerateInput, Store, StoreError,
     };
-    use crate::ProjectOperationPermit;
     use hull_core::{
         AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, OwnerFence,
         ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
@@ -544,7 +543,6 @@ mod tests {
 
     struct RunningRun {
         directory: TempDir,
-        operation: ProjectOperationPermit,
         store: Store,
         seat: SeatId,
         run: RunId,
@@ -582,14 +580,12 @@ mod tests {
                 seat,
             )
             .unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
+                project,
                 seat,
                 "blocked-run-safety-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -608,7 +604,6 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
-                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -628,24 +623,15 @@ mod tests {
                     attempt,
                     route.clone(),
                     fence,
-                    &operation_ref,
                 )
                 .unwrap();
         } else {
             store
-                .start_attempt(
-                    command_id,
-                    run,
-                    attempt,
-                    route.clone(),
-                    fence,
-                    &operation_ref,
-                )
+                .start_attempt(command_id, run, attempt, route.clone(), fence)
                 .unwrap();
         }
         RunningRun {
             directory,
-            operation,
             store,
             seat,
             run,
@@ -679,7 +665,6 @@ mod tests {
     }
 
     fn interrupt_for_retry(running: &RunningRun) {
-        let operation = running.operation.as_ref();
         running
             .store
             .transition_attempt(
@@ -688,7 +673,6 @@ mod tests {
                 running.attempt,
                 AttemptState::Interrupted,
                 running.fence,
-                &operation,
             )
             .unwrap();
         running
@@ -698,7 +682,6 @@ mod tests {
                 running.run,
                 RunState::Interrupted,
                 running.fence,
-                &operation,
             )
             .unwrap();
     }
@@ -707,7 +690,6 @@ mod tests {
     fn attempt_receipts_replay_only_in_their_own_protocol() {
         for tracked in [false, true] {
             let running = running_run(tracked);
-            let operation = running.operation.as_ref();
             let replay = if tracked {
                 running.store.start_attempt_with_dispatch_tracking(
                     running.start_command,
@@ -715,7 +697,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             } else {
                 running.store.start_attempt(
@@ -724,7 +705,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             }
             .unwrap();
@@ -735,7 +715,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             } else {
                 running.store.start_attempt(
@@ -744,7 +723,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             }
             .unwrap();
@@ -756,7 +734,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             } else {
                 running.store.start_attempt_with_dispatch_tracking(
@@ -765,7 +742,6 @@ mod tests {
                     running.attempt,
                     running.route.clone(),
                     running.fence,
-                    &operation,
                 )
             };
             assert!(matches!(
@@ -780,7 +756,6 @@ mod tests {
         for tracked in [false, true] {
             let running = running_run(false);
             interrupt_for_retry(&running);
-            let operation = running.operation.as_ref();
             let command_id = CommandId::new();
             let attempt = AttemptId::new();
             let payload = GeneratePayloadHashV1(ContentHash::sha256(b"same Generate payload"));
@@ -795,7 +770,6 @@ mod tests {
                             attempt,
                             &running.route,
                             running.fence,
-                            &operation,
                         )
                 } else {
                     running.store.admit_interrupted_generate(
@@ -805,7 +779,6 @@ mod tests {
                         attempt,
                         &running.route,
                         running.fence,
-                        &operation,
                     )
                 }
             };
@@ -841,7 +814,6 @@ mod tests {
                     attempt,
                     &running.route,
                     running.fence,
-                    &operation,
                 )
             } else {
                 running
@@ -853,7 +825,6 @@ mod tests {
                         attempt,
                         &running.route,
                         running.fence,
-                        &operation,
                     )
             };
             assert!(matches!(
@@ -928,7 +899,6 @@ mod tests {
     }
 
     fn assert_generic_retry_is_rejected(running: &RunningRun, payload: &GeneratePayloadHashV1) {
-        let operation = running.operation.as_ref();
         assert!(matches!(
             running.store.admit_interrupted_generate(
                 CommandId::new(),
@@ -937,7 +907,6 @@ mod tests {
                 AttemptId::new(),
                 &running.route,
                 running.fence,
-                &operation,
             ),
             Err(StoreError::InvalidTransition)
         ));
@@ -986,7 +955,6 @@ mod tests {
         let database = running.directory.path().join("hull.sqlite3");
         let RunningRun {
             directory: _directory,
-            operation,
             store,
             run,
             attempt,
@@ -1056,7 +1024,6 @@ mod tests {
     #[test]
     fn tracked_replay_cannot_clear_dispatch_certainty() {
         let running = running_run(true);
-        let operation = running.operation.as_ref();
         running
             .store
             .mark_provider_dispatch_possible(
@@ -1075,7 +1042,6 @@ mod tests {
                 running.attempt,
                 running.route.clone(),
                 running.fence,
-                &operation,
             )
             .unwrap();
         let status = running
@@ -1095,7 +1061,6 @@ mod tests {
     fn safe_continuation_rejects_generic_retry_and_replays_once() {
         let running = running_run(true);
         block(&running);
-        let operation = running.operation.as_ref();
         let (transcript_records, transcript_snapshot) = running
             .store
             .context_transcripts_with_snapshot(running.run)
