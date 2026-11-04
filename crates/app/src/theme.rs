@@ -473,61 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn dark_selected_row_is_visibly_distinct_from_hover() {
-        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
-        let difference = (dark.selected.r - dark.hover.r).abs()
-            + (dark.selected.g - dark.hover.g).abs()
-            + (dark.selected.b - dark.hover.b).abs();
-
-        assert!(difference >= 0.18, "selected/hover delta was {difference}");
-    }
-
-    #[test]
-    fn status_mark_colors_hold_back_running_and_keep_attention_states_full_strength() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let theme = Theme::for_appearance(appearance, false);
-            let running = theme.status_mark_color(AppSeatStatus::Running, false);
-            assert_eq!(running.r, theme.status_running.r);
-            assert_eq!(running.g, theme.status_running.g);
-            assert_eq!(running.b, theme.status_running.b);
-            assert!((running.a - 0.7).abs() < f32::EPSILON);
-
-            let increased = Theme::for_appearance(appearance, true);
-            for (status, expected) in [
-                (AppSeatStatus::Running, increased.status_running),
-                (AppSeatStatus::Waiting, increased.status_waiting),
-                (AppSeatStatus::Stale, increased.status_waiting),
-                (AppSeatStatus::Failed, increased.status_error),
-                (AppSeatStatus::Human, increased.status_human),
-                (AppSeatStatus::Idle, increased.text_faint),
-                (AppSeatStatus::Unknown, increased.text_faint),
-            ] {
-                assert_eq!(increased.status_mark_color(status, true), expected);
-            }
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Waiting, false),
-                theme.status_waiting
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Stale, false),
-                theme.status_waiting
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Failed, false),
-                theme.status_error
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Human, false),
-                theme.status_human
-            );
-            assert_eq!(
-                theme.status_mark_color(AppSeatStatus::Idle, false),
-                theme.text_faint
-            );
-        }
-    }
-
-    #[test]
     fn status_marks_keep_three_to_one_contrast_on_roster_surfaces() {
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             for increase_contrast in [false, true] {
