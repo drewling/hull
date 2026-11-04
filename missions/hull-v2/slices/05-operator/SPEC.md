@@ -33,3 +33,7 @@ Current bounded cut (PR #1097): startup preserves work under an unexpired persis
 - [ ] OPEN: operator hires a seat and delegates. In a useful-staffing scenario, the operator creates a seat from the lead-authored prompt, delegates real work and reports the result. In ordinary operation it may decide no hire is useful and explain why, without a seat/spend cap.
 - [ ] OPEN: one real repair. The operator completes a small real repair through existing tools, verifies the resulting state and reports evidence. Do not count a planned or simulated repair.
 - [ ] OPEN: briefing shows what changed and why. Drop the cost and undo guarantees. Sidebar/return briefing gives reasons and costs; safe team/file undo, project isolation and user controls remain honest. Use normal running-app evidence and review, with no new gate.
+
+## Open follow-up
+
+- [ ] The scratch Luna-low `hi` run emitted a `project.complete_work` call that Runtime rejected. This may be the tool-name alias issue owned by core-impl, but that has not been confirmed. Keep this separate from the app-Runtime operator work and do not fix the alias here.
