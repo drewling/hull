@@ -1,6 +1,4 @@
-mod cancellation;
 mod replay;
-pub use cancellation::WorkCancellationReplayInput;
 pub use replay::WorkOutcomeReplayInput;
 
 use super::{
