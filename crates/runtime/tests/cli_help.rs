@@ -79,6 +79,22 @@ pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
 }
 
 #[test]
+fn voice_install_help_prints_subcommand_usage_without_installing_model() {
+    let root = fixture();
+    let output = command(root.path())
+        .args(["voice", "install", "--help"])
+        .output()
+        .unwrap();
+
+    let help = succeeded(&output);
+    assert!(help.starts_with("Usage: hull voice install\n"));
+    assert!(help.contains("Downloads and installs the Parakeet v3 int8 speech recognition model."));
+    assert!(help.contains("The model is licensed under CC BY 4.0."));
+    assert!(!root.path().join("data/artifacts").exists());
+    assert!(!root.path().join("data/hull.sqlite").exists());
+}
+
+#[test]
 fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     let root = fixture();
     let output = command(root.path())
