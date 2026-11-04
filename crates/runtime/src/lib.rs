@@ -701,7 +701,6 @@ struct RuntimeInner {
     #[cfg(test)]
     checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
-    checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
     #[cfg(test)]
