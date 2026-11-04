@@ -730,7 +730,7 @@ mod tests {
         let feedback = selection_outcome(
             ProviderRouteSelectionOutcome::SavedButRefreshFailed {
                 route_id: RouteId::from("anthropic_subscription_oauth"),
-                reason: "The route was saved, but the active Runtime could not refresh. Refresh settings and try again.",
+                reason: "The route was saved, but Hull could not refresh. Refresh settings and try again.",
             },
             &[],
             "Anthropic",
@@ -781,7 +781,7 @@ mod tests {
         let feedback = connect_outcome(
             ProviderConnectOutcome::ConnectedButRefreshFailed {
                 connected_route: RouteId::from("anthropic_subscription_oauth"),
-                reason: "Provider sign-in completed, but the active Runtime could not refresh. Refresh settings and retry.",
+                reason: "Provider sign-in completed, but Hull could not refresh. Refresh settings and retry.",
             },
             &[],
             "Anthropic",

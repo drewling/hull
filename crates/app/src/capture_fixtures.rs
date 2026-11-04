@@ -22,11 +22,6 @@ fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> Ap
         } else {
             Some("Hull".to_owned())
         },
-        recent_projects: if screen == AppScreen::NoProject {
-            vec!["Hull".to_owned(), "OpenRig".to_owned(), "jcode".to_owned()]
-        } else {
-            Vec::new()
-        },
         seats,
     }
 }

@@ -417,7 +417,7 @@ async fn reconcile_foreground_idle_seats(
         else {
             continue;
         };
-        let decision = runtime
+        let _decision = runtime
             .reconcile_seat_idle(
                 CommandId::new(),
                 project,
@@ -430,11 +430,11 @@ async fn reconcile_foreground_idle_seats(
                 STARTUP_LIMIT,
             )
             .await;
-        if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
-            let _ = runtime
-                .release_owner(project, lease.fence, holder.to_owned())
-                .await;
-        }
+        // This lease only fences the idle-state check. Retaining it while the seat stays awake
+        // blocks a scheduled wake from acquiring ownership on a later foreground tick.
+        let _ = runtime
+            .release_owner(project, lease.fence, holder.to_owned())
+            .await;
     }
 }
 
