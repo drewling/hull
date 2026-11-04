@@ -347,3 +347,74 @@ fn second_pipe_send_in_a_store_keeps_prior_turns_in_role_order() {
     assert_eq!(role_lists[0], ["user"]);
     assert_eq!(role_lists[1], ["user", "assistant", "user"]);
 }
+
+#[test]
+fn second_seat_send_in_a_store_keeps_prior_turns_in_role_order() {
+    let directory = TempDir::new().unwrap();
+    let data_dir = directory.path().join("hull-data");
+    let project_dir = directory.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    write_route_config(&data_dir, listener.local_addr().unwrap().port());
+    let server = std::thread::spawn(move || {
+        let mut role_lists = Vec::new();
+        for call in 1..=3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_request(&mut stream);
+            let text = String::from_utf8_lossy(&request);
+            let body: serde_json::Value =
+                serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            let roles = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["role"].as_str())
+                .filter(|role| *role != "system")
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            role_lists.push(roles);
+            let delta =
+                format!(r#"{{"type":"response.output_text.delta","delta":"answer {call}"}}"#);
+            write_sse_response(
+                &mut stream,
+                &[
+                    &delta,
+                    r#"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+                ],
+            );
+        }
+        role_lists
+    });
+    let hull = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+            .args(args)
+            .current_dir(&project_dir)
+            .env("HOME", directory.path().join("home"))
+            .env("HULL_DATA_DIR", &data_dir)
+            .env("OPENAI_API_KEY", "fixture-only")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    // The first send creates the CLI seat; later sends address it by id.
+    hull(&["-p", "first question"]);
+    let seats: serde_json::Value = serde_json::from_str(&hull(&["seats", "--json"])).unwrap();
+    let seat = seats["seats"][0]["seat"].as_str().unwrap().to_owned();
+    hull(&["seat", &seat, "send", "second question", "--json"]);
+    hull(&["seat", &seat, "send", "third question", "--json"]);
+
+    let role_lists = server.join().unwrap();
+    assert_eq!(role_lists[0], ["user"]);
+    assert_eq!(role_lists[1], ["user", "assistant", "user"]);
+    assert_eq!(
+        role_lists[2],
+        ["user", "assistant", "user", "assistant", "user"]
+    );
+}
