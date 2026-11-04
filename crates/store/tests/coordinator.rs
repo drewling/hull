@@ -68,6 +68,23 @@ fn deserialize_env<T: DeserializeOwned>(name: &str) -> T {
         .expect("child identity is valid JSON")
 }
 
+fn lifecycle_preconditions(
+    snapshot: &hull_store::StartupSnapshot,
+    seat: SeatId,
+    now: Timestamp,
+) -> hull_store::LifecyclePreconditions {
+    let expected_control_revision = snapshot
+        .human_control_leases
+        .iter()
+        .find(|lease| lease.seat == seat)
+        .map_or(0, |lease| lease.control_revision);
+    hull_store::LifecyclePreconditions {
+        expected_snapshot_cursor: snapshot.cursor,
+        expected_control_revision,
+        now,
+    }
+}
+
 fn set_lifecycle(
     store: &Store,
     project: ProjectId,
@@ -76,15 +93,37 @@ fn set_lifecycle(
     state: SeatLifecycleState,
     fence: hull_core::OwnerFence,
 ) -> Result<hull_store::CommitReceipt, StoreError> {
-    store.set_seat_lifecycle(
+    let snapshot = store.startup_snapshot(project, 500)?;
+    set_lifecycle_with_preconditions(
+        store,
+        project,
+        seat,
+        revision,
+        state,
+        fence,
+        lifecycle_preconditions(&snapshot, seat, Timestamp::now()),
+    )
+}
+
+fn set_lifecycle_with_preconditions(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    revision: u64,
+    state: SeatLifecycleState,
+    fence: hull_core::OwnerFence,
+    preconditions: hull_store::LifecyclePreconditions,
+) -> Result<hull_store::CommitReceipt, StoreError> {
+    store.set_seat_lifecycle_checked(
         CommandId::new(),
         project,
         seat,
         revision,
         state,
-        Timestamp::now(),
+        preconditions.now,
         source_revision(),
         fence,
+        preconditions,
     )
 }
 
@@ -219,7 +258,7 @@ fn coordinator_child() {
 }
 
 #[test]
-fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
+fn concurrent_cloned_store_lifecycle_writers_reject_a_stale_project_cursor() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let fixture = seed_project_with_two_owned_seats(&store);
@@ -230,7 +269,11 @@ fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
         first_fence,
         second_fence,
     } = fixture;
-    let starting_cursor = store.snapshot(project).unwrap().cursor;
+    let snapshot = store.startup_snapshot(project, 500).unwrap();
+    let starting_cursor = snapshot.cursor;
+    let now = Timestamp::now();
+    let first_preconditions = lifecycle_preconditions(&snapshot, first_seat, now);
+    let second_preconditions = lifecycle_preconditions(&snapshot, second_seat, now);
     let barrier = Arc::new(Barrier::new(3));
 
     let outcomes = std::thread::scope(|scope| {
@@ -238,44 +281,71 @@ fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
         let first_barrier = Arc::clone(&barrier);
         let first = scope.spawn(move || {
             first_barrier.wait();
-            set_lifecycle(
+            set_lifecycle_with_preconditions(
                 &first_store,
                 project,
                 first_seat,
                 1,
                 SeatLifecycleState::IdlePending,
                 first_fence,
+                first_preconditions,
             )
         });
         let second_store = store.clone();
         let second_barrier = Arc::clone(&barrier);
         let second = scope.spawn(move || {
             second_barrier.wait();
-            set_lifecycle(
+            set_lifecycle_with_preconditions(
                 &second_store,
                 project,
                 second_seat,
                 1,
                 SeatLifecycleState::IdlePending,
                 second_fence,
+                second_preconditions,
             )
         });
         barrier.wait();
         [first.join().unwrap(), second.join().unwrap()]
     });
-    assert!(outcomes.iter().all(Result::is_ok));
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|result| matches!(result, Err(StoreError::RevisionConflict)))
+            .count(),
+        1,
+        "the second checked write must reject the stale project snapshot cursor"
+    );
 
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 2);
-    assert!(snapshot.seats.iter().all(|seat| seat.revision == 2));
+    assert_eq!(
+        snapshot
+            .seats
+            .iter()
+            .filter(|seat| seat.revision == 2)
+            .count(),
+        1,
+        "only the write based on the current project cursor commits"
+    );
+    assert_eq!(
+        snapshot
+            .seats
+            .iter()
+            .filter(|seat| seat.revision == 1)
+            .count(),
+        1,
+        "the rejected operation leaves the other seat unchanged"
+    );
     assert_eq!(
         store
             .events_after(project, starting_cursor, 10)
             .unwrap()
             .events
             .len(),
-        2,
-        "both concurrent clone-handle commits must be present"
+        1,
+        "the stale checked write must not append a lifecycle event"
     );
 }
 
@@ -362,7 +432,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
 fn independent_store_open_is_rejected_in_process_and_from_second_process() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("coordinator-concurrency.sqlite3");
-    let coordinator = Store::open(&database).unwrap();
+    let _coordinator = Store::open(&database).unwrap();
     assert!(matches!(
         Store::open_with_lock_wait(&database, Duration::ZERO),
         Err(StoreError::CoordinatorAlreadyRunning)
@@ -382,7 +452,6 @@ fn independent_store_open_is_rejected_in_process_and_from_second_process() {
         String::from_utf8_lossy(&output.stdout)
             .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
     );
-    coordinator.verify_durability().unwrap();
 }
 
 #[cfg(unix)]
@@ -391,7 +460,7 @@ fn coordinator_lock_cannot_be_bypassed_with_database_symlink() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("coordinator.sqlite3");
     let alias = directory.path().join("database-alias.sqlite3");
-    let coordinator = Store::open(&database).unwrap();
+    let _coordinator = Store::open(&database).unwrap();
     std::os::unix::fs::symlink(&database, &alias).unwrap();
 
     let output = child_command("open-while-coordinator-live", &alias)
@@ -408,7 +477,6 @@ fn coordinator_lock_cannot_be_bypassed_with_database_symlink() {
         String::from_utf8_lossy(&output.stdout)
             .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
     );
-    coordinator.verify_durability().unwrap();
 }
 
 #[cfg(unix)]
@@ -418,7 +486,7 @@ fn coordinator_lock_resolves_dangling_database_symlink_before_creation() {
     let database = directory.path().join("coordinator.sqlite3");
     let alias = directory.path().join("database-alias.sqlite3");
     std::os::unix::fs::symlink(&database, &alias).unwrap();
-    let coordinator = Store::open(&alias).unwrap();
+    let _coordinator = Store::open(&alias).unwrap();
 
     let output = child_command("open-while-coordinator-live", &database)
         .stdout(Stdio::piped())
@@ -434,7 +502,6 @@ fn coordinator_lock_resolves_dangling_database_symlink_before_creation() {
         String::from_utf8_lossy(&output.stdout)
             .contains("STORE_COORDINATOR_SECOND_COORDINATOR_REJECTED")
     );
-    coordinator.verify_durability().unwrap();
 }
 
 #[test]

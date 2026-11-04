@@ -313,38 +313,6 @@ impl Store {
 }
 
 impl Store {
-    /// Persists operational seat lifecycle state using an expected revision and owner fence.
-    ///
-    /// User-configured thresholds remain in authored settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns a project, fence, revision-conflict, serialization, or database error.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
-    pub fn set_seat_lifecycle(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_revision: u64,
-        state: SeatLifecycleState,
-        last_activity_utc: Timestamp,
-        source_revision: SourceRevision,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.set_seat_lifecycle_inner(
-            command_id,
-            project,
-            seat,
-            expected_revision,
-            state,
-            last_activity_utc,
-            source_revision,
-            fence,
-            None,
-        )
-    }
-
     /// Applies lifecycle state with snapshot, control, and lifecycle revision checks in one write transaction.
     ///
     /// # Errors
@@ -374,7 +342,7 @@ impl Store {
             last_activity_utc,
             source_revision,
             fence,
-            Some(preconditions),
+            preconditions,
         )
     }
 
@@ -393,36 +361,21 @@ impl Store {
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
         fence: OwnerFence,
-        preconditions: Option<LifecyclePreconditions>,
+        preconditions: LifecyclePreconditions,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = if let Some(preconditions) = &preconditions {
-            payload_hash(
-                "set_seat_lifecycle_checked",
-                &(
-                    project,
-                    seat,
-                    expected_revision,
-                    state,
-                    last_activity_utc,
-                    &source_revision,
-                    fence,
-                    preconditions,
-                ),
-            )?
-        } else {
-            payload_hash(
-                "set_seat_lifecycle",
-                &(
-                    project,
-                    seat,
-                    expected_revision,
-                    state,
-                    last_activity_utc,
-                    &source_revision,
-                    fence,
-                ),
-            )?
-        };
+        let payload_hash = payload_hash(
+            "set_seat_lifecycle_checked",
+            &(
+                project,
+                seat,
+                expected_revision,
+                state,
+                last_activity_utc,
+                &source_revision,
+                fence,
+                &preconditions,
+            ),
+        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project_exists: bool = transaction.query_row(
@@ -449,9 +402,7 @@ impl Store {
             if fence.seat != seat {
                 return Err(StoreError::WrongOwner);
             }
-            let now = preconditions
-                .as_ref()
-                .map_or_else(Timestamp::now, |value| value.now);
+            let now = preconditions.now;
             validate_fence_at(&transaction, fence, now.as_utc())?;
             let stored_revision: Option<i64> = transaction
                 .query_row(
@@ -467,24 +418,22 @@ impl Store {
             if stored_revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            if let Some(guard) = &preconditions {
-                if current_cursor(&transaction)? != guard.expected_snapshot_cursor {
-                    return Err(StoreError::RevisionConflict);
-                }
-                let control_revision: Option<i64> = transaction
-                    .query_row(
-                        "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-                        params![project.to_string(), seat.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let control_revision = control_revision
-                    .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
-                    .transpose()?
-                    .unwrap_or(0);
-                if control_revision != guard.expected_control_revision {
-                    return Err(StoreError::RevisionConflict);
-                }
+            if current_cursor(&transaction)? != preconditions.expected_snapshot_cursor {
+                return Err(StoreError::RevisionConflict);
+            }
+            let control_revision: Option<i64> = transaction
+                .query_row(
+                    "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let control_revision = control_revision
+                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
+                .transpose()?
+                .unwrap_or(0);
+            if control_revision != preconditions.expected_control_revision {
+                return Err(StoreError::RevisionConflict);
             }
             if state == SeatLifecycleState::Dormant
                 && has_lifecycle_blockers(&transaction, project, seat, fence, now)?

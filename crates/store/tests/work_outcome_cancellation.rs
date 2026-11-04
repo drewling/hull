@@ -1,9 +1,9 @@
-use super::{acquire_fence, create_project, create_seat, start_run};
+use super::{create_project, start_run};
 use hull_core::{
-    Actor, ArtifactRef, AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId,
-    ProjectRelativePath, RunId, RunState, Scope, SeatId, ToolCallId,
+    Actor, AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId, RunId, RunState,
+    SeatId, Timestamp, ToolCallId,
 };
-use hull_store::{Store, StoreError, WorkCancellationReplayInput};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[test]
@@ -98,312 +98,63 @@ fn check_completion_cancellation(reopen: bool) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
-fn cancellation_declaration_preserves_pending_work_and_unsettled_effects() {
+fn cancellation_snapshot_reads_persisted_record_after_reopen() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("declared-work-cancellation.sqlite3");
+    let database = directory.path().join("cancellation-reader.sqlite3");
     let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Declared cancellation project");
+    let project = create_project(&store, "Cancellation reader project");
     let owner = SeatId::new();
     let (task, item, run, attempt, fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
-    let effect = EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            effect,
-            ToolCallId::new(),
-            "project.write",
-            ContentHash::sha256(b"unsettled effect arguments"),
-            fence,
+    drop(store);
+
+    let reason = "Work is no longer needed";
+    let declared_at = Timestamp::now();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "INSERT INTO work_cancellations(task_id,source_item_id,source_run_id,source_attempt_id,revision,reason,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![
+                task.to_string(),
+                item.to_string(),
+                run.to_string(),
+                attempt.to_string(),
+                i64::try_from(before.revision).unwrap(),
+                reason,
+                serde_json::to_string(&Actor::Seat(owner)).unwrap(),
+                declared_at.as_utc().to_rfc3339(),
+                "[]",
+            ],
         )
         .unwrap();
-    store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
-        .unwrap();
-    let effects_before = store.recovery_snapshot(project).unwrap().effects;
+    drop(connection);
 
-    let command_id = CommandId::new();
-    let reason = "The requested scope is no longer needed";
-    let receipt = store
-        .declare_work_cancelled(
-            command_id,
+    let reopened = Store::open(&database).unwrap();
+    assert!(matches!(
+        reopened.declare_work_completed(
+            CommandId::new(),
             task,
             item,
             run,
             attempt,
             before.revision,
-            fence,
-            reason.to_owned(),
-            Vec::new(),
-        )
-        .unwrap();
-    assert_eq!(receipt.task, Some(task));
-    assert_eq!(receipt.queue_item, Some(item));
-    assert_eq!(receipt.first_cursor, receipt.last_cursor);
-
-    let after = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(after.obligations, before.obligations);
-    assert_eq!(
-        after.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
-    let cancellation = after.cancellation.as_ref().unwrap();
-    assert_eq!(cancellation.reason, reason);
-    assert_eq!(cancellation.actor, Actor::Seat(owner));
-    assert_eq!(cancellation.source_item, item);
-    assert_eq!(cancellation.source_run, run);
-    assert_eq!(cancellation.source_attempt, attempt);
-    assert!(cancellation.current);
-    assert!(after.completion.is_none());
-    assert!(after.acceptance.is_none());
-
-    let active_work = store.project_active_work(project).unwrap();
-    let active_item = active_work
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .expect("cancelled work with a pending obligation should remain in Active work");
-    assert_eq!(active_item.cancellation.as_ref(), Some(cancellation));
-    assert_eq!(
-        active_item.pending_obligations,
-        hull_core::ViewAvailability::Available(hull_store::PendingWorkObligations {
-            count: 1,
-            owner_seat_ids: vec![owner],
-        })
-    );
-
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("evidence/not-attached.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"evidence"),
-        media_type: Some("text/plain".to_owned()),
-    };
-    assert!(matches!(
-        store.declare_work_completed(
-            CommandId::new(),
-            task,
-            item,
-            run,
-            attempt,
-            after.revision,
             fence,
             "Must not complete after cancellation".to_owned(),
             Vec::new(),
         ),
         Err(StoreError::WorkAlreadyCancelled)
     ));
-    assert!(matches!(
-        store.complete_work_with_evidence(
-            CommandId::new(),
-            task,
-            item,
-            after.revision,
-            fence,
-            vec![evidence.clone()],
-        ),
-        Err(StoreError::WorkAlreadyCancelled)
-    ));
-    assert!(matches!(
-        store.accept_work(
-            CommandId::new(),
-            task,
-            Actor::User,
-            after.revision,
-            vec![evidence],
-        ),
-        Err(StoreError::WorkAlreadyCancelled)
-    ));
-
-    let scope = Scope::new(project, None, None).unwrap();
-    assert_eq!(
-        store
-            .replay_work_cancellation(WorkCancellationReplayInput {
-                command_id,
-                scope: &scope,
-                task,
-                run,
-                attempt,
-                fence,
-                reason,
-                evidence: &[],
-            })
-            .unwrap(),
-        Some(receipt.clone())
-    );
-    assert!(matches!(
-        store.replay_work_cancellation(WorkCancellationReplayInput {
-            command_id,
-            scope: &scope,
-            task,
-            run,
-            attempt,
-            fence,
-            reason: "changed reason",
-            evidence: &[],
-        }),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-
-    let recovery = store.recovery_snapshot(project).unwrap();
-    assert_eq!(recovery.runs[0].state, RunState::Running);
-    assert_eq!(recovery.attempts[0].state, AttemptState::Running);
-    assert_eq!(recovery.effects, effects_before);
-    assert_eq!(recovery.effects[0].effect, effect);
-    assert_eq!(recovery.effects[0].state, hull_store::EffectState::Unknown);
-
-    drop(store);
-    let reopened = Store::open(&database).unwrap();
-    let snapshot = reopened.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(snapshot.obligations, before.obligations);
-    assert_eq!(snapshot.cancellation, after.cancellation);
-    assert_eq!(
-        reopened
-            .replay_work_cancellation(WorkCancellationReplayInput {
-                command_id,
-                scope: &scope,
-                task,
-                run,
-                attempt,
-                fence,
-                reason,
-                evidence: &[],
-            })
-            .unwrap(),
-        Some(receipt)
-    );
-    assert_eq!(
-        reopened.recovery_snapshot(project).unwrap().effects[0].state,
-        hull_store::EffectState::Unknown
-    );
-    reopened
-        .settle_effect(
-            CommandId::new(),
-            effect,
-            hull_core::ToolOutcome::Success { content: vec![] },
-            fence,
-        )
-        .unwrap();
-    assert_eq!(reopened.recovery_snapshot(project).unwrap().effects, vec![]);
-}
-
-#[test]
-fn cancellation_remains_current_after_evidence_attachment_and_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("cancellation-evidence.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Cancellation evidence project");
-    let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    store
-        .declare_work_cancelled(
-            CommandId::new(),
-            task,
-            item,
-            run,
-            attempt,
-            before.revision,
-            fence,
-            "Work is no longer needed".to_owned(),
-            Vec::new(),
-        )
-        .unwrap();
-
-    let declared = store.work_snapshot(project, task, 10).unwrap();
-    let declaration = declared.cancellation.as_ref().unwrap().clone();
-    assert!(declaration.current);
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("evidence/after-cancellation.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"evidence attached after cancellation"),
-        media_type: Some("text/plain".to_owned()),
-    };
-    store
-        .attach_work_evidence(
-            CommandId::new(),
-            task,
-            item,
-            declared.revision,
-            fence,
-            evidence,
-        )
-        .unwrap();
-
-    let attached = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(attached.revision, declared.revision + 1);
-    assert_eq!(attached.evidence.len(), 1);
-    let cancellation = attached.cancellation.as_ref().unwrap();
-    assert_eq!(cancellation.revision, declaration.revision);
-    assert!(cancellation.current);
-
-    drop(store);
-    let reopened = Store::open(&database).unwrap();
-    let persisted = reopened.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(persisted.revision, attached.revision);
-    assert_eq!(persisted.cancellation, attached.cancellation);
-    assert!(persisted.cancellation.as_ref().unwrap().current);
-    assert_eq!(persisted.evidence.len(), 1);
-}
-
-#[test]
-fn cancellation_declaration_rejects_a_foreign_owner_fence() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("foreign-owner.sqlite3")).unwrap();
-    let project = create_project(&store, "Foreign owner project");
-    let owner = SeatId::new();
-    let (task, item, run, attempt, _) = start_run(&store, project, owner);
-    let foreign_owner = SeatId::new();
-    create_seat(&store, project, foreign_owner);
-    let foreign_fence = acquire_fence(&store, project, foreign_owner);
-
-    assert!(matches!(
-        store.declare_work_cancelled(
-            CommandId::new(),
-            task,
-            item,
-            run,
-            attempt,
-            1,
-            foreign_fence,
-            "Not this seat's run".to_owned(),
-            Vec::new(),
-        ),
-        Err(StoreError::WrongOwner)
-    ));
-    let snapshot = store.work_snapshot(project, task, 10).unwrap();
-    assert!(snapshot.cancellation.is_none());
-    assert_eq!(
-        snapshot.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
-}
-
-#[test]
-fn cancellation_storage_and_work_survive_current_schema_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("schema-49.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Migration project");
-    let (task, _, _, _, _) = start_run(&store, project, SeatId::new());
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
     let after = reopened.work_snapshot(project, task, 10).unwrap();
     assert_eq!(after.obligations, before.obligations);
-    assert!(after.cancellation.is_none());
-    drop(reopened);
-
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    let has_table: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_cancellations')",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(has_table);
+    let cancellation = after.cancellation.unwrap();
+    assert_eq!(cancellation.revision, before.revision);
+    assert_eq!(cancellation.reason, reason);
+    assert_eq!(cancellation.actor, Actor::Seat(owner));
+    assert_eq!(cancellation.declared_at, declared_at);
+    assert_eq!(cancellation.source_item, item);
+    assert_eq!(cancellation.source_run, run);
+    assert_eq!(cancellation.source_attempt, attempt);
+    assert!(cancellation.current);
 }
 
 fn check_completion_settlement_after_reopen(

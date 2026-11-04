@@ -48,7 +48,14 @@ fn test_set_seat_lifecycle(
     source_revision: hull_core::SourceRevision,
     fence: hull_core::OwnerFence,
 ) -> Result<CommitReceipt, StoreError> {
-    store.set_seat_lifecycle(
+    let snapshot = store.startup_snapshot(project, 500)?;
+    let expected_control_revision = snapshot
+        .human_control_leases
+        .iter()
+        .find(|lease| lease.seat == seat)
+        .map_or(0, |lease| lease.control_revision);
+    test_set_seat_lifecycle_checked(
+        store,
         command_id,
         project,
         seat,
@@ -57,6 +64,11 @@ fn test_set_seat_lifecycle(
         last_activity_utc,
         source_revision,
         fence,
+        hull_store::LifecyclePreconditions {
+            expected_snapshot_cursor: snapshot.cursor,
+            expected_control_revision,
+            now: Timestamp::now(),
+        },
     )
 }
 
