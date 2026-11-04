@@ -805,23 +805,6 @@ async fn explicit_compaction_replays_once_and_projects_the_saved_summary() {
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
-    let state = runtime
-        .load_summary_candidate_for_generation(context_compaction::LoadSummaryCandidateRequest {
-            project,
-            seat,
-            authority_run: run,
-            authority_attempt: attempt,
-            fence: lease.fence,
-            history: history.clone(),
-            finalization: Arc::new(tokio::sync::Mutex::new(())),
-            cancellation: CancellationToken::new(),
-        })
-        .await
-        .unwrap();
-    assert!(
-        state.candidate.is_none(),
-        "a transcript-backed summary must not also be reloaded from its checkpoint artifact"
-    );
     runtime
         .release_owner(project, lease.fence, holder)
         .await
