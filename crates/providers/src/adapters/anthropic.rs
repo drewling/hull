@@ -1,5 +1,5 @@
 use super::{
-    AnthropicOAuthSessionManager, AuthError, CredentialSource, EnvCredentialSource,
+    AnthropicOAuthSessionManager, AuthError, CredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
@@ -173,16 +173,6 @@ impl AnthropicAdapter {
             AnthropicCredentials::Subscription(sessions),
             DEFAULT_CONNECT_TIMEOUT,
             Some(DEFAULT_IDLE_TIMEOUT),
-        )
-    }
-
-    /// Creates a development adapter that reads `ANTHROPIC_API_KEY` when a request is made.
-    #[must_use]
-    pub fn from_env(provider_id: ProviderId, base_url: impl Into<String>) -> Self {
-        Self::new(
-            provider_id,
-            base_url,
-            Arc::new(EnvCredentialSource::anthropic()),
         )
     }
 
