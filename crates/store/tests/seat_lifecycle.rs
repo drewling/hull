@@ -8,7 +8,7 @@ use hull_store::{
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
-    Store::open(directory.path().join("hull.sqlite3")).expect("Store opens and migrates")
+    Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
 }
 
 fn new_project(store: &Store) -> ProjectId {
