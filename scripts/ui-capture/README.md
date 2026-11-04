@@ -54,21 +54,7 @@ scripts/ui-capture/capture.sh target/shots/noproj light 1280x800 scripts/ui-capt
 
 Use `--capture-fixture` only for an intentional visual fixture. The data directory is required, must already exist, and must be scratch space outside `~/Library/Application Support/Hull`. Fixture mode starts no Runtime and writes nothing. For real Runtime capture against scratch storage, omit `--capture-fixture` and pass `--data-dir "$CAPTURE_DATA"` after `--`.
 
-For a real Runtime proposal-review capture, seed an isolated scratch database with the labelled deterministic fake provider, then launch the app against that directory. The proposal rows are real Store-admitted decisions, not UI mocks. `--single-option-proposal-fixture` makes the long rollout question contain one choice for narrow-layout proof:
-
-```sh
-mkdir -p "$JCODE_SCRATCH_DIR/inbox-proposal"
-cargo run -p hull-runtime --example capture_seed -- --proposal-fixture "$JCODE_SCRATCH_DIR/inbox-proposal"
-# For one-option choice-row captures, use a separate empty directory:
-mkdir -p "$JCODE_SCRATCH_DIR/inbox-single-option"
-cargo run -p hull-runtime --example capture_seed -- --single-option-proposal-fixture "$JCODE_SCRATCH_DIR/inbox-single-option"
-cargo build -p hull-app
-scripts/ui-capture/capture.sh target/shots/proposal-current light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$JCODE_SCRATCH_DIR/inbox-proposal" --capture-decision <decision-uuid>
-# For an accepted or rejected result that belongs in the Answered tab:
-scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$JCODE_SCRATCH_DIR/inbox-proposal" --capture-decision <decision-uuid> --capture-answered
-```
-
-`--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
+`--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
 For typed review-link rows and bounded in-app previews, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
 

@@ -1,14 +1,13 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, Generation, ModelProposalPin, ModelProposalReplayKey, ModelProposalRevision,
-    ModelProposalStatus, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId,
-    Timestamp, UserModelProposal, WakeId,
+    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId,
+    TaskId, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{CommitReceipt, StoreError};
+use crate::StoreError;
 
 #[path = "decision/create.rs"]
 mod create;
@@ -61,40 +60,6 @@ pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
     pub fence: Option<OwnerFence>,
     pub continuation_wake: Option<WakeId>,
-}
-
-/// Receipt-first persistence of one explicitly requested model suggestion.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RecordDecisionModelProposalInput {
-    pub command_id: hull_core::CommandId,
-    pub actor: Actor,
-    pub replay_key: ModelProposalReplayKey,
-    pub proposal: UserModelProposal,
-}
-
-/// Explicit human rejection or time-based expiry of the current proposal.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct TransitionDecisionModelProposalInput {
-    pub command_id: hull_core::CommandId,
-    pub actor: Actor,
-    pub decision: DecisionId,
-    pub expected_request_revision: hull_core::DecisionRevision,
-    pub expected_proposal: ModelProposalPin,
-    pub at: Timestamp,
-    pub transition: ProposalTerminalTransition,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProposalTerminalTransition {
-    Reject,
-    Expire,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionModelProposalReceipt {
-    pub receipt: CommitReceipt,
-    pub proposal: UserModelProposal,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -422,138 +387,6 @@ fn latest_decision(
         return Err(StoreError::DecisionNotFound);
     };
     Ok(serde_json::from_str(&json)?)
-}
-
-fn resolve_read_proposal_status(
-    transaction: &Transaction<'_>,
-    snapshot: &mut DecisionSnapshot,
-) -> Result<(), StoreError> {
-    let Some(proposal) = snapshot.model_proposal.as_mut() else {
-        return Ok(());
-    };
-    if proposal.status != ModelProposalStatus::Proposed {
-        return Ok(());
-    }
-    if proposal.expires_at <= Timestamp::now() {
-        proposal.status = ModelProposalStatus::Expired {
-            at: proposal.expires_at,
-        };
-        return Ok(());
-    }
-    let decision_is_current = snapshot.request.state == DecisionState::Open
-        && proposal.decision == snapshot.request.id
-        && proposal.request_revision == snapshot.request.revision;
-    let model_is_current = match crate::user_model::validate_proposal_pins(transaction, proposal) {
-        Ok(()) => true,
-        Err(
-            StoreError::RevisionConflict
-            | StoreError::ControlBlocked
-            | StoreError::UserModelNotFound
-            | StoreError::UserModelScopeConflict,
-        ) => false,
-        Err(error) => return Err(error),
-    };
-    if !decision_is_current || !model_is_current {
-        proposal.status = ModelProposalStatus::Invalidated {
-            reason: "A decision or user model input has changed".to_owned(),
-            at: Timestamp::now(),
-        };
-    }
-    Ok(())
-}
-
-fn proposal_from_receipt(
-    transaction: &Transaction<'_>,
-    command_id: hull_core::CommandId,
-    replay_key: &ModelProposalReplayKey,
-) -> Result<Option<UserModelProposal>, StoreError> {
-    let receipt_json: Option<String> = transaction
-        .query_row(
-            "SELECT receipt_json FROM receipts WHERE command_id=?1",
-            [command_id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(receipt_json) = receipt_json else {
-        return Ok(None);
-    };
-    let receipt: CommitReceipt = serde_json::from_str(&receipt_json)?;
-    let proposal = proposal_at_receipt(transaction, &receipt)?;
-    let cursor = receipt.first_cursor.ok_or(StoreError::MalformedRecord)?;
-    let payload: String = transaction.query_row(
-        "SELECT payload FROM events WHERE cursor=?1",
-        [i64::try_from(cursor.get())
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
-        |row| row.get(0),
-    )?;
-    let envelope: EventEnvelope = serde_json::from_str(&payload)?;
-    if envelope.correlation != command_id
-        || !matches!(
-            envelope.event,
-            DomainEvent::DecisionModelProposalRecorded {
-                replay_key: stored_key,
-                ..
-            } if stored_key == *replay_key
-        )
-    {
-        return Err(StoreError::CommandPayloadConflict);
-    }
-    Ok(Some(proposal))
-}
-
-fn proposal_at_receipt(
-    transaction: &Transaction<'_>,
-    receipt: &CommitReceipt,
-) -> Result<UserModelProposal, StoreError> {
-    let cursor = receipt.first_cursor.ok_or(StoreError::MalformedRecord)?;
-    let payload: String = transaction.query_row(
-        "SELECT payload FROM events WHERE cursor=?1",
-        [i64::try_from(cursor.get())
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
-        |row| row.get(0),
-    )?;
-    let envelope: EventEnvelope = serde_json::from_str(&payload)?;
-    match envelope.event {
-        DomainEvent::DecisionModelProposalRecorded { proposal, .. }
-        | DomainEvent::DecisionModelProposalRejected { proposal, .. }
-        | DomainEvent::DecisionModelProposalExpired { proposal, .. } => Ok(proposal),
-        DomainEvent::DecisionAnswered { snapshot, answer } if answer.model_proposal.is_some() => {
-            snapshot.model_proposal.ok_or(StoreError::MalformedRecord)
-        }
-        _ => Err(StoreError::CommandPayloadConflict),
-    }
-}
-
-fn replay_key_matches_proposal(key: &ModelProposalReplayKey, proposal: &UserModelProposal) -> bool {
-    key.proposal_id == proposal.id
-        && key.generation_command == proposal.generation_command
-        && key.decision == proposal.decision
-        && key.request_revision == proposal.request_revision
-        && key.expected_proposal.map(|pin| pin.id) == proposal.supersedes
-        && key.model == proposal.model
-        && key.scope == proposal.scope
-        && key.model_state == proposal.model_state
-        && key.model_revision == proposal.model_revision
-        && key.evidence_cursor == proposal.evidence_cursor
-        && key.source_set_revision == proposal.source_set_revision
-        && key.sources == proposal.sources
-        && key.evidence == proposal.evidence
-        && key.generation_run == proposal.generation_run
-        && key.generation_attempt == proposal.generation_attempt
-        && key.route == proposal.route
-        && key.route_source == proposal.route_source
-        && key.created_at == proposal.created_at
-        && key.expires_at == proposal.expires_at
-}
-
-fn next_proposal_revision(
-    revision: ModelProposalRevision,
-) -> Result<ModelProposalRevision, StoreError> {
-    revision
-        .get()
-        .checked_add(1)
-        .and_then(|next| ModelProposalRevision::new(next).ok())
-        .ok_or(StoreError::LimitExceeded)
 }
 
 fn validate_pinned_blocker(

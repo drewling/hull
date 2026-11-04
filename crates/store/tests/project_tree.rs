@@ -180,7 +180,6 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
                     value: DecisionValue::Text("ship".to_owned()),
                 },
                 proposal: None,
-                model_proposal: None,
                 note: None,
             },
             fence: None,

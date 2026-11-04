@@ -217,7 +217,7 @@ fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
             false,
             UpdateReadiness::Ready,
         ),
-        Some("Turn on Suggest answers to rebuild your model.")
+        Some("Turn on Use model to rebuild your model.")
     );
     assert_eq!(
         update_disabled_reason(

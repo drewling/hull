@@ -3,10 +3,7 @@
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
-use hull_core::{
-    CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
-    ModelScope, ProjectId, UserModelId,
-};
+use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId};
 #[cfg(test)]
 use hull_runtime::RuntimeCommand;
 use hull_runtime::{
@@ -14,7 +11,7 @@ use hull_runtime::{
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage, ReviewLinkActivation,
 };
-use hull_runtime::{DecisionReadContext, RuntimeError, TransitionDecisionProposalInput};
+use hull_runtime::{DecisionReadContext, RuntimeError};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -59,80 +56,7 @@ pub struct InboxCountOutcome {
     pub result: Result<usize, ProjectLoadError>,
 }
 
-pub struct ProposalEvidenceOutcome {
-    pub result: Result<Vec<EvidenceEpisode>, ProjectLoadError>,
-}
-
-pub enum ProposalTransitionError {
-    Stale,
-    Retry(ProjectLoadError),
-}
-
 impl RuntimeHostData {
-    pub async fn load_proposal_evidence(
-        &self,
-        model: UserModelId,
-        scope: ModelScope,
-        ids: Vec<EvidenceEpisodeId>,
-    ) -> ProposalEvidenceOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProposalEvidenceOutcome {
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProposalEvidenceOutcome {
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
-        let runtime = self.runtime.clone();
-        let result = self
-            .executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.user_model_evidence_by_ids(model, scope, ids).await
-            })
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
-        ProposalEvidenceOutcome { result }
-    }
-
-    pub async fn transition_model_proposal(
-        &self,
-        input: TransitionDecisionProposalInput,
-    ) -> Result<hull_runtime::DecisionModelProposalReceipt, ProposalTransitionError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return Err(ProposalTransitionError::Retry(ProjectLoadError::Busy));
-            }
-            ReadAdmission::Closed => {
-                return Err(ProposalTransitionError::Retry(
-                    ProjectLoadError::ExecutorStopped,
-                ));
-            }
-        };
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.transition_decision_proposal(input).await
-            })
-            .await
-            .map_err(|error| ProposalTransitionError::Retry(super::map_join_error(error)))?
-            .map_err(|error| match error {
-                RuntimeError::Store(
-                    hull_runtime::StoreError::RevisionConflict
-                    | hull_runtime::StoreError::DecisionNotFound,
-                ) => ProposalTransitionError::Stale,
-                _ => ProposalTransitionError::Retry(ProjectLoadError::from(error)),
-            })
-    }
-
     /// Counts waiting decisions except snoozed IDs that are still present in the waiting view.
     pub async fn load_inbox_count_excluding(
         &self,
@@ -367,6 +291,7 @@ pub(super) mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
+    use hull_core::{ModelScope, UserModelId};
 
     #[test]
     fn answer_errors_only_release_command_on_definitive_store_rejection() {

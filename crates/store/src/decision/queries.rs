@@ -1,11 +1,9 @@
 use super::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ModelProposalReplayKey, canonical_projects,
-    load_decision_record, notification_for_event, proposal_from_receipt,
-    resolve_read_proposal_status, validate_context_cursor, validate_event_after,
-    validate_high_water, validate_history_after, validate_inbox_after, validate_page_limit,
-    validate_read_context, validate_snapshot_scope,
+    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
+    DecisionRecord, canonical_projects, load_decision_record, notification_for_event,
+    validate_context_cursor, validate_event_after, validate_high_water, validate_history_after,
+    validate_inbox_after, validate_page_limit, validate_read_context, validate_snapshot_scope,
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionId, EventCursor, EventEnvelope, ProjectId};
@@ -123,47 +121,14 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            let mut record = load_decision_record(&transaction, project, decision)?;
+            let record = load_decision_record(&transaction, project, decision)?;
             validate_snapshot_scope(&transaction, &record.snapshot)?;
-            resolve_read_proposal_status(&transaction, &mut record.snapshot)?;
             let _ = actor;
             transaction.commit()?;
             Ok(record)
         })
     }
 
-    /// Returns the committed proposal for an exact generation request before Runtime calls a provider.
-    ///
-    /// The lookup uses the command receipt primary key and the event cursor primary key. It never
-    /// scans the journal, and a reused command with different immutable inputs conflicts.
-    ///
-    /// # Errors
-    /// Returns an error when persisted receipts or events are malformed or the database fails.
-    pub fn decision_model_proposal_replay(
-        &self,
-        command_id: hull_core::CommandId,
-        replay_key: &ModelProposalReplayKey,
-    ) -> Result<Option<DecisionModelProposalReceipt>, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let proposal = proposal_from_receipt(&transaction, command_id, replay_key)?;
-            let result = proposal
-                .map(|proposal| {
-                    let json: String = transaction.query_row(
-                        "SELECT receipt_json FROM receipts WHERE command_id=?1",
-                        [command_id.to_string()],
-                        |row| row.get(0),
-                    )?;
-                    Ok::<_, StoreError>(DecisionModelProposalReceipt {
-                        receipt: serde_json::from_str(&json)?,
-                        proposal,
-                    })
-                })
-                .transpose()?;
-            transaction.commit()?;
-            Ok(result)
-        })
-    }
     /// Reads one fixed-high-water inbox page for the trusted authorized project set.
     ///
     /// # Errors
@@ -213,7 +178,7 @@ impl Store {
                 None => crate::current_cursor(&transaction)?,
             };
             let after = cursor.as_ref().and_then(|cursor| cursor.after.as_ref());
-            let (mut decisions, has_more) = load_inbox_candidates(
+            let (decisions, has_more) = load_inbox_candidates(
                 &transaction,
                 &projects,
                 actor,
@@ -222,9 +187,6 @@ impl Store {
                 after,
                 limit,
             )?;
-            for snapshot in &mut decisions {
-                resolve_read_proposal_status(&transaction, snapshot)?;
-            }
             let next = if has_more {
                 decisions.last().map(|snapshot| DecisionInboxCursor {
                     actor,
