@@ -109,7 +109,6 @@ pub(crate) enum WorkStartOutcome {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
-    LocalNotice(String),
     Held,
 }
 

@@ -12,7 +12,6 @@ mod bounded_process;
 pub mod cli;
 mod command_submission;
 pub mod commands;
-mod compact_caller_recovery;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
@@ -175,7 +174,6 @@ mod wake_runtime;
 /// Runtime derives the transcription frame budget from this value so capture
 /// and transcription remain bounded by the same selected limit.
 pub const MAX_VOICE_RECORDING_DURATION: std::time::Duration = std::time::Duration::from_secs(60);
-pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
     AnswerDecisionInput, CancelDecisionInput, CommitReceipt, CorrectUserModelEvidenceInput,
