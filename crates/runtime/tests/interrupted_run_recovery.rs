@@ -360,7 +360,7 @@ async fn pipe_prompt_reconciles_after_kill(runtime: &Runtime, root: &Path, proje
     )
     .await
     .expect_err("the test intentionally has no provider route configured");
-    assert!(pipe_error.to_string().contains("default route"));
+    assert!(pipe_error.to_string().contains("No provider route is configured"));
 }
 
 async fn recover_and_retry(root: &Path, ids: Identity) {
