@@ -259,9 +259,7 @@ fn host_runtime_startup_error(
             "mcp_setup",
             "A configured project MCP server could not connect",
         ),
-        hull_runtime::OpenHostRuntimeError::Runtime(_) => {
-            ("runtime", "Hull Runtime could not start")
-        }
+        hull_runtime::OpenHostRuntimeError::Runtime(_) => ("runtime", "Hull could not start"),
     }
 }
 
