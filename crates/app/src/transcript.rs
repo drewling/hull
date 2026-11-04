@@ -1308,7 +1308,7 @@ impl TranscriptView {
         weak: &gpui::WeakEntity<Self>,
     ) -> gpui::Div {
         if self.run.is_none() && self.rows.is_empty() {
-            return self.render_no_run_content(theme);
+            return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
             if self.run_waiting() {
@@ -1331,7 +1331,7 @@ impl TranscriptView {
         self.render_transcript_rows(theme, weak)
     }
 
-    fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
+    fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
             return div().flex_1().p_4().child(crate::components::loading_state(
                 "Loading transcript history…",
@@ -1358,17 +1358,29 @@ impl TranscriptView {
                             )),
                     );
             }
-            return div()
+            let mut failed = div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap_2()
                 .text_color(theme.text_muted)
                 .child(self.error.unwrap_or(if self.history_lookup_allowed {
                     "No completed run is available for this seat."
                 } else {
                     "No transcript is available because this seat has no current run."
                 }));
+            if self.error.is_some() && self.history_lookup_allowed {
+                failed = failed.child(
+                    Button::new("transcript-history-retry")
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                );
+            }
+            return failed;
         }
         div()
     }
