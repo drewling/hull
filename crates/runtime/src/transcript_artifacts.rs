@@ -22,6 +22,17 @@ struct TranscriptWriteRequest {
     require_current_owner: bool,
 }
 
+pub(super) struct ManualCompactionSummaryWriteRequest {
+    pub(super) project: ProjectId,
+    pub(super) run: RunId,
+    pub(super) attempt: AttemptId,
+    pub(super) sequence: u64,
+    pub(super) message: Message,
+    pub(super) current_owner: OwnerFence,
+    pub(super) source_owner: OwnerFence,
+    pub(super) expected_source: hull_store::ContextTranscriptSnapshot,
+}
+
 impl Runtime {
     pub(super) async fn load_completed_chat_history(
         &self,
@@ -107,6 +118,52 @@ impl Runtime {
             message,
             fence,
             require_current_owner: true,
+        })
+        .await
+    }
+
+    pub(super) async fn persist_manual_compaction_summary(
+        &self,
+        request: ManualCompactionSummaryWriteRequest,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        let ManualCompactionSummaryWriteRequest {
+            project,
+            run,
+            attempt,
+            sequence,
+            message,
+            current_owner,
+            source_owner,
+            expected_source,
+        } = request;
+        let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
+        let path = ProjectRelativePath::new(format!(
+            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
+        ))
+        .map_err(artifact_write_cause)?;
+        let full_path = self.inner.artifact_root.join(path.as_str());
+        let artifact = ArtifactRef {
+            path,
+            content_hash: ContentHash::sha256(&bytes),
+            media_type: Some("application/json".to_owned()),
+        };
+        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        self.store_call(move |store| {
+            store.commit_manual_compaction_summary(
+                hull_store::CommitManualCompactionSummaryInput {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    artifact: artifact.clone(),
+                    sequence,
+                    current_owner,
+                    source_owner,
+                    expected_source,
+                },
+            )?;
+            Ok(artifact)
         })
         .await
     }
