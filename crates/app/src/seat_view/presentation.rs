@@ -572,7 +572,8 @@ impl Render for SeatView {
                 div()
                     .w_full()
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
                     .child(composer),

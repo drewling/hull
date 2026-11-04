@@ -24,6 +24,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+static PROTOCOL_FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/server.py")
 }
@@ -396,6 +398,7 @@ async fn verify_stdio_contract(
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
+    let _fixture_lock = PROTOCOL_FIXTURE_LOCK.lock().await;
     let python = python();
     let root = temp_root();
     let project = ProjectId::new();
@@ -453,6 +456,7 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn real_streamable_http_initializes_discovers_and_invokes() {
+    let _fixture_lock = PROTOCOL_FIXTURE_LOCK.lock().await;
     let python = python();
     let root = temp_root();
     let project = ProjectId::new();
@@ -477,11 +481,11 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
         .unwrap();
     let stdout = server.stdout.take().unwrap();
     let mut lines = BufReader::new(stdout).lines();
-    let ready = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+    let ready = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
         .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+        .expect("HTTP fixture did not announce readiness within 10 seconds")
+        .expect("failed to read HTTP fixture readiness")
+        .expect("HTTP fixture exited before announcing readiness");
     let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
 
     let endpoint = format!("http://127.0.0.1:{port}/mcp?token=never-log-this-url-token");
@@ -532,6 +536,7 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
 #[tokio::test]
 async fn legacy_initialize_fallback_negotiates_2025_11_25() {
+    let _fixture_lock = PROTOCOL_FIXTURE_LOCK.lock().await;
     let root = temp_root();
     let project = ProjectId::new();
     let call_log = root.join("legacy-calls.jsonl");

@@ -1,5 +1,5 @@
-use super::Secret;
 use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
+use super::{Secret, oauth_callback::wait_for_callback};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keyring_core::{Entry, api::CredentialStore};
@@ -16,10 +16,8 @@ use std::{
 };
 use thiserror::Error;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{Mutex as AsyncMutex, OwnedMutexGuard},
-    time::timeout,
 };
 use url::Url;
 
@@ -32,10 +30,8 @@ const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
 const CALLBACK_PATH: &str = "/callback";
-const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
-const MAX_CALLBACK_BYTES: usize = 8 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 32 * 1024;
 
 /// Redacted error returned by Hull's Anthropic subscription sign-in.
@@ -357,7 +353,9 @@ impl AnthropicOAuthSessionManager {
         &self,
         attempt: AnthropicOAuthSignInAttempt,
     ) -> Result<(), AnthropicOAuthError> {
-        let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri).await?;
+        let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
+            .await
+            .ok_or(AnthropicOAuthError::Other)?;
         if callback.state != attempt.state || callback.error.is_some() {
             return Err(AnthropicOAuthError::Other);
         }
@@ -654,134 +652,6 @@ async fn checked_response(response: Response) -> Result<Vec<u8>, AnthropicOAuthE
         return Err(AnthropicOAuthError::Other);
     }
     Ok(body)
-}
-
-#[derive(Debug, Deserialize)]
-struct Callback {
-    state: String,
-    code: Option<String>,
-    error: Option<String>,
-}
-
-async fn wait_for_callback(
-    listener: TcpListener,
-    redirect_uri: &str,
-) -> Result<Callback, AnthropicOAuthError> {
-    timeout(CALLBACK_TIMEOUT, async move {
-        for _ in 0..5 {
-            let (mut stream, address) = listener.accept().await.map_err(AnthropicOAuthError::with_source)?;
-            if !address.ip().is_loopback() {
-                continue;
-            }
-            let parsed = parse_callback_request(&mut stream, redirect_uri).await;
-            let (status, message) = if parsed.is_ok() {
-                ("200 OK", "Hull sign-in received. Return to Hull.")
-            } else {
-                ("400 Bad Request", "Sign-in request rejected.")
-            };
-            let reply = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{message}",
-                message.len()
-            );
-            let _ = stream.write_all(reply.as_bytes()).await;
-            if let Ok(callback) = parsed {
-                return Ok(callback);
-            }
-        }
-        Err(AnthropicOAuthError::Other)
-    }).await.map_err(AnthropicOAuthError::with_source)?
-}
-
-async fn parse_callback_request(
-    stream: &mut TcpStream,
-    redirect_uri: &str,
-) -> Result<Callback, AnthropicOAuthError> {
-    let mut request = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-        let remaining = MAX_CALLBACK_BYTES.saturating_sub(request.len());
-        if remaining == 0 {
-            return Err(AnthropicOAuthError::Other);
-        }
-        let read_limit = remaining.min(chunk.len());
-        let count = stream
-            .read(&mut chunk[..read_limit])
-            .await
-            .map_err(AnthropicOAuthError::with_source)?;
-        if count == 0 || request.len().saturating_add(count) > MAX_CALLBACK_BYTES {
-            return Err(AnthropicOAuthError::Other);
-        }
-        request.extend_from_slice(&chunk[..count]);
-    }
-    let header_end = request
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .ok_or(AnthropicOAuthError::Other)?;
-    if header_end + 4 != request.len() {
-        return Err(AnthropicOAuthError::Other);
-    }
-    let headers =
-        std::str::from_utf8(&request[..header_end]).map_err(AnthropicOAuthError::with_source)?;
-    let mut lines = headers.split("\r\n");
-    let first: Vec<_> = lines
-        .next()
-        .ok_or(AnthropicOAuthError::Other)?
-        .split_ascii_whitespace()
-        .collect();
-    if first.len() != 3 || first[0] != "GET" || first[2] != "HTTP/1.1" {
-        return Err(AnthropicOAuthError::Other);
-    }
-    let redirect = Url::parse(redirect_uri).map_err(AnthropicOAuthError::with_source)?;
-    let expected_host = format!(
-        "localhost:{}",
-        redirect.port().ok_or(AnthropicOAuthError::Other)?
-    );
-    let mut host_seen = false;
-    let mut content_length_seen = false;
-    for line in lines {
-        let (name, value) = line.split_once(':').ok_or(AnthropicOAuthError::Other)?;
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("host") {
-            if host_seen || !value.eq_ignore_ascii_case(&expected_host) {
-                return Err(AnthropicOAuthError::Other);
-            }
-            host_seen = true;
-        } else if name.eq_ignore_ascii_case("content-length") {
-            if content_length_seen || value.parse::<u64>().ok() != Some(0) {
-                return Err(AnthropicOAuthError::Other);
-            }
-            content_length_seen = true;
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            return Err(AnthropicOAuthError::Other);
-        }
-    }
-    if !host_seen || first[1].starts_with("//") {
-        return Err(AnthropicOAuthError::Other);
-    }
-    let request_url = Url::parse(&format!("http://localhost{}", first[1]))
-        .map_err(AnthropicOAuthError::with_source)?;
-    if request_url.path() != CALLBACK_PATH {
-        return Err(AnthropicOAuthError::Other);
-    }
-    let mut state = None;
-    let mut code = None;
-    let mut error = None;
-    for (key, value) in request_url.query_pairs() {
-        let slot = match key.as_ref() {
-            "state" => &mut state,
-            "code" => &mut code,
-            "error" => &mut error,
-            _ => continue,
-        };
-        if slot.replace(value.into_owned()).is_some() {
-            return Err(AnthropicOAuthError::Other);
-        }
-    }
-    Ok(Callback {
-        state: state.ok_or(AnthropicOAuthError::Other)?,
-        code,
-        error,
-    })
 }
 
 fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {

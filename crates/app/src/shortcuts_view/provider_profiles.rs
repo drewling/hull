@@ -170,9 +170,6 @@ impl ProviderProfiles {
     ) -> impl gpui::IntoElement {
         let mut section = div()
             .w_full()
-            .pt(px(spacing::MD))
-            .border_t_1()
-            .border_color(theme.border)
             .flex()
             .flex_col()
             .gap(px(spacing::SM))

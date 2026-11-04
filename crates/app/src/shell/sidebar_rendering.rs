@@ -86,11 +86,6 @@ pub(super) fn project_list_rows(
     } else if projects.is_empty() && !loading && !error {
         rows = rows.child(projects_status("No projects yet", &theme));
     }
-    let active_ids = projects
-        .iter()
-        .filter(|item| item.archived_at.is_none())
-        .map(|item| item.id)
-        .collect::<Vec<_>>();
     for project in projects {
         let project_id = project.id;
         let project_name = project.name.clone();
@@ -172,24 +167,16 @@ pub(super) fn project_list_rows(
                                     |this, count| this.child(sidebar_tree_count(count, &theme)),
                                 ),
                         )
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |event, window, cx| {
                             let _ = weak_select.update(cx, |shell, cx| {
-                                if active {
+                                if event.click_count() == 2 {
+                                    shell.rename_project(project_id, window, cx);
+                                } else if active {
                                     shell.switch_project(project_id, project_name.clone(), cx);
                                 }
                             });
                         }),
                 );
-        let position = active_ids.iter().position(|id| *id == project_id);
-        let reorder_position = match (position, active_ids.len()) {
-            (Some(0), 1) => super::sidebar_project_menu::ProjectPosition::Only,
-            (Some(0), _) => super::sidebar_project_menu::ProjectPosition::First,
-            (Some(index), len) if index + 1 == len => {
-                super::sidebar_project_menu::ProjectPosition::Last
-            }
-            (Some(_), _) => super::sidebar_project_menu::ProjectPosition::Middle,
-            (None, _) => super::sidebar_project_menu::ProjectPosition::NotActive,
-        };
         let menu = super::sidebar_project_menu::ProjectMenuPresentation {
             project_id,
             active,
@@ -197,8 +184,6 @@ pub(super) fn project_list_rows(
             open_menu,
             selected,
             row_group: &row_group,
-            reorder_position,
-            root: project.root.as_deref(),
         };
         let actions = menu.actions();
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(

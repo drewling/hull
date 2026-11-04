@@ -1,5 +1,4 @@
 use super::super::{host_provider_routes_path, load_host_provider_routes_with_siwc_policy};
-use hull_core::{AttemptId, RunId};
 use hull_providers::{Provider, ProviderError, ProviderRequest, Route};
 use serde_json::json;
 use std::fs;
@@ -40,25 +39,8 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             panic!("missing metadata must not initialize credential manager")
         })
         .unwrap();
-        let request = || {
-            ProviderRequest::new(
-                RunId::new(),
-                AttemptId::new(),
-                routes.routes[0].clone(),
-                vec![],
-                vec![],
-                None,
-            )
-        };
+        let request = || ProviderRequest::new(routes.routes[0].clone(), vec![], vec![], None);
         let adapter = &routes.providers[0].adapter;
-        assert_eq!(
-            adapter
-                .oauth_session_expires_at(&routes.routes[0])
-                .unwrap()
-                .await
-                .unwrap(),
-            None
-        );
         assert!(!routes.route_summaries[0].has_credential_metadata);
         let error = adapter
             .stream(request(), CancellationToken::new())
@@ -83,14 +65,7 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
 async fn assert_mismatch_and_cancellation(adapter: &dyn Provider, route: &Route) {
     let mut other_route = route.clone();
     other_route.id = hull_providers::RouteId::from("other");
-    let mismatched = ProviderRequest::new(
-        RunId::new(),
-        AttemptId::new(),
-        other_route,
-        vec![],
-        vec![],
-        None,
-    );
+    let mismatched = ProviderRequest::new(other_route, vec![], vec![], None);
     assert_eq!(
         adapter
             .stream(mismatched, CancellationToken::new())
@@ -99,16 +74,7 @@ async fn assert_mismatch_and_cancellation(adapter: &dyn Provider, route: &Route)
             .unwrap(),
         ProviderError::InvalidRequest
     );
-    let request = || {
-        ProviderRequest::new(
-            RunId::new(),
-            AttemptId::new(),
-            route.clone(),
-            vec![],
-            vec![],
-            None,
-        )
-    };
+    let request = || ProviderRequest::new(route.clone(), vec![], vec![], None);
     assert_eq!(
         adapter
             .count_input_tokens(request(), CancellationToken::new())

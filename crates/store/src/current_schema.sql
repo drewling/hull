@@ -242,16 +242,6 @@ CREATE TABLE routine_occurrences(
     UNIQUE(project_id,occurrence_key_json),
     FOREIGN KEY(project_id,routine_id) REFERENCES routines(project_id,routine_id)
 );
-CREATE TABLE routine_revisions(
-    project_id TEXT NOT NULL,
-    routine_id TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    definition_json TEXT NOT NULL,
-    changed_at TEXT NOT NULL,
-    change_kind TEXT NOT NULL CHECK(change_kind IN ('created','revision_created')),
-    PRIMARY KEY(project_id,routine_id,revision),
-    FOREIGN KEY(project_id,routine_id) REFERENCES routines(project_id,routine_id)
-);
 CREATE TABLE routines(
     project_id TEXT NOT NULL REFERENCES projects(id),
     routine_id TEXT NOT NULL UNIQUE,

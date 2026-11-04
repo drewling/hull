@@ -126,8 +126,14 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
     let (project, seat, _task, _item, fence) = project_and_owned_task(&store);
     let command = CommandId::new();
     let last_activity = Timestamp::now();
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    let preconditions = hull_store::LifecyclePreconditions {
+        expected_snapshot_cursor: snapshot.cursor,
+        expected_control_revision: 0,
+        now: Timestamp::now(),
+    };
 
-    let first = set_lifecycle(
+    let first = super::test_set_seat_lifecycle_checked(
         &store,
         command,
         project,
@@ -135,11 +141,13 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
         1,
         SeatLifecycleState::IdlePending,
         last_activity,
+        source_revision(),
         fence,
+        preconditions.clone(),
     )
     .unwrap();
     assert_eq!(
-        set_lifecycle(
+        super::test_set_seat_lifecycle_checked(
             &store,
             command,
             project,
@@ -147,7 +155,9 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
             1,
             SeatLifecycleState::IdlePending,
             last_activity,
+            source_revision(),
             fence,
+            preconditions,
         )
         .unwrap(),
         first,

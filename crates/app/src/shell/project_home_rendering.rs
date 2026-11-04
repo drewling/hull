@@ -6,6 +6,7 @@ use gpui_component::FocusableExt;
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
+    pub(super) project_id: Option<ProjectId>,
 }
 
 pub(super) fn project_home_view(
@@ -19,6 +20,7 @@ pub(super) fn project_home_view(
     let ProjectHomeViewInput {
         model,
         fallback_project_name,
+        project_id,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -38,6 +40,7 @@ pub(super) fn project_home_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(
             project_name,
+            project_id,
             model,
             theme,
             shell,
@@ -302,6 +305,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
 
 fn project_home_header(
     project_name: &str,
+    project_id: Option<ProjectId>,
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
@@ -331,7 +335,21 @@ fn project_home_header(
                         .truncate()
                         .track_focus(project_home_title_focus)
                         .tab_stop(true)
-                        .focusable(),
+                        .focusable()
+                        .on_click({
+                            let weak = weak.clone();
+                            move |event, window, cx| {
+                                if event.click_count() != 2 {
+                                    return;
+                                }
+                                let Some(project) = project_id else {
+                                    return;
+                                };
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.rename_project(project, window, cx);
+                                });
+                            }
+                        }),
                 )
                 .child(
                     h_flex()
@@ -686,11 +704,14 @@ fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
 }
 
 fn project_cost_label(model: &ProjectHomeModel) -> String {
-    if model.cost.coverage == ProjectCostCoverage::Unknown {
+    project_cost_label_for(&model.cost)
+}
+
+fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
+    if cost.coverage == ProjectCostCoverage::Unknown {
         return "Cost unknown".to_owned();
     }
-    let totals = model
-        .cost
+    let totals = cost
         .amounts
         .iter()
         .map(|amount| {
@@ -703,9 +724,13 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
         })
         .collect::<Vec<_>>();
     if totals.is_empty() {
-        return "Cost $0.00".to_owned();
+        return if cost.coverage == ProjectCostCoverage::Partial {
+            "Cost unknown".to_owned()
+        } else {
+            "Cost $0.00".to_owned()
+        };
     }
-    let prefix = if model.cost.coverage == ProjectCostCoverage::Partial {
+    let prefix = if cost.coverage == ProjectCostCoverage::Partial {
         "At least "
     } else {
         ""
@@ -715,7 +740,30 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::should_show_needs_you_empty_state;
+    use super::{
+        ProjectCostCoverage, ProjectCostSummary, project_cost_label_for,
+        should_show_needs_you_empty_state,
+    };
+
+    #[test]
+    fn unpriced_project_usage_is_not_shown_as_zero_cost() {
+        let cost = ProjectCostSummary {
+            coverage: ProjectCostCoverage::Partial,
+            amounts: Vec::new(),
+        };
+
+        assert_eq!(project_cost_label_for(&cost), "Cost unknown");
+    }
+
+    #[test]
+    fn complete_project_cost_without_amounts_is_zero() {
+        let cost = ProjectCostSummary {
+            coverage: ProjectCostCoverage::Complete,
+            amounts: Vec::new(),
+        };
+
+        assert_eq!(project_cost_label_for(&cost), "Cost $0.00");
+    }
 
     #[test]
     fn needs_you_empty_state_requires_an_additional_page() {
