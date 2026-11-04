@@ -35,7 +35,7 @@ pub enum VoiceOperationError {
     Unsupported,
     #[error("voice worker could not be joined")]
     WorkerFailed,
-    #[error("Runtime is shutting down")]
+    #[error("Hull is shutting down")]
     RuntimeStopping,
 }
 
