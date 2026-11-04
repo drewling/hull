@@ -151,13 +151,24 @@ OpenRouter routes can send prompts and tool schemas to OpenRouter and the select
 
 The Runtime provides a project-scoped shell tool for seat work. Commands run from the active project's checked root. A command can run in the foreground, or start in the background and return a task handle. The seat can use that handle to read bounded output and status, or cancel the job. Completed commands report their output and exit status.
 
-Background jobs belong to the active run. Hull cleans up owned processes when that run ends, and does not blindly restart a job after app restart. If a handle is no longer available, the result is reported as unavailable or uncertain rather than as a successful completion. The Runtime shell tool remains available to seat work. In the seat's single chat, typing requests control; after control is granted, send the message in that same conversation.
+Background jobs belong to the active run. Hull cleans up owned processes when that run ends, and does not blindly restart a job after app restart. If a handle is no longer available, the result is reported as unavailable or uncertain rather than as a successful completion. The Runtime shell tool remains available to seat work.
 
 ## Away mode and unattended work
 
 The Away switch and return briefing are still in progress and have not received end-to-end app acceptance. Do not treat Away mode as a finished user workflow in this pre-alpha build.
 
 Unattended Runtime work is **unlimited by default**. To opt a seat into a cap, run `hull seat SEAT_ID turn-limit N`; after that many tool rounds, Runtime makes one final model response with tools disabled. Use `hull seat SEAT_ID turn-limit unlimited` to explicitly disable a saved cap, or `hull seat SEAT_ID turn-limit default` to clear the setting and return to the unlimited default. Interactive user-to-seat messages are unlimited regardless of this setting. Other autonomy guardrails and the complete Away flow are still being validated.
+
+## The `hull` CLI
+
+Set `HULL_DATA_DIR` to point the CLI at another data directory. Commands:
+
+- `hull run` starts the headless runtime. `hull -p [-v] PROMPT [--output-format stream-json]` runs one prompt.
+- `hull status`, `hull seats` and `hull projects` list state. Add `--json` for machine output.
+- `hull seat SEAT_ID transcript`, `send` and `undo` read, message and roll back a seat. `send` takes `--route`, `--source`, `--effort` and `--max-output-tokens`.
+- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list` and `hull work status TASK_ID` manage work.
+- `hull inbox` lists decisions. `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
+- `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0).
 
 ## Headless CLI stop
 
