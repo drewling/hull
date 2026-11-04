@@ -1127,7 +1127,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn successful_send_clears_voice_draft(test_cx: &mut gpui::TestAppContext) {
+    fn seat_send_failure_preserves_text_then_success_clears(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
         test_cx.update(gpui_kit::init);
         let root = tempfile::tempdir().unwrap();
