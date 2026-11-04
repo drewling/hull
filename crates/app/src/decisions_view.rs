@@ -1322,7 +1322,7 @@ fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
             "Runtime disconnected. Reconnect before answering. Your draft is kept."
         }
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice."
+            "Couldn't confirm the result. Your draft is kept. Sending it again won't answer twice."
         }
     }
 }
