@@ -145,12 +145,12 @@ impl DecisionsView {
         } else {
             let mut entries = Vec::new();
             for (name, ids) in self.grouped_visible_ids() {
-                entries.push((Some((name, ids.len())), None));
+                entries.push((Some(name), None));
                 entries.extend(ids.into_iter().map(|id| (None, Some(id))));
             }
             let mut rows = Vec::with_capacity(entries.len());
             for (index, (header, decision)) in entries.into_iter().enumerate() {
-                if let Some((name, count)) = header {
+                if let Some(name) = header {
                     rows.push(
                         div()
                             .id(("decision-project", index))
@@ -160,7 +160,7 @@ impl DecisionsView {
                             .text_size(px(META_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
-                            .child(format!("{name}  {count}"))
+                            .child(name)
                             .into_any_element(),
                     );
                     continue;
@@ -235,13 +235,28 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let show_selection_hint = self.state.selected().is_none()
+            && self.state.status == InboxStatus::Ready
+            && self.state.visible_rows().next().is_some();
         let mut content = div()
             .id("inbox-detail-content")
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .flex()
             .flex_col()
-            .gap(px(spacing::SM));
+            .gap(px(spacing::SM))
+            .when(show_selection_hint, |content| {
+                content.flex_1().min_h_0().justify_center().child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .text_center()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Select a question to see its details."),
+                )
+            });
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, theme, cx);
         } else if self.state.selected.is_some()
@@ -1028,6 +1043,7 @@ impl DecisionsView {
         } else {
             "Choose an answer first".to_owned()
         };
+        let answer_disabled = !can_answer || self.state.answer_in_flight;
         div()
             .w_full()
             .flex_shrink_0()
@@ -1081,7 +1097,8 @@ impl DecisionsView {
                                     .label("Answer")
                                     .small()
                                     .primary()
-                                    .disabled(!can_answer || self.state.answer_in_flight)
+                                    .when(answer_disabled, Button::outline)
+                                    .disabled(answer_disabled)
                                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                             ),
                     ),
