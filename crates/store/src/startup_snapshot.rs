@@ -1391,18 +1391,14 @@ mod tests {
             })
             .unwrap();
 
-        let operation = store
-            .begin_project_operation(project)
-            .expect("project operation is admitted");
         let lease = store
             .acquire_owner(
+                project,
                 seat,
                 "recovery-scan-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation.as_ref(),
             )
             .unwrap();
-        operation.complete_without_generation(&store).unwrap();
         let owner = lease.fence;
         let running_attempt = AttemptId::new();
         let route = fixture_route();
@@ -1526,14 +1522,7 @@ mod tests {
                 let writer_finished = writer_finished.clone();
                 writer = Some(thread::spawn(move || {
                     writer_started.send(()).unwrap();
-                    let result =
-                        writer_store
-                            .begin_project_operation(project)
-                            .and_then(|operation| {
-                                writer_store
-                                    .begin_run(CommandId::new(), context, &operation.as_ref())
-                                    .map(|_| operation)
-                            });
+                    let result = writer_store.begin_run(CommandId::new(), context);
                     writer_finished.send((run, result.is_ok())).unwrap();
                 }));
                 started_rx.recv_timeout(Duration::from_secs(2)).unwrap();

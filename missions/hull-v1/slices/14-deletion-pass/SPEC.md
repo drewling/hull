@@ -111,6 +111,35 @@ There is no `crates/cli`. The CLI is in `runtime/src/cli*`, covered by the CLI c
 
 Batch 5 total about 14.7k est. Batches 4 and 5 together about 32k est. Store and provider tests overlap items 2, 6, 7, 13, 16 and 20, so owners dedupe against those PRs before cutting.
 
+## Ranked areas, batch 6: speculative machinery audit (02:50Z 11-04, rg, wc and design-researcher's scan)
+
+Test for each module: what does the user lose if it goes, or is there a plain version of about 200 lines. Sizes are production plus tests at staging `ab74c813`. "Lines out" is a rough estimate, to be replaced by `git diff --shortstat` in the PR. Ranked by lines out per effort. Keep: routines, user model, web, hooks, file undo, shortcuts, Cmd+F, Settings, send and persistence safety.
+
+| # | Machinery | Measured | Plain version | Lines out | Effort | Owner |
+|---|-----------|----------|---------------|-----------|--------|-------|
+| 40 | Startup recovery snapshots: `store/startup_snapshot.rs` 1,553 (1,162 prod, paged run, attempt, effect and owner loaders, page hooks), `runtime/startup_reconciliation` 320 | Four production callers of `startup_recovery_snapshot` | On open, mark running runs and attempts interrupted and unsettled effects unknown in one SQL pass (about 80 lines). The user loses nothing: the same states show after restart | ~1.4k | S | core-store-split, then core-runtime-split |
+| 41 | Compaction stack: store `context_compaction` 1,602, `manual_context_compaction` 1,118, `manual_compact_caller` 198, runtime `context_compaction` 1,804, `manual_compaction` 488, `compact_caller_recovery` 320, tests `context_compaction_runtime` 2,273, `compact_recovery` 390, app and CLI `compact` 220, 2 tables (39 schema lines) | GOAL 14 says "compaction as a plain summarize" | One summarize call over the older transcript. Store the summary as a transcript message with a covered-up-to marker (about 400 lines). Drop content-addressed checkpoints, invalidations, compare-and-admit, caller-retry identities and private-artifact recovery. Keep `/compact`, auto compaction and the PreCompact hook | ~6.5k | M | core-runtime-split, one owner end to end, message core-store-split before touching store files |
+| 42 | `runtime/src/tests.rs` 4,513 and `app/shell/tests.rs` 2,373 | Largest test files, mostly internal structure | Keep send, draft, restart, redaction and one traversal case per file | ~3.5k | S | core-runtime-split, ui-impl |
+| 43 | Owner fence and lease on every call: `OwnerFence`, `acquire_owner`, `owner_leases`, `lifecycle.rs` 558, handoff and takeover, 2,630 `fence` lines in 158 files | One desktop process owns the store, so a second live worker on a seat cannot happen. Restart already interrupts running work (item 40) | A run belongs to a seat. Delete lease expiry, takeover and fence arguments. Do it in two PRs: first stop validating fences, then drop the parameter | ~4k net | L | core-store-split, spike first and measure |
+| 44 | Send replay variants: `generate_replay.rs` 311 (8 near-identical `admit` and `replay` functions: `_for_decision`, `_with_dispatch_tracking`), `generation_admission` 833, `blocked_run` 1,219 | Callers use one or two variants each | One `admit_generate` and one `replay_generate` taking an options struct. Keep command-id replay and the uncertain-dispatch block, which protect send | ~0.9k | M | core-store-split |
+| 45 | `runtime/host_config.rs` 1,934 (1,198 prod: route loading, OAuth profiles, tool registration, defaults) | Settings provider profiles and sign-in stay | Read one routes file into a plain struct. Move tool registration next to the tools. Keep profile edit | ~1.0k | M | core-runtime-split |
+| 46 | `runtime/todo.rs` 1,970 (552 prod) and `store/todo.rs` 383 | Durable todos stay | Cut tests to nudge, one-active-item, restart read | ~1.2k | S | core-runtime-split |
+| 47 | `store/briefing.rs` 1,932 (394 prod) | Away briefing stays. Signed cursors, scope hashes and evidence caps are not user visible | One bounded query, newest first, no cursor token. Tests to three | ~1.4k | S | core-store-split (overlaps item 34) |
+| 48 | `staged_write.rs` 1,040 and `project_mutation.rs` 733 | File undo stays | Write temp file then rename, record the old bytes. Drop prepare, install and reconcile phases and the pending snapshot state | ~0.9k | M | core-store-split |
+| 49 | Unused schema: `project_mutation_history` (no references), `routine_revisions` (two INSERTs, no SELECT), `human_control_leases` (no SQL, `human_control_state` is the real one) | Verified by design-researcher | Delete the tables and the two INSERT sites. Fresh data, no migration | ~0.1k, 3 of 54 tables | XS | core-store-split |
+| 50 | Small duplicates: `team_composition.rs` 1,075 (`create_pod` and `create_pod_for_lead`, `rename_pod` and `_for_lead`, `set_seat_pod` and `_for_lead`), `completed_outcome_landing.rs` 724 (one caller), `seat_working_directory` replay and `_for_run` pairs | Each pair has the same callers | One function each. Check `completed_outcome_landing` for a one-call inline | ~0.9k | S | core-store-split |
+| 51 | Routine send: no `routine_send.rs`. `store/routine.rs` 1,137, `occurrence_admission` 658, `occurrence_input` 415, `routine/tests.rs` 1,305, app `send_routine_intent_to_lead` | Routines stay | Same as item 37. Run now and a scheduled run share one admit | ~2.2k | M | core-store-split |
+
+Total about 22k, plus item 43 enabling more. Table count 54 goes to about 45 after items 41, 43 and 49. Order: 49, 40, 42, 46, 47, 50, 44, then 41 and 51, then 43 after measuring. Items 41 and 43 are the two that change structure: each needs a before and after `wc` and the kept send, restart-replay and redaction tests named in the PR.
+
+### Keeping speculative machinery out
+
+Add one line under Rules in AGENTS.md. No gate, no review step, no polish reduction:
+
+> Write the plain version first. Add a lease, fence, journal, replay, cursor, hash, retry identity or second variant of an existing function only in the PR that fixes a failure you saw, and name that failure in the PR.
+
+Reviewers already read the diff, so they apply it by asking "what failed?" when they see such a name.
+
 ## Test-cut guard (items 1 to 3 and any test removal)
 
 Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.

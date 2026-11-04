@@ -11,8 +11,7 @@ use hull_core::{
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, BlockInterruptedRunInput,
     BlockedRunResumeEligibility, BlockedRunResumeUnavailableReason, CreateDecisionInput,
-    CreateWorkInput, GeneratePayloadHashV1, ProjectOperationPermit, ResumeBlockedGenerateInput,
-    Store, StoreError,
+    CreateWorkInput, GeneratePayloadHashV1, ResumeBlockedGenerateInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -97,14 +96,7 @@ fn start_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (
-    TaskId,
-    QueueItemId,
-    RunId,
-    AttemptId,
-    OwnerFence,
-    ProjectOperationPermit,
-) {
+) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
     start_run_with_certainty(store, project, owner, false)
 }
 
@@ -112,14 +104,7 @@ fn start_tracked_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (
-    TaskId,
-    QueueItemId,
-    RunId,
-    AttemptId,
-    OwnerFence,
-    ProjectOperationPermit,
-) {
+) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
     start_run_with_certainty(store, project, owner, true)
 }
 
@@ -128,14 +113,7 @@ fn start_run_with_certainty(
     project: ProjectId,
     owner: SeatId,
     dispatch_tracked: bool,
-) -> (
-    TaskId,
-    QueueItemId,
-    RunId,
-    AttemptId,
-    OwnerFence,
-    ProjectOperationPermit,
-) {
+) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
     create_seat(store, project, owner);
     let (task, source_item) = create_work(store, project, owner);
     let fence = acquire_fence(store, project, owner);
@@ -144,7 +122,6 @@ fn start_run_with_certainty(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"pinned instructions"),
     );
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -155,7 +132,6 @@ fn start_run_with_certainty(
                 fence,
                 vec![source.clone()],
             ),
-            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -168,28 +144,14 @@ fn start_run_with_certainty(
     };
     if dispatch_tracked {
         store
-            .start_attempt_with_dispatch_tracking(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                fence,
-                &operation.as_ref(),
-            )
+            .start_attempt_with_dispatch_tracking(CommandId::new(), run, attempt, route, fence)
             .unwrap();
     } else {
         store
-            .start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                fence,
-                &operation.as_ref(),
-            )
+            .start_attempt(CommandId::new(), run, attempt, route, fence)
             .unwrap();
     }
-    (task, source_item, run, attempt, fence, operation)
+    (task, source_item, run, attempt, fence)
 }
 
 fn route_snapshot() -> AttemptRouteSnapshot {
@@ -429,14 +391,7 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
 }
 
-fn interrupt_briefing_run(
-    store: &Store,
-    run: RunId,
-    attempt: AttemptId,
-    fence: OwnerFence,
-    operation: &ProjectOperationPermit,
-) {
-    let operation = operation.as_ref();
+fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
     store
         .transition_attempt(
             CommandId::new(),
@@ -444,41 +399,24 @@ fn interrupt_briefing_run(
             attempt,
             AttemptState::Interrupted,
             fence,
-            &operation,
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Interrupted,
-            fence,
-            &operation,
-        )
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
         .unwrap();
 }
 
-fn block_safe_briefing_run(
-    store: &Store,
-    run: RunId,
-    attempt: AttemptId,
-    fence: OwnerFence,
-    operation: &ProjectOperationPermit,
-) {
-    let operation = operation.as_ref();
+fn block_safe_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
     let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
     store
-        .block_interrupted_run(
-            &BlockInterruptedRunInput {
-                command_id: CommandId::new(),
-                run,
-                attempt,
-                fence,
-                transcript_records: records.clone(),
-                transcript_snapshot: snapshot.clone(),
-            },
-            &operation,
-        )
+        .block_interrupted_run(&BlockInterruptedRunInput {
+            command_id: CommandId::new(),
+            run,
+            attempt,
+            fence,
+            transcript_records: records.clone(),
+            transcript_snapshot: snapshot.clone(),
+        })
         .unwrap();
     assert_eq!(
         store
@@ -489,21 +427,18 @@ fn block_safe_briefing_run(
         BlockedRunResumeEligibility::Safe
     );
     store
-        .admit_blocked_generate(
-            &ResumeBlockedGenerateInput {
-                command_id: CommandId::new(),
-                external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
-                    b"safe briefing continuation",
-                )),
-                run,
-                attempt: AttemptId::new(),
-                route: route_snapshot(),
-                fence,
-                transcript_records: records,
-                transcript_snapshot: snapshot,
-            },
-            &operation,
-        )
+        .admit_blocked_generate(&ResumeBlockedGenerateInput {
+            command_id: CommandId::new(),
+            external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
+                b"safe briefing continuation",
+            )),
+            run,
+            attempt: AttemptId::new(),
+            route: route_snapshot(),
+            fence,
+            transcript_records: records,
+            transcript_snapshot: snapshot,
+        })
         .unwrap();
     assert!(store.blocked_run_resume_status(run).unwrap().is_none());
 }
@@ -513,10 +448,8 @@ fn prepare_uncertain_briefing_retry(
     run: RunId,
     attempt: AttemptId,
     fence: OwnerFence,
-    operation: &ProjectOperationPermit,
 ) -> AttemptId {
-    interrupt_briefing_run(store, run, attempt, fence, operation);
-    let operation = operation.as_ref();
+    interrupt_briefing_run(store, run, attempt, fence);
     let retry_attempt = AttemptId::new();
     let payload = GeneratePayloadHashV1(ContentHash::sha256(b"tracked retry payload"));
     store
@@ -527,36 +460,25 @@ fn prepare_uncertain_briefing_retry(
             retry_attempt,
             &route_snapshot(),
             fence,
-            &operation,
         )
         .unwrap();
     store
-        .mark_provider_dispatch_possible(CommandId::new(), run, retry_attempt, fence, &operation)
+        .mark_provider_dispatch_possible(CommandId::new(), run, retry_attempt, fence)
         .unwrap();
     retry_attempt
 }
 
-fn block_uncertain_briefing_run(
-    store: &Store,
-    run: RunId,
-    attempt: AttemptId,
-    fence: OwnerFence,
-    operation: &ProjectOperationPermit,
-) {
-    let operation = operation.as_ref();
+fn block_uncertain_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
     let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
     store
-        .block_interrupted_run(
-            &BlockInterruptedRunInput {
-                command_id: CommandId::new(),
-                run,
-                attempt,
-                fence,
-                transcript_records: records.clone(),
-                transcript_snapshot: snapshot.clone(),
-            },
-            &operation,
-        )
+        .block_interrupted_run(&BlockInterruptedRunInput {
+            command_id: CommandId::new(),
+            run,
+            attempt,
+            fence,
+            transcript_records: records.clone(),
+            transcript_snapshot: snapshot.clone(),
+        })
         .unwrap();
     let eligibility = store
         .blocked_run_resume_status(run)
@@ -569,21 +491,18 @@ fn block_uncertain_briefing_run(
             if reasons.contains(&BlockedRunResumeUnavailableReason::ProviderMayHaveDispatched)
     ));
     assert!(matches!(
-        store.admit_blocked_generate(
-            &ResumeBlockedGenerateInput {
-                command_id: CommandId::new(),
-                external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
-                    b"unsafe briefing continuation",
-                )),
-                run,
-                attempt: AttemptId::new(),
-                route: route_snapshot(),
-                fence,
-                transcript_records: records,
-                transcript_snapshot: snapshot,
-            },
-            &operation,
-        ),
+        store.admit_blocked_generate(&ResumeBlockedGenerateInput {
+            command_id: CommandId::new(),
+            external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
+                b"unsafe briefing continuation",
+            )),
+            run,
+            attempt: AttemptId::new(),
+            route: route_snapshot(),
+            fence,
+            transcript_records: records,
+            transcript_snapshot: snapshot,
+        },),
         Err(StoreError::InvalidTransition)
     ));
 }
@@ -625,14 +544,11 @@ fn public_store_briefing_pages_blocked_history_and_legacy_interruption_conservat
     let project = create_project(&store, "Blocked briefing history");
 
     let safe_owner = SeatId::new();
-    let (_, _, safe_run, safe_attempt, safe_fence, safe_operation) =
-        start_tracked_run(&store, project, safe_owner);
+    let (_, _, safe_run, safe_attempt, safe_fence) = start_tracked_run(&store, project, safe_owner);
     let unsafe_owner = SeatId::new();
-    let (_, _, unsafe_run, unsafe_attempt, unsafe_fence, unsafe_operation) =
-        start_run(&store, project, unsafe_owner);
+    let (_, _, unsafe_run, unsafe_attempt, unsafe_fence) = start_run(&store, project, unsafe_owner);
     let legacy_owner = SeatId::new();
-    let (_, _, legacy_run, legacy_attempt, legacy_fence, legacy_operation) =
-        start_run(&store, project, legacy_owner);
+    let (_, _, legacy_run, legacy_attempt, legacy_fence) = start_run(&store, project, legacy_owner);
 
     let interval = AwayIntervalId::new();
     store
@@ -645,30 +561,13 @@ fn public_store_briefing_pages_blocked_history_and_legacy_interruption_conservat
         })
         .unwrap();
 
-    block_safe_briefing_run(&store, safe_run, safe_attempt, safe_fence, &safe_operation);
+    block_safe_briefing_run(&store, safe_run, safe_attempt, safe_fence);
 
-    let tracked_retry_attempt = prepare_uncertain_briefing_retry(
-        &store,
-        unsafe_run,
-        unsafe_attempt,
-        unsafe_fence,
-        &unsafe_operation,
-    );
-    block_uncertain_briefing_run(
-        &store,
-        unsafe_run,
-        tracked_retry_attempt,
-        unsafe_fence,
-        &unsafe_operation,
-    );
+    let tracked_retry_attempt =
+        prepare_uncertain_briefing_retry(&store, unsafe_run, unsafe_attempt, unsafe_fence);
+    block_uncertain_briefing_run(&store, unsafe_run, tracked_retry_attempt, unsafe_fence);
 
-    interrupt_briefing_run(
-        &store,
-        legacy_run,
-        legacy_attempt,
-        legacy_fence,
-        &legacy_operation,
-    );
+    interrupt_briefing_run(&store, legacy_run, legacy_attempt, legacy_fence);
 
     assert!(
         store
@@ -719,7 +618,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let work_fence = acquire_fence(&store, authorized, owner);
     let (work_receipt, evidence) = complete_work(&store, work_task, work_item, work_fence, "done");
 
-    let (failed_task, _failed_source, failed_run, failed_attempt, failed_fence, failed_operation) =
+    let (failed_task, _failed_source, failed_run, failed_attempt, failed_fence) =
         start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -728,17 +627,10 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_attempt,
             AttemptState::Failed,
             failed_fence,
-            &failed_operation.as_ref(),
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(
-            CommandId::new(),
-            failed_run,
-            RunState::Failed,
-            failed_fence,
-            &failed_operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_fence)
         .unwrap();
     let (
         _interrupted_task,
@@ -746,7 +638,6 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         interrupted_run,
         interrupted_attempt,
         interrupted_fence,
-        interrupted_operation,
     ) = start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -755,7 +646,6 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_attempt,
             AttemptState::Interrupted,
             interrupted_fence,
-            &interrupted_operation.as_ref(),
         )
         .unwrap();
     let interrupted_receipt = store
@@ -764,7 +654,6 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             RunState::Interrupted,
             interrupted_fence,
-            &interrupted_operation.as_ref(),
         )
         .unwrap();
 
@@ -895,8 +784,6 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             .all(|item| item.cursor > started.last_cursor.unwrap())
     );
 
-    drop(failed_operation);
-    drop(interrupted_operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -985,7 +872,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
         content_hash: ContentHash::sha256(b"recorded result"),
@@ -1013,7 +900,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
         .unwrap();
     let receipt = store
-        .declare_work_completed_with_permit(
+        .declare_work_completed(
             declaration,
             task,
             item,
@@ -1023,12 +910,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             fence,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
-            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
         store
-            .declare_work_completed_with_permit(
+            .declare_work_completed(
                 declaration,
                 task,
                 item,
@@ -1038,14 +924,13 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
                 fence,
                 "Implemented and verified the result".to_owned(),
                 vec![artifact.clone()],
-                &operation.as_ref(),
             )
             .unwrap(),
         receipt,
         "exact command replay returns its original receipt after closing the item"
     );
     assert!(matches!(
-        store.declare_work_completed_with_permit(
+        store.declare_work_completed(
             declaration,
             task,
             item,
@@ -1055,7 +940,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             fence,
             "different result".to_owned(),
             vec![artifact.clone()],
-            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -1077,13 +961,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
 
     assert!(matches!(
-        store.transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        ),
+        store.transition_run(CommandId::new(), run, RunState::Completed, fence,),
         Err(StoreError::InvalidTransition)
     ));
     store
@@ -1093,17 +971,10 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             attempt,
             AttemptState::Completed,
             fence,
-            &operation.as_ref(),
         )
         .unwrap();
     let error = store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Completed, fence)
         .expect_err("unsettled completion effect must prevent run terminalization");
     assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
     store
@@ -1115,19 +986,12 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         )
         .unwrap();
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        )
+        .transition_run(CommandId::new(), run, RunState::Completed, fence)
         .unwrap();
 
     store
         .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
         .unwrap();
-    drop(operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

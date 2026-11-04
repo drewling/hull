@@ -1,4 +1,4 @@
-//! Real seat-send and retry commands with isolated, absent OAuth metadata.
+//! Real seat-send commands with isolated, absent OAuth metadata.
 use super::*;
 use hull_core::DomainEvent;
 use serde_json::json;
@@ -21,7 +21,7 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
         ),
     ] {
         let fixture = create_fixture(provider, auth, endpoint, model).await;
-        assert_retry_remains_saved(&fixture);
+        assert_send_remains_saved(&fixture);
     }
 }
 
@@ -116,7 +116,7 @@ async fn create_fixture(
     }
 }
 
-fn assert_retry_remains_saved(fixture: &MissingProfileFixture) {
+fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_hull"))
             .current_dir(&fixture.project_root)
@@ -133,35 +133,19 @@ fn assert_retry_remains_saved(fixture: &MissingProfileFixture) {
     let events = store
         .events_after(fixture.project, EventCursor::ZERO, 1000)
         .unwrap();
-    let task = events
-        .events
-        .iter()
-        .find_map(|entry| match entry.event {
-            DomainEvent::TaskCreated { task, .. } => Some(task),
-            _ => None,
-        })
-        .expect("request must remain saved");
-    for entry in &events.events {
-        assert_only_hook_audit(&fixture.data, &entry.event);
-    }
-    drop(store);
-    let retry = invoke(&["seat", &seat_text, "retry", &task.to_string()]);
-    assert_missing_profile(&retry);
-    let store = Store::open(fixture.data.join("hull.sqlite")).unwrap();
-    let events = store
-        .events_after(fixture.project, EventCursor::ZERO, 1000)
-        .unwrap();
     assert_eq!(
         events
             .events
             .iter()
             .filter(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
             .count(),
-        1
+        1,
+        "the request must remain saved exactly once"
     );
     for entry in &events.events {
         assert_only_hook_audit(&fixture.data, &entry.event);
     }
+    drop(store);
     assert!(!fixture.data.join("provider-auth.json").exists());
     assert!(!fixture.data.join("oauth-refresh-locks").exists());
 }
@@ -197,7 +181,7 @@ fn assert_missing_profile(output: &std::process::Output) {
     assert!(stderr.contains("hull auth login"), "{stderr}");
     assert!(stderr.contains("full request saved"), "{stderr}");
     assert!(
-        stderr.contains("before deciding whether to retry"),
+        stderr.contains("Sign in with `hull auth login`, then resubmit the message"),
         "{stderr}"
     );
     assert!(!stderr.contains("expired"));

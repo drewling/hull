@@ -291,8 +291,6 @@ pub enum StoreError {
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
-    #[error("task input is not eligible for retry")]
-    TaskInputNotRetryable,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]

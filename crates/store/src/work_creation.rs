@@ -1,9 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
     CreateSliceInput, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, QueueItemId, RunId,
-    Scope, SeatId, Store, StoreError, TaskId, append_event, is_queue_less_execution_task, parse_id,
-    payload_hash, replay_receipt, save_receipt, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt,
+    save_receipt, validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -618,67 +617,6 @@ impl Store {
                     })
                 })
                 .transpose()
-        })
-    }
-
-    /// Returns a pinned input only while its task has one unblocked pending obligation owned by
-    /// `owner` and no admitted run. This permits retry after a pre-admission failure without
-    /// replaying work that may already have reached a provider.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] for an absent or
-    /// mis-scoped task, [`StoreError::TaskInputNotRetryable`] when the task is not safely retryable,
-    /// or a database/decoding error for corrupt state.
-    pub fn task_execution_input_for_retry(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        owner: SeatId,
-    ) -> Result<ArtifactRef, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let eligibility: Option<(String, i64, i64, bool)> = transaction
-                .query_row(
-                    "SELECT t.project_id,
-                            (SELECT COUNT(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending'),
-                            (SELECT COUNT(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending' AND q.owner=?2 AND q.blocked_reason IS NULL),
-                            EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id)
-                       FROM tasks t WHERE t.id=?1",
-                    params![task.to_string(), owner.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((task_project, pending_count, owned_pending_count, has_run)) = eligibility
-            else {
-                return Err(StoreError::TaskNotFound);
-            };
-            if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let queue_less = is_queue_less_execution_task(&transaction, task)?;
-            let owner_is_eligible = if queue_less {
-                validate_seat_membership(&transaction, project, owner)?;
-                pending_count == 0 && owned_pending_count == 0
-            } else {
-                pending_count == 1 && owned_pending_count == 1
-            };
-            if !owner_is_eligible || has_run {
-                return Err(StoreError::TaskInputNotRetryable);
-            }
-            let artifact: Option<String> = transaction
-                .query_row(
-                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
-                    params![task.to_string(), project.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let artifact = artifact
-                .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
-                .transpose()?
-                .ok_or(StoreError::WorkExecutionInputNotFound)?;
-            transaction.commit()?;
-            Ok(artifact)
         })
     }
 }
