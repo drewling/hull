@@ -56,13 +56,12 @@ fn project_home_active_work_rows(
     for (index, item) in snapshot.items.iter().enumerate() {
         list = list.child(project_home_active_work_row(index, item, model, theme));
     }
-    let content = div()
+    div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(list);
-    content
+        .child(list)
 }
 
 fn active_work_heading(item_count: usize, has_more: bool) -> String {
