@@ -1097,7 +1097,13 @@ impl DecisionsView {
                                     .label("Answer")
                                     .small()
                                     .primary()
-                                    .when(answer_disabled, Button::outline)
+                                    .when(answer_disabled, |button| {
+                                        button
+                                            .outline()
+                                            .bg(theme.disabled_surface)
+                                            .border_color(theme.disabled_border)
+                                            .text_color(theme.disabled_text)
+                                    })
                                     .disabled(answer_disabled)
                                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                             ),
