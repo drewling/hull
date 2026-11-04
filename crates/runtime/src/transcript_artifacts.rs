@@ -278,6 +278,7 @@ pub(super) fn read_transcript(
 
 /// Publish an immutable private artifact below an artifact root without resolving any
 /// user-replaceable path component after it has been opened.
+#[cfg(test)]
 pub(crate) fn write_private_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -293,6 +294,7 @@ pub(crate) fn write_private_artifact_beneath(
     )
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PrivateArtifactIdentity {
     root_device: u64,
@@ -303,11 +305,13 @@ pub(crate) struct PrivateArtifactIdentity {
     file_inode: u64,
 }
 
+#[cfg(test)]
 pub(crate) enum CheckpointArtifactReadError {
     Unsafe,
     Unavailable(RuntimeError),
 }
 
+#[cfg(test)]
 pub(crate) fn verify_private_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -325,6 +329,7 @@ pub(crate) fn verify_private_artifact_beneath(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn read_checkpoint_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -409,6 +414,7 @@ fn write_private_artifact_beneath_before_publish(
     )
 }
 
+#[cfg(test)]
 fn write_private_artifact_beneath_with_hooks(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -442,7 +448,7 @@ fn write_private_artifact_beneath_with_hooks(
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 mod checkpoint_artifact {
     use super::{
         CheckpointArtifactReadError, PrivateArtifactIdentity, RuntimeError, artifact_write_cause,
@@ -1093,8 +1099,19 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let relative = ProjectRelativePath::new("continuity/checkpoint.json")
             .expect("valid private artifact path");
-        super::write_private_artifact_beneath(directory.path(), &relative, b"private checkpoint")
-            .unwrap();
+        let identity = super::write_private_artifact_beneath(
+            directory.path(),
+            &relative,
+            b"private checkpoint",
+        )
+        .unwrap();
+        super::verify_private_artifact_beneath(
+            directory.path(),
+            &relative,
+            &ContentHash::sha256(b"private checkpoint"),
+            identity,
+        )
+        .unwrap();
 
         assert_eq!(
             fs::metadata(directory.path().join("continuity/checkpoint.json"))
