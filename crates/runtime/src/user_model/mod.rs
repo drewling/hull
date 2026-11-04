@@ -1,4 +1,3 @@
-mod matcher;
 mod rewrite;
 
 use hull_core::{
@@ -12,9 +11,6 @@ use hull_store::{
     EvidencePageCursor, ModelSourcePage, ModelSourcePageCursor, RecordEvidenceInput,
     RegisterModelSourceInput, RemoveModelSourceInput, SetLearningControlsInput, UserBehaviorCursor,
     UserModelSnapshot,
-};
-pub use matcher::{
-    BehaviorPair, ConversationMessage, MessageRole, extract_behavior_pairs, is_decision_proposal,
 };
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 

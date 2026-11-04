@@ -158,9 +158,8 @@ pub use tool_activity::{
     ToolCallActivityOutcome, ToolCallActivityStage,
 };
 pub use user_model::{
-    AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
-    ManualAnswerLearningRegistration, ManualAnswerLearningStatus, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, extract_behavior_pairs, is_decision_proposal,
+    AnswerDecisionSubmission, BehaviorIngestionProgress, ManualAnswerLearningRegistration,
+    ManualAnswerLearningStatus, RewriteUserModelInput, RewriteUserModelOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
