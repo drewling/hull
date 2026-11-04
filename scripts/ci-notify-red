@@ -1,18 +1,27 @@
 #!/bin/sh
 # Red staging run: file one rig queue item to main-lead with the run URL, the
-# head commit author and the failing tests. Main-lead routes it.
-# Usage: ci-notify-red <sha> <run-url> [test-log]
+# head commit author and what failed. Skips the item when the failure matches
+# the last one filed (the state file is cleared when staging goes green).
+# Usage: ci-notify-red <sha> <run-url> [log ...]
 set -u
 sha=$1
 url=$2
-log=${3:-}
+shift 2
 export PATH="$HOME/.nvm/versions/node/v22.16.0/bin:/opt/homebrew/bin:$PATH"
 
 author=$(git log -1 --format='%an' "$sha")
-failed=
-[ -n "$log" ] && [ -f "$log" ] && failed=$(grep -E '^test .* FAILED' "$log" | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
-[ -n "$failed" ] || failed="none found in the test log (fmt, Clippy or build failed)"
+failed=$(for f in "$@"; do [ -f "$f" ] && grep -E '^test .* FAILED' "$f"; done | sed 's/^test //; s/ \.\.\. FAILED//' | sort -u)
+errors=$(for f in "$@"; do [ -f "$f" ] && grep -E '^error(\[E[0-9]+\])?:' "$f"; done | sort -u | head -5)
+what="${failed:+Failing tests: $failed. }${errors:+Errors: $errors. }"
+[ -n "$what" ] || what="Nothing parsed from the logs (fmt or setup failed). "
+
+state="$HOME/.hull-ci-last-red"
+if [ "$(cat "$state" 2>/dev/null)" = "$what" ]; then
+    echo "same failure as the last item, not filing another"
+    exit 0
+fi
+printf '%s' "$what" > "$state"
 
 rig queue create --source review-reviewer@hull --destination main-lead@hull \
     --summary "Staging is red at ${sha%"${sha#????????}"}" \
-    --body "Staging run on ${sha} failed: ${url}. Head commit author: ${author}. Failing tests: ${failed}. Main stays at its last green commit until a run passes."
+    --body "Staging run on ${sha} failed: ${url}. Head commit author: ${author}. ${what}Main stays at its last green commit until a run passes."
