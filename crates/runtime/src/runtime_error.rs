@@ -37,8 +37,6 @@ pub enum RuntimeError {
     Store(#[from] StoreError),
     #[error("provider operation failed: {0}")]
     Provider(#[from] ProviderError),
-    #[error("this blocked run requires an explicit safe continuation admission")]
-    BlockedRunRequiresSafeResume,
     #[error("provider dispatch certainty could not be persisted before dispatch")]
     DispatchCertaintyPersistFailed(#[source] Box<RuntimeError>),
     #[error("saved work plan could not be read before provider dispatch")]
