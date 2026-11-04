@@ -1853,14 +1853,18 @@ fn render_turn_status(
                         .is_some_and(|failure| failure.contains("Connect a provider in Settings")),
                     |this| {
                         this.child(
-                            Button::new("hull-chat-open-settings")
-                                .label("Open Settings")
-                                .small()
-                                .outline()
-                                .on_click(|_, window, cx| {
-                                    window
-                                        .dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-                                }),
+                            div().flex().child(
+                                Button::new("hull-chat-open-settings")
+                                    .label("Open Settings")
+                                    .small()
+                                    .outline()
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(
+                                            Box::new(crate::keymap::OpenSettings),
+                                            cx,
+                                        );
+                                    }),
+                            ),
                         )
                     },
                 )
