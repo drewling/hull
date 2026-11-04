@@ -18,8 +18,6 @@ pub(crate) fn inbox_editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     keyboard::editor_tab_bindings()
 }
 #[cfg(test)]
-use presentation::option_button_label;
-#[cfg(test)]
 #[path = "decisions_view/tests.rs"]
 mod tests;
 use std::{
@@ -67,8 +65,6 @@ use crate::{
 
 actions!(hull_inbox, [ShowInbox]);
 const INBOX_FILTER_ORDER: [&str; 3] = ["Waiting on you", "Elsewhere", "Answered"];
-#[cfg(test)]
-const INBOX_FOCUS_ORDER: [&str; 4] = ["Refresh", "Waiting on you", "Elsewhere", "Answered"];
 
 pub(crate) struct InboxCountInvalidated {
     pub snoozed_decisions: HashSet<DecisionId>,
