@@ -89,11 +89,12 @@ fn pipe_cli_prints_the_assistant_response_after_pre_tool_use_denies_a_write() {
     });
 
     let output = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["-p", "write blocked.txt with the requested text"])
+        .args(["-p", "-v", "write blocked.txt with the requested text"])
         .current_dir(&project_dir)
         .env("HOME", directory.path().join("home"))
         .env("HULL_DATA_DIR", &data_dir)
         .env("OPENAI_API_KEY", "fixture-only")
+        .env_remove("RUST_LOG")
         .output()
         .unwrap();
     server.join().unwrap();
@@ -103,6 +104,10 @@ fn pipe_cli_prints_the_assistant_response_after_pre_tool_use_denies_a_write() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Running one task on the Hull CLI seat"));
+    assert!(stderr.contains(" INFO "), "verbose stderr: {stderr}");
+    assert!(stderr.contains("project.write_file"), "stderr: {stderr}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("The requested write was denied"));
     assert!(!project_dir.join("blocked.txt").exists());
 }
@@ -152,6 +157,7 @@ fn pipe_cli_dispatches_pre_tool_use_replacement_input() {
         .env("HOME", directory.path().join("home"))
         .env("HULL_DATA_DIR", &data_dir)
         .env("OPENAI_API_KEY", "fixture-only")
+        .env_remove("RUST_LOG")
         .output()
         .unwrap();
     server.join().unwrap();
@@ -161,12 +167,56 @@ fn pipe_cli_dispatches_pre_tool_use_replacement_input() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(
+        output.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(String::from_utf8_lossy(&output.stdout).contains("The transformed write is complete"));
     assert_eq!(
         fs::read_to_string(project_dir.join("rewritten.txt")).unwrap(),
         "written by hook"
     );
     assert!(!project_dir.join("original.txt").exists());
+}
+
+#[test]
+fn pipe_cli_provider_failure_exits_nonzero_without_non_error_stderr_noise() {
+    let directory = TempDir::new().unwrap();
+    let data_dir = directory.path().join("hull-data");
+    let project_dir = directory.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    write_route_config(&data_dir, port);
+    let server = std::thread::spawn(move || {
+        let (mut request, _) = listener.accept().unwrap();
+        let _request = read_http_request(&mut request);
+        request
+            .write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["-p", "hi"])
+        .current_dir(&project_dir)
+        .env("HOME", directory.path().join("home"))
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("OPENAI_API_KEY", "fixture-only")
+        .env_remove("RUST_LOG")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, Vec::<u8>::new());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("hull:"), "stderr: {stderr}");
+    assert!(!stderr.contains(" INFO "), "stderr: {stderr}");
+    assert!(!stderr.contains("Running one task"), "stderr: {stderr}");
 }
 
 fn write_route_config(data_dir: &Path, port: u16) {
