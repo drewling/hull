@@ -11,3 +11,5 @@ Saved seat plans, lead reads, seat and project views, the open-todos nudge, shel
 - Preserve cancellation, human control, ownership and configured stops during nudges. Shell restart must not replay an uncertain process or report it as successful.
 
 Hooks, skills, slash commands and web search remain in V2; routine creation remains in slice 10.
+
+CLI real-model run (4 Nov 2026, staging after #1480, `hull` built 19:53 CST, Haiku low, scratch store `smk73`): a seat saved a 3-item plan (revision 1), `/compact` wrote a manual-compaction usage row, and a later separate `hull` process read the plan back with no hints and moved alpha-step to completed and beta-step to in_progress (revision 2, three items, one in_progress, no duplicates). The box stays open: the App path, the lead seeing the same progress, and automatic compaction were not run. Minor: the first save attempt returned invalid_arguments ("Replacing a todo plan requires its revision and items") and the model recovered by reading first.
