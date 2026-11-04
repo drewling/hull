@@ -69,9 +69,13 @@ fn save_hold_to_talk(enabled: bool) -> Result<(), String> {
 
 pub(crate) fn load_seat_composer_draft(
     path: &Path,
+    data_dir: Option<&Path>,
     project: hull_core::ProjectId,
     seat: hull_core::SeatId,
 ) -> Result<Option<String>, String> {
+    let Some(data_dir) = data_dir else {
+        return Ok(None);
+    };
     let preferences = read_preferences(path)?;
     let preferences = preferences
         .as_object()
@@ -83,7 +87,7 @@ pub(crate) fn load_seat_composer_draft(
         .as_object()
         .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
     drafts
-        .get(&seat_draft_key(project, seat))
+        .get(&seat_draft_key(data_dir, project, seat))
         .map(|draft| {
             draft
                 .as_str()
@@ -95,17 +99,21 @@ pub(crate) fn load_seat_composer_draft(
 
 pub(crate) fn save_seat_composer_draft(
     path: &Path,
+    data_dir: Option<&Path>,
     project: hull_core::ProjectId,
     seat: hull_core::SeatId,
     text: &str,
 ) -> Result<(), String> {
+    let Some(data_dir) = data_dir else {
+        return Ok(());
+    };
     update_preferences(path, |preferences| {
         if text.is_empty() {
             if let Some(drafts) = preferences.get_mut("seat_composer_drafts") {
                 let drafts = drafts
                     .as_object_mut()
                     .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-                drafts.remove(&seat_draft_key(project, seat));
+                drafts.remove(&seat_draft_key(data_dir, project, seat));
                 if drafts.is_empty() {
                     preferences.remove("seat_composer_drafts");
                 }
@@ -118,7 +126,7 @@ pub(crate) fn save_seat_composer_draft(
                 .as_object_mut()
                 .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
             drafts.insert(
-                seat_draft_key(project, seat),
+                seat_draft_key(data_dir, project, seat),
                 serde_json::Value::String(text.to_owned()),
             );
         }
@@ -126,8 +134,12 @@ pub(crate) fn save_seat_composer_draft(
     })
 }
 
-fn seat_draft_key(project: hull_core::ProjectId, seat: hull_core::SeatId) -> String {
-    format!("{project}/{seat}")
+fn seat_draft_key(
+    data_dir: &Path,
+    project: hull_core::ProjectId,
+    seat: hull_core::SeatId,
+) -> String {
+    format!("{}/{project}/{seat}", data_dir.display())
 }
 
 fn update_preferences(

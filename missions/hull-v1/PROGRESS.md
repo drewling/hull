@@ -1,6 +1,6 @@
 # Progress: Hull v1
 
-Slices 01 to 03 are closed. Each slice's own `PROGRESS.md` has its detail. Boxes marked CUT in a SPEC are skipped.
+Slices 01 to 03 are closed and their files are removed (git history has them). Each slice's own `PROGRESS.md` has its detail. Boxes marked CUT in a SPEC are skipped.
 
 ## Now
 

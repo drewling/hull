@@ -108,6 +108,7 @@ pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
+    ManualContextCheckpointTranscriptSummary,
 };
 /// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
@@ -207,19 +208,29 @@ pub enum StoreError {
     InvalidUsageCursor,
     #[error("project changed since the usage page was read; restart without --after")]
     StaleUsageCursor,
-    #[error("database coordinator is already running")]
+    #[error(
+        "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
+    )]
     CoordinatorAlreadyRunning,
-    #[error("This store is from a different Hull version, start a fresh data dir")]
+    #[error(
+        "This data folder was created by a different Hull version. Use a matching version or choose another data folder."
+    )]
     SchemaVersionMismatch,
-    #[error("linked SQLite {found} is below required version 3.51.3")]
+    #[error("Hull needs a newer local database library. Update Hull, then try again.")]
     SqliteTooOld { found: String },
-    #[error("database operation failed: {0}")]
+    #[error(
+        "Hull could not access its local data. Check that the data folder is available, then try again."
+    )]
     Sqlite(#[from] rusqlite::Error),
-    #[error("filesystem operation failed: {0}")]
+    #[error("Hull could not access a local file. Check that it is available, then try again.")]
     Io(#[from] std::io::Error),
-    #[error("serialization failed: {0}")]
+    #[error(
+        "Hull could not read or save local data. Check that the data folder is available, then try again."
+    )]
     Serialization(#[from] serde_json::Error),
-    #[error("database mutex was poisoned")]
+    #[error(
+        "Hull could not access its local data. Check that the data folder is available, then try again."
+    )]
     Poisoned,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
@@ -333,7 +344,9 @@ pub enum StoreError {
     LimitExceeded,
     #[error("due-wake cursor does not belong to the requested project")]
     WakeCursorInvalid,
-    #[error("database result was malformed")]
+    #[error(
+        "Hull could not read some saved project data. Check that the data folder is available, then try again."
+    )]
     MalformedRecord,
     #[error("{context}")]
     Caused {
@@ -1093,5 +1106,36 @@ mod journal_scope_store_tests {
                 Ok(())
             })
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod store_error_display_tests {
+    use super::StoreError;
+    use std::error::Error as _;
+
+    #[test]
+    fn storage_errors_hide_sql_json_and_filesystem_details_but_keep_sources() {
+        let sqlite = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some("SELECT private_value FROM private_table".to_owned()),
+        ));
+        let json_input = "{\"private_value\": }";
+        let serialization = StoreError::Serialization(
+            serde_json::from_str::<serde_json::Value>(json_input)
+                .expect_err("fixture is invalid JSON"),
+        );
+        let filesystem = StoreError::Io(std::io::Error::other("/private/user/path"));
+
+        for (error, private_detail) in [
+            (&sqlite, "private_table"),
+            (&serialization, "private_value"),
+            (&filesystem, "/private/user/path"),
+        ] {
+            let message = error.to_string();
+            assert!(message.starts_with("Hull could not"), "{message}");
+            assert!(!message.contains(private_detail), "{message}");
+            assert!(error.source().is_some());
+        }
     }
 }
