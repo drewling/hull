@@ -3,6 +3,7 @@ use super::{
     RunId, Store, StoreError, TranscriptRecord, append_event, load_run_context,
     next_aggregate_version, payload_hash, replay_receipt, save_receipt,
 };
+use hull_core::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
@@ -25,6 +26,37 @@ impl Store {
         sequence: u64,
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
+        self.commit_transcript_inner(command_id, run, artifact, sequence, fence, false)
+    }
+
+    /// Commits a transcript artifact only while the exact owner generation is still active.
+    /// Unlike ordinary transcript commits, this is intended for state that changes the prompt
+    /// used by the current generation and must not be written after ownership changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::StaleFence`] if the exact owner generation is no longer active,
+    /// [`StoreError::WrongOwner`] for a mismatched run fence, or a database error.
+    pub fn commit_transcript_for_current_owner(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        artifact: ArtifactRef,
+        sequence: u64,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.commit_transcript_inner(command_id, run, artifact, sequence, fence, true)
+    }
+
+    fn commit_transcript_inner(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        artifact: ArtifactRef,
+        sequence: u64,
+        fence: OwnerFence,
+        require_current_owner: bool,
+    ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("commit_transcript", &(run, &artifact, sequence, fence))?;
         self.with_connection(|connection| {
             let transaction =
@@ -32,6 +64,10 @@ impl Store {
             let context = load_run_context(&transaction, run)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
+            }
+            if require_current_owner {
+                let now = Timestamp::from_utc(chrono::Utc::now());
+                validate_current_owner(&transaction, fence, now)?;
             }
             validate_transcript_fence(&transaction, run, fence, &context)?;
             let sequence_sql = i64::try_from(sequence)
@@ -122,6 +158,32 @@ impl Store {
             Ok(records)
         })
     }
+}
+
+fn validate_current_owner(
+    transaction: &Transaction<'_>,
+    fence: OwnerFence,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let row: Option<(i64, String)> = transaction
+        .query_row(
+            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+            [fence.seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((generation, expires_at)) = row else {
+        return Err(StoreError::StaleFence);
+    };
+    let expires_at = super::parse_timestamp(&expires_at)?;
+    if u64::try_from(generation)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+        != fence.generation.get()
+        || expires_at.as_utc() <= now.as_utc()
+    {
+        return Err(StoreError::StaleFence);
+    }
+    Ok(())
 }
 
 fn validate_transcript_fence(

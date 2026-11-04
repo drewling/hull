@@ -1,8 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod compact_recovery;
-#[cfg(test)]
-mod local_command_tests;
 mod presentation;
 mod provider_recovery;
 mod voice;
@@ -59,8 +57,8 @@ struct ControlSendFeedback {
     notice: Option<String>,
 }
 
-fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>, recovery: bool) -> bool {
-    !recovery && matches!(current_run, ViewAvailability::Unknown)
+fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
+    matches!(current_run, ViewAvailability::Unknown)
 }
 
 fn control_send_feedback(
@@ -931,8 +929,7 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.voice_state.is_active() {
             return;
         }
-        let recovery = compact_recovery::is_explicit_recovery(&message);
-        if unknown_run_blocks_send(&self.seat.current_run, recovery) {
+        if unknown_run_blocks_send(&self.seat.current_run) {
             cx.notify();
             return;
         }
@@ -940,14 +937,12 @@ impl SeatView {
             .model_picker
             .read(cx)
             .submission_blocker()
-            .filter(|_| !recovery)
         {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
             return;
         }
-        if !recovery
-            && matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
+        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
             && self.control != ControlPresentation::YouHaveControl
         {
             return;
@@ -1494,16 +1489,7 @@ mod tests {
             test_cx.debug_bounds("seat-view-stop-run").is_some(),
             "an active seat run exposes its Stop control"
         );
-        super::local_command_tests::assert_recovery_typing_stays_read_only(test_cx, &view);
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        let after_recovery_commands = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        assert_eq!(
-            after_recovery_commands.seats[0].delivery.effective_guard,
-            seat.delivery.effective_guard,
-            "recovery command typing leaves durable delivery control unchanged"
-        );
         // Ordinary message typing still requests control.
         test_cx.simulate_input("hello");
         test_cx
