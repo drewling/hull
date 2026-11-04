@@ -800,6 +800,7 @@ fn start_attempt_in_transaction(
             run,
             attempt,
             state: AttemptState::Running,
+            failure_detail: None,
         },
     )?;
     let receipt = CommitReceipt {

@@ -183,6 +183,16 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         hull_core::DomainEvent::UsageRecorded { ref usage, .. }
             if usage.run == run && usage.status == UsageStatus::Unknown
     )));
+    assert!(events.events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::AttemptTransitioned {
+            run: event_run,
+            state: AttemptState::Failed,
+            failure_detail: Some(detail),
+            ..
+        } if *event_run == run
+            && detail == "The provider could not complete the request. Try again in a moment."
+    )));
     assert!(!events.events.iter().any(|event| matches!(
         event.event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
