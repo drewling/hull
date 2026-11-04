@@ -27,7 +27,6 @@ pub struct OpenAiAdapter {
     provider_id: ProviderId,
     base_url: String,
     credentials: OpenAiCredentials,
-    store: bool,
 }
 
 #[derive(Clone)]
@@ -97,38 +96,6 @@ impl OpenAiAdapter {
         )
     }
 
-    /// Creates an adapter that uses Hull's validated `ChatGPT` plan session.
-    /// The adapter is pinned to `OpenAI`'s public Responses API and disables response storage.
-    #[must_use]
-    pub fn with_siwc(provider_id: ProviderId, sessions: Arc<OpenAiSiwcSessionManager>) -> Self {
-        Self::with_timeouts(
-            provider_id,
-            "https://api.openai.com/v1",
-            OpenAiCredentials::Siwc(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_IDLE_TIMEOUT,
-        )
-    }
-
-    /// Creates a SIWC adapter with an optional per-read idle timeout.
-    ///
-    /// `None` disables only the read-idle timeout. Connection timeout and request cancellation
-    /// remain active.
-    #[must_use]
-    pub fn with_siwc_and_idle_timeout(
-        provider_id: ProviderId,
-        sessions: Arc<OpenAiSiwcSessionManager>,
-        idle_timeout: Option<Duration>,
-    ) -> Self {
-        Self::with_optional_timeouts(
-            provider_id,
-            "https://api.openai.com/v1",
-            OpenAiCredentials::Siwc(sessions),
-            DEFAULT_CONNECT_TIMEOUT,
-            idle_timeout,
-        )
-    }
-
     /// Creates a SIWC adapter with configured connection and optional read-idle timeouts.
     #[must_use]
     pub fn with_siwc_and_timeouts(
@@ -184,7 +151,6 @@ impl OpenAiAdapter {
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
-            store: false,
         }
     }
 
@@ -196,13 +162,6 @@ impl OpenAiAdapter {
             base_url,
             Arc::new(EnvCredentialSource::openai()),
         )
-    }
-
-    /// Enables or disables response storage. Storage is disabled by default.
-    #[must_use]
-    pub fn with_storage(mut self, store: bool) -> Self {
-        self.store = store;
-        self
     }
 
     fn responses_url(&self) -> String {
@@ -249,7 +208,6 @@ impl Provider for OpenAiAdapter {
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
-        let store = self.store;
         let route = route.clone();
         let query = query.to_owned();
         Box::pin(async move {
@@ -274,27 +232,21 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, siwc) = match credentials {
-                OpenAiCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                OpenAiCredentials::Siwc(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
+            let secret = match credentials {
+                OpenAiCredentials::ApiKey(source) => source
+                    .resolve(credential_ref)
+                    .map_err(AuthError::into_provider_error)?,
+                OpenAiCredentials::Siwc(sessions) => sessions
+                    .valid_access_token(credential_ref)
+                    .await
+                    .map_err(|source| {
+                        let class = if source.is_keychain_denied() {
+                            ProviderErrorClass::KeychainAccessDenied
+                        } else {
+                            ProviderErrorClass::Authentication
+                        };
+                        ProviderError::with_source(class, source)
+                    })?,
             };
             let body = json!({
                 "model": route.model,
@@ -304,7 +256,7 @@ impl Provider for OpenAiAdapter {
                 "include": ["web_search_call.action.sources"],
                 "max_output_tokens": 256,
                 "max_tool_calls": 1,
-                "store": !siwc && store,
+                "store": false,
             });
             let response = super::shared::send_cancellable(
                 client
@@ -431,7 +383,6 @@ impl Provider for OpenAiAdapter {
         let url = self.responses_url();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
-        let store = self.store;
         let credentials = self.credentials.clone();
 
         Box::pin(async move {
@@ -473,7 +424,7 @@ impl Provider for OpenAiAdapter {
                 ),
             };
             let mut body = request_body(&request, siwc)?;
-            body["store"] = json!(if siwc { false } else { store });
+            body["store"] = json!(false);
             let response = {
                 let request = client
                     .post(url)
