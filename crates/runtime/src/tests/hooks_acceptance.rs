@@ -255,6 +255,10 @@ async fn cancelling_a_running_hook_stops_its_process_group_and_records_unknown()
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep cancellation, paired-result, and no-effect checks in one end-to-end regression."
+)]
 async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
