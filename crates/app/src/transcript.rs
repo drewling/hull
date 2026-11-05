@@ -139,7 +139,7 @@ fn remove_pre_tool_use_veto_error_rows(rows: &mut Vec<TranscriptRow>) -> Vec<usi
                 .iter()
                 .filter_map(move |content| match content {
                     ContentBlock::ToolCall(call) if call.name() == "hull_hook.PreToolUse" => {
-                        Some((row.run, call.id().clone()))
+                        Some((row.run, call.id()))
                     }
                     _ => None,
                 })
@@ -158,7 +158,7 @@ fn remove_pre_tool_use_veto_error_rows(rows: &mut Vec<TranscriptRow>) -> Vec<usi
                     matches!(
                         content,
                         ContentBlock::ToolResult(result)
-                            if pre_tool_use_calls.contains(&(row.run, result.call_id().clone()))
+                            if pre_tool_use_calls.contains(&(row.run, result.call_id()))
                                 && matches!(
                                     result.outcome(),
                                     hull_core::ToolOutcome::Error { code, message }
@@ -2990,58 +2990,43 @@ pub(crate) mod tests {
         assert!(!display.contains(&hash));
     }
 
+    fn pre_tool_use_call(call_id: ToolCallId) -> Message {
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(call_id, "hull_hook.PreToolUse", serde_json::json!({})).unwrap(),
+            )],
+        )
+    }
+
+    fn process_exit_error(call_id: ToolCallId, message: &str) -> Message {
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: message.to_owned(),
+                },
+            ))],
+        )
+    }
+
     #[test]
     fn pre_tool_use_veto_hides_internal_exit_error_but_keeps_denial() {
         let run = RunId::new();
         let hook_call_id = ToolCallId::new();
-        let hook_call = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-                ToolCall::new(
-                    hook_call_id.clone(),
-                    "hull_hook.PreToolUse",
-                    serde_json::json!({}),
-                )
-                .unwrap(),
-            )],
-        );
-        let hook_error = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                hook_call_id,
-                None,
-                ToolOutcome::Error {
-                    code: "process_exit_2".to_owned(),
-                    message: "exit_status: Some(2)\nstdout:\n\nstderr:\n".to_owned(),
-                },
-            ))],
-        );
+        let hook_call = pre_tool_use_call(hook_call_id);
+        let hook_error =
+            process_exit_error(hook_call_id, "exit_status: Some(2)\nstdout:\n\nstderr:\n");
         let diagnostic_call_id = ToolCallId::new();
-        let diagnostic_call = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-                ToolCall::new(
-                    diagnostic_call_id.clone(),
-                    "hull_hook.PreToolUse",
-                    serde_json::json!({}),
-                )
-                .unwrap(),
-            )],
-        );
-        let diagnostic_error = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                diagnostic_call_id,
-                None,
-                ToolOutcome::Error {
-                    code: "process_exit_2".to_owned(),
-                    message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
-                },
-            ))],
+        let diagnostic_call = pre_tool_use_call(diagnostic_call_id);
+        let diagnostic_error = process_exit_error(
+            diagnostic_call_id,
+            "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail",
         );
         let denial = Message::new(
             MessageId::new(),
