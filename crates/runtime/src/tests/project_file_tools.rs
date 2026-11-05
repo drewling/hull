@@ -682,3 +682,57 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
 }
+
+#[tokio::test]
+async fn public_project_apply_patch_refuses_oversized_target_before_installing_any_file() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
+    fs::write(project_root.join("oversized.txt"), &oversized).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let patch = "*** Begin Patch\n*** Add File: safe.txt\n+must not install\n*** Delete File: oversized.txt\n*** End Patch";
+    let arguments = serde_json::json!({"patch": patch});
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            tool_name: "project.apply_patch",
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        }),
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "apply the patch",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    assert!(!project_root.join("safe.txt").exists());
+    assert_eq!(
+        fs::read(project_root.join("oversized.txt")).unwrap(),
+        oversized
+    );
+}
