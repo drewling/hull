@@ -41,6 +41,7 @@ offscreen-capture = ["gpui/test-support", "dep:gpui-platform", "gpui-platform/te
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSURL"] }
 
 [lints]
 workspace = true

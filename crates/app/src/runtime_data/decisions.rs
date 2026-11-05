@@ -11,7 +11,7 @@ use hull_runtime::{
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
 };
-use hull_runtime::{DecisionReadContext, RuntimeError};
+use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -191,7 +191,7 @@ impl RuntimeHostData {
         project: ProjectId,
         decision: DecisionId,
         selected: hull_core::ReviewLink,
-    ) -> Result<Option<url::Url>, ProjectLoadError> {
+    ) -> Result<Option<ReviewLinkActivation>, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => return Err(ProjectLoadError::Busy),

@@ -15,6 +15,7 @@ const MAX_PREFIX_BYTES: usize = 64 * 1024;
 
 mod open;
 pub(crate) use open::open as open_project_file;
+pub(crate) use open::{ReviewFileOpenFailure, open_for_review as open_project_file_for_review};
 
 impl Runtime {
     pub(super) async fn project_file_read(

@@ -264,7 +264,9 @@ async fn assert_review_url_activation(
             .authorized_review_link_activation(authorized, project, decision, link)
             .await
             .unwrap(),
-        Some(url::Url::parse("https://example.com/issues/42").unwrap())
+        Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
+            url::Url::parse("https://example.com/issues/42").unwrap(),
+        ))
     );
 
     let stale = ReviewLink::Url {
