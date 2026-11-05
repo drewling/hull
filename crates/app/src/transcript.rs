@@ -3065,11 +3065,17 @@ pub(crate) mod tests {
                 },
             ))],
         );
-        let mut rows = vec![
-            TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(transcript_message_block(1, hook_call)),
-            },
+        let mut rows = vec![TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(transcript_message_block(1, hook_call)),
+        }];
+        assert_eq!(
+            remove_pre_tool_use_veto_error_rows(&mut rows),
+            Vec::<usize>::new()
+        );
+
+        // The hook result and the rest of the run can arrive in a later page.
+        rows.extend([
             TranscriptRow {
                 run,
                 kind: TranscriptRowKind::Block(transcript_message_block(2, hook_error)),
@@ -3086,7 +3092,7 @@ pub(crate) mod tests {
                 run,
                 kind: TranscriptRowKind::Block(transcript_message_block(5, diagnostic_error)),
             },
-        ];
+        ]);
 
         assert_eq!(remove_pre_tool_use_veto_error_rows(&mut rows), vec![1]);
         assert_eq!(rows.len(), 4);

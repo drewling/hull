@@ -14,8 +14,8 @@ use hull_core::{
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
     DecisionUrgency, Message, MessageId, MissionId, PodId, ProjectId, ProjectRelativePath,
     QueueItemId, ReviewLink, Role, RunContext, RunId, Scope, SeatId, SliceId, SourceRevision,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome,
-    ToolResult,
+    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -32,6 +32,7 @@ enum CaptureFixture {
     RevokedLead,
     ReviewLinks,
     AskUserResult,
+    HookVeto,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -170,6 +171,10 @@ fn parse_args(
             CaptureFixture::AskUserResult,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--hook-veto-fixture") => (
+            CaptureFixture::HookVeto,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -181,7 +186,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--hook-veto-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -196,6 +201,7 @@ async fn seed(
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
+    let hook_veto_fixture = matches!(fixture, CaptureFixture::HookVeto);
     let todo_fixture = sidebar_fixture;
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -230,6 +236,7 @@ async fn seed(
             seat,
             task,
             ask_user_result_fixture,
+            hook_veto_fixture,
         )?;
     }
     let questions = if todo_fixture {
@@ -265,12 +272,18 @@ fn format_seed_summary(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
-        TRANSCRIPT.len() + usize::from(matches!(fixture, CaptureFixture::AskUserResult)),
+        if matches!(fixture, CaptureFixture::HookVeto) {
+            6
+        } else {
+            TRANSCRIPT.len() + usize::from(matches!(fixture, CaptureFixture::AskUserResult))
+        },
         question_count,
         if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
+        } else if matches!(fixture, CaptureFixture::HookVeto) {
+            ", simulated PreToolUse denial and output-bearing exit result"
         } else {
             ""
         }
@@ -430,6 +443,7 @@ fn seed_transcript(
     seat: SeatId,
     task: TaskId,
     include_ask_user_result: bool,
+    hook_veto_fixture: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -473,15 +487,85 @@ fn seed_transcript(
         )?;
         Ok(())
     };
-    for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
-        let message = Message::new(
-            MessageId::new(),
-            *role,
-            vec![ContentBlock::Text {
-                text: (*text).into(),
-            }],
-        );
-        commit_message(sequence, message)?;
+    if hook_veto_fixture {
+        let veto_call_id = ToolCallId::new();
+        let diagnostic_call_id = ToolCallId::new();
+        let messages = [
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Try to read the protected file.".into(),
+                }],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(ToolCall::new(
+                    veto_call_id,
+                    "hull_hook.PreToolUse",
+                    serde_json::json!({}),
+                )?)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    veto_call_id,
+                    None,
+                    ToolOutcome::Error {
+                        code: "process_exit_2".into(),
+                        message: "exit_status: Some(2)\nstdout:\n\nstderr:\n".into(),
+                    },
+                ))],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    ToolCallId::new(),
+                    None,
+                    ToolOutcome::Denied {
+                        reason: "tool use was blocked by a configured hook".into(),
+                    },
+                ))],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(ToolCall::new(
+                    diagnostic_call_id,
+                    "hull_hook.PreToolUse",
+                    serde_json::json!({}),
+                )?)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    diagnostic_call_id,
+                    None,
+                    ToolOutcome::Error {
+                        code: "process_exit_2".into(),
+                        message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".into(),
+                    },
+                ))],
+            ),
+        ];
+        for (sequence, message) in (0_u64..).zip(messages) {
+            commit_message(sequence, message)?;
+        }
+    } else {
+        for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
+            let message = Message::new(
+                MessageId::new(),
+                *role,
+                vec![ContentBlock::Text {
+                    text: (*text).into(),
+                }],
+            );
+            commit_message(sequence, message)?;
+        }
     }
     if include_ask_user_result {
         let response = serde_json::to_string(&serde_json::json!({
