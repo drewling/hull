@@ -115,6 +115,14 @@ impl AppShell {
             self.hull_conversation_unread = false;
         }
 
+        if let (Some(view), Some(provider_data)) =
+            (self.hull_conversation.as_ref(), self.host_runtime_data())
+        {
+            view.update(cx, |view, cx| {
+                view.refresh_provider_notice(&provider_data, cx);
+            });
+        }
+
         let was_active = self.destination == AppDestination::HullConversation;
         if let Some(view) = &self.hull_conversation {
             let command_source = self.runtime_data.clone();
