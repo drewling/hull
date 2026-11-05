@@ -1190,16 +1190,19 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
                 run,
                 sequence: 1,
                 artifact,
+                committed_at: None,
             },
             hull_store::TranscriptRecord {
                 run,
                 sequence: 2,
                 artifact: second_artifact,
+                committed_at: None,
             },
             hull_store::TranscriptRecord {
                 run,
                 sequence: 3,
                 artifact: third_artifact,
+                committed_at: None,
             },
         ]
     );

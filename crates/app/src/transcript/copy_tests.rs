@@ -80,6 +80,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                     Role::Assistant,
                     vec![ContentBlock::Text { text: body.into() }],
                 ),
+                committed_at: None,
             }),
         }];
         view.list.reset(view.rows.len());

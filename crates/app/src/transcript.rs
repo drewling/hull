@@ -65,7 +65,7 @@ pub(crate) struct TranscriptView {
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_tool_details: HashSet<TranscriptMessageKey>,
+    expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
@@ -147,6 +147,28 @@ fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
             _ => None,
         })
         .collect()
+}
+
+fn is_duplicate_compaction_divider(rows: &[TranscriptRow], index: usize) -> bool {
+    let Some(current) = rows.get(index) else {
+        return false;
+    };
+    let TranscriptRowKind::Block(current_block) = &current.kind else {
+        return false;
+    };
+    let Some(covered_up_to) = current_block.message.covered_up_to() else {
+        return false;
+    };
+    let Some(previous) = index.checked_sub(1).and_then(|previous| rows.get(previous)) else {
+        return false;
+    };
+    let TranscriptRowKind::Block(previous_block) = &previous.kind else {
+        return false;
+    };
+
+    previous.run == current.run
+        && previous_block.message.covered_up_to() == Some(covered_up_to)
+        && previous_block.committed_at == current_block.committed_at
 }
 
 #[derive(Default)]
@@ -432,7 +454,7 @@ impl TranscriptView {
             copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
-            expanded_tool_details: HashSet::new(),
+            expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
             provisional_attempt: None,
@@ -487,7 +509,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
-        self.expanded_tool_details.clear();
+        self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.data = data;
         self.target = target;
@@ -1081,7 +1103,7 @@ impl TranscriptView {
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.expanded_tool_details.retain(|key| key.run() != run);
+        self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         self.recalculate_loaded_run_count();
     }
@@ -1244,7 +1266,7 @@ impl TranscriptView {
         }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.expanded_tool_details.retain(|key| key.run() != run);
+        self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         if let Some(loaded) = self
             .loaded_runs
@@ -1607,7 +1629,7 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
-        let expanded_tool_details = self.expanded_tool_details.clone();
+        let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
         let mut content = div()
@@ -1624,7 +1646,7 @@ impl TranscriptView {
                             weak: &weak,
                             copied_target,
                             code_scroll_controls: &code_scroll_controls,
-                            expanded_tool_details: &expanded_tool_details,
+                            expanded_message_details: &expanded_message_details,
                             expanded_tool_calls: &expanded_tool_calls,
                             tool_pairs: &tool_pairs,
                             window,
@@ -1648,6 +1670,8 @@ impl TranscriptView {
                                                 index: *index,
                                             },
                                             (*index + 1) as u64,
+                                            None,
+                                            true,
                                             &render_context,
                                         )
                                         .into_any()
@@ -1659,6 +1683,8 @@ impl TranscriptView {
                                             sequence: block.sequence,
                                         },
                                         block.sequence,
+                                        block.committed_at,
+                                        !is_duplicate_compaction_divider(&rows, index),
                                         &render_context,
                                     )
                                     .into_any(),
@@ -1872,6 +1898,8 @@ fn render_message_row(
     message: &Message,
     key: TranscriptMessageKey,
     display_sequence: u64,
+    committed_at: Option<hull_core::Timestamp>,
+    show_compaction_divider: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let Some(message) =
@@ -1886,20 +1914,42 @@ fn render_message_row(
     {
         return render_tool_call_row(&message, key, display_sequence, render_context);
     }
-    render_plain_message_row(&message, key, display_sequence, render_context)
+    render_plain_message_row(
+        &message,
+        key,
+        display_sequence,
+        committed_at,
+        show_compaction_divider,
+        render_context,
+    )
 }
 
 fn render_plain_message_row(
     message: &Message,
     key: TranscriptMessageKey,
     display_sequence: u64,
+    committed_at: Option<hull_core::Timestamp>,
+    show_compaction_divider: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
     let weak = render_context.weak;
     let copied_target = render_context.copied_target;
-    let expanded_tool_details = render_context.expanded_tool_details;
-    let (role, display_text) = transcript_display_message(message);
+    let expanded_message_details = render_context.expanded_message_details;
+    let expanded = expanded_message_details.contains(&key);
+    if message.covered_up_to().is_some() {
+        return render_compaction_summary_row(
+            key,
+            committed_at,
+            compaction_summary_display_text(message, expanded),
+            expanded,
+            show_compaction_divider,
+            render_context,
+        );
+    }
+    let Some((role, display_text)) = transcript_display_message(message) else {
+        return div();
+    };
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
@@ -1916,7 +1966,6 @@ fn render_plain_message_row(
     } else {
         body.clone()
     };
-    let expanded = expanded_tool_details.contains(&key);
     let rendered_message = if let Some(result) = &inbox_question {
         render_inbox_question_details(result, expanded, theme)
     } else {
@@ -1944,57 +1993,178 @@ fn render_plain_message_row(
             }
         },
     );
-    div()
+    let row = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM))
+        .py(px(crate::theme::spacing::SM));
+    row.child(
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(render_message_row_labels(
+                role,
+                key,
+                expanded,
+                research_result.as_ref(),
+                inbox_question.as_ref(),
+                render_context,
+            ))
+            .child(message_copy),
+    )
+    .child(rendered_message)
+}
+
+fn render_compaction_summary_row(
+    key: TranscriptMessageKey,
+    committed_at: Option<hull_core::Timestamp>,
+    summary: Option<String>,
+    expanded: bool,
+    show_divider: bool,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let theme = render_context.theme;
+    let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
+    let toggle = Button::new(id.clone())
+        .debug_selector(move || id.clone())
+        .icon(if expanded {
+            gpui_component::IconName::ChevronDown
+        } else {
+            gpui_component::IconName::ChevronRight
+        })
+        .label(if expanded {
+            "Hide summary"
+        } else {
+            "Show summary"
+        })
+        .accessibility_label(if expanded {
+            "Hide compaction summary"
+        } else {
+            "Show compaction summary"
+        })
+        .xsmall()
+        .ghost()
+        .toggled(expanded)
+        .selected(expanded)
+        .when(expanded, |button| button.bg(theme.selected))
+        .on_click({
+            let weak = render_context.weak.clone();
+            move |event, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if event.click_count() == 0 {
+                        return;
+                    }
+                    let was_expanded = this.expanded_message_details.contains(&key);
+                    if was_expanded {
+                        this.expanded_message_details.remove(&key);
+                    } else {
+                        this.expanded_message_details.insert(key);
+                    }
+                    cx.notify();
+                });
+            }
+        });
+    let mut row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM));
+    if show_divider {
+        row = row.child(render_compaction_divider(
+            compaction_divider_text(committed_at),
+            theme,
+        ));
+    }
+    row = row.child(div().w_full().flex().items_center().child(toggle));
+    if let Some(summary) = summary {
+        row = row.child(render_message_content(
+            key,
+            &summary,
+            "Summary",
+            render_context,
+        ));
+    }
+    row
+}
+
+fn render_message_row_labels(
+    role: &'static str,
+    key: TranscriptMessageKey,
+    expanded: bool,
+    research_result: Option<&ResearchTranscript>,
+    inbox_question: Option<&InboxQuestionTranscript>,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let theme = render_context.theme;
+    let weak = render_context.weak;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::XS))
         .child(
             div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::XS))
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::META_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_muted)
-                                .child(role),
-                        )
-                        .children(research_result.as_ref().map(|result| {
-                            result_details_button(
-                                key,
-                                "research",
-                                &result.summary,
-                                "details",
-                                expanded,
-                                theme,
-                                weak,
-                            )
-                        }))
-                        .children(inbox_question.as_ref().map(|result| {
-                            result_details_button(
-                                key,
-                                "inbox-question",
-                                result.summary,
-                                "full response",
-                                expanded,
-                                theme,
-                                weak,
-                            )
-                        })),
-                )
-                .child(message_copy),
+                .text_size(px(crate::theme::META_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(role),
         )
-        .child(rendered_message)
+        .children(research_result.map(|result| {
+            result_details_button(
+                key,
+                "research",
+                &result.summary,
+                "details",
+                expanded,
+                theme,
+                weak,
+            )
+        }))
+        .children(inbox_question.map(|result| {
+            result_details_button(
+                key,
+                "inbox-question",
+                result.summary,
+                "full response",
+                expanded,
+                theme,
+                weak,
+            )
+        }))
+}
+
+fn compaction_divider_text(committed_at: Option<hull_core::Timestamp>) -> String {
+    committed_at.map_or_else(
+        || "Context compacted".to_owned(),
+        |timestamp| {
+            format!(
+                "Context compacted · {}",
+                crate::format::local_month_day_time(timestamp)
+            )
+        },
+    )
+}
+
+fn render_compaction_divider(label: String, theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::SM))
+        .py(px(crate::theme::spacing::XS))
+        .child(div().flex_1().border_t_1().border_color(theme.border))
+        .child(
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child(label),
+        )
+        .child(div().flex_1().border_t_1().border_color(theme.border))
 }
 
 fn render_tool_call_row(
@@ -2016,6 +2186,8 @@ fn render_tool_call_row(
             &plain,
             key,
             display_sequence,
+            None,
+            true,
             render_context,
         ));
     }
@@ -2459,7 +2631,7 @@ struct TranscriptRenderContext<'a> {
     weak: &'a gpui::WeakEntity<TranscriptView>,
     copied_target: Option<TranscriptCopyTarget>,
     code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    expanded_tool_details: &'a HashSet<TranscriptMessageKey>,
+    expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     tool_pairs: &'a TranscriptToolPairs,
     window: &'a Window,
@@ -2812,11 +2984,11 @@ fn result_details_button(
                     if event.click_count() == 0 {
                         return;
                     }
-                    let was_expanded = this.expanded_tool_details.contains(&key);
+                    let was_expanded = this.expanded_message_details.contains(&key);
                     if was_expanded {
-                        this.expanded_tool_details.remove(&key);
+                        this.expanded_message_details.remove(&key);
                     } else {
-                        this.expanded_tool_details.insert(key);
+                        this.expanded_message_details.insert(key);
                     }
                     cx.notify();
                 });
@@ -3202,17 +3374,24 @@ fn role_label(role: Role) -> &'static str {
     }
 }
 
-fn transcript_display_message(message: &Message) -> (&'static str, String) {
+fn transcript_display_message(message: &Message) -> Option<(&'static str, String)> {
+    if message.covered_up_to().is_some() {
+        return None;
+    }
     let text = message_text(message);
     if let Some(summary) = hook_event_summary(message.role(), &text) {
-        return ("Hook", summary);
+        return Some(("Hook", summary));
     }
     if message.role() == Role::Tool
         && let Some(summary) = file_tool_result_summary(&text)
     {
-        return ("Tool", summary);
+        return Some(("Tool", summary));
     }
-    (role_label(message.role()), text)
+    Some((role_label(message.role()), text))
+}
+
+fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<String> {
+    (expanded && message.covered_up_to().is_some()).then(|| message_text(message))
 }
 
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
@@ -3398,8 +3577,9 @@ pub(crate) mod tests {
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS,
         MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent,
         TranscriptRow, TranscriptRowKind, TranscriptSegment, TranscriptView,
-        append_provisional_output, apply_activity_attempt_change, decode_provider_tool_name,
-        hook_tool_result_details_text, inbox_question_result_for_message, merge_run_descriptor,
+        append_provisional_output, apply_activity_attempt_change, compaction_divider_text,
+        compaction_summary_display_text, decode_provider_tool_name, hook_tool_result_details_text,
+        inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
         tool_denial_message, tool_file_card_details, tool_name_display, tool_result_details_text,
@@ -3433,7 +3613,71 @@ pub(crate) mod tests {
                     text: text.to_owned(),
                 }],
             ),
+            committed_at: None,
         }
+    }
+
+    #[test]
+    fn saved_compaction_summary_stays_hidden_until_requested_and_keeps_its_commit_time() {
+        let timestamp = hull_core::Timestamp::now();
+        let summary_text = "Earlier conversation summary";
+        let summary = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: summary_text.to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+
+        assert_eq!(transcript_display_message(&summary), None);
+        assert_eq!(compaction_summary_display_text(&summary, false), None);
+        assert_eq!(
+            compaction_summary_display_text(&summary, true),
+            Some(summary_text.to_owned())
+        );
+        assert_eq!(message_text(&summary), summary_text);
+        assert_eq!(
+            compaction_divider_text(Some(timestamp)),
+            format!(
+                "Context compacted · {}",
+                crate::format::local_month_day_time(timestamp)
+            )
+        );
+        assert_eq!(compaction_divider_text(None), "Context compacted");
+    }
+
+    #[test]
+    fn adjacent_duplicate_compaction_divider_keeps_both_summary_texts() {
+        let run = RunId::new();
+        let covered_up_to = MessageId::new();
+        let make_summary_row = |sequence| {
+            let mut block = transcript_block(sequence, "Earlier conversation summary");
+            block.message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Earlier conversation summary".to_owned(),
+                }],
+            )
+            .with_covered_up_to(covered_up_to);
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(block),
+            }
+        };
+        let rows = vec![make_summary_row(1), make_summary_row(2)];
+
+        assert!(!is_duplicate_compaction_divider(&rows, 0));
+        assert!(is_duplicate_compaction_divider(&rows, 1));
+        assert_eq!(
+            compaction_summary_display_text(rows[0].message(), true),
+            Some("Earlier conversation summary".to_owned())
+        );
+        assert_eq!(
+            compaction_summary_display_text(rows[1].message(), true),
+            Some("Earlier conversation summary".to_owned())
+        );
     }
 
     #[test]
@@ -3981,7 +4225,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             transcript_display_message(&hook_call),
-            ("Hook", "PreToolUse".to_owned())
+            Some(("Hook", "PreToolUse".to_owned()))
         );
 
         let hook = Message::new(
@@ -3993,7 +4237,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             transcript_display_message(&hook),
-            ("Hook", "Blocked: policy gate".to_owned())
+            Some(("Hook", "Blocked: policy gate".to_owned()))
         );
 
         let hook_exit = Message::new(
@@ -4006,7 +4250,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             transcript_display_message(&hook_exit),
-            ("Hook", "Exited with code 2".to_owned())
+            Some(("Hook", "Exited with code 2".to_owned()))
         );
         assert!(transcript_message_for_display(&hook, &std::collections::HashSet::new()).is_none());
         assert!(
@@ -4022,7 +4266,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             transcript_display_message(&write),
-            ("Tool", "Wrote src/notes.md".to_owned())
+            Some(("Tool", "Wrote src/notes.md".to_owned()))
         );
 
         let undo = Message::new(
@@ -4032,7 +4276,7 @@ pub(crate) mod tests {
                 text: format!("Restored src/notes.md after undo; SHA-256: {hash}"),
             }],
         );
-        let (_, display) = transcript_display_message(&undo);
+        let (_, display) = transcript_display_message(&undo).expect("tool message is displayed");
         assert!(display.contains("src/notes.md"));
         assert!(display.contains("[hash hidden]"));
         assert!(!display.contains(&hash));
