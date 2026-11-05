@@ -67,7 +67,9 @@ if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
     echo "capture.sh: repo OpenRouter credentials require an absolute scratch --data-dir" >&2
     exit 2
   fi
-  REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+  WORKTREE_ROOT="$(cd "$HERE/../.." && pwd)"
+  COMMON_GIT_DIR="$(git -C "$WORKTREE_ROOT" rev-parse --path-format=absolute --git-common-dir)"
+  REPO_ROOT="$(cd "$COMMON_GIT_DIR/.." && pwd)"
   APP_COMMAND=(/bin/sh "$HERE/with-openrouter-key.sh" "$REPO_ROOT/.env" "$BIN")
 fi
 
