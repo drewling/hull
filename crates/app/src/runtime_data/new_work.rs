@@ -528,6 +528,27 @@ impl NewWorkComposer {
             .or_else(|| self.status.seats.first().map(|seat| seat.seat))
     }
 
+    fn send_disabled_reason(
+        &self,
+        picker: &model_picker::ModelPicker,
+        chip_state: ModelChipState,
+        selected_draft: Option<&WorkDraft>,
+        fallback: Option<String>,
+    ) -> Option<String> {
+        let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
+        let explicit_seat_selected = selected_draft
+            .and_then(|draft| draft.seat)
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+            .or_else(|| {
+                unavailable_model_send_blocker(chip_state, routine_selected, explicit_seat_selected)
+            })
+            .map(str::to_owned)
+            .or(fallback)
+    }
+
     fn set_model_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.model_picker
             .update(cx, |picker, cx| picker.set_open(open, cx));
@@ -698,9 +719,6 @@ impl Render for NewWorkComposer {
             .selected_project
             .and_then(|project| self.drafts.get(&project));
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
-        let explicit_seat_selected = selected_draft
-            .and_then(|draft| draft.seat)
-            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             title: Some("New work".to_owned()),
@@ -727,18 +745,12 @@ impl Render for NewWorkComposer {
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: self.status.routine_notice.clone(),
-            send_disabled_reason: model_picker
-                .submission_blocker()
-                .or_else(|| model_picker.first_load_blocker())
-                .or_else(|| {
-                    unavailable_model_send_blocker(
-                        model_chip_state,
-                        routine_selected,
-                        explicit_seat_selected,
-                    )
-                })
-                .map(str::to_owned)
-                .or(presentation.send_disabled_reason),
+            send_disabled_reason: self.send_disabled_reason(
+                model_picker,
+                model_chip_state,
+                selected_draft,
+                presentation.send_disabled_reason,
+            ),
             progress: presentation.progress,
             sending: self.status.submitting,
             model_picker_enabled: true,
