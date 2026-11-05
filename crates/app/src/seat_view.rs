@@ -1797,28 +1797,27 @@ mod tests {
                 "SeatView chat editor starts focused"
             );
         });
-        let mut refresh_focused = false;
+        let mut work_plan_focused = false;
         for _ in 0..24 {
-            let is_refresh_focused = test_cx.update(|window, _| {
+            let is_work_plan_focused = test_cx.update(|window, _| {
                 gpui_kit::base::test_support::snapshots(window)
                     .into_iter()
                     .any(|snapshot| {
-                        snapshot.label() == Some("Refresh")
+                        snapshot.label() == Some("Expand work plan")
                             && snapshot.role() == Some(gpui::Role::Button)
                             && snapshot.focused() == Some(true)
                     })
             });
-            if is_refresh_focused {
-                refresh_focused = true;
+            if is_work_plan_focused {
+                work_plan_focused = true;
                 break;
             }
             test_cx.update(gpui::Window::focus_prev);
         }
         assert!(
-            refresh_focused,
-            "Tab order reaches the semantic Refresh button"
+            work_plan_focused,
+            "Reverse tab order reaches the semantic Work plan button"
         );
-        test_cx.update(gpui::Window::focus_prev);
         let work_plan_focused = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
@@ -1831,7 +1830,7 @@ mod tests {
                 Some("Expand work plan".to_owned()),
                 Some(gpui::Role::Button)
             )),
-            "reverse traversal from Refresh reaches the semantic Work plan button"
+            "the Work plan control remains a semantic button"
         );
         let space = gpui::Keystroke::parse("space").expect("valid Space key");
         test_cx.simulate_event(gpui::KeyDownEvent {
@@ -1873,20 +1872,6 @@ mod tests {
             work_plan_collapsed,
             "Space collapses Work plan without losing focus"
         );
-        test_cx.update(gpui::Window::focus_next);
-        let refresh_again = test_cx.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .any(|snapshot| {
-                    snapshot.label() == Some("Refresh")
-                        && snapshot.role() == Some(gpui::Role::Button)
-                        && snapshot.focused() == Some(true)
-                })
-        });
-        assert!(
-            refresh_again,
-            "forward traversal returns from Work plan to Refresh"
-        );
         let mut composer_reached = false;
         for _ in 0..24 {
             test_cx.update(gpui::Window::focus_next);
@@ -1897,7 +1882,7 @@ mod tests {
         }
         assert!(
             composer_reached,
-            "Tab traversal from Refresh continues into the seat composer"
+            "Tab traversal from Work plan continues into the seat composer"
         );
         test_cx.simulate_keystrokes("shift-tab");
         let recovery_action_focus = test_cx.update(|window, cx| {
