@@ -3,7 +3,7 @@ use hull_core::{
     DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
     HeldDeliveryId, HeldDeliveryRecord, HeldDeliverySource, Message, ProjectId, QuiescenceState,
     Role, RunId, Scope, SeatControlOutcome, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
-    TranscriptCursor, TranscriptPage, ViewAvailability,
+    Timestamp, TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_providers::RouteId;
 use hull_store::{
@@ -37,6 +37,8 @@ pub struct TranscriptMessageBlock {
     pub sequence: u64,
     pub artifact: ArtifactRef,
     pub message: Message,
+    #[serde(default)]
+    pub committed_at: Option<Timestamp>,
 }
 
 /// A bounded page of verified transcript content, retaining the Store snapshot boundary.
@@ -920,6 +922,7 @@ fn decode_transcript_content_page(
             sequence: record.sequence,
             artifact: record.artifact,
             message,
+            committed_at: record.committed_at,
         });
     }
     Ok(TranscriptContentPage {

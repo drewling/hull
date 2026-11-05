@@ -6,7 +6,6 @@
 
 mod ask_user;
 pub mod auth;
-mod auto_seat;
 mod bounded_process;
 pub mod cli;
 mod command_submission;
@@ -92,8 +91,7 @@ pub mod voice_model_install;
 mod web_fetch;
 mod web_search;
 mod workflows;
-pub use auto_seat::eligible_seat_ids;
-pub use context_compaction::ContextCheckpointReference;
+pub use generation_activation::is_default_seat_system_message;
 pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
@@ -141,7 +139,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
-pub use runtime_read::ReviewLinkActivation;
+pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
     SeatModelCredentialUnknownReason,
@@ -668,6 +666,7 @@ struct RuntimeInner {
     project_context_registration_gates: AsyncMutex<
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
+    project_write_admission_gates: AsyncMutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
@@ -693,8 +692,6 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     #[cfg(target_os = "macos")]
     voice: voice::VoiceRuntime,
-    #[cfg(test)]
-    checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
@@ -1291,6 +1288,7 @@ impl Runtime {
             let mut retry_call_kind = None;
             let mut completed_work_landing = None;
             let mut generation_activity_started = false;
+            let mut generation_tool_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
@@ -1641,6 +1639,7 @@ impl Runtime {
                             let partial = *partial;
                             let activity_started = partial.activity_started;
                             generation_activity_started |= activity_started;
+                            generation_tool_activity_started |= partial.tool_activity_started;
                             let retryable_context_error = matches!(
                                 &error,
                                 RuntimeError::Provider(provider_error)
@@ -1668,6 +1667,7 @@ impl Runtime {
                         }
                     };
                     generation_activity_started |= turn.activity_started;
+                    generation_tool_activity_started |= turn.tool_activity_started;
                     every_provider_turn_reported_usage &= turn.tokens.is_some();
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
@@ -2177,12 +2177,17 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_artifact = None;
             let mut source_work_item = None;
+            let max_tokens_text_fallback = !generation_tool_activity_started
+                && matches!(
+                    provider_error.as_ref(),
+                    Some(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+                );
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
                 && !committed_turn
-                && !generation_activity_started
+                && (!generation_activity_started || max_tokens_text_fallback)
                 && provider_error.as_ref().is_some_and(is_route_fallback_error);
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
@@ -2220,15 +2225,27 @@ impl Runtime {
                 }
                 if finalization_error.is_none() {
                     let failed_attempt = attempt;
+                    let failure_detail =
+                        generation_finalization::provider_failure_detail(provider_error.as_ref());
                     if let Err(error) = self
                         .store_call(move |store| {
-                            store.transition_attempt(
-                                CommandId::new(),
-                                run,
-                                failed_attempt,
-                                AttemptState::Failed,
-                                lease.fence,
-                            )
+                            if let Some(detail) = failure_detail {
+                                store.fail_attempt_with_detail(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    detail,
+                                    lease.fence,
+                                )
+                            } else {
+                                store.transition_attempt(
+                                    CommandId::new(),
+                                    run,
+                                    failed_attempt,
+                                    AttemptState::Failed,
+                                    lease.fence,
+                                )
+                            }
                         })
                         .await
                     {
@@ -2476,16 +2493,24 @@ impl Runtime {
                             },
                         )
                     } else {
+                        let attempt = if was_cancelled {
+                            AttemptState::Cancelled
+                        } else if effect_uncertain || predispatch_failure {
+                            AttemptState::Interrupted
+                        } else if completed {
+                            AttemptState::Completed
+                        } else {
+                            AttemptState::Failed
+                        };
+                        let failure_detail = if attempt == AttemptState::Failed {
+                            generation_finalization::provider_failure_detail(
+                                provider_error.as_ref(),
+                            )
+                        } else {
+                            None
+                        };
                         generation_finalization::TerminalTransition::AttemptAndRun {
-                            attempt: if was_cancelled {
-                                AttemptState::Cancelled
-                            } else if effect_uncertain || predispatch_failure {
-                                AttemptState::Interrupted
-                            } else if completed {
-                                AttemptState::Completed
-                            } else {
-                                AttemptState::Failed
-                            },
+                            attempt,
                             run: if was_cancelled {
                                 RunState::Cancelled
                             } else if effect_uncertain {
@@ -2497,6 +2522,7 @@ impl Runtime {
                             } else {
                                 RunState::Failed
                             },
+                            failure_detail,
                         }
                     },
                 },
@@ -2745,9 +2771,10 @@ impl Runtime {
     }
 }
 
+pub(crate) use transcript_artifacts::write_artifact;
+#[cfg(test)]
 pub(crate) use transcript_artifacts::{
-    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, verify_private_artifact_beneath,
-    write_artifact, write_private_artifact_beneath,
+    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
 };
 
 fn has_hook_completion(messages: &[Message]) -> bool {

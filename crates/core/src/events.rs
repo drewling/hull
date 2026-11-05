@@ -392,6 +392,8 @@ pub enum DomainEvent {
         run: RunId,
         attempt: AttemptId,
         state: AttemptState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_detail: Option<String>,
     },
     ProviderInvocationMayHaveDispatched {
         run: RunId,
@@ -470,6 +472,18 @@ pub enum DomainEvent {
         status: FileWriteStatus,
         observed_hash: Option<crate::ContentHash>,
         conflict_reason: Option<FileWriteConflictReason>,
+    },
+    FileWriteBatchIntent {
+        batch: CommandId,
+        member: CommandId,
+        path: ProjectRelativePath,
+        expected_hash: Option<crate::ContentHash>,
+        new_hash: Option<crate::ContentHash>,
+    },
+    FileWriteBatchSettled {
+        batch: CommandId,
+        outcome: FileWriteBatchOutcome,
+        members: Vec<FileWriteBatchMemberOutcome>,
     },
     DecisionCreated {
         snapshot: DecisionSnapshot,
@@ -614,6 +628,23 @@ pub enum FileWriteStatus {
     Conflict,
     MissingStage,
     CorruptStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileWriteBatchOutcome {
+    Installed,
+    RolledBack,
+    Conflict,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct FileWriteBatchMemberOutcome {
+    pub command: CommandId,
+    pub path: ProjectRelativePath,
+    pub new_hash: Option<crate::ContentHash>,
+    pub observed_hash: Option<crate::ContentHash>,
+    pub conflict_reason: Option<FileWriteConflictReason>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

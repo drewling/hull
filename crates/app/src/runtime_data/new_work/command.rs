@@ -198,18 +198,6 @@ impl NewWorkComposer {
             self.submit_routine_intent(project, draft.ask, draft.seat, cx);
             return;
         }
-        if self.status.roster_authority == RosterAuthority::Loading {
-            self.status.error =
-                Some("Available seats are still loading. Try again shortly.".into());
-            cx.notify();
-            return;
-        }
-        if self.status.roster_authority != RosterAuthority::Authoritative {
-            self.status.error =
-                Some("Project seats could not be confirmed. Retry after reconnecting.".into());
-            cx.notify();
-            return;
-        }
         if self.model_picker_seat().is_none()
             && let Some(reason) = self.data.default_route_presentation().disabled_reason
         {

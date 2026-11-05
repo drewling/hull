@@ -129,7 +129,7 @@ pub(super) fn from_status(
         ProviderRecoveryStatus::NoRoute => {
             let (message, action_label, actions) = if let Some(error) = options_error {
                 (
-                    format!("No provider route is configured for this project. {error}"),
+                    format!("Add a provider in Settings to start work. {error}"),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh {
                         provider_name: "provider",
@@ -137,7 +137,7 @@ pub(super) fn from_status(
                 )
             } else if options.is_empty() {
                 (
-                    "No provider route is configured for this project.".to_owned(),
+                    "Add a provider in Settings to start work.".to_owned(),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh {
                         provider_name: "provider",
@@ -145,7 +145,14 @@ pub(super) fn from_status(
                 )
             } else {
                 (
-                    "No provider route is configured for this project.".to_owned(),
+                    format!(
+                        "Connect {} to start work.",
+                        options
+                            .iter()
+                            .map(|option| option.provider_name)
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    ),
                     "Configure provider".to_owned(),
                     connect_actions(),
                 )
@@ -493,10 +500,7 @@ mod tests {
         let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &options, None)
             .expect("missing route has recovery guidance");
 
-        assert_eq!(
-            feedback.message,
-            "No provider route is configured for this project."
-        );
+        assert_eq!(feedback.message, "Connect OpenAI to start work.");
         assert_eq!(feedback.action_label, "Configure provider");
         assert_eq!(
             feedback.actions,

@@ -24,7 +24,6 @@ use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
@@ -35,6 +34,8 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::composer_pill::{ComposerRecoveryAction, ComposerRecoveryNotice};
+use crate::shell::runtime_data::RuntimeHostData;
 use crate::shell::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
@@ -125,6 +126,8 @@ pub(crate) struct HullConversationView {
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
     find_state: ChatFindState,
+    provider_notice: Option<ComposerRecoveryNotice>,
+    provider_notice_action_focus: FocusHandle,
     command_source: Option<RuntimeProjectData>,
     command_suggestion_state: CommandSuggestionState,
     command_discovery_generation: u64,
@@ -137,7 +140,6 @@ pub(crate) struct HullConversationView {
     draft_save_error: Option<String>,
     submission_notice: Option<String>,
     submitted_draft: Option<String>,
-    submitted_draft_edit_generation: Option<u64>,
     completion_effects_for: Option<CommandId>,
     send_completed_for: Option<CommandId>,
     load_task: Option<Task<()>>,
@@ -208,19 +210,20 @@ impl HullConversationView {
             find_input,
             _find_input_subscription: find_input_subscription,
             find_state: ChatFindState::Closed,
+            provider_notice: None,
+            provider_notice_action_focus: cx.focus_handle().tab_stop(true),
             command_source: None,
             command_suggestion_state: CommandSuggestionState::Idle,
             command_discovery_generation: 0,
             dismissed_command_generation: None,
             focus,
             turns: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(180.)),
+            list: ListState::new(0, ListAlignment::Bottom, px(180.)),
             history_load: HistoryLoad::Loading,
             sending: false,
             draft_save_error: None,
             submission_notice: None,
             submitted_draft: None,
-            submitted_draft_edit_generation: None,
             completion_effects_for: None,
             send_completed_for: None,
             load_task: None,
@@ -359,6 +362,48 @@ impl HullConversationView {
         if self.editor.read(cx).value().starts_with('/') {
             self.update_command_suggestions(cx);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_provider_notice(
+        &mut self,
+        data: &RuntimeHostData,
+        cx: &mut Context<Self>,
+    ) {
+        use hull_runtime::ProviderRecoveryStatus;
+
+        let notice = match data.provider_recovery_status() {
+            ProviderRecoveryStatus::NoRoute => Some((
+                "Add a provider in Settings to start work.".to_owned(),
+                "Configure provider".to_owned(),
+            )),
+            ProviderRecoveryStatus::CredentialsMissing { provider_name, .. } => Some((
+                format!("Sign in to {provider_name} to chat with Hull."),
+                format!("Sign in to {provider_name}"),
+            )),
+            ProviderRecoveryStatus::Configured { .. } => None,
+            ProviderRecoveryStatus::Unavailable { reason } => {
+                Some((reason.to_owned(), "Open Settings".to_owned()))
+            }
+        };
+        let Some((message, action_label)) = notice else {
+            self.provider_notice = None;
+            cx.notify();
+            return;
+        };
+
+        let listener = std::rc::Rc::new(cx.listener(|_, _, window, cx| {
+            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+        }));
+        self.provider_notice = Some(ComposerRecoveryNotice {
+            message,
+            action_label: action_label.clone(),
+            actions: vec![ComposerRecoveryAction {
+                label: action_label,
+                listener,
+            }],
+            busy: false,
+        });
         cx.notify();
     }
 
@@ -539,6 +584,9 @@ impl HullConversationView {
             }
             return;
         }
+        if self.provider_notice.is_some() {
+            return;
+        }
         if self.history_load != HistoryLoad::Ready {
             return;
         }
@@ -550,7 +598,7 @@ impl HullConversationView {
         self.submission_notice = None;
         self.stop_failure_for = None;
         self.submitted_draft = Some(submitted_draft.to_string());
-        self.submitted_draft_edit_generation = Some(self.composer_edit_generation);
+        self.clear_submitted_draft(&submitted_draft, self.composer_edit_generation, cx);
         self.send_completed_for = None;
         let command = CommandId::new();
         let events = self.controller.subscribe();
@@ -598,9 +646,6 @@ impl HullConversationView {
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if !self.sending {
-            return;
-        }
         let Some(command) = self.streaming_command else {
             return;
         };
@@ -747,11 +792,10 @@ impl HullConversationView {
             return;
         }
         if turn.state == HostConversationTurnState::Completed {
-            self.apply_completed_turn_effects(command, cx);
+            self.apply_completed_turn_effects(command);
         }
         if turn.state == HostConversationTurnState::Completed {
             self.submitted_draft = None;
-            self.submitted_draft_edit_generation = None;
             self.local_errors.remove(&command);
         }
         self.send_completed_for = None;
@@ -775,17 +819,11 @@ impl HullConversationView {
         }
     }
 
-    fn apply_completed_turn_effects(&mut self, command: CommandId, cx: &mut Context<Self>) {
+    fn apply_completed_turn_effects(&mut self, command: CommandId) {
         if self.completion_effects_for == Some(command) {
             return;
         }
         self.completion_effects_for = Some(command);
-        if let (Some(submitted_draft), Some(edit_generation)) = (
-            self.submitted_draft.clone(),
-            self.submitted_draft_edit_generation,
-        ) {
-            self.clear_submitted_draft(&submitted_draft, edit_generation, cx);
-        }
         if !self.active {
             self.unread = true;
         }
@@ -881,8 +919,13 @@ impl HullConversationView {
                         cx,
                     );
                 }
-                let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft
-                    && self.submitted_draft_edit_generation == Some(self.composer_edit_generation);
+                // The composer was cleared on send. An empty composer gets the message
+                // back so the text is never lost. A newer draft is left alone.
+                let editor_text = self.editor.read(cx).value().to_string();
+                let draft_unchanged = editor_text == submitted_draft || editor_text.is_empty();
+                if editor_text.is_empty() {
+                    self.restore_composer_text(submitted_draft, cx);
+                }
                 self.submission_notice = Some(
                     if draft_unchanged {
                         UNADMITTED_SEND_NOTICE
@@ -897,6 +940,24 @@ impl HullConversationView {
                 self.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
             }
         }
+    }
+
+    fn restore_composer_text(&self, text: &str, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        let window_handle = self.window_handle;
+        let text = text.to_owned();
+        cx.defer(move |cx| {
+            let result = window_handle.update(cx, |_, window, cx| {
+                editor.update(cx, |editor, editor_cx| {
+                    if editor.value().is_empty() {
+                        editor.set_value(text, window, editor_cx);
+                    }
+                });
+            });
+            if let Err(error) = result {
+                tracing::warn!(%error, "Hull chat window was unavailable while restoring a draft");
+            }
+        });
     }
 
     fn clear_submitted_draft(
@@ -980,9 +1041,6 @@ impl HullConversationView {
         let stop_requested = self.stop_requested_for == Some(command);
         self.send_completed_for = Some(command);
         self.sending = false;
-        self.cancellation = None;
-        self.stop_requested_for = None;
-        self.stop_failure_for = None;
         match result {
             Ok(submission) => {
                 let turn = submission.turn;
@@ -990,10 +1048,16 @@ impl HullConversationView {
                 if turn.state == HostConversationTurnState::Pending {
                     self.replace_turn(turn);
                 } else {
+                    self.cancellation = None;
+                    self.stop_requested_for = None;
+                    self.stop_failure_for = None;
                     self.accept_settled_turn(command, turn, cx);
                 }
             }
             Err(error) => {
+                self.cancellation = None;
+                self.stop_requested_for = None;
+                self.stop_failure_for = None;
                 let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
                 let completed = durable_turn.is_some_and(|turn| {
                     turn.command_id == command && turn.state == HostConversationTurnState::Completed
@@ -1009,7 +1073,7 @@ impl HullConversationView {
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
                     if completed {
-                        self.apply_completed_turn_effects(command, cx);
+                        self.apply_completed_turn_effects(command);
                     }
                     cx.notify();
                     return;
@@ -1071,8 +1135,14 @@ impl HullConversationView {
 
     fn render_find_navigation(
         matches: &[find::ChatFindMatch],
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let navigation_color = if matches.is_empty() {
+            theme.disabled_text
+        } else {
+            theme.text
+        };
         div()
             .flex()
             .gap(px(spacing::XS))
@@ -1084,6 +1154,7 @@ impl HullConversationView {
                     .ghost()
                     .tooltip("Previous match")
                     .disabled(matches.is_empty())
+                    .text_color(navigation_color)
                     .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
             )
             .child(
@@ -1094,6 +1165,7 @@ impl HullConversationView {
                     .ghost()
                     .tooltip("Next match")
                     .disabled(matches.is_empty())
+                    .text_color(navigation_color)
                     .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
             )
             .child(
@@ -1121,10 +1193,12 @@ impl HullConversationView {
             matches.len(),
             active_index,
         );
+        let count_has_matches = !matches.is_empty();
 
-        div()
+        let toolbar = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .bg(theme.bg)
             .px(px(spacing::LG))
             .pt(px(spacing::SM))
             .flex()
@@ -1144,22 +1218,34 @@ impl HullConversationView {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(META_SIZE))
-                            .text_color(if count.starts_with("0 of") {
-                                theme.text_muted
+                            .text_left()
+                            .text_color(if count_has_matches {
+                                theme.text
                             } else {
-                                theme.text_faint
+                                theme.text_muted
+                            })
+                            .font_weight(if count_has_matches {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
                             })
                             .child(count),
                     )
-                    .child(Self::render_find_navigation(matches, cx)),
-            )
-            .child(
+                    .child(Self::render_find_navigation(matches, theme, cx)),
+            );
+
+        if let Some(history_status) = history_status {
+            toolbar.child(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(history_status),
             )
+        } else {
+            toolbar
+        }
     }
 
     fn render_messages(
@@ -1262,7 +1348,7 @@ impl HullConversationView {
                 .w_full()
                 .flex()
                 .flex_wrap()
-                .justify_center()
+                .justify_start()
                 .gap(px(spacing::SM))
                 .pt(px(spacing::XXS)),
             |row, (id, prompt)| {
@@ -1290,19 +1376,38 @@ impl HullConversationView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .flex()
             .flex_col()
-            .items_center()
+            .items_start()
             .justify_center()
             .gap(px(spacing::SM))
             .child(
                 div()
-                    .w_full()
-                    .text_center()
-                    .text_size(px(TITLE_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Start a conversation with Hull."),
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .text_left()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("Start a conversation with Hull."),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.7))
+                            .text_left()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Ask Hull to coordinate work across your projects."),
+                    ),
             )
-            .child(self.render_composer(theme, cx))
+            .child(
+                self.render_composer(theme, cx)
+                    .pl(px(0.))
+                    .pr(px(spacing::MD)),
+            )
             .child(chips)
     }
 
@@ -1311,18 +1416,28 @@ impl HullConversationView {
         theme: &Theme,
         empty_ready: bool,
         messages: gpui::Div,
+        find_toolbar: Option<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        div()
+        let has_find_toolbar = find_toolbar.is_some();
+        let region = div()
             .flex_1()
             .min_h_0()
             .w_full()
+            .relative()
             .when(empty_ready, |view| {
-                view.flex()
-                    .justify_center()
-                    .items_center()
-                    .px(px(spacing::LG))
-                    .child(self.render_empty_state(theme, cx))
+                view.flex().justify_center().items_start().child(
+                    div()
+                        .w_full()
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                        .px(px(spacing::LG))
+                        .pt(px(if has_find_toolbar {
+                            spacing::XXXL
+                        } else {
+                            spacing::XL
+                        }))
+                        .child(self.render_empty_state(theme, cx)),
+                )
             })
             .when(!empty_ready, |view| {
                 view.flex().justify_center().child(
@@ -1331,6 +1446,7 @@ impl HullConversationView {
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .px(px(spacing::LG))
                         .py(px(spacing::XL))
+                        .when(has_find_toolbar, |content| content.pt(px(spacing::XXXL)))
                         .flex_1()
                         .min_h_0()
                         .flex()
@@ -1339,7 +1455,21 @@ impl HullConversationView {
                         .items_start()
                         .child(messages),
                 )
-            })
+            });
+        if let Some(toolbar) = find_toolbar {
+            region.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(toolbar),
+            )
+        } else {
+            region
+        }
     }
 }
 
@@ -1348,7 +1478,7 @@ fn find_toolbar_feedback(
     query_is_empty: bool,
     match_count: usize,
     active_index: Option<usize>,
-) -> (String, &'static str) {
+) -> (String, Option<&'static str>) {
     let count = if query_is_empty {
         "Type to search".to_owned()
     } else if let Some(active_index) = active_index {
@@ -1357,18 +1487,42 @@ fn find_toolbar_feedback(
         format!("0 of {match_count}")
     };
     let status = match (history_load, query_is_empty, active_index.is_none()) {
-        (HistoryLoad::Loading, _, true) if !query_is_empty => {
-            "No matches yet. History is still loading, so results may be incomplete."
+        (HistoryLoad::Loading, false, true) => {
+            Some("No matches yet. History is still loading, so results may be incomplete.")
         }
-        (HistoryLoad::Loading, _, _) => "History is still loading. Results may be incomplete.",
-        (HistoryLoad::Ready, false, true) => "No matches in loaded conversation.",
-        (HistoryLoad::Ready, _, _) => "Searching the loaded conversation.",
-        (HistoryLoad::Failed, _, true) if !query_is_empty => {
-            "No matches in available text. History could not be loaded."
+        (HistoryLoad::Loading, _, _) => {
+            Some("History is still loading. Results may be incomplete.")
         }
-        (HistoryLoad::Failed, _, _) => "History could not be loaded. Results may be incomplete.",
+        (HistoryLoad::Ready, _, _) => None,
+        (HistoryLoad::Failed, _, _) => {
+            Some("History could not be loaded. Results may be incomplete.")
+        }
     };
     (count, status)
+}
+
+#[cfg(test)]
+mod find_toolbar_feedback_tests {
+    use super::{HistoryLoad, find_toolbar_feedback};
+
+    #[test]
+    fn ready_no_match_feedback_uses_the_count_without_repeating_it() {
+        let (count, status) = find_toolbar_feedback(HistoryLoad::Ready, false, 0, None);
+
+        assert_eq!(count, "0 of 0");
+        assert_eq!(status, None);
+    }
+
+    #[test]
+    fn loading_no_match_feedback_keeps_the_incomplete_history_warning() {
+        let (count, status) = find_toolbar_feedback(HistoryLoad::Loading, false, 0, None);
+
+        assert_eq!(count, "0 of 0");
+        assert_eq!(
+            status,
+            Some("No matches yet. History is still loading, so results may be incomplete.")
+        );
+    }
 }
 
 impl Render for HullConversationView {
@@ -1389,6 +1543,10 @@ impl Render for HullConversationView {
             .filter(|_| !find_matches.is_empty())
             .map(|index| index % find_matches.len());
         let messages = self.render_messages(&theme, &find_matches, active_find_match, cx);
+        let find_toolbar = self
+            .find_state
+            .is_open()
+            .then(|| self.render_find_toolbar(&theme, &find_matches, active_find_match, cx));
         let header = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -1436,17 +1594,16 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .when(self.find_state.is_open(), |view| {
-                view.child(self.render_find_toolbar(&theme, &find_matches, active_find_match, cx))
-            })
-            .child(self.render_message_region(&theme, empty_ready, messages, cx))
+            .child(self.render_message_region(&theme, empty_ready, messages, find_toolbar, cx))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "escape" && this.sending {
+                            if event.keystroke.key == "escape"
+                                && (this.sending || this.streaming_command.is_some())
+                            {
                                 this.stop(cx);
                                 cx.stop_propagation();
                             }
@@ -1797,7 +1954,7 @@ fn render_turn_status(
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(Spinner::new().small().color(theme.text_muted.into()))
+                            .child(crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true))
                             .child("Waiting for a reply…"),
                     )
                 },
@@ -2105,7 +2262,7 @@ mod tests {
                     editor.set_value("keep this draft", window, editor_cx);
                 });
                 view.submitted_draft = Some("keep this draft".to_owned());
-                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                 view.turns.push(pending_turn(command));
                 view.list.splice(0..0, 1);
                 view.stop(cx);
@@ -2275,9 +2432,9 @@ mod tests {
                 view.active = false;
                 view.submitted_draft = Some("first message".to_owned());
                 view.editor.update(cx, |editor, cx| {
-                    editor.set_value("first message", window, cx);
+                    editor.set_value("", window, cx);
                 });
-                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                 view.turns.push(HostConversationTurn {
                     command_id: first,
                     user_text: "first message".into(),
@@ -2330,7 +2487,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("newer draft", window, cx);
                 });
-                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "submitted draft".to_owned(),
@@ -2405,7 +2562,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("original draft", window, cx);
                 });
-                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "original draft".into(),
@@ -2441,13 +2598,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn rejected_send_keeps_original_visible_when_draft_was_edited_or_cleared(
+    fn rejected_send_keeps_original_visible_when_draft_was_edited(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(gpui_kit::init);
         let (_root, _executor, controller) = test_controller();
 
-        for current_draft in ["newer draft", ""] {
+        for current_draft in ["newer draft", "another draft"] {
             let command = CommandId::new();
             let current_draft = current_draft.to_owned();
             let (host, window) = test_cx.add_window_view(|window, cx| {
@@ -2467,7 +2624,7 @@ mod tests {
                     view.editor.update(cx, |editor, cx| {
                         editor.set_value(current_draft.clone(), window, cx);
                     });
-                    view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                     view.turns.push(HostConversationTurn {
                         command_id: command,
                         user_text: "original message".to_owned(),
@@ -2519,6 +2676,69 @@ mod tests {
     }
 
     #[gpui::test]
+    fn send_clears_composer_and_rejected_send_restores_it(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        let command = window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                drop(view.load_task.take());
+                view.history_load = HistoryLoad::Ready;
+                view.editor.update(cx, |editor, editor_cx| {
+                    editor.set_value("hello there", window, editor_cx);
+                });
+                view.submit(cx);
+                view.streaming_command
+            })
+        });
+        window.run_until_parked();
+        let command = command.expect("send started");
+        window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            assert_eq!(view.editor.read(cx).value().as_str(), "");
+            assert_eq!(view.turns[0].user_text, "hello there");
+        });
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                let generation = view.stream_generation;
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    generation,
+                    cx,
+                );
+                let failed = HostConversationTurn {
+                    command_id: command,
+                    user_text: "hello there".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Failed,
+                    failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
+                };
+                view.apply_unadmitted_recovery(
+                    command,
+                    generation,
+                    HostConversationTurnRecovery::InsertedFailed(failed),
+                    "hello there",
+                    cx,
+                );
+            });
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            assert_eq!(view.editor.read(cx).value().as_str(), "hello there");
+            assert_eq!(view.turns[0].user_text, "hello there");
+        });
+    }
+
+    #[gpui::test]
     fn durable_unadmitted_turn_preserves_matching_draft(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
         let (_root, _executor, controller) = test_controller();
@@ -2540,7 +2760,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("original message", window, cx);
                 });
-                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "original message".to_owned(),

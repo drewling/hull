@@ -62,6 +62,72 @@ fn pressing_return_to_send_does_not_require_a_tokio_timer_runtime(
 }
 
 #[gpui::test]
+fn composer_still_stops_an_admitted_stream_after_send_completes(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (_root, _executor, controller) = test_controller();
+    let command = CommandId::new();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let (host, window) = test_cx.add_window_view::<_, ConversationHost>(|window, cx| {
+        let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+        view.update(cx, |view, cx| {
+            drop(view.load_task.take());
+            view.history_load = HistoryLoad::Ready;
+            view.stream_generation = 1;
+            view.streaming_command = Some(command);
+            view.sending = true;
+            view.cancellation = Some(cancellation.clone());
+            view.turns.push(HostConversationTurn {
+                command_id: command,
+                user_text: "hello".to_owned(),
+                assistant_text: None,
+                state: HostConversationTurnState::Pending,
+                failure: None,
+            });
+            view.list.splice(0..0, 1);
+            view.apply_submission(
+                Ok(HostConversationSubmission {
+                    turn: HostConversationTurn {
+                        command_id: command,
+                        user_text: "hello".to_owned(),
+                        assistant_text: None,
+                        state: HostConversationTurnState::Pending,
+                        failure: None,
+                    },
+                    admitted_new: true,
+                }),
+                command,
+                1,
+                cx,
+            );
+        });
+        ConversationHost { view }
+    });
+
+    assert!(window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        !view.sending && view.streaming_command == Some(command) && view.cancellation.is_some()
+    }));
+    window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let stop_button = window
+        .debug_bounds("hull-chat-send")
+        .expect("active response keeps its Stop button");
+    window.simulate_click(stop_button.center(), gpui::Modifiers::default());
+
+    assert!(cancellation.is_cancelled());
+    assert!(window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        !view.sending
+            && view.send_task.is_none()
+            && view.stop_requested_for == Some(command)
+            && view.streaming_command == Some(command)
+    }));
+}
+
+#[gpui::test]
 fn edit_retry_prefills_only_proven_unsent_turn_without_overwriting_or_sending(
     test_cx: &mut gpui::TestAppContext,
 ) {

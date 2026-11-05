@@ -1,16 +1,12 @@
 use std::collections::HashMap;
 
-use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
-};
+use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::Button;
-use gpui_component::spinner::Spinner;
-use gpui_component::{Disableable, Sizable, h_flex, tooltip::Tooltip};
+use gpui_component::{Disableable, Sizable, h_flex};
 
 use super::ShortcutsView;
 use crate::{
-    components::settings_section_heading,
+    components::settings_section,
     shell::runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
@@ -202,27 +198,16 @@ impl ProviderProfiles {
         runtime_starting: bool,
         cx: &mut Context<ShortcutsView>,
     ) -> impl gpui::IntoElement {
-        let mut section = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM))
-            .child(settings_section_heading("Providers", None, theme))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Sign in to use your subscription."),
-            );
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
-            section = section.child(Self::render_runtime_unavailable(
+            content = content.child(Self::render_runtime_unavailable(
                 theme,
                 runtime_starting,
                 cx,
             ));
         } else if self.load_error {
-            section = section.child(
+            content = content.child(
                 div()
                     .flex()
                     .items_center()
@@ -245,7 +230,7 @@ impl ProviderProfiles {
                     ),
             );
         } else if self.rows.is_empty() {
-            section = section.child(
+            content = content.child(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
@@ -267,7 +252,6 @@ impl ProviderProfiles {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(spacing::XS))
                             .child(
                                 div()
                                     .pt(px(spacing::SM))
@@ -276,14 +260,20 @@ impl ProviderProfiles {
                                     .text_color(theme.text_muted)
                                     .child(provider_label(provider)),
                             )
-                            .children(rows)
+                            .child(div().border_1().border_color(theme.border).children(rows))
                             .into_any_element(),
                     );
                 }
             }
-            section = section.children(groups);
+            content = content.children(groups);
         }
-        section
+        settings_section(
+            "Providers",
+            "Sign in to use your subscription.",
+            None,
+            content,
+            theme,
+        )
     }
 
     fn observe_row(&mut self, index: usize, generation: u64, cx: &mut Context<ShortcutsView>) {
@@ -448,7 +438,7 @@ fn render_profile_row(
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
     let is_saved = has_saved_session(row.status);
-    let status_line = render_profile_status_line(&row_id, row, is_saved, theme);
+    let status_line = render_profile_status_line(row, is_saved, theme);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
 
     let content = div()
@@ -585,7 +575,6 @@ fn has_saved_session(status: ProfileStatus) -> bool {
 }
 
 fn render_profile_status_line(
-    row_id: &str,
     row: &ProviderProfileRow,
     is_saved: bool,
     theme: &Theme,
@@ -598,8 +587,6 @@ fn render_profile_status_line(
             .into_any_element();
     }
 
-    let now = chrono::Utc::now().timestamp();
-    let (status_label, status_tip) = status_presentation(row.status, now);
     let status_label = if row.busy {
         if is_saved {
             "Signing out…".to_owned()
@@ -607,10 +594,9 @@ fn render_profile_status_line(
             "Waiting for browser…".to_owned()
         }
     } else {
-        status_label
+        status_presentation(row.status)
     };
     let label = div()
-        .id(format!("{row_id}-status"))
         .min_w_0()
         .flex_1()
         .whitespace_normal()
@@ -621,13 +607,6 @@ fn render_profile_status_line(
             theme.text_muted
         })
         .child(status_label);
-    let label = if let Some(tooltip) = status_tip {
-        label
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .into_any_element()
-    } else {
-        label.into_any_element()
-    };
     let mut line = div()
         .min_w_0()
         .flex_1()
@@ -644,7 +623,11 @@ fn render_profile_status_line(
         );
     }
     if row.busy {
-        line = line.child(Spinner::new().small().color(theme.status_waiting.into()));
+        line = line.child(crate::hull_spinner::hull_spinner(
+            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            theme,
+            false,
+        ));
     }
     line.child(label).into_any_element()
 }
@@ -706,74 +689,35 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
     }
 }
 
-fn status_presentation(status: ProfileStatus, now_unix_seconds: i64) -> (String, Option<String>) {
+/// A saved session reads as signed in. The provider adapters renew access tokens on use,
+/// so their expiry is not something the user acts on.
+fn status_presentation(status: ProfileStatus) -> String {
     match status {
-        ProfileStatus::Checking => ("Checking saved credentials…".to_owned(), None),
+        ProfileStatus::Checking => "Checking saved credentials…",
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
-            ("No saved sign-in.".to_owned(), None)
+            "No saved sign-in."
         }
-        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
-            access_token_expires_at_unix_seconds,
-            access_token_expired,
-        }) => {
-            let now = u64::try_from(now_unix_seconds).unwrap_or_default();
-            if access_token_expired || access_token_expires_at_unix_seconds <= now {
-                return ("Signed in · renews automatically".to_owned(), None);
-            }
-            let seconds_until_expiry = access_token_expires_at_unix_seconds - now;
-            let relative = if seconds_until_expiry < 60 {
-                "<1m".to_owned()
-            } else {
-                crate::format::relative_age(i64::try_from(seconds_until_expiry).unwrap_or(i64::MAX))
-            };
-            let tooltip = i64::try_from(access_token_expires_at_unix_seconds)
-                .ok()
-                .and_then(|timestamp| chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0))
-                .map(|expiry| {
-                    format!(
-                        "Access token expires at {}.",
-                        expiry
-                            .with_timezone(&chrono::Local)
-                            .format("%b %-d, %-I:%M %p")
-                    )
-                });
-            (
-                format!("Signed in · access token expires in {relative}"),
-                tooltip,
-            )
+        ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
+            "Signed in"
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::KeychainAccessDenied,
-        }) => (
-            "Keychain access was denied. Allow Hull in Keychain Access, then Retry.".to_owned(),
-            None,
-        ),
+        }) => "Keychain access was denied. Allow Hull in Keychain Access, then Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::CredentialStateUnavailable,
-        }) => (
-            "Keychain couldn't read the saved sign-in. Retry.".to_owned(),
-            None,
-        ),
+        }) => "Keychain couldn't read the saved sign-in. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::InvalidRouteMetadata,
-        }) => (
-            "Provider route details are invalid. Check this route's settings.".to_owned(),
-            None,
-        ),
+        }) => "Provider route details are invalid. Check this route's settings.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::LocalMetadataUnavailable,
-        }) => (
-            "Local sign-in details are unavailable. Retry.".to_owned(),
-            None,
-        ),
+        }) => "Local sign-in details are unavailable. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::ProviderLookupUnavailable,
-        }) => (
-            "Provider sign-in could not be inspected. Retry.".to_owned(),
-            None,
-        ),
-        ProfileStatus::Unavailable => ("Couldn't check sign-in status. Retry.".to_owned(), None),
+        }) => "Provider sign-in could not be inspected. Retry.",
+        ProfileStatus::Unavailable => "Couldn't check sign-in status. Retry.",
     }
+    .to_owned()
 }
 
 #[cfg(test)]
@@ -787,7 +731,7 @@ mod tests {
         });
 
         assert_eq!(
-            status_presentation(denied, 0).0,
+            status_presentation(denied),
             "Keychain access was denied. Allow Hull in Keychain Access, then Retry."
         );
         assert_eq!(
@@ -796,7 +740,7 @@ mod tests {
         );
 
         let signed_out = ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession);
-        assert_eq!(status_presentation(signed_out, 0).0, "No saved sign-in.");
+        assert_eq!(status_presentation(signed_out), "No saved sign-in.");
         assert_eq!(
             profile_action_kind(signed_out, false, None),
             ProfileActionKind::SignIn
@@ -804,16 +748,14 @@ mod tests {
     }
 
     #[test]
-    fn expired_access_token_remains_signed_in_without_claiming_refresh_failure() {
-        let status = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
-            access_token_expires_at_unix_seconds: 1_000,
-            access_token_expired: true,
-        });
-
-        assert_eq!(
-            status_presentation(status, 1_000).0,
-            "Signed in · renews automatically"
-        );
+    fn saved_session_reads_signed_in_whatever_the_access_token_expiry() {
+        for access_token_expired in [false, true] {
+            let status = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
+                access_token_expires_at_unix_seconds: 1_000,
+                access_token_expired,
+            });
+            assert_eq!(status_presentation(status), "Signed in");
+        }
     }
 
     #[test]

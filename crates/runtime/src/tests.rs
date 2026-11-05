@@ -1420,6 +1420,7 @@ fn assert_cancelled_event_order(
                     run: event_run,
                     attempt: event_attempt,
                     state: AttemptState::Cancelled,
+                    ..
                 } if event_run == run && event_attempt == attempt
             )
         })
@@ -1805,6 +1806,8 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert!(landing_call_had_no_tools.load(Ordering::SeqCst));
 
+    assert_max_turn_stop_is_resumable(&runtime, project, run).await;
+
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -1840,6 +1843,23 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
                 )
             })
     }));
+}
+
+async fn assert_max_turn_stop_is_resumable(runtime: &Runtime, project: ProjectId, run: RunId) {
+    let stopped_run = runtime.run_record(project, run).await.unwrap().unwrap();
+    assert_eq!(stopped_run.state, RunState::Interrupted);
+    let inbox = runtime
+        .decision_inbox_page(
+            &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    assert_eq!(inbox.decisions[0].source_run, Some(run));
+    assert!(inbox.decisions[0].request.question.contains("turn limit"));
 }
 
 #[tokio::test]

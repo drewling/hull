@@ -1,8 +1,8 @@
 # Hull (app-wide conversation)
 
-User job: "Talk to Hull without choosing a project." Hull is Tayo's primary surface, the conversation he uses most. Inbox remains structured questions. Project leads can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
+User job: "Get things done across my projects by talking to Hull." Hull chat is Tayo's primary surface, the conversation he uses most. It is the Hull lead: his PM across every project, with the operator as its sidekick for staffing and repairs. It reads projects, seats, status and the Inbox, passes instructions to project leads and seats, and reports their results back in this chat. Inbox remains structured questions. Project leads and seats can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
 
-Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. Designer-approved first-increment exception: the Hull composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
+Build target: Hull chat is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome. It is not a separate chat system. References are [plane-agent-chat](../references/plane-agent-chat.jpg), [hilos-team-chat](../references/hilos-team-chat.jpg) and [searchable-agent-home](../references/searchable-agent-home.jpg). The composer is the shared ComposerPill.
 
 ## Layout and interaction
 
@@ -36,11 +36,11 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 - Preserve ordinary text paste. Image paste is not specified or supported today. Do not set file types, size/count limits, metadata handling, attachment-only sending or provider availability in this screen spec; each follows the Runtime and product contract. Never claim an attachment was sent unless the durable turn confirms it, and follow the existing no-replay rule for uncertain outcomes.
 - Apply the target only to Hull or seat routes explicitly supported by Runtime. A route without attachment support keeps the text composer and exposes no dead control.
 - **References:** [Apple drag-and-drop guidance](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop) and [AppKit open panel](https://developer.apple.com/documentation/appkit/nsopenpanel) for native interactions. Zed's GPUI drop surface and Zeron `crates/ui/src/composer/chip.rs` are pattern references only; confirm behavior against Hull's pinned GPUI version and Runtime contract. Do not copy reference code or product limits.
-- **Annotated reference:** REAL Zeron composer with wrapping image chips, `~/.jcode/scratch/sbs/attach-annotated.png`. This shows a reference pattern, not Hull support.
+- **Reference:** [searchable-agent-home](../references/searchable-agent-home.jpg) for the composer with attachments. It shows a pattern, not Hull support.
 
 ## Running turn (spec for the streaming PR)
 
-Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
+Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
 
 | State | Target |
 |---|---|
@@ -84,7 +84,7 @@ These checks describe the target, not evidence that it ships. QA uses a disposab
 
 ## Context usage and compaction (seat view and Hull chat)
 
-Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/context-indicator-annotated.png`. Spec only. Claude Code Desktop has a similar glance control, with no cache-hit readout, and Hull matches that. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
+Spec only. No shot in `docs/design/references/` shows a context indicator, so follow standard macOS conventions for a small glance control. The cache readout lives only in its tooltip, see below. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
 
 | State | Control under the composer, right | Tooltip |
 |---|---|---|
@@ -95,34 +95,55 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 | Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
 
 - **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
-- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
+- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line.
+- **Cache readout (per seat).** One extra tooltip line under "Latest completed report", from cache data the provider already reported for that seat. The ring, percent and colours do not change, and nothing is added to the composer or transcript. Same line in the seat view and Hull chat.
+
+  | State | Cache line |
+  |---|---|
+  | Reported, price known | "Cache hit rate {n}% · saved about {amount}" |
+  | Reported, price unknown | "Cache hit rate {n}%" with no savings part |
+  | Provider reports no cache tokens | "Cache not reported" (never 0%) |
+  | Mixed or unclear provider data | "Cache not reported" |
+  | No completed report yet | no cache line, the single not-reported line stands |
+
+  A reported 0% is a measurement and shows as "Cache hit rate 0%". Savings are labelled "about" because they are an estimate, rounded to the nearest cent, and shown only when a price for that model exists. Never show a savings figure of zero for a missing price. It sits after the context lines in `text_muted`. The accessible label stays as is, with the cache line read last.
 - **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
-- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
+- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast. The saved summary is shown under that row as an expandable, muted system note, never as a user message, and only once it covers all compacted turns.
 - **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
 - **Only reported or validly derived values.** Show used, limit, remaining and percent only when genuinely reported or derived from reported values. Label an estimate "Estimated". No inferred totals, no zero.
 - **"Latest completed report"** is shown only when that report really is the source.
 - **Keyboard.** The control is a tab stop after the composer actions, and the tooltip shows on focus as well as hover. Activation has no detailed-inspector action; no Inspector is currently implemented. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
 - **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
-- **Reference.** zeron `docs/screenshots/context-usage/` (normal, near capacity, unavailable). Learn pattern only.
+- **Reference.** None fits in `docs/design/references/`. Follow standard macOS conventions for the normal, near capacity and unavailable states.
 
 ### Exact values for the context ring (core-app-split)
 
 - **Position.** In the composer footer row, right of the hint text and left of the Send pill, `spacing::XS` from each. Never inside the text field. Row height unchanged, 28 px (`COMPOSER_ACTION_SIZE`), control vertically centred.
-- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`WAITING_MARK_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
+- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`HULL_SPINNER_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
 - **Ring.** Track 2 px stroke in `border`, progress arc 2 px in the state colour, round cap, starting at 12 o'clock and running clockwise. Not reported: track only, and the percent slot shows an en dash.
 - **State colours.** Under 80: ring and text `text_muted`. 80 to 94: both `status_waiting`. 95 and over: both `status_error`. Not reported: both `text_muted`, no arc.
 - **Tooltip.** Standard kit tooltip, lines in this order: first line "Context window" (or "Context nearing limit", "Context nearly full" in those states), "{used} / {limit} tokens", "{n} tokens remaining", then "Latest completed report" muted. Not reported has the single line "Context usage not reported yet". Numbers use thousands separators.
 - **Compaction divider.** Transcript row, centred, `META_SIZE` `text_muted`, hairline `border` either side with `spacing::SM` gaps, text "Context compacted · {time}", `my(spacing::MD)`.
 - **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
 
-Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
+Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" is the standard term.
 
 ## Voice interaction copy
 
 For the voice work in progress, use "To record, run hull voice install in Terminal." when the model is missing, "Transcribing…" and "Canceling…" for in-progress states, and "Esc to cancel" only where Escape actually cancels. After an observed install failure, the proposed copy is "Could not install the voice model. Try running hull voice install in Terminal again." These words are not evidence that the controls or installation are available in a released build.
 
-## Later, when routing exists
+## Delegation in the chat
 
-Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
+When the Hull lead hands work to a project lead or seat, the chat shows a row naming the target and its live status, linking to that seat. A target that is unavailable says so with the reason. A question waiting on Tayo shows "Waiting in Inbox" and links to it. Results come back as the Hull lead's reply. Use the existing project authorization, work receipts, delegation and Inbox paths. Cmd-K "Go to Hull" and a View menu item are follow-ups.
 
-The single hidden operator is planned Slice 05 machinery, not another visible conversation. Conversational voice is a future mode of this thread and needs its own spec. Neither ships in this increment.
+**First increment: one named project, one delegation, one result back (decided 2026-11-05).** No nested or multi-project routing yet.
+
+| State | What the chat shows |
+|---|---|
+| Asked a project lead | One muted, single-line row in the tool-row style, not a bubble: "Asked {Lead} in {project}", then the live status chip. The whole row opens that seat. Hover, focus and pointer like any row that acts. |
+| Target unavailable | "Can't reach {Lead} in {project}" with the plain reason on a second muted line (for example "The seat is stopped"). Never an id or a raw error. The row does not link anywhere it cannot go. |
+| Question waiting on Tayo | "Waiting in Inbox", one muted row. It opens that question in the Inbox. |
+| Result | A normal Hull reply in the chat. |
+| No project named | Hull asks "Which project?" as a normal reply, with the project names offered as quick answers. It starts no work until one is named. |
+
+Conversational voice is a future mode of this thread and needs its own spec.

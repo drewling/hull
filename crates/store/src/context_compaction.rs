@@ -518,6 +518,7 @@ pub(super) fn load_transcript_source(
                 run,
                 sequence: nonnegative_u64(*sequence)?,
                 artifact: serde_json::from_str(artifact_json)?,
+                committed_at: None,
             })
         })
         .collect::<Result<Vec<_>, StoreError>>()?;

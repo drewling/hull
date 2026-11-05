@@ -115,6 +115,14 @@ impl AppShell {
             self.hull_conversation_unread = false;
         }
 
+        if let (Some(view), Some(provider_data)) =
+            (self.hull_conversation.as_ref(), self.host_runtime_data())
+        {
+            view.update(cx, |view, cx| {
+                view.refresh_provider_notice(&provider_data, cx);
+            });
+        }
+
         let was_active = self.destination == AppDestination::HullConversation;
         if let Some(view) = &self.hull_conversation {
             let command_source = self.runtime_data.clone();
@@ -285,6 +293,24 @@ impl AppShell {
             }
             self.refresh_inbox_count(cx);
         }
+    }
+
+    /// Notification click: the project's Inbox with that question selected.
+    pub(super) fn open_notified_decision(
+        &mut self,
+        project: hull_core::ProjectId,
+        id: hull_core::DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_project_inbox(project, window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| {
+                inbox.open_decision(Some(project), id, cx);
+                inbox.focus(window, cx);
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn open_inbox_decision(

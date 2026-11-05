@@ -394,6 +394,9 @@ fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) 
         ) => CliError(format!(
             "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, then resubmit the message with `seat {seat} send`."
         )),
+        crate::RuntimeError::ToolRoundLimit => CliError(format!(
+            "task {task} was stopped at the configured unattended turn limit after its tools-off landing call. Review the saved run transcript and the decision in `hull inbox`, then provide guidance in a new turn for seat {seat}; do not resubmit the original request."
+        )),
         error => CliError(format!(
             "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Check the run in Hull before resubmitting."
         )),
@@ -538,5 +541,34 @@ mod tests {
             assert!(message.contains("before resubmitting"));
             assert!(!message.contains("no provider request was sent"));
         }
+    }
+
+    #[test]
+    fn turn_limit_reports_the_saved_stop_instead_of_an_unknown_outcome() {
+        let task = TaskId::new();
+        let seat = super::super::SeatId::new();
+        let message =
+            generation_cli_error(crate::RuntimeError::ToolRoundLimit, task, seat).to_string();
+
+        assert!(message.contains(&task.to_string()));
+        assert!(message.contains("configured unattended turn limit"));
+        assert!(message.contains("hull inbox"));
+        assert!(message.contains("new turn"));
+        assert!(message.contains("do not resubmit"));
+        assert!(!message.contains("execution outcome is unknown"));
+    }
+
+    #[test]
+    fn provider_error_detail_is_included_in_cli_error() {
+        let message = generation_cli_error(
+            crate::RuntimeError::Provider(hull_providers::ProviderError::MaxTokens {
+                max_output_tokens: 19,
+            }),
+            TaskId::new(),
+            super::super::SeatId::new(),
+        )
+        .to_string();
+
+        assert!(message.contains("The response reached its 19-token limit."));
     }
 }

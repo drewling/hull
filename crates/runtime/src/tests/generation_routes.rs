@@ -13,11 +13,18 @@ fn max_tokens_failure_is_eligible_for_effect_free_route_fallback() {
     )));
 }
 
-struct PartialToolThenTransientProvider {
-    calls: Arc<AtomicUsize>,
+#[derive(Clone, Copy)]
+enum PartialToolFailure {
+    Transient,
+    MaxTokens,
 }
 
-impl Provider for PartialToolThenTransientProvider {
+struct PartialToolThenFailureProvider {
+    calls: Arc<AtomicUsize>,
+    failure: PartialToolFailure,
+}
+
+impl Provider for PartialToolThenFailureProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming, Capability::ToolCalls]
             .into_iter()
@@ -30,6 +37,7 @@ impl Provider for PartialToolThenTransientProvider {
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        let failure = self.failure;
         Box::pin(async move {
             let events = if invocation == 0 {
                 let provider_call_id = ProviderCallId::new("partial-call").unwrap();
@@ -45,7 +53,12 @@ impl Provider for PartialToolThenTransientProvider {
                         name: "echo".into(),
                         arguments: serde_json::json!({"text": "hello"}),
                     }),
-                    Err(ProviderError::Transient),
+                    Err(match failure {
+                        PartialToolFailure::Transient => ProviderError::Transient,
+                        PartialToolFailure::MaxTokens => ProviderError::MaxTokens {
+                            max_output_tokens: 64,
+                        },
+                    }),
                 ]
             } else {
                 vec![
@@ -58,37 +71,71 @@ impl Provider for PartialToolThenTransientProvider {
     }
 }
 
+struct PartialTextThenMaxTokensProvider {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for PartialTextThenMaxTokensProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        let max_output_tokens = request.max_output_tokens().unwrap_or(16);
+        Box::pin(async move {
+            let events = if invocation == 0 {
+                vec![
+                    Ok(ProviderEvent::TextDelta("partial primary text".into())),
+                    Ok(ProviderEvent::Usage(hull_core::TokenUsage {
+                        input: 7,
+                        output: u64::from(max_output_tokens),
+                        ..Default::default()
+                    })),
+                    Err(ProviderError::MaxTokens { max_output_tokens }),
+                ]
+            } else {
+                vec![
+                    Ok(ProviderEvent::TextDelta("fallback answer".into())),
+                    Ok(ProviderEvent::Completed),
+                ]
+            };
+            Ok(Box::pin(stream::iter(events)) as ProviderStream)
+        })
+    }
+}
+
 #[tokio::test]
-async fn route_fallback_does_not_replay_a_partial_tool_call_after_stream_error() {
+async fn text_only_max_tokens_failure_falls_back_without_committing_partial_output() {
     let root = tempfile::tempdir().unwrap();
     let provider_id = ProviderId::from("scripted");
     let provider_calls = Arc::new(AtomicUsize::new(0));
-    let adapter: Arc<dyn Provider> = Arc::new(PartialToolThenTransientProvider {
+    let adapter: Arc<dyn Provider> = Arc::new(PartialTextThenMaxTokensProvider {
         calls: provider_calls.clone(),
     });
-    let capabilities = || RouteCapabilities {
-        required: BTreeSet::from([Capability::Streaming]).into(),
-        available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
-    };
-    let primary_route = RouteId::from("primary-route");
-    let fallback_route = RouteId::from("fallback-route");
-    let make_route = |id: RouteId| {
+    let make_route = |id: &str| {
         Route::new(
-            id,
+            RouteId::from(id),
             provider_id.clone(),
             "https://example.invalid",
             "test-model",
             None,
-            capabilities(),
+            RouteCapabilities {
+                required: BTreeSet::from([Capability::Streaming]).into(),
+                available: BTreeSet::from([Capability::Streaming]).into(),
+            },
         )
     };
+    let primary_route = RouteId::from("primary-route");
+    let fallback_route = RouteId::from("fallback-route");
     let runtime = Runtime::new(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
-        vec![
-            make_route(primary_route.clone()),
-            make_route(fallback_route.clone()),
-        ],
+        vec![make_route("primary-route"), make_route("fallback-route")],
         vec![ProviderRegistration {
             id: provider_id,
             name: "scripted".into(),
@@ -99,18 +146,21 @@ async fn route_fallback_does_not_replay_a_partial_tool_call_after_stream_error()
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
+    let run = RunId::new();
+    let primary_attempt = AttemptId::new();
+    let fallback_attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let result = runtime
+    runtime
         .submit(RuntimeCommand::GenerateRoutes {
             command_id: CommandId::new(),
-            run: RunId::new(),
+            run,
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
             routes: vec![
-                (AttemptId::new(), primary_route),
-                (AttemptId::new(), fallback_route),
+                (primary_attempt, primary_route),
+                (fallback_attempt, fallback_route),
             ],
             route_source: SourceRevision::new(
                 ProjectRelativePath::new("route.toml").unwrap(),
@@ -120,19 +170,134 @@ async fn route_fallback_does_not_replay_a_partial_tool_call_after_stream_error()
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
-                    text: "call echo".into(),
+                    text: "answer briefly".into(),
                 }],
             )],
-            max_output_tokens: Some(64),
+            max_output_tokens: Some(16),
         })
-        .await;
+        .await
+        .unwrap();
 
-    assert!(matches!(
-        result,
-        Err(RuntimeError::Provider(ProviderError::Transient))
-    ));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert!(events.events.iter().any(|envelope| matches!(
+        &envelope.event,
+        hull_core::DomainEvent::AttemptTransitioned {
+            run: event_run,
+            attempt,
+            state: AttemptState::Failed,
+            failure_detail: Some(detail),
+            ..
+        } if *event_run == run
+            && *attempt == primary_attempt
+            && detail.contains("16-token limit")
+    )));
+    assert!(events.events.iter().any(|envelope| matches!(
+        &envelope.event,
+        hull_core::DomainEvent::AttemptTransitioned {
+            run: event_run,
+            attempt,
+            state: AttemptState::Completed,
+            ..
+        } if *event_run == run && *attempt == fallback_attempt
+    )));
+    let transcript = runtime
+        .transcript_content_page(project, run, None, 50, 64 * 1024)
+        .await
+        .unwrap();
+    let transcript = format!("{:?}", transcript.blocks);
+    assert!(transcript.contains("fallback answer"));
+    assert!(!transcript.contains("partial primary text"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn route_fallback_does_not_replay_partial_tool_activity_after_provider_errors() {
+    for failure in [PartialToolFailure::Transient, PartialToolFailure::MaxTokens] {
+        let root = tempfile::tempdir().unwrap();
+        let provider_id = ProviderId::from("scripted");
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let adapter: Arc<dyn Provider> = Arc::new(PartialToolThenFailureProvider {
+            calls: provider_calls.clone(),
+            failure,
+        });
+        let capabilities = || RouteCapabilities {
+            required: BTreeSet::from([Capability::Streaming]).into(),
+            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+        };
+        let primary_route = RouteId::from("primary-route");
+        let fallback_route = RouteId::from("fallback-route");
+        let make_route = |id: RouteId| {
+            Route::new(
+                id,
+                provider_id.clone(),
+                "https://example.invalid",
+                "test-model",
+                None,
+                capabilities(),
+            )
+        };
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![
+                make_route(primary_route.clone()),
+                make_route(fallback_route.clone()),
+            ],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "scripted".into(),
+                adapter,
+            }],
+        )
+        .unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        create_project_and_task(&runtime, project, seat, task).await;
+
+        let result = runtime
+            .submit(RuntimeCommand::GenerateRoutes {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                routes: vec![
+                    (AttemptId::new(), primary_route),
+                    (AttemptId::new(), fallback_route),
+                ],
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                messages: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "call echo".into(),
+                    }],
+                )],
+                max_output_tokens: Some(64),
+            })
+            .await;
+
+        match failure {
+            PartialToolFailure::Transient => assert!(matches!(
+                result,
+                Err(RuntimeError::Provider(ProviderError::Transient))
+            )),
+            PartialToolFailure::MaxTokens => assert!(matches!(
+                result,
+                Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+            )),
+        }
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -182,6 +347,16 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         event.event,
         hull_core::DomainEvent::UsageRecorded { ref usage, .. }
             if usage.run == run && usage.status == UsageStatus::Unknown
+    )));
+    assert!(events.events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::AttemptTransitioned {
+            run: event_run,
+            state: AttemptState::Failed,
+            failure_detail: Some(detail),
+            ..
+        } if *event_run == run
+            && detail == "The provider could not complete the request. Try again in a moment."
     )));
     assert!(!events.events.iter().any(|event| matches!(
         event.event,

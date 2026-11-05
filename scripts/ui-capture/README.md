@@ -4,10 +4,9 @@ Native screenshots of the built app, taken any time. The app launches in the bac
 
 ## Shared dev build (use this first)
 
-One signed release build with the capture feature lives in `~/.hull-target-dev`. Do not build your own release binary for screenshots.
+One signed release build with the capture feature lives in `~/.hull-target-dev`. CI rebuilds it on every push to `dev` (`.github/workflows/dev-build.yml`). A started build always finishes, then the next one builds the latest `dev`, so a binary is always there. Do not build it by hand or build your own release binary for screenshots. To get your change into the build, merge your branch into `dev` and push.
 
 ```sh
-scripts/ui-capture/dev.sh build   # design-designer rebuilds after each staging merge batch
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
 
@@ -31,6 +30,8 @@ HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/scratch ligh
 ```
 
 Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y`, `click:x,y`, `press:x,y` and `release:x,y` take window points here (`press:` holds the button down so a shot shows the pressed state), `scroll:x,y,dx,dy` dispatches a pixel wheel delta at a window point (negative `dy` scrolls content down), and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
+
+Each offscreen `shot` and `record` sample requests a repaint before reading the renderer. As a workaround for older capture builds that may return a stale frame, put `move:-1,-1` immediately before every `shot`; the pointer stays outside the window, avoiding a hover change.
 
 Before either capture mode launches, `capture.sh` requires a valid Apple Development signature with identifier `com.hull.desktop.app`. Every capture launch also disables the OpenAI SIWC Keychain path, including scratch Runtime captures. Do not pass an override for `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN`.
 
@@ -56,7 +57,7 @@ Use `--capture-fixture` only for an intentional visual fixture. The data directo
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
-For typed review-link rows and bounded in-app previews, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
+For typed review-link rows, URL confirmation, and local target activation, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
 
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
@@ -65,7 +66,7 @@ cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REV
 HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
 ```
 
-The single open decision contains an `example.com` URL, a project note, and a matching bounded artifact. The URL is inert until explicitly activated; local targets are previewed in the app.
+The single open decision contains an `example.com` URL, a project note, and a matching bounded artifact. The URL asks for confirmation after activation; local targets reveal in Finder only after explicit, validated activation.
 
 For a Runtime-backed project sidebar capture with two pods, assigned and unassigned seats, and nested mission/slice rows, seed a fresh scratch directory with the dedicated fixture. The fourth seat is intentionally unassigned so the multi-pod view shows `Ungrouped` from the stored roster. The fixture also creates two missions and multiple slices for scope navigation and parent-key checks:
 

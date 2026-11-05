@@ -248,6 +248,7 @@ impl Runtime {
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
+                project_write_admission_gates: AsyncMutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 mcp_session_ids: Mutex::new(HashMap::new()),
@@ -274,7 +275,6 @@ impl Runtime {
                 #[cfg(target_os = "macos")]
                 voice: super::voice::VoiceRuntime::new(&artifact_root),
                 #[cfg(test)]
-                checkpoint_after_write_hook: Mutex::new(None),
                 #[cfg(test)]
                 #[cfg(test)]
                 wake_after_claim_hook: Mutex::new(None),

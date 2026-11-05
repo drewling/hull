@@ -2,6 +2,8 @@
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
+
+pub(crate) const LOADING_MODEL_STATUS: &str = "Loading saved model selection…";
 use std::future::Future;
 use std::time::Duration;
 
@@ -142,7 +144,7 @@ impl ModelPicker {
         };
         self.generation = self.generation.wrapping_add(1);
         self.loading = true;
-        self.status = Some("Loading saved model selection…".to_owned());
+        self.status = Some(LOADING_MODEL_STATUS.to_owned());
         self.error = None;
         self.sync_open_menu(cx);
         let generation = self.generation;
@@ -299,6 +301,10 @@ impl ModelPicker {
         } else {
             ModelChipState::Ready
         }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
     }
 
     /// New Work waits for the first model selection before it can send.

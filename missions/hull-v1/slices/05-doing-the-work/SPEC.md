@@ -17,7 +17,7 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 
 ## Mini-requirements
 
-1. Projects, optional missions and slices, and ad-hoc work routed to the right seat. Team composition includes project-local pod creation and seat assign/move/unassign as Runtime commands that agents call. People do not compose the team in the UI.
+1. Projects, optional missions and slices, and ad-hoc work routed to the right seat. Agents can use `project.cancel_work` to record a durable cancellation outcome for the whole task, distinct from stopping a run or closing an individual assignment. Team composition includes project-local pod creation and seat assign/move/unassign as Runtime commands that agents call. People do not compose the team in the UI.
 2. Decision inbox: questions escalate seat to lead to advisor to user; each item shows who asks, what is blocked and a suggested answer; one-tap answer routes back.
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
@@ -33,7 +33,7 @@ Store persists membership and command receipts, Runtime validates the project an
 
 ## Proof contract
 
-- [ ] OPEN: the core job, one real run. End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
+- [ ] OPEN: the core job, one real run. End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent records `project.cancel_work` as the durable whole-task outcome without stopping the run or closing its assignment; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
 - [x] DONE: missions keep goal and done condition, check-ins reuse routines. A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler. Evidence: real Haiku-low Lead on staging 93ea3df54 (scratch store smk16).
 - [x] DONE: a seat can schedule and cancel a wake-up, and it survives restart. A seat schedules, lists and cancels its own one-off wake-up, the Lead creates daily and weekly routines, and an invalid schedule is rejected with nothing created. Evidence: real Haiku-low run on staging 93ea3df54 (smk16), all visible from fresh processes. Interval wake-ups are not built and not in GOAL.md or GOAL-V2.md.
   - [x] A seat can list a bounded page of its non-deleted routines, with schedule and next-run details, without exposing routines targeted to other seats.

@@ -18,24 +18,25 @@ Not ranked: `runtime/src/lib.rs` `generate_inner` is one 1519-line function. Tha
 
 Rule: start the first seat with no active run, else create one. A human-control hold still blocks start (send safety).
 
-Evidence: eligibility is written four times. `start.rs` (`seat_is_start_eligible`, `can_provision_native_seat`, policy and lifecycle ranking), `auto_seat.rs` `eligible_priority` (same ranking over `ViewAvailability`), `cli/work.rs` (own paused-seat filter), and `new_work/command.rs` plus `bootstrap.rs:1474` (call `eligible_seat_ids`).
+Evidence: Store's `ensure_native_seat_for_start` already selects the first seat without a running run. The remaining duplicate is `auto_seat.rs` `eligible_priority` plus App roster-availability gates in `new_work.rs`, `new_work/command.rs`, and `bootstrap.rs`. The `cli/work.rs` delivery-policy guard is separate send safety and stays.
 
-Delete:
-- `StartRoster`, `StartSeat`, `project_start_seat`, the policy and lifecycle rank, the attention filter, `can_provision_native_seat`.
-- `auto_seat.rs` and `eligible_seat_ids`. Callers use the store result.
-- The `cli/work.rs` filter.
-- `WorkStartError` cause classes (`Cause`, `cause_class`, `classify`, `source` chain). Keep one error type with a redacted message, so secrets stay out of Display and Debug.
-- Tests that assert the ranking and attention filter: `paused_idle_seat_can_be_selected_for_new_work`, `eligible_seats_prioritize_active_then_dormant_then_unknown_and_exclude_busy_seats`, and matching cases in `store/tests/seat_start.rs`.
+Already in staging: `StartRoster`, `StartSeat`, `project_start_seat`, the policy and lifecycle rank, the attention filter, `can_provision_native_seat`, and the Store ranking test `paused_idle_seat_can_be_selected_for_new_work` are gone. Store start now uses the single seat query.
 
-Keep: the Immediate transaction, receipt replay, `ensure_no_project_human_control`, the roster-committed-while-waiting test, the human-control block test, and the redaction tests that still apply.
+Remove in this PR:
+- `auto_seat.rs`, `eligible_seat_ids`, and the App availability gates. Keep `RosterAuthority` where it supplies progress wording. Callers use the Store result.
+- Remove the Runtime ranking test `eligible_seats_prioritize_active_then_dormant_then_unknown_and_exclude_busy_seats` with `auto_seat.rs`.
 
-Query becomes: `SELECT seat WHERE project AND no running run ORDER BY created_at LIMIT 1`.
+Keep: the Immediate transaction, receipt replay, `ensure_no_project_human_control`, `store/tests/seat_start.rs` candidate-selection tests such as `start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed` and `missing_or_null_delivery_policy_does_not_block_start`, and the CLI delivery-policy guard that leaves work queued for paused or unavailable policy. Keep the roster-committed-while-waiting test, the human-control block test, and applicable redaction tests too. Store selection does not authorize a later CLI dispatch to a paused seat.
+
+After this PR merges, a separate PR removes `WorkStartError` cause classes (`Cause`, `cause_class`, `classify`, `source` chain). Keep one error type with a redacted message, so secrets stay out of Display and Debug.
+
+Store query: `SELECT seat WHERE project AND no running run ORDER BY created_at LIMIT 1`.
 
 Change in behavior: a seat with a failed or waiting attention flag but no run can now be picked. Accepted, since a waiting seat has no run to disturb.
 
 PR sequence (no cap):
-1. Store start becomes one query. Delete `start.rs` ranking and its tests, `auto_seat.rs`, the CLI filter, and app callers. Estimate -450 prod, -250 test.
-2. Collapse `WorkStartError` to one redacted error. Estimate -150 prod, -70 test.
+1. Remove the cached Runtime eligibility helper and App availability gates. Keep Store candidate-policy tests and the CLI delivery-policy guard. This focused PR.
+2. After step 1 merges, collapse `WorkStartError` to one redacted error in a separate PR. Estimate -150 prod, -70 test.
 3. Optional after measuring: collapse `ViewAvailability` (583 refs, 45 files; `Unsupported` and `Unavailable` are rarely told apart by the UI) to `Option` where the UI shows the same text. Estimate -300. Only if step 1 leaves it cheap.
 
 Total about -850 to -1150.

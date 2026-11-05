@@ -219,19 +219,10 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading)
-            .then_some("Loading project seats")
-            .or_else(|| {
-                (!draft.routine_intent
-                    && self.status.roster_authority != RosterAuthority::Authoritative)
-                    .then_some("Project seats could not be confirmed")
-            })
-            .or_else(|| {
-                (!draft.routine_intent && self.model_picker_seat().is_none())
-                    .then(|| self.data.default_route_presentation().disabled_reason)
-                    .flatten()
-                    .map(|_| "Check provider sign-in and route settings")
-            })
+        (!draft.routine_intent && self.model_picker_seat().is_none())
+            .then(|| self.data.default_route_presentation().disabled_reason)
+            .flatten()
+            .map(|_| "Check provider sign-in and route settings")
     }
 
     pub(crate) fn start_from_palette(&mut self, cx: &mut Context<Self>) {
@@ -271,20 +262,13 @@ impl NewWorkComposer {
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let send_disabled_reason =
-            if !draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading {
-                Some("Available seats are still loading.".to_owned())
-            } else if !draft.routine_intent
-                && self.status.roster_authority != RosterAuthority::Authoritative
-            {
-                Some("Project seats could not be confirmed. Retry after reconnecting.".to_owned())
-            } else if !draft.routine_intent && self.model_picker_seat().is_none() {
-                // Existing seats resolve their saved selection at Runtime admission.
-                // Only a newly created seat necessarily uses the host default.
-                default_route.disabled_reason.clone()
-            } else {
-                None
-            };
+        let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
+            // Existing seats resolve their saved selection at Runtime admission.
+            // Only a newly created seat necessarily uses the host default.
+            default_route.disabled_reason.clone()
+        } else {
+            None
+        };
         let send_disabled_reason = send_disabled_reason.or_else(|| {
             draft
                 .ask

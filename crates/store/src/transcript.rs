@@ -6,6 +6,19 @@ use super::{
 use hull_core::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+/// Atomic request to append a manual summary to a completed source transcript.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitManualCompactionSummaryInput {
+    pub command_id: CommandId,
+    pub run: RunId,
+    pub attempt: hull_core::AttemptId,
+    pub artifact: ArtifactRef,
+    pub sequence: u64,
+    pub current_owner: OwnerFence,
+    pub source_owner: OwnerFence,
+    pub expected_source: super::ContextTranscriptSnapshot,
+}
+
 impl Store {
     /// Durably records an artifact reference and its transcript event after the caller has
     /// written and verified the artifact bytes.
@@ -46,6 +59,78 @@ impl Store {
         fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         self.commit_transcript_inner(command_id, run, artifact, sequence, fence, true)
+    }
+
+    /// Commits a manual compaction summary to a completed run while the compactor's current
+    /// owner lease is still active. The source fence authorizes the historical run attempt;
+    /// the current fence prevents a superseded compactor from saving its result.
+    ///
+    /// # Errors
+    /// Returns a stale-fence error if the compactor no longer owns the seat, an ownership error
+    /// if the source fence does not authorize the run, a revision conflict if the transcript
+    /// changed since it was summarized, or a persistence error.
+    pub fn commit_manual_compaction_summary(
+        &self,
+        input: CommitManualCompactionSummaryInput,
+    ) -> Result<CommitReceipt, StoreError> {
+        if input.current_owner.seat != input.source_owner.seat {
+            return Err(StoreError::WrongOwner);
+        }
+        let hash = payload_hash(
+            "commit_manual_compaction_summary",
+            &(
+                input.run,
+                input.attempt,
+                &input.artifact,
+                input.sequence,
+                input.current_owner,
+                input.source_owner,
+                input.expected_source.high_water,
+                &input.expected_source.fingerprint,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let context = load_run_context(&transaction, input.run)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+            validate_manual_compaction_source(&transaction, &input, &context)?;
+            let sequence_sql = i64::try_from(input.sequence)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            transaction.execute(
+                "INSERT INTO transcripts(run_id,sequence,artifact_json) VALUES(?1,?2,?3)",
+                params![
+                    input.run.to_string(),
+                    sequence_sql,
+                    serde_json::to_string(&input.artifact)?
+                ],
+            )?;
+            let cursor = append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Run(input.run),
+                next_aggregate_version(&transaction, "run", &input.run.to_string())?,
+                input.command_id,
+                Actor::Seat(input.current_owner.seat),
+                DomainEvent::TranscriptCommitted {
+                    run: input.run,
+                    artifact: input.artifact,
+                    sequence: input.sequence,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: Some(context.task),
+                queue_item: None,
+            };
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
     }
 
     fn commit_transcript_inner(
@@ -152,12 +237,69 @@ impl Store {
                         run,
                         sequence,
                         artifact: serde_json::from_str(&artifact)?,
+                        committed_at: None,
                     })
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             Ok(records)
         })
     }
+}
+
+pub(crate) fn parse_transcript_committed_at(
+    value: Option<String>,
+) -> Result<Option<Timestamp>, StoreError> {
+    value
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(&value)
+                .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })
+        .transpose()
+}
+
+fn validate_manual_compaction_source(
+    transaction: &Transaction<'_>,
+    input: &CommitManualCompactionSummaryInput,
+    context: &RunContext,
+) -> Result<(), StoreError> {
+    validate_current_owner(
+        transaction,
+        input.current_owner,
+        Timestamp::from_utc(chrono::Utc::now()),
+    )?;
+    validate_transcript_fence(transaction, input.run, input.source_owner, context)?;
+    let completed_source: bool = transaction.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM runs r JOIN attempts a ON a.run_id=r.id
+             WHERE r.id=?1 AND r.state='completed'
+               AND a.attempt_id=?2 AND a.state='completed'
+               AND a.owner_seat=?3 AND a.owner_generation=?4
+        )",
+        params![
+            input.run.to_string(),
+            input.attempt.to_string(),
+            input.source_owner.seat.to_string(),
+            i64::try_from(input.source_owner.generation.get())
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        ],
+        |row| row.get(0),
+    )?;
+    if !completed_source {
+        return Err(StoreError::InvalidTransition);
+    }
+    let (_, source) = super::context_compaction::load_transcript_source(transaction, input.run)?;
+    if source != input.expected_source
+        || input.sequence
+            != input
+                .expected_source
+                .high_water
+                .map_or(Some(0), |high_water| high_water.checked_add(1))
+                .ok_or(StoreError::LimitExceeded)?
+    {
+        return Err(StoreError::RevisionConflict);
+    }
+    Ok(())
 }
 
 fn validate_current_owner(

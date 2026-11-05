@@ -9,6 +9,7 @@
 
 use std::{
     fmt::Write as _,
+    io::Write as _,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -118,7 +119,7 @@ impl OffscreenCapture {
                     let path = self.out.join(format!("{name}.png"));
                     let image = cx
                         .update_window(window, |_, window, cx| {
-                            next_frame(window, cx);
+                            repaint_before_read(window, cx);
                             window.render_to_image()
                         })
                         .map_err(|error| error.to_string())?
@@ -126,7 +127,7 @@ impl OffscreenCapture {
                     image
                         .save(&path)
                         .map_err(|error| format!("save {}: {error}", path.display()))?;
-                    println!("{}", path.display());
+                    let _ = writeln!(std::io::stdout().lock(), "{}", path.display());
                 }
                 input => {
                     cx.update_window(window, |_, window, cx| {
@@ -156,7 +157,7 @@ impl OffscreenCapture {
             let sampled_at = start.elapsed();
             let image = cx
                 .update_window(window, |_, window, cx| {
-                    next_frame(window, cx);
+                    repaint_before_read(window, cx);
                     window.render_to_image()
                 })
                 .map_err(|error| error.to_string())?
@@ -185,7 +186,8 @@ impl OffscreenCapture {
         }
         let path = directory.join("frames.ffconcat");
         std::fs::write(&path, manifest).map_err(|error| error.to_string())?;
-        println!(
+        let _ = writeln!(
+            std::io::stdout().lock(),
             "{} ({} renderer samples, {:.3}s; not a native interaction recording)",
             path.display(),
             samples.len(),
@@ -200,6 +202,12 @@ impl OffscreenCapture {
 fn next_frame(window: &mut Window, cx: &mut App) {
     window.simulate_next_frame(cx);
     window.draw(cx).clear(cx);
+}
+
+/// Mark the hidden window dirty and synchronously draw before reading its rendered scene.
+fn repaint_before_read(window: &mut Window, cx: &mut App) {
+    window.refresh();
+    next_frame(window, cx);
 }
 
 fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {

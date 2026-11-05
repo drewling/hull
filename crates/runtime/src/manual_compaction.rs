@@ -3,27 +3,20 @@
 use crate::{
     Runtime, RuntimeError,
     context_compaction::{
-        CHECKPOINT_FORMAT_VERSION, CompactionLimits, CountRequest, NewCheckpointInput,
-        SUMMARY_PROMPT_VERSION, SplitRequest, SummaryCheckpoint, SummaryRequest,
-        split_for_compaction,
+        CompactionLimits, CountRequest, SplitRequest, SummaryRequest, split_for_compaction,
     },
+    transcript_artifacts::ManualCompactionSummaryWriteRequest,
 };
 use hull_core::{
-    ArtifactRef, AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId,
-    ProjectRelativePath, RunId, Scope, SeatId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
-    UsageRoute, UsageStatus,
+    AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, Scope, SeatId, TerminalReason,
+    TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
-use hull_store::{
-    AdmitManualContextCheckpointInput, ManualContextCheckpointIntent,
-    ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
-    ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
-    ManualContextCheckpointTranscriptSummary,
-};
+use hull_store::ManualContextCheckpointSourceSnapshot;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Inputs for one explicit compaction command. Reuse `command_id` when retrying the same command.
+/// Inputs for one explicit compaction command.
 #[derive(Clone, Debug)]
 pub struct CompactContextInput {
     pub command_id: CommandId,
@@ -37,18 +30,12 @@ pub struct CompactContextInput {
     pub cancellation: CancellationToken,
 }
 
-enum ManualCompactionPreparation {
-    Replay(Box<ManualContextCheckpointReceipt>),
-    Ready(Box<PreparedManualCompaction>),
-}
-
 struct PreparedManualCompaction {
     route: crate::Route,
     adapter: Arc<dyn Provider>,
     source: ManualContextCheckpointSourceSnapshot,
     older: Vec<Message>,
     limits: CompactionLimits,
-    request: ManualContextCheckpointRequest,
 }
 
 struct CompactionPrefixInput<'a> {
@@ -61,38 +48,18 @@ struct CompactionPrefixInput<'a> {
 }
 
 impl Runtime {
-    /// Summarizes a completed transcript prefix and durably admits the checkpoint.
-    ///
-    /// The caller must retain and reuse the command ID when retrying the same user command.
-    /// A receipt replay does not call the provider again, but the absence of a receipt does not
-    /// establish that a prior provider call was never dispatched. Retrying without a receipt can
-    /// therefore call the provider again.
+    /// Summarizes an older transcript prefix and appends the summary as a transcript message.
     ///
     /// # Errors
-    /// Returns an error if the seat is active or controlled, its source or checkpoint lineage
-    /// changes, the provider cannot summarize the selected history, cancellation is requested,
-    /// or durable artifact admission fails.
-    pub async fn compact_context(
-        &self,
-        input: CompactContextInput,
-    ) -> Result<ManualContextCheckpointReceipt, RuntimeError> {
+    /// Returns an error if the seat is active or controlled, the provider cannot summarize the
+    /// selected history, cancellation is requested, or the transcript cannot be saved.
+    pub async fn compact_context(&self, input: CompactContextInput) -> Result<usize, RuntimeError> {
         let _runtime_operation = self.begin_public_operation()?;
         self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
-        match self.prepare_manual_compaction(&input).await? {
-            ManualCompactionPreparation::Replay(receipt) => Ok(*receipt),
-            ManualCompactionPreparation::Ready(prepared) => {
-                self.compact_context_under_operation(input, *prepared).await
-            }
-        }
-    }
-
-    async fn compact_context_under_operation(
-        &self,
-        input: CompactContextInput,
-        prepared: PreparedManualCompaction,
-    ) -> Result<ManualContextCheckpointReceipt, RuntimeError> {
         ensure_not_cancelled(&input.cancellation)?;
+
+        let prepared = self.prepare_manual_compaction(&input).await?;
         let (summary, summary_usage) = self
             .summarize_history_prefix(SummaryRequest {
                 run: prepared.source.source_run(),
@@ -125,155 +92,43 @@ impl Runtime {
                 summary_usage,
             )
             .await?;
+        let covered_message_count = prepared.older.len();
         let covered_through = prepared
-            .request
-            .covered_through
+            .older
+            .last()
+            .map(Message::id)
             .ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
-        let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
+        let sequence = prepared
+            .source
+            .transcript_snapshot()
+            .high_water
+            .map_or(Some(0), |high_water| high_water.checked_add(1))
+            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        self.persist_manual_compaction_summary(ManualCompactionSummaryWriteRequest {
             project: input.project,
-            seat: input.seat,
-            source_run: prepared.source.source_run(),
-            source_attempt: prepared.source.source_attempt(),
-            source_high_water: prepared.source.transcript_snapshot().high_water,
-            source_transcript_fingerprint: prepared
-                .source
-                .transcript_snapshot()
-                .fingerprint
-                .clone(),
-            owner_generation: input.owner.generation,
-            source_prefix: &prepared.older,
-            parent_checkpoint_hash: prepared.request.expected_parent.clone(),
-            model: prepared.route.model,
-            summary,
-            summary_usage,
-        })?;
-        let bytes =
-            serde_json::to_vec(&checkpoint).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let checkpoint_hash = ContentHash::sha256(&bytes);
-        let relative = checkpoint_path(input.project, input.seat, &checkpoint_hash)?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let identity = self
-            .blocking_call({
-                let relative = relative.clone();
-                move || crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
-            })
-            .await?;
-        let transcript_summary = self
-            .write_manual_summary_transcript(input.project, &prepared.source, &checkpoint.summary)
-            .await?;
-        ensure_not_cancelled(&input.cancellation)?;
+            run: prepared.source.source_run(),
+            attempt: prepared.source.source_attempt(),
+            sequence,
+            message: summary,
+            current_owner: input.owner,
+            source_owner: prepared.source.source_attempt_owner(),
+            expected_source: prepared.source.transcript_snapshot().clone(),
+        })
+        .await?;
 
-        let admission = AdmitManualContextCheckpointInput {
-            request: prepared.request,
-            checkpoint_hash: checkpoint_hash.clone(),
-        };
-        let verify_root = self.inner.artifact_root.clone();
-        let verify_relative = relative;
-        let receipt = self
-            .store_call_with_runtime_error(move |store| {
-                crate::verify_private_artifact_beneath(
-                    &verify_root,
-                    &verify_relative,
-                    &checkpoint_hash,
-                    identity,
-                )?;
-                store
-                    .admit_manual_context_checkpoint_with_summary(admission, transcript_summary)
-                    .map_err(RuntimeError::Store)
-            })
-            .await?;
         let source_attempt_owner = prepared.source.source_attempt_owner();
         self.store_call(move |store| {
             store.record_usage(CommandId::new(), usage, source_attempt_owner)
         })
         .await?;
-        Ok(receipt)
-    }
-
-    async fn write_manual_summary_transcript(
-        &self,
-        project: ProjectId,
-        source: &hull_store::ManualContextCheckpointSourceSnapshot,
-        summary: &Message,
-    ) -> Result<ManualContextCheckpointTranscriptSummary, RuntimeError> {
-        let sequence = source
-            .transcript_snapshot()
-            .high_water
-            .map_or(Some(0), |high_water| high_water.checked_add(1))
-            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
-        let bytes =
-            serde_json::to_vec(summary).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let content_hash = ContentHash::sha256(&bytes);
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{}-{}-{sequence}-{content_hash}.json",
-            source.source_run(),
-            source.source_attempt()
-        ))
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let artifact = ArtifactRef {
-            path: path.clone(),
-            content_hash,
-            media_type: Some("application/json".to_owned()),
-        };
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            crate::write_artifact(&artifact_root.join(path.as_str()), &bytes)
-        })
-        .await?;
-        Ok(ManualContextCheckpointTranscriptSummary {
-            command_id: CommandId::new(),
-            artifact,
-            sequence,
-        })
-    }
-
-    async fn prepare_manual_compaction_usage(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        source: &hull_store::ManualContextCheckpointSourceSnapshot,
-        route: &crate::Route,
-        tokens: Option<TokenUsage>,
-    ) -> Result<UsageRecord, RuntimeError> {
-        let run = source.source_run();
-        let scope = self
-            .store_call(move |store| {
-                store
-                    .run_record(project, run)?
-                    .map(|record| record.context.scope)
-                    .ok_or(hull_store::StoreError::RunNotFound)
-            })
-            .await?;
-        let mut usage =
-            manual_compaction_usage(run, source.source_attempt(), scope, seat, route, tokens);
-        usage
-            .route
-            .provider
-            .clone_from(&source.source_attempt_route().provider);
-        usage
-            .route
-            .model
-            .clone_from(&source.source_attempt_route().model);
-        Ok(usage)
+        Ok(covered_message_count)
     }
 
     async fn prepare_manual_compaction(
         &self,
         input: &CompactContextInput,
-    ) -> Result<ManualCompactionPreparation, RuntimeError> {
-        ensure_not_cancelled(&input.cancellation)?;
-        let intent = manual_intent(input)?;
-        if let Some(receipt) = self
-            .store_call({
-                let intent = intent.clone();
-                move |store| store.lookup_manual_context_checkpoint_receipt(&intent)
-            })
-            .await?
-        {
-            return Ok(ManualCompactionPreparation::Replay(Box::new(receipt)));
-        }
-        let (route, adapter) = self.compaction_route(&input.route)?;
+    ) -> Result<PreparedManualCompaction, RuntimeError> {
         let source = self.capture_compaction_source(input).await?;
         let mut history = Vec::new();
         for chat_source in source.chat_history_sources() {
@@ -306,6 +161,8 @@ impl Runtime {
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
+
+        let (route, adapter) = self.compaction_route(&input.route)?;
         let limits = CompactionLimits::for_model(&route.model, input.max_output_tokens);
         let older = self
             .older_compaction_prefix(CompactionPrefixInput {
@@ -317,44 +174,13 @@ impl Runtime {
                 effort: input.effort,
             })
             .await?;
-        let (expected_revision, expected_parent) =
-            self.checkpoint_tip(input.project, input.seat).await?;
-        let request = ManualContextCheckpointRequest::from_source_snapshot(
-            &source,
-            ManualContextCheckpointRequestInput {
-                intent,
-                owner: input.owner,
-                expected_revision,
-                expected_parent,
-                covered_message_count: u64::try_from(older.len())
-                    .map_err(|_| RuntimeError::ContextCompactionUnavailable)?,
-                covered_through: older.last().map(Message::id),
-                source_prefix_hash: hash_messages(&older)?,
-                format_version: CHECKPOINT_FORMAT_VERSION,
-                summary_version: SUMMARY_PROMPT_VERSION,
-                now: Timestamp::from_utc(chrono::Utc::now()),
-            },
-        )
-        .map_err(RuntimeError::Store)?;
-        if let Some(receipt) = self
-            .store_call({
-                let request = request.clone();
-                move |store| store.preflight_manual_context_checkpoint(&request)
-            })
-            .await?
-        {
-            return Ok(ManualCompactionPreparation::Replay(Box::new(receipt)));
-        }
-        Ok(ManualCompactionPreparation::Ready(Box::new(
-            PreparedManualCompaction {
-                route,
-                adapter,
-                source,
-                older,
-                limits,
-                request,
-            },
-        )))
+        Ok(PreparedManualCompaction {
+            route,
+            adapter,
+            source,
+            older,
+            limits,
+        })
     }
 
     async fn capture_compaction_source(
@@ -364,11 +190,41 @@ impl Runtime {
         let project = input.project;
         let seat = input.seat;
         let owner = input.owner;
-        let now = Timestamp::from_utc(chrono::Utc::now());
+        let now = hull_core::Timestamp::from_utc(chrono::Utc::now());
         self.store_call(move |store| {
             store.manual_context_checkpoint_source(project, seat, owner, now)
         })
         .await
+    }
+
+    async fn prepare_manual_compaction_usage(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        source: &ManualContextCheckpointSourceSnapshot,
+        route: &crate::Route,
+        tokens: Option<TokenUsage>,
+    ) -> Result<UsageRecord, RuntimeError> {
+        let run = source.source_run();
+        let scope = self
+            .store_call(move |store| {
+                store
+                    .run_record(project, run)?
+                    .map(|record| record.context.scope)
+                    .ok_or(hull_store::StoreError::RunNotFound)
+            })
+            .await?;
+        let mut usage =
+            manual_compaction_usage(run, source.source_attempt(), scope, seat, route, tokens);
+        usage
+            .route
+            .provider
+            .clone_from(&source.source_attempt_route().provider);
+        usage
+            .route
+            .model
+            .clone_from(&source.source_attempt_route().model);
+        Ok(usage)
     }
 
     async fn older_compaction_prefix(
@@ -423,33 +279,6 @@ impl Runtime {
         }
         Ok((route, adapter))
     }
-
-    async fn checkpoint_tip(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<(u64, Option<ContentHash>), RuntimeError> {
-        let revision = self
-            .store_call(move |store| store.context_checkpoint_revision(project, seat))
-            .await?;
-        let run_admissions = self
-            .store_call(move |store| store.context_checkpoint_admissions(project, seat))
-            .await?;
-        let manual_admissions = self
-            .store_call(move |store| store.manual_context_checkpoint_admissions(project, seat))
-            .await?;
-        let parent = run_admissions
-            .iter()
-            .map(|admission| (admission.revision, admission.checkpoint_hash.clone()))
-            .chain(
-                manual_admissions
-                    .iter()
-                    .map(|admission| (admission.revision, admission.checkpoint_hash.clone())),
-            )
-            .max_by_key(|(revision, _)| *revision)
-            .map(|(_, hash)| hash);
-        Ok((revision, parent))
-    }
 }
 
 fn manual_compaction_usage(
@@ -482,43 +311,6 @@ fn manual_compaction_usage(
         },
         terminal_reason: TerminalReason::Completed,
     }
-}
-
-fn manual_intent(
-    input: &CompactContextInput,
-) -> Result<ManualContextCheckpointIntent, RuntimeError> {
-    let stable_request_fingerprint = ContentHash::sha256(
-        &serde_json::to_vec(&(
-            input.what_to_keep.as_deref(),
-            input.route.as_str(),
-            input.effort,
-            input.max_output_tokens,
-        ))
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
-    );
-    Ok(ManualContextCheckpointIntent {
-        command_id: input.command_id,
-        project: input.project,
-        seat: input.seat,
-        stable_request_fingerprint,
-    })
-}
-
-fn checkpoint_path(
-    project: ProjectId,
-    seat: SeatId,
-    content_hash: &ContentHash,
-) -> Result<ProjectRelativePath, RuntimeError> {
-    ProjectRelativePath::new(format!(
-        "seats/{project}/{seat}/continuity/{content_hash}.json"
-    ))
-    .map_err(|_| RuntimeError::ArtifactWrite)
-}
-
-fn hash_messages(messages: &[Message]) -> Result<ContentHash, RuntimeError> {
-    serde_json::to_vec(messages)
-        .map(|bytes| ContentHash::sha256(&bytes))
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)
 }
 
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> Result<(), RuntimeError> {

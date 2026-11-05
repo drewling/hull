@@ -6,11 +6,11 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
-    WakeId,
+    EventCursor, EventEnvelope, FileWriteBatchOutcome, FileWriteConflictReason, FileWriteStatus,
+    Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 pub use hull_core::{
     DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
@@ -58,12 +58,18 @@ mod seat_view;
 mod seat_working_directory;
 mod staged_write;
 pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
+mod staged_write_batch;
+pub use staged_write_batch::{
+    StagedWriteBatchIntent, StagedWriteBatchMember, StagedWriteBatchMemberIntent,
+    StagedWriteBatchMemberResult, StagedWriteBatchOutcome, StagedWriteBatchResult,
+};
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
 mod todo;
 mod tool_activity;
 mod transcript;
+pub use transcript::CommitManualCompactionSummaryInput;
 mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
@@ -121,7 +127,9 @@ pub use project_definition::{
     PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::CreateProjectLeadWorkInput;
+pub use project_lead_work::{
+    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput, literal_project_name_match,
+};
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
@@ -188,13 +196,14 @@ pub(crate) use wake_commands::{
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
+    WorkOutcomeReplayInput,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 55;
+pub const CURRENT_SCHEMA_VERSION: i64 = 56;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -799,6 +808,7 @@ fn start_attempt_in_transaction(
             run,
             attempt,
             state: AttemptState::Running,
+            failure_detail: None,
         },
     )?;
     let receipt = CommitReceipt {

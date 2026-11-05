@@ -155,6 +155,7 @@ pub(crate) struct SeatView {
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     restoring_draft: Option<String>,
+    send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
     schedule_focus: FocusHandle,
     composer_focus_handles: ComposerPillFocusHandles,
@@ -408,6 +409,7 @@ impl SeatView {
             editor,
             draft_preferences_path,
             restoring_draft: None,
+            send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
             schedule_focus: composer_focus,
             composer_focus_handles: ComposerPillFocusHandles {
@@ -512,6 +514,7 @@ impl SeatView {
             })
             .unwrap_or_default();
             self.restoring_draft = Some(draft.clone());
+            self.send_blocked_placeholder = false;
             let placeholder = format!("Message {}…", seat.display_name);
             self.editor.update(cx, |editor, editor_cx| {
                 editor.set_placeholder(placeholder, window, editor_cx);

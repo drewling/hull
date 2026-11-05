@@ -728,18 +728,14 @@ impl Store {
         let stage_directory = stage_directory(root, true)?;
         let stage = stage_path(root, command_id);
         let target = checked_target_path(root, &intent.path, true)?;
-        let stage_bytes = match fs::read(&stage) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(StagedWriteInstallOutcome {
-                    status: FileWriteStatus::MissingStage,
-                    observed_hash: target_hash,
-                    conflict_reason: None,
-                });
-            }
-            Err(error) => return Err(error.into()),
+        let Some(stage_hash) = hash_file_if_present(&stage)? else {
+            return Ok(StagedWriteInstallOutcome {
+                status: FileWriteStatus::MissingStage,
+                observed_hash: target_hash,
+                conflict_reason: None,
+            });
         };
-        if ContentHash::sha256(&stage_bytes) != intent.new_hash {
+        if stage_hash != intent.new_hash {
             return Ok(StagedWriteInstallOutcome {
                 status: FileWriteStatus::CorruptStage,
                 observed_hash: target_hash,
@@ -806,7 +802,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
             let mut statement = transaction.prepare(
-                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' AND batch_id IS NULL ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
                 params![project.to_string(), i64::try_from(max_records + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],

@@ -432,6 +432,29 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 }
 
 #[test]
+fn missing_routine_pause_and_delete_return_not_found() {
+    let fixture = fixture();
+    let missing = RoutineId::new();
+
+    let pause = fixture.store.set_routine_paused(SetRoutinePausedInput {
+        command_id: CommandId::new(),
+        routine: missing,
+        expected_revision: RoutineRevision::FIRST,
+        paused_at: Timestamp::now(),
+        paused: true,
+    });
+    assert!(matches!(pause, Err(StoreError::RoutineNotFound)));
+
+    let delete = fixture.store.delete_routine(DeleteRoutineInput {
+        command_id: CommandId::new(),
+        routine: missing,
+        expected_revision: RoutineRevision::FIRST,
+        deleted_at: Timestamp::now(),
+    });
+    assert!(matches!(delete, Err(StoreError::RoutineNotFound)));
+}
+
+#[test]
 fn own_routine_deletion_is_seat_scoped_and_replayable() {
     let fixture = fixture();
     let (_, run, fence) = start_routine_run(&fixture, "routine-delete-test");
