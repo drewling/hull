@@ -2038,8 +2038,8 @@ fn render_tool_call_card(
         .tool_pairs
         .results
         .get(&(message_key.run(), call.id()));
-    let is_hook_call = call.name().starts_with("hull_hook.");
-    if is_hook_call && result.is_none() {
+    let is_hook_tool = call.name().starts_with("hull_hook.");
+    if is_hook_tool && result.is_none() {
         return div().w_full().h(px(0.)).min_h_0();
     }
     let (tool_name, host_name) = tool_call_card_name(call.name());
@@ -2112,19 +2112,22 @@ fn render_tool_call_card(
                 }),
         );
     if expanded {
-        card = card.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .pl(px(crate::theme::spacing::LG))
-                .pb(px(crate::theme::spacing::SM))
-                .child(render_tool_detail_section(
-                    "Result",
-                    &tool_result_details_for_call(call.name(), result),
-                    theme,
-                )),
-        );
+        let details = if is_hook_tool {
+            hook_tool_result_details_text(result)
+        } else {
+            tool_result_details_text(result)
+        };
+        if !details.is_empty() {
+            card = card.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .pl(px(crate::theme::spacing::LG))
+                    .pb(px(crate::theme::spacing::SM))
+                    .child(render_tool_detail_section("Result", &details, theme)),
+            );
+        }
     }
     card
 }
@@ -2170,15 +2173,6 @@ fn render_tool_detail_section(label: &str, text: &str, theme: &Theme) -> gpui::D
         .child(content)
 }
 
-fn tool_result_details_for_call(tool_name: &str, result: Option<&ToolResult>) -> String {
-    let details = tool_result_details_text(result);
-    if tool_name.starts_with("hull_hook.") {
-        bounded_text(&redact_embedded_urls(&details), MAX_HOOK_RESULT_CHARS)
-    } else {
-        details
-    }
-}
-
 fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     let Some(result) = result else {
         return "Still waiting for the tool result.".to_owned();
@@ -2209,6 +2203,55 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     }
+}
+
+fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
+    let Some(result) = result else {
+        return tool_result_details_text(None);
+    };
+    let text = match result.outcome() {
+        hull_core::ToolOutcome::Success { content } => {
+            if let Some(research_result) = research_result_from_content(content) {
+                research_result.copy_text()
+            } else {
+                content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } if !text.trim().is_empty() => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        hull_core::ToolOutcome::Error { code, message } => {
+            let message = visible_tool_error(code, message);
+            if message.trim().is_empty() {
+                return String::new();
+            }
+            format!("Error: {message}")
+        }
+        hull_core::ToolOutcome::Denied { reason } => {
+            if reason.trim().is_empty() {
+                return String::new();
+            }
+            format!("Tool denied: {reason}")
+        }
+        hull_core::ToolOutcome::Unknown { reason } => {
+            if reason.trim().is_empty() {
+                return String::new();
+            }
+            format!("Unavailable: {reason}")
+        }
+        hull_core::ToolOutcome::Cancelled => return String::new(),
+    };
+    if text.trim().is_empty() || text == "Completed without output" {
+        return String::new();
+    }
+    let bounded = bounded_text(&text, MAX_HOOK_TOOL_RESULT_CHARS);
+    bounded_text(&redact_embedded_urls(&bounded), MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
 fn tool_denial_message(result: &ToolResult) -> Option<String> {
@@ -2289,7 +2332,7 @@ struct TranscriptRenderContext<'a> {
 const MAX_RESEARCH_RESULTS: usize = 20;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
 const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
-const MAX_HOOK_RESULT_CHARS: usize = 2_000;
+const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResearchTranscript {
@@ -3214,14 +3257,14 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_RESULT_CHARS,
+        ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS,
         ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptSegment,
         TranscriptView, append_provisional_output, apply_activity_attempt_change,
-        decode_provider_tool_name, inbox_question_result_for_message, merge_run_descriptor,
-        message_text, research_result_for_message, research_result_from_json,
-        run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
-        tool_denial_message, tool_name_display, tool_result_details_for_call,
-        tool_result_details_text,
+        decode_provider_tool_name, hook_tool_result_details_text,
+        inbox_question_result_for_message, merge_run_descriptor, message_text,
+        research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
+        should_show_active_run_waiting, tool_call_card_name, tool_denial_message,
+        tool_name_display, tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
         transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
@@ -3494,33 +3537,18 @@ pub(crate) mod tests {
         let [ContentBlock::ToolResult(hook_result_data)] = hook_result.content() else {
             panic!("hook result fixture contains one tool result");
         };
-        let hook_details =
-            tool_result_details_for_call("hull_hook.SessionStart", Some(hook_result_data));
+        let hook_details = hook_tool_result_details_text(Some(hook_result_data));
         assert!(hook_details.contains("[URL redacted]"));
         assert!(!hook_details.contains("secrets.example"));
         let [ContentBlock::ToolResult(denial_data)] = hook_denial.content() else {
             panic!("hook denial fixture contains one tool result");
         };
-        let denial_details =
-            tool_result_details_for_call("hull_hook.PreToolUse", Some(denial_data));
+        let denial_details = hook_tool_result_details_text(Some(denial_data));
         assert!(denial_details.contains("Policy gate blocked this write"));
         assert!(denial_details.contains("[URL redacted]"));
         assert!(!denial_details.contains("policy.example"));
-        let ordinary_details =
-            tool_result_details_for_call("hull_project.read", Some(hook_result_data));
+        let ordinary_details = tool_result_details_text(Some(hook_result_data));
         assert!(ordinary_details.contains("https://secrets.example/path"));
-        let long_result = ToolResult::new(
-            hook_call_id,
-            None,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: "x".repeat(MAX_HOOK_RESULT_CHARS + 1),
-                }],
-            },
-        );
-        let bounded = tool_result_details_for_call("hull_hook.SessionStart", Some(&long_result));
-        assert!(bounded.chars().count() <= MAX_HOOK_RESULT_CHARS + 1);
-        assert!(bounded.ends_with('…'));
 
         let mixed_message = Message::new(
             MessageId::new(),
@@ -3820,6 +3848,78 @@ pub(crate) mod tests {
             tool_result_details_text(Some(&result)),
             "Tool denied: configured hook refused this write"
         );
+    }
+
+    #[test]
+    fn hook_tool_results_are_redacted_bounded_and_exclude_nested_calls() {
+        let long_output = format!(
+            "hook output https://private.example/path?token=secret {}",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2)
+        );
+        let nested_call = ToolCall::new(
+            ToolCallId::new(),
+            "shell_exec",
+            serde_json::json!({"command": "private-tool-argument"}),
+        )
+        .expect("valid test tool call");
+        let outcomes = [
+            ToolOutcome::Success {
+                content: vec![
+                    ContentBlock::Text { text: long_output },
+                    ContentBlock::ToolCall(nested_call),
+                ],
+            },
+            ToolOutcome::Error {
+                code: "hook_failed".to_owned(),
+                message: "Hook failed at https://private.example/error?token=secret".to_owned(),
+            },
+            ToolOutcome::Denied {
+                reason: "Hook denied https://private.example/denied?token=secret".to_owned(),
+            },
+            ToolOutcome::Unknown {
+                reason: "Hook result missing at https://private.example/unknown?token=secret"
+                    .to_owned(),
+            },
+        ];
+
+        for outcome in outcomes {
+            let result = ToolResult::new(ToolCallId::new(), None, outcome);
+            let details = hook_tool_result_details_text(Some(&result));
+            assert!(!details.contains("private.example"));
+            assert!(details.contains("[URL redacted]"));
+            assert!(!details.contains("private-tool-argument"));
+            assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        }
+    }
+
+    #[test]
+    fn hook_tool_details_suppress_empty_and_cancelled_output() {
+        let cancelled = ToolResult::new(ToolCallId::new(), None, ToolOutcome::Cancelled);
+        let empty_reason = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Unknown {
+                reason: String::new(),
+            },
+        );
+        let internal_only = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::ToolCall(
+                    ToolCall::new(
+                        ToolCallId::new(),
+                        "shell_exec",
+                        serde_json::json!({"command": "do-not-show"}),
+                    )
+                    .expect("valid test tool call"),
+                )],
+            },
+        );
+
+        for result in [&cancelled, &empty_reason, &internal_only] {
+            assert_eq!(hook_tool_result_details_text(Some(result)), "");
+        }
     }
 
     #[test]
