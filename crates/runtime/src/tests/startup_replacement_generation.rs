@@ -89,6 +89,36 @@ async fn create_running_attempt_fixture(
 }
 
 #[tokio::test]
+async fn startup_recovery_waits_for_same_project_patch_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "patch-admission-test".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+
+    // Model patch B holding admission from batch preparation through installation while startup A
+    // arrives. Recovery must wait, rather than inspecting and rolling back B's prepared batch.
+    let patch_admission = runtime.project_write_admission_gate(project).await;
+    let recovery_runtime = runtime.clone();
+    let mut recovery =
+        tokio::spawn(async move { recovery_runtime.reconcile_startup(project, 100).await });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut recovery)
+            .await
+            .is_err()
+    );
+    drop(patch_admission);
+    assert!(recovery.await.unwrap().is_ok());
+}
+
+#[tokio::test]
 async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_run() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

@@ -1135,13 +1135,20 @@ impl AnthropicStreamState {
         if self.ignored_blocks.remove(&index) {
             return Ok(());
         }
-        if let Some(tool) = self.tools.remove(&index) {
+        if let Some(tool) = self.tools.get(&index) {
             let arguments = if tool.arguments.is_empty() {
-                json!({})
+                Ok(json!({}))
             } else {
-                serde_json::from_str(&tool.arguments).map_err(|source| {
-                    ProviderError::with_source(ProviderErrorClass::Protocol, source)
-                })?
+                serde_json::from_str(&tool.arguments)
+            };
+            // Anthropic reports the stop reason after content_block_stop. Keep
+            // incomplete tool JSON until then so max_tokens is not masked by a
+            // premature protocol error.
+            let Ok(arguments) = arguments else {
+                return Ok(());
+            };
+            let Some(tool) = self.tools.remove(&index) else {
+                return Ok(());
             };
             self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                 index,
