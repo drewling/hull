@@ -48,6 +48,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Model picker unavailable saved row: consider normal text ink for the saved disabled row and shorten its explanation to "No host default route configured". Designer accepted the visual fit at `11552ec3`; these are non-blocking follow-ups for the picker PR. ui-impl-2, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
+- Seat transcript stopped-card and hook-timeout proof: Runtime cancellation pairing is covered by focused regressions at `a93a7641c`; shared-dev visual verification of the cancelled card and current timeout state remains open. Coordinate with #1805 rather than duplicate its PreToolUse card presentation work. qitem-20261104221755-7c9e485daa6cab9d, ui-impl, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
