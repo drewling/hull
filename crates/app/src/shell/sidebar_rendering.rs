@@ -494,53 +494,7 @@ fn needs_you_sidebar_section(
             let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
             section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
             for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
-                let decision = row.decision.request.id;
-                let project = row.decision.request.scope.project();
-                let title = row.decision.request.question.clone();
-                let age = crate::format::relative_age_since(row.decision.request.created_at);
-                let weak = shell.clone();
-                section = section.child(
-                    Button::new(("sidebar-needs-you", index))
-                        .ghost()
-                        .rounded_none()
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .min_w_0()
-                        .pl(px(spacing::XL + spacing::XS / 2.))
-                        .pr(px(spacing::XL + spacing::XS / 2.))
-                        .justify_start()
-                        .focus_visible(crate::theme::inset_focus_ring(theme))
-                        .accessibility_label(format!("{title}, waiting {age}"))
-                        .tooltip(title.clone())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(META_SIZE))
-                                        .truncate()
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_faint)
-                                        .child(age),
-                                ),
-                        )
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.open_inbox_decision(project, decision, window, cx);
-                            });
-                        }),
-                );
+                section = section.child(needs_you_question_row(index, row, theme, shell));
             }
             if let Some(label) = needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
             {
@@ -549,6 +503,82 @@ fn needs_you_sidebar_section(
         }
     }
     section
+}
+
+/// A question row reads like a seat row: 13px title, and a muted "{seat} asks" line when known.
+fn needs_you_question_row(
+    index: usize,
+    row: &crate::project_home::NeedsYouRow,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let decision = row.decision.request.id;
+    let project = row.decision.request.scope.project();
+    let title = row.decision.request.question.clone();
+    let age = crate::format::relative_age_since(row.decision.request.created_at);
+    let asker = row
+        .requester_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(|name| format!("{name} asks"));
+    let accessibility = match &asker {
+        Some(asker) => format!("{title}, {asker}, waiting {age}"),
+        None => format!("{title}, waiting {age}"),
+    };
+    let weak = shell.clone();
+    Button::new(("sidebar-needs-you", index))
+        .ghost()
+        .rounded_none()
+        .w_full()
+        .h(px(if asker.is_some() { 44. } else { 28. }))
+        .min_w_0()
+        .pl(px(spacing::XL + spacing::XS / 2.))
+        .pr(px(spacing::XL + spacing::XS / 2.))
+        .justify_start()
+        .focus_visible(crate::theme::inset_focus_ring(theme))
+        .accessibility_label(accessibility)
+        .tooltip(title.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(BODY_SIZE))
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_faint)
+                                .child(age),
+                        ),
+                )
+                .children(asker.map(|asker| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(asker)
+                })),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.open_inbox_decision(project, decision, window, cx);
+            });
+        })
 }
 
 fn needs_you_more_row(
