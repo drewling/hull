@@ -512,6 +512,7 @@ fn needs_you_sidebar_section(
                 section = section.child(
                     Button::new(("sidebar-needs-you", index))
                         .ghost()
+                        .rounded_none()
                         .w_full()
                         .h(px(SEAT_ROW_HEIGHT))
                         .min_w_0()
@@ -557,6 +558,7 @@ fn needs_you_sidebar_section(
                 section = section.child(
                     Button::new("sidebar-needs-you-more")
                         .ghost()
+                        .rounded_none()
                         .w_full()
                         .h(px(SEAT_ROW_HEIGHT))
                         .min_w_0()
