@@ -520,7 +520,7 @@ pub(crate) fn validate_patch(
         |path, before, after| {
             let after = after
                 .map(|planned| -> Result<Vec<u8>, ApplyPatchError> {
-                    let mut content = Vec::with_capacity(planned.bytes as usize);
+                    let mut content = Vec::new();
                     let mut file = planned.content;
                     file.read_to_end(&mut content)
                         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
