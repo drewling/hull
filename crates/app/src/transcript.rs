@@ -149,6 +149,32 @@ fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompactionDivider {
+    Hidden,
+    First,
+    /// An earlier compaction in the same run is already on screen.
+    Again,
+}
+
+fn compaction_divider(rows: &[TranscriptRow], index: usize) -> CompactionDivider {
+    if is_duplicate_compaction_divider(rows, index) {
+        return CompactionDivider::Hidden;
+    }
+    let Some(current) = rows.get(index) else {
+        return CompactionDivider::First;
+    };
+    let earlier_compaction = rows[..index].iter().any(|row| {
+        row.run == current.run
+            && matches!(&row.kind, TranscriptRowKind::Block(block) if block.message.covered_up_to().is_some())
+    });
+    if earlier_compaction {
+        CompactionDivider::Again
+    } else {
+        CompactionDivider::First
+    }
+}
+
 fn is_duplicate_compaction_divider(rows: &[TranscriptRow], index: usize) -> bool {
     let Some(current) = rows.get(index) else {
         return false;
@@ -1671,7 +1697,7 @@ impl TranscriptView {
                                             },
                                             (*index + 1) as u64,
                                             None,
-                                            true,
+                                            CompactionDivider::First,
                                             &render_context,
                                         )
                                         .into_any()
@@ -1684,7 +1710,7 @@ impl TranscriptView {
                                         },
                                         block.sequence,
                                         block.committed_at,
-                                        !is_duplicate_compaction_divider(&rows, index),
+                                        compaction_divider(&rows, index),
                                         &render_context,
                                     )
                                     .into_any(),
@@ -1899,7 +1925,7 @@ fn render_message_row(
     key: TranscriptMessageKey,
     display_sequence: u64,
     committed_at: Option<hull_core::Timestamp>,
-    show_compaction_divider: bool,
+    compaction_divider: CompactionDivider,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let Some(message) =
@@ -1919,7 +1945,7 @@ fn render_message_row(
         key,
         display_sequence,
         committed_at,
-        show_compaction_divider,
+        compaction_divider,
         render_context,
     )
 }
@@ -1929,7 +1955,7 @@ fn render_plain_message_row(
     key: TranscriptMessageKey,
     display_sequence: u64,
     committed_at: Option<hull_core::Timestamp>,
-    show_compaction_divider: bool,
+    compaction_divider: CompactionDivider,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
@@ -1943,7 +1969,7 @@ fn render_plain_message_row(
             committed_at,
             compaction_summary_display_text(message, expanded),
             expanded,
-            show_compaction_divider,
+            compaction_divider,
             render_context,
         );
     }
@@ -2024,7 +2050,7 @@ fn render_compaction_summary_row(
     committed_at: Option<hull_core::Timestamp>,
     summary: Option<String>,
     expanded: bool,
-    show_divider: bool,
+    divider: CompactionDivider,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
@@ -2075,9 +2101,9 @@ fn render_compaction_summary_row(
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::SM));
-    if show_divider {
+    if divider != CompactionDivider::Hidden {
         row = row.child(render_compaction_divider(
-            compaction_divider_text(committed_at),
+            compaction_divider_text(committed_at, divider == CompactionDivider::Again),
             theme,
         ));
     }
@@ -2138,12 +2164,17 @@ fn render_message_row_labels(
         }))
 }
 
-fn compaction_divider_text(committed_at: Option<hull_core::Timestamp>) -> String {
+fn compaction_divider_text(committed_at: Option<hull_core::Timestamp>, again: bool) -> String {
+    let label = if again {
+        "Context compacted again"
+    } else {
+        "Context compacted"
+    };
     committed_at.map_or_else(
-        || "Context compacted".to_owned(),
+        || label.to_owned(),
         |timestamp| {
             format!(
-                "Context compacted · {}",
+                "{label} · {}",
                 crate::format::local_month_day_time(timestamp)
             )
         },
@@ -2187,7 +2218,7 @@ fn render_tool_call_row(
             key,
             display_sequence,
             None,
-            true,
+            CompactionDivider::First,
             render_context,
         ));
     }
@@ -3574,11 +3605,12 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS,
-        MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent,
-        TranscriptRow, TranscriptRowKind, TranscriptSegment, TranscriptView,
-        append_provisional_output, apply_activity_attempt_change, compaction_divider_text,
-        compaction_summary_display_text, decode_provider_tool_name, hook_tool_result_details_text,
+        ActiveRunWaitingState, CompactionDivider, MAX_FETCH_PREVIEW_CHARS,
+        MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS,
+        ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptSegment,
+        TranscriptView, append_provisional_output, apply_activity_attempt_change,
+        compaction_divider, compaction_divider_text, compaction_summary_display_text,
+        decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
@@ -3638,13 +3670,17 @@ pub(crate) mod tests {
         );
         assert_eq!(message_text(&summary), summary_text);
         assert_eq!(
-            compaction_divider_text(Some(timestamp)),
+            compaction_divider_text(Some(timestamp), false),
             format!(
                 "Context compacted · {}",
                 crate::format::local_month_day_time(timestamp)
             )
         );
-        assert_eq!(compaction_divider_text(None), "Context compacted");
+        assert_eq!(compaction_divider_text(None, false), "Context compacted");
+        assert_eq!(
+            compaction_divider_text(None, true),
+            "Context compacted again"
+        );
     }
 
     #[test]
@@ -3670,6 +3706,8 @@ pub(crate) mod tests {
 
         assert!(!is_duplicate_compaction_divider(&rows, 0));
         assert!(is_duplicate_compaction_divider(&rows, 1));
+        assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);
+        assert_eq!(compaction_divider(&rows, 1), CompactionDivider::Hidden);
         assert_eq!(
             compaction_summary_display_text(rows[0].message(), true),
             Some("Earlier conversation summary".to_owned())
@@ -3678,6 +3716,35 @@ pub(crate) mod tests {
             compaction_summary_display_text(rows[1].message(), true),
             Some("Earlier conversation summary".to_owned())
         );
+    }
+
+    #[test]
+    fn successive_compactions_in_one_run_say_again_but_a_new_run_starts_over() {
+        let summary_row = |run, sequence| {
+            let mut block = transcript_block(sequence, "Earlier conversation summary");
+            block.message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Earlier conversation summary".to_owned(),
+                }],
+            )
+            .with_covered_up_to(MessageId::new());
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(block),
+            }
+        };
+        let (run, other_run) = (RunId::new(), RunId::new());
+        let rows = vec![
+            summary_row(run, 1),
+            summary_row(run, 2),
+            summary_row(other_run, 1),
+        ];
+
+        assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);
+        assert_eq!(compaction_divider(&rows, 1), CompactionDivider::Again);
+        assert_eq!(compaction_divider(&rows, 2), CompactionDivider::First);
     }
 
     #[test]
