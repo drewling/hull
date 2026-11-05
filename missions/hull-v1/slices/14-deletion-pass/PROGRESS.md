@@ -49,6 +49,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - [x] 8. Capture, proof and footprint scaffolding, core-lint-and-panics (4,147 net lines removed. Deleted the obsolete F6 matrix, feature-gated proof socket, and unused standalone seeders while preserving `capture_seed`, active UI capture routes, and protected store paths. Five release samples each at 1 and 10 seats verified; median idle RSS 114,480/116,880 KiB, or 266.7 KiB per added seat. Full data and raw CSV hash are in `docs/qa/footprint-baseline.md`. `cargo fmt --all -- --check`, strict workspace Clippy, workspace all-target tests, and doc tests pass.)
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
+  Runtime transcript-artifact cut (this PR): removed the test-only verifier wrapper and duplicate post-write verification. The private writer already checks reachability and content hash; its write path, read helpers, traversal tests, and path-swap security coverage remain. Net 45 Rust lines removed. `cargo fmt --all -- --check`, `git diff --check`, Runtime all-target tests, Runtime doc tests, and strict Runtime Clippy pass. Item 10 remains open.
 
 ## Batch 2 (est. lines)
 
@@ -61,7 +62,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Batch 3 (est. lines)
 
-- [ ] 17. Recently Done deletion approved 2026-11-04 by main-lead; core-impl is removing the Project Home list/detail and Store/Runtime projection while retaining shared acceptance/replay contracts and return briefing. No schema migration work is included.
+- [x] 17. Recently Done list/detail and Store/Runtime project projection removed in PR #1521, merged to `staging` on 2026-11-04 (merge commit `f2e2cc1710867e08b751a2094e567b557cc069e3`). Shared accepted-work persistence/replay and return briefing remain; no schema migration work was included.
 - [x] 18. Schema migrations: #1266 (-599) established fresh initialization from `current_schema.sql`. PR #1515 merged 2026-11-04, removing the residual immediate-prior-version migration path and migration module while retaining current-schema initialization and the clear error for mismatched nonzero store versions.
 - [x] 19. Generation admission and activation reviewed, core-runtime-split: consolidated duplicate interrupted-retry dispatch (37 deletions, 11 additions, net -26). Retained admission, replay, exact-retry, and V2-03b route-pinning paths; no larger safe deletion was evidenced.
 - [ ] 20. Staged write, blocked run, landing, outbox, core-impl (2.5k)
