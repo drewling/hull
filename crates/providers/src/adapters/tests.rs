@@ -679,6 +679,62 @@ async fn open_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
 }
 
 #[tokio::test]
+async fn closed_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated_closed","name":"lookup","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":600}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+
+    let stream = adapter
+        .stream(
+            ProviderRequest::new(
+                route(endpoint),
+                vec![text_message(Role::User, "find")],
+                vec![tool],
+                Some(600),
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted");
+    let events = stream.collect::<Vec<_>>().await;
+    server.join().expect("fixture server joined");
+    assert!(matches!(
+        events.last(),
+        Some(Err(ProviderError::MaxTokens {
+            max_output_tokens: 600
+        }))
+    ));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::Usage(usage)) if usage.input == 5 && usage.output == 600
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        Ok(ProviderEvent::ToolCallComplete { .. } | ProviderEvent::Completed)
+    )));
+}
+
+#[tokio::test]
 async fn message_stop_completes_open_tool_with_accumulated_arguments() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":2}}}),
