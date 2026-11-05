@@ -41,9 +41,8 @@ use crate::{
     components::error_state,
     shell::runtime_data::HullConversationController,
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CHAT_FIND_COUNT_WIDTH, COMPOSER_ACTION_SIZE,
-        COMPOSER_INPUT_SIZE, HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
-        Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
+        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -1219,7 +1218,6 @@ impl HullConversationView {
                     )
                     .child(
                         div()
-                            .w(px(CHAT_FIND_COUNT_WIDTH))
                             .flex_shrink_0()
                             .text_size(px(META_SIZE))
                             .text_left()
@@ -1405,7 +1403,11 @@ impl HullConversationView {
                             .child("Ask Hull to coordinate work across your projects."),
                     ),
             )
-            .child(self.render_composer(theme, cx))
+            .child(
+                self.render_composer(theme, cx)
+                    .pl(px(0.))
+                    .pr(px(spacing::MD)),
+            )
             .child(chips)
     }
 
@@ -1429,7 +1431,11 @@ impl HullConversationView {
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .px(px(spacing::LG))
-                        .pt(px(spacing::XL))
+                        .pt(px(if has_find_toolbar {
+                            spacing::XXXL
+                        } else {
+                            spacing::XL
+                        }))
                         .child(self.render_empty_state(theme, cx)),
                 )
             })

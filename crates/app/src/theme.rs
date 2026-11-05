@@ -309,8 +309,6 @@ pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 pub const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
-/// Stable width for Chat Find's result/status slot so text changes do not resize the input.
-pub const CHAT_FIND_COUNT_WIDTH: f32 = 112.0;
 /// Multiline host-chat input line height, paired with `COMPOSER_INPUT_SIZE`.
 pub const HULL_CHAT_COMPOSER_LINE_HEIGHT: f32 = 20.0;
 /// The composer pill.
