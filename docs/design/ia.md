@@ -37,8 +37,8 @@ This is the current layout. Seats stay in the sidebar; plans stay with their sea
 Single column, max width 880 px, centered in the main area, 24 px side padding. This is a project overview body without a right rail, because progress charts and activity feeds do not answer "what's stuck". The page scrolls as one, with no nested scroll areas.
 
 1. **Header.** Row 1: the project name (title size, inline rename on double-click), then on the right the New work button (primary, Cmd-N). Row 2, a property line in muted text: the folder path (click opens Finder), "N seats", and the cost to date. Cost comes from summing `SeatView.usage.costs` per currency. When any seat's `cost_coverage` is Partial, show "at least $X". When it is Unknown, show "Cost unknown". Never show $0 for unknown. With more than one currency, list each.
-2. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty.
-3. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N".
+2. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N". It leads the page, as the Target row above says.
+3. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty. Supporting context under Active work. Row height is `PROJECT_HOME_DECISION_ROW_HEIGHT` (52 px), not the Inbox list row.
 4. **Seat and plan access.** Keep seats in the sidebar and plans in their relevant seat or work detail. Do not repeat them as separate lists on Project home.
 5. **Routines.** Name, schedule in words, and next run. Hidden when there are no routines. No placeholder card.
 
