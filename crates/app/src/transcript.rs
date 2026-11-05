@@ -1805,13 +1805,20 @@ fn render_message_row(
     {
         return render_tool_call_row(&message, key, display_sequence, render_context);
     }
-    render_plain_message_row(&message, key, display_sequence, render_context)
+    render_plain_message_row(
+        &message,
+        key,
+        display_sequence,
+        committed_at,
+        render_context,
+    )
 }
 
 fn render_plain_message_row(
     message: &Message,
     key: TranscriptMessageKey,
     display_sequence: u64,
+    committed_at: Option<hull_core::Timestamp>,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
@@ -1989,6 +1996,7 @@ fn render_tool_call_row(
             &plain,
             key,
             display_sequence,
+            None,
             render_context,
         ));
     }
@@ -3232,7 +3240,7 @@ pub(crate) mod tests {
         compaction_divider_text, decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, merge_run_descriptor, message_text,
         research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
-        safe_result_origin, should_show_active_run_waiting, tool_denial_message, tool_name_display,
+        should_show_active_run_waiting, tool_denial_message, tool_name_display,
         tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_message_without_paired_results, transcript_segments,
