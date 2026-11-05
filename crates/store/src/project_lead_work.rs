@@ -248,7 +248,9 @@ fn validate_unique_active_project_match(
     Ok(())
 }
 
-fn literal_project_name_match(text: &str, name: &str) -> bool {
+/// Returns whether `name` appears as a complete project-name token in `text`.
+#[must_use]
+pub fn literal_project_name_match(text: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }

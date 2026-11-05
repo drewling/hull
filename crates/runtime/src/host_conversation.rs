@@ -11,7 +11,7 @@ use hull_core::{
 };
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState,
+    HostConversationTurnState, literal_project_name_match,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -265,7 +265,7 @@ impl Runtime {
             return mark_uncertain_and_load(self, command_id).await;
         }
         let answer = self
-            .answer_to_host_response(command_id, text, response, supports_delegation)
+            .answer_to_host_response(command_id, text, response)
             .await;
         let turn = self
             .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
@@ -278,16 +278,10 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         response: HostProviderResponse,
-        supports_delegation: bool,
     ) -> String {
         match response {
             HostProviderResponse::Text(response) if !response.trim().is_empty() => {
-                let response = response.trim();
-                if supports_delegation && host_text_claims_delegation(response) {
-                    HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.to_owned()
-                } else {
-                    response.to_owned()
-                }
+                safe_host_text_response(&response)
             }
             HostProviderResponse::Text(_) => EMPTY_REPLY_FAILURE.to_owned(),
             HostProviderResponse::Failure(failure) => failure.to_owned(),
@@ -402,13 +396,6 @@ async fn completed_host_response(
         match event {
             Ok(ProviderEvent::TextDelta(delta)) => {
                 response.push_str(&delta);
-                if !supports_delegation {
-                    runtime.publish_host_conversation_update(
-                        command_id,
-                        sequence,
-                        HostConversationStreamUpdate::TextDelta(delta),
-                    );
-                }
             }
             Ok(ProviderEvent::ToolCallStarted {
                 index,
@@ -483,7 +470,11 @@ async fn completed_host_response(
                 started.arguments = Some(arguments);
             }
             Ok(ProviderEvent::Completed) => {
-                return completed_host_provider_response(response, tool_call);
+                let completed = completed_host_provider_response(response, tool_call)?;
+                if !supports_delegation {
+                    publish_no_tool_text_response(runtime, command_id, sequence, &completed);
+                }
+                return Some(completed);
             }
             // Host conversation intentionally has no tool dispatch path.
             Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
@@ -491,6 +482,25 @@ async fn completed_host_response(
         }
     }
     None
+}
+
+fn publish_no_tool_text_response(
+    runtime: &Runtime,
+    command_id: CommandId,
+    sequence: &mut u64,
+    response: &HostProviderResponse,
+) {
+    let HostProviderResponse::Text(text) = response else {
+        return;
+    };
+    let safe_text = safe_host_text_response(text);
+    if !safe_text.is_empty() {
+        runtime.publish_host_conversation_update(
+            command_id,
+            sequence,
+            HostConversationStreamUpdate::TextDelta(safe_text),
+        );
+    }
 }
 
 fn completed_host_provider_response(
@@ -555,28 +565,6 @@ fn host_delegation_tool_schema() -> ToolSchema {
     }
 }
 
-fn literal_project_name_match(text: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    text.match_indices(name).any(|(start, matched)| {
-        let end = start + matched.len();
-        let left_is_boundary = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|character| !is_project_name_character(character));
-        let right_is_boundary = text[end..]
-            .chars()
-            .next()
-            .is_none_or(|character| !is_project_name_character(character));
-        left_is_boundary && right_is_boundary
-    })
-}
-
-fn is_project_name_character(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
-}
-
 fn host_text_claims_delegation(text: &str) -> bool {
     let lowered = text.to_ascii_lowercase();
     [
@@ -592,6 +580,15 @@ fn host_text_claims_delegation(text: &str) -> bool {
     ]
     .iter()
     .any(|claim| lowered.contains(claim))
+}
+
+fn safe_host_text_response(text: &str) -> String {
+    let text = text.trim();
+    if host_text_claims_delegation(text) {
+        HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 async fn mark_uncertain_and_load(
@@ -1090,6 +1087,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let lead = hull_core::SeatId::new();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Atlas Project")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        drop(store);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tools = Arc::new(Mutex::new(Vec::new()));
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(ScriptedToolProvider {
+                calls,
+                tools: tools.clone(),
+                events: vec![
+                    ProviderEvent::TextDelta("Done, I dele".into()),
+                    ProviderEvent::TextDelta("gated the review.".into()),
+                    ProviderEvent::Completed,
+                ],
+            }),
+        );
+        let mut stream_events = runtime.subscribe_host_conversation();
+        let submission = runtime
+            .send_host_conversation_message(
+                CommandId::new(),
+                "Please delegate a release review to Atlas Project.".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+        assert_eq!(
+            submission.turn.assistant_text.as_deref(),
+            Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
+        );
+        assert!(tools.lock().unwrap().is_empty());
+        assert_eq!(
+            stream_events.recv().await.unwrap().update,
+            HostConversationStreamUpdate::TextDelta(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.into())
+        );
+        assert_eq!(
+            stream_events.recv().await.unwrap().update,
+            HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
+        );
+        assert!(matches!(
+            stream_events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert!(
+            runtime
+                .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+                .await
+                .unwrap()
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
         let directory = tempfile::tempdir().unwrap();
         let runtime = Runtime::new(
@@ -1228,24 +1290,13 @@ mod tests {
             Some("Hello world")
         );
 
-        let first = events.recv().await.unwrap();
-        let second = events.recv().await.unwrap();
+        let text = events.recv().await.unwrap();
         let terminal = events.recv().await.unwrap();
+        assert_eq!([text.sequence, terminal.sequence], [1, 2]);
+        assert_eq!([text.command_id, terminal.command_id], [command_id; 2]);
         assert_eq!(
-            [first.sequence, second.sequence, terminal.sequence],
-            [1, 2, 3]
-        );
-        assert!(
-            [first.command_id, second.command_id, terminal.command_id]
-                .into_iter()
-                .all(|id| id == command_id)
-        );
-        assert_eq!(
-            [first.update, second.update],
-            [
-                HostConversationStreamUpdate::TextDelta("Hello".into()),
-                HostConversationStreamUpdate::TextDelta(" world".into()),
-            ]
+            text.update,
+            HostConversationStreamUpdate::TextDelta("Hello world".into())
         );
         assert_eq!(
             terminal.update,
@@ -1295,14 +1346,13 @@ mod tests {
             })
         };
 
-        let provisional = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            provisional.update,
-            HostConversationStreamUpdate::TextDelta("partial".into())
-        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while calls.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         cancellation.cancel();
 
         let submitted = send.await.unwrap().unwrap();
@@ -1312,7 +1362,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(terminal.command_id, command_id);
-        assert!(terminal.sequence > provisional.sequence);
+        assert_eq!(terminal.sequence, 1);
         assert_eq!(
             terminal.update,
             HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
@@ -1364,7 +1414,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_host_stream_settles_as_uncertain_after_provisional_text() {
+    async fn failed_host_stream_does_not_publish_unfinished_text() {
         let directory = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let runtime = configured_runtime(
@@ -1383,14 +1433,9 @@ mod tests {
             .await
             .unwrap();
 
-        let provisional = events.recv().await.unwrap();
         let terminal = events.recv().await.unwrap();
-        assert_eq!(
-            provisional.update,
-            HostConversationStreamUpdate::TextDelta("partial".into())
-        );
         assert_eq!(terminal.command_id, command_id);
-        assert!(terminal.sequence > provisional.sequence);
+        assert_eq!(terminal.sequence, 1);
         assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
         assert_eq!(
             terminal.update,
@@ -1417,7 +1462,7 @@ mod tests {
             .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
             .await
             .unwrap();
-        for _ in 0..3 {
+        for _ in 0..2 {
             events.recv().await.unwrap();
         }
 
