@@ -806,7 +806,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
             let mut statement = transaction.prepare(
-                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' AND batch_id IS NULL ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
                 params![project.to_string(), i64::try_from(max_records + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
