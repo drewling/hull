@@ -15,13 +15,14 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId,
+    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
     TranscriptCursor, ViewAvailability,
 };
 use hull_runtime::{
     CommandReceipt, RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     time::Duration,
 };
@@ -122,6 +123,81 @@ enum TranscriptRowKind {
         message: Message,
     },
     Block(TranscriptMessageBlock),
+}
+
+impl TranscriptRow {
+    fn message(&self) -> &Message {
+        match &self.kind {
+            TranscriptRowKind::Prompt { message, .. } => message,
+            TranscriptRowKind::Block(block) => &block.message,
+        }
+    }
+}
+
+fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
+    rows.iter()
+        .map(TranscriptRow::message)
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name().starts_with("hull_hook.") => {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn transcript_message_for_display<'a>(
+    message: &'a Message,
+    hook_call_ids: &HashSet<ToolCallId>,
+) -> Option<Cow<'a, Message>> {
+    if message.covered_up_to().is_some() {
+        return Some(Cow::Borrowed(message));
+    }
+    if hull_runtime::is_default_seat_system_message(message) {
+        return None;
+    }
+
+    if message.role() == Role::System && is_internal_hook_system_message(message) {
+        return None;
+    }
+
+    let content: Vec<_> = message
+        .content()
+        .iter()
+        .filter(|block| match (message.role(), block) {
+            (Role::Assistant, ContentBlock::ToolCall(call)) => {
+                !call.name().starts_with("hull_hook.")
+            }
+            (Role::Tool, ContentBlock::ToolResult(result)) => {
+                !hook_call_ids.contains(&result.call_id())
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    if content.len() == message.content().len() {
+        return Some(Cow::Borrowed(message));
+    }
+    if content.is_empty() {
+        return None;
+    }
+
+    let display_message = Message::new(message.id(), message.role(), content);
+    Some(Cow::Owned(match message.covered_up_to() {
+        Some(covered_up_to) => display_message.with_covered_up_to(covered_up_to),
+        None => display_message,
+    }))
+}
+
+fn is_internal_hook_system_message(message: &Message) -> bool {
+    if message.role() != Role::System {
+        return false;
+    }
+    let text = message_text(message);
+    text.starts_with("Hook configuration diagnostic from ")
+        || text.starts_with("Hook diagnostic from ")
+        || text.starts_with("hull_hook.")
 }
 
 fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
@@ -1453,6 +1529,7 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
         let rows = self.rows.clone();
+        let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
         let weak = weak.clone();
@@ -1478,32 +1555,38 @@ impl TranscriptView {
                         };
                         rows.get(index).map_or_else(
                             || div().into_any(),
-                            |row| match &row.kind {
-                                TranscriptRowKind::Prompt {
-                                    task,
-                                    index,
-                                    message,
-                                } => render_message_row(
-                                    message,
-                                    TranscriptMessageKey::Prompt {
-                                        run: row.run,
-                                        task: *task,
-                                        index: *index,
-                                    },
-                                    (*index + 1) as u64,
-                                    &render_context,
-                                )
-                                .into_any(),
-                                TranscriptRowKind::Block(block) => render_message_row(
-                                    &block.message,
-                                    TranscriptMessageKey::Block {
-                                        run: row.run,
-                                        sequence: block.sequence,
-                                    },
-                                    block.sequence,
-                                    &render_context,
-                                )
-                                .into_any(),
+                            |row| {
+                                let Some(display_message) =
+                                    transcript_message_for_display(row.message(), &hook_call_ids)
+                                else {
+                                    return div().w_full().h(px(0.)).min_h_0().into_any();
+                                };
+                                let display_message = display_message.as_ref();
+                                match &row.kind {
+                                    TranscriptRowKind::Prompt { task, index, .. } => {
+                                        render_message_row(
+                                            display_message,
+                                            TranscriptMessageKey::Prompt {
+                                                run: row.run,
+                                                task: *task,
+                                                index: *index,
+                                            },
+                                            (*index + 1) as u64,
+                                            &render_context,
+                                        )
+                                        .into_any()
+                                    }
+                                    TranscriptRowKind::Block(block) => render_message_row(
+                                        display_message,
+                                        TranscriptMessageKey::Block {
+                                            run: row.run,
+                                            sequence: block.sequence,
+                                        },
+                                        block.sequence,
+                                        &render_context,
+                                    )
+                                    .into_any(),
+                                }
                             },
                         )
                     })
@@ -2786,7 +2869,8 @@ pub(crate) mod tests {
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
-        transcript_display_message, transcript_segments, transcript_truncation_notice,
+        transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
+        transcript_segments, transcript_truncation_notice,
     };
     use hull_core::{
         AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
@@ -2868,6 +2952,138 @@ pub(crate) mod tests {
             vec![transcript_block(7, repeated)],
         );
         assert_eq!(next_page, Vec::new());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Covers hidden hook content, visible exceptions, mixed messages, and unchanged source data."
+    )]
+    fn transcript_projection_hides_internal_rows_but_keeps_user_output_and_summaries() {
+        let hook_call_id = ToolCallId::new();
+        let hook_call = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(
+                    hook_call_id,
+                    "hull_hook.SessionStart",
+                    serde_json::json!({}),
+                )
+                .expect("hook tool name is not empty"),
+            )],
+        );
+        let mut hook_block = transcript_block(1, "");
+        hook_block.message = hook_call.clone();
+        let rows = vec![TranscriptRow {
+            run: RunId::new(),
+            kind: TranscriptRowKind::Block(hook_block),
+        }];
+        let hook_call_ids = transcript_hook_call_ids(&rows);
+        assert!(hook_call_ids.contains(&hook_call_id));
+
+        let system_prompt = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.".to_owned(),
+            }],
+        );
+        let hook_label = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "hull_hook.SessionStartComplete: 1 handler(s)".to_owned(),
+            }],
+        );
+        let system_notice = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Work was denied because the seat is unavailable.".to_owned(),
+            }],
+        );
+        let hook_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "hook completed".to_owned(),
+                    }],
+                },
+            ))],
+        );
+        let summary = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Saved context summary".to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+        let denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Denied {
+                    reason: "The user-visible action was blocked".to_owned(),
+                },
+            ))],
+        );
+        let output = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "User-visible tool output".to_owned(),
+                    }],
+                },
+            ))],
+        );
+
+        assert!(transcript_message_for_display(&system_prompt, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_label, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&system_notice, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&summary, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&denial, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&output, &hook_call_ids).is_some());
+        assert_eq!(rows[0].message(), &hook_call);
+        assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
+
+        let mixed_message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "Visible assistant text".to_owned(),
+                },
+                ContentBlock::ToolCall(
+                    ToolCall::new(
+                        ToolCallId::new(),
+                        "hull_hook.PreToolUse",
+                        serde_json::json!({}),
+                    )
+                    .expect("hook tool name is not empty"),
+                ),
+            ],
+        );
+        let display_message = transcript_message_for_display(&mixed_message, &hook_call_ids)
+            .expect("ordinary text remains visible when a message also contains a hook call");
+        assert_eq!(
+            message_text(display_message.as_ref()),
+            "Visible assistant text"
+        );
+        assert_eq!(mixed_message.content().len(), 2);
     }
 
     #[test]
