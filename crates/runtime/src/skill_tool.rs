@@ -3,7 +3,7 @@ use std::{fmt::Write as _, future::Future};
 use hull_core::{ContentBlock, ToolOutcome};
 use tokio_util::sync::CancellationToken;
 
-use crate::skills::{SkillRegistry, SkillScope};
+use crate::skills::{SkillLoadError, SkillRegistry, SkillScope};
 
 pub(super) async fn dispatch<F>(cancellation: CancellationToken, work: F) -> ToolOutcome
 where
@@ -28,7 +28,16 @@ pub(super) fn load(
                 text: format!("# {}\n\n{}", skill.metadata.name, skill.body),
             }],
         },
-        Err(_) if user_root.is_none() && !registry.entries().iter().any(|entry| entry.name == name) => {
+        Err(SkillLoadError::Disabled) => {
+            unavailable_with_message("This skill is disabled for model invocation.")
+        }
+        Err(SkillLoadError::InvalidDefinition) => {
+            unavailable_with_message("This skill has an invalid definition and cannot be loaded.")
+        }
+        Err(SkillLoadError::NotFound)
+            if user_root.is_none()
+                && !registry.entries().iter().any(|entry| entry.name == name) =>
+        {
             ToolOutcome::Error {
                 code: "skill_unavailable".into(),
                 message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
@@ -86,9 +95,13 @@ pub(super) fn list(
 }
 
 fn unavailable() -> ToolOutcome {
+    unavailable_with_message("skill is unavailable or cannot be loaded")
+}
+
+fn unavailable_with_message(message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: "skill_unavailable".into(),
-        message: "skill is unavailable or cannot be loaded".into(),
+        message: message.to_owned(),
     }
 }
 
@@ -121,6 +134,46 @@ mod tests {
                 message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
             }
         );
+    }
+
+    #[test]
+    fn skill_unavailable_explains_disabled_and_invalid_definitions_without_leaking_content() {
+        let project = tempfile::tempdir().expect("temporary project root");
+        let user = tempfile::tempdir().expect("temporary user root");
+        let disabled = project.path().join(".agents/skills/disabled");
+        let invalid = project.path().join(".agents/skills/beta");
+        fs::create_dir_all(&disabled).expect("create disabled skill");
+        fs::create_dir_all(&invalid).expect("create invalid skill");
+        fs::write(
+            disabled.join("SKILL.md"),
+            "---\nname: disabled\ndescription: Disabled skill.\ndisable-model-invocation: true\n---\nprivate disabled body",
+        )
+        .expect("write disabled skill");
+        fs::write(
+            invalid.join("SKILL.md"),
+            "---\nname: beta\ndescription: [unclosed\n---\nprivate invalid body",
+        )
+        .expect("write invalid skill");
+
+        let disabled = load(Some(project.path()), Some(user.path()), "disabled");
+        let invalid = load(Some(project.path()), Some(user.path()), "beta");
+
+        for outcome in [&disabled, &invalid] {
+            let ToolOutcome::Error { code, message } = outcome else {
+                panic!("expected a skill load error, got {outcome:?}");
+            };
+            assert_eq!(code, "skill_unavailable");
+            assert!(!message.contains("private"));
+            assert!(!message.contains("SKILL.md"));
+        }
+        let ToolOutcome::Error { message, .. } = disabled else {
+            unreachable!();
+        };
+        assert!(message.contains("disabled for model invocation"));
+        let ToolOutcome::Error { message, .. } = invalid else {
+            unreachable!();
+        };
+        assert!(message.contains("invalid definition"));
     }
 
     #[test]

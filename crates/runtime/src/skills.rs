@@ -72,6 +72,7 @@ pub struct SkillListPage {
 pub struct SkillRegistry {
     entries: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
+    invalid_definition_names: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +85,10 @@ pub struct LoadedSkill {
 pub enum SkillLoadError {
     #[error("skill is not available")]
     NotFound,
+    #[error("skill is disabled for model invocation")]
+    Disabled,
+    #[error("skill definition is invalid")]
+    InvalidDefinition,
     #[error("skill content is invalid or no longer matches its index")]
     Changed,
     #[error("skill content could not be read")]
@@ -95,7 +100,7 @@ enum MetadataReadError {
     Io(std::io::Error),
     MissingFrontmatter,
     TooLarge,
-    Invalid,
+    Invalid(Option<String>),
 }
 
 #[derive(Deserialize, Default)]
@@ -127,6 +132,7 @@ impl SkillRegistry {
     ) -> Self {
         let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
+        let mut invalid_definition_names = Vec::new();
         let mut priority = 0;
 
         'roots: for (scope, root) in [
@@ -147,6 +153,7 @@ impl SkillRegistry {
                     directory_limit,
                     &mut candidates,
                     &mut diagnostics,
+                    &mut invalid_definition_names,
                 );
                 if diagnostics[diagnostic_start..]
                     .iter()
@@ -190,6 +197,7 @@ impl SkillRegistry {
         Self {
             entries: chosen.into_values().collect(),
             diagnostics,
+            invalid_definition_names,
         }
     }
 
@@ -342,18 +350,22 @@ impl SkillRegistry {
     /// Loads a skill only when it permits model invocation.
     ///
     /// # Errors
-    /// Returns [`SkillLoadError::NotFound`] when model invocation is disabled, or another load
-    /// error when the skill has changed or cannot be read.
+    /// Returns a distinct error when model invocation is disabled or the definition is invalid.
     pub fn load_for_model(&self, name: &str) -> Result<LoadedSkill, SkillLoadError> {
-        if self
-            .entries
-            .iter()
-            .find(|entry| entry.name == name)
-            .is_some_and(|entry| entry.disable_model_invocation)
-        {
-            return Err(SkillLoadError::NotFound);
+        if let Some(entry) = self.entries.iter().find(|entry| entry.name == name) {
+            if entry.disable_model_invocation {
+                return Err(SkillLoadError::Disabled);
+            }
+            return self.load(name);
         }
-        self.load(name)
+        if self
+            .invalid_definition_names
+            .iter()
+            .any(|invalid| invalid == name)
+        {
+            return Err(SkillLoadError::InvalidDefinition);
+        }
+        Err(SkillLoadError::NotFound)
     }
 }
 
@@ -364,6 +376,7 @@ fn discover_from_root(
     directory_limit: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<SkillDiagnostic>,
+    invalid_definition_names: &mut Vec<String>,
 ) {
     match fs::symlink_metadata(skills_root) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
@@ -423,7 +436,14 @@ fn discover_from_root(
     directories.sort();
 
     for directory in directories {
-        discover_skill(&directory, scope, priority, candidates, diagnostics);
+        discover_skill(
+            &directory,
+            scope,
+            priority,
+            candidates,
+            diagnostics,
+            invalid_definition_names,
+        );
     }
 }
 
@@ -433,6 +453,7 @@ fn discover_skill(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<SkillDiagnostic>,
+    invalid_definition_names: &mut Vec<String>,
 ) {
     let source = directory.join("SKILL.md");
     match fs::symlink_metadata(&source) {
@@ -450,8 +471,16 @@ fn discover_skill(
     }
     match read_frontmatter(&source) {
         Ok(frontmatter) => {
-            let (Some(name), Some(description)) = (frontmatter.name, frontmatter.description)
-            else {
+            let Some(name) = frontmatter.name else {
+                diagnostics.push(SkillDiagnostic {
+                    source,
+                    message: "skill metadata requires non-empty `name` and `description`".into(),
+                    kind: SkillDiagnosticKind::Definition,
+                });
+                return;
+            };
+            let Some(description) = frontmatter.description else {
+                invalid_definition_names.push(name);
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata requires non-empty `name` and `description`".into(),
@@ -460,6 +489,9 @@ fn discover_skill(
                 return;
             };
             if !valid_name(&name) || description.trim().is_empty() {
+                if valid_name(&name) {
+                    invalid_definition_names.push(name.clone());
+                }
                 diagnostics.push(SkillDiagnostic {
                     source,
                     message: "skill metadata has an invalid name or empty description".into(),
@@ -484,7 +516,7 @@ fn discover_skill(
                 MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
                     SkillDiagnosticKind::IncompleteDiscovery
                 }
-                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid => {
+                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid(_) => {
                     SkillDiagnosticKind::Definition
                 }
             };
@@ -500,7 +532,12 @@ fn discover_skill(
                     MetadataReadError::TooLarge => {
                         "skill frontmatter exceeds the discovery limit".into()
                     }
-                    MetadataReadError::Invalid => "skill frontmatter is invalid YAML".into(),
+                    MetadataReadError::Invalid(name) => {
+                        if let Some(name) = name {
+                            invalid_definition_names.push(name);
+                        }
+                        "skill frontmatter is invalid YAML".into()
+                    }
                 },
                 kind,
             });
@@ -515,7 +552,7 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
     bounded
         .read_to_end(&mut bytes)
         .map_err(MetadataReadError::Io)?;
-    let content = std::str::from_utf8(&bytes).map_err(|_| MetadataReadError::Invalid)?;
+    let content = std::str::from_utf8(&bytes).map_err(|_| MetadataReadError::Invalid(None))?;
     let Some((yaml, _body)) = split_frontmatter(content) else {
         return if bytes.len() > MAX_FRONTMATTER_BYTES {
             Err(MetadataReadError::TooLarge)
@@ -523,7 +560,15 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
             Err(MetadataReadError::MissingFrontmatter)
         };
     };
-    serde_yaml_ng::from_str(yaml).map_err(|_| MetadataReadError::Invalid)
+    serde_yaml_ng::from_str(yaml).map_err(|_| MetadataReadError::Invalid(recover_name(yaml)))
+}
+
+fn recover_name(yaml: &str) -> Option<String> {
+    let name = yaml.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key.trim() == "name").then(|| value.trim().trim_matches(['"', '\'']))
+    })?;
+    valid_name(name).then(|| name.to_owned())
 }
 
 fn read_skill_body(
@@ -695,7 +740,11 @@ mod tests {
         assert!(!model_index.contains("private procedure"));
         assert!(matches!(
             registry.load_for_model("manual-only"),
-            Err(SkillLoadError::NotFound)
+            Err(SkillLoadError::Disabled)
+        ));
+        assert!(matches!(
+            registry.load_for_model("incomplete"),
+            Err(SkillLoadError::InvalidDefinition)
         ));
         assert_eq!(registry.load("review-diff").unwrap().body, "project body");
     }
