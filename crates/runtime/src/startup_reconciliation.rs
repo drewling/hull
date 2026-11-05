@@ -5,8 +5,24 @@ use hull_core::{
 use hull_store::StoreError;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 impl Runtime {
+    pub(super) async fn project_write_admission_gate(
+        &self,
+        project: ProjectId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self.inner.project_write_admission_gates.lock().await;
+            Arc::clone(
+                gates
+                    .entry(project)
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        gate.lock_owned().await
+    }
+
     /// Returns a coherent, bounded Store view used to reconcile Runtime state after startup.
     ///
     /// This is operational recovery data, not the Slice04 seat projection. An oversized request
@@ -54,6 +70,7 @@ impl Runtime {
         project: ProjectId,
         max_records: usize,
     ) -> Result<(), RuntimeError> {
+        let _admission = self.project_write_admission_gate(project).await;
         let needs_recovery = self
             .store_call(move |store| store.project_has_recovery_blockers(project))
             .await?;
@@ -97,6 +114,13 @@ impl Runtime {
             let Some(root) = self.project_write_root(project)? else {
                 return Err(RuntimeError::StartupReconciliationRequired);
             };
+            self.store_call({
+                let root = root.clone();
+                move |store| {
+                    store.reconcile_staged_write_batches_for_project(&root, project, max_records)
+                }
+            })
+            .await?;
             self.store_call(move |store| {
                 store.reconcile_staged_writes_for_project(root, project, max_records)
             })
@@ -107,7 +131,7 @@ impl Runtime {
             .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
         let now = chrono::Utc::now();
-        if snapshot.pending_project_mutation_snapshots {
+        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
@@ -128,7 +152,7 @@ impl Runtime {
         let snapshot = self
             .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
             .await?;
-        if snapshot.pending_project_mutation_snapshots {
+        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
@@ -258,7 +282,7 @@ impl Runtime {
     }
 
     fn project_write_root(&self, project: ProjectId) -> Result<Option<PathBuf>, RuntimeError> {
-        let roots = self
+        let mut roots = self
             .inner
             .tools
             .values()
@@ -270,6 +294,11 @@ impl Runtime {
                 _ => None,
             })
             .collect::<HashSet<_>>();
+        if let Ok(contexts) = self.inner.project_host_contexts.read()
+            && let Some(context) = contexts.get(&project)
+        {
+            roots.insert(context.root.clone());
+        }
         if roots.len() > 1 {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
