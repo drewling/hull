@@ -1346,6 +1346,7 @@ impl HullConversationView {
         find_toolbar: Option<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let has_find_toolbar = find_toolbar.is_some();
         let region = div()
             .flex_1()
             .min_h_0()
@@ -1365,6 +1366,7 @@ impl HullConversationView {
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .px(px(spacing::LG))
                         .py(px(spacing::XL))
+                        .when(has_find_toolbar, |content| content.pt(px(spacing::XXXL)))
                         .flex_1()
                         .min_h_0()
                         .flex()
