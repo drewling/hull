@@ -1956,8 +1956,6 @@ fn render_plain_message_row(
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
-    let weak = render_context.weak;
-    let copied_target = render_context.copied_target;
     let expanded_message_details = render_context.expanded_message_details;
     let expanded = expanded_message_details.contains(&key);
     if message.covered_up_to().is_some() {
@@ -1994,35 +1992,15 @@ fn render_plain_message_row(
     };
     let suffix = key.suffix();
     let row_group = format!("transcript-message-{suffix}");
-    let is_tool_row = matches!(role, "Tool" | "Hook");
-    let message_copy = (!is_tool_row).then(|| {
-        let copy_body = if inbox_question.is_some() {
-            message_text(message)
-        } else {
-            body.clone()
-        };
-        let message_target = TranscriptCopyTarget::Message(key);
-        crate::components::copy_button(
-            format!("transcript-message-copy-{suffix}"),
-            if inbox_question.is_some() {
-                format!("Copy full tool response for message {display_sequence}")
-            } else {
-                message_copy_accessibility_label(role, display_sequence)
-            },
-            copy_body,
-            copied_target == Some(message_target),
-            theme,
-            {
-                let weak = weak.clone();
-                move |_, cx| {
-                    let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
-                }
-            },
-        )
-        .opacity(0.)
-        .group_hover(row_group.clone(), |style| style.opacity(1.))
-        .focus_visible(|style| style.opacity(1.))
-    });
+    let message_copy = render_message_copy_button(
+        message,
+        key,
+        display_sequence,
+        role,
+        &body,
+        inbox_question.is_some(),
+        render_context,
+    );
     let is_user_message = role == "You";
     let rendered_message = div()
         .w_full()
@@ -2060,6 +2038,48 @@ fn render_plain_message_row(
             .children(message_copy),
     )
     .child(rendered_message)
+}
+
+fn render_message_copy_button(
+    message: &Message,
+    key: TranscriptMessageKey,
+    display_sequence: u64,
+    role: &'static str,
+    body: &str,
+    is_inbox_question: bool,
+    context: &TranscriptRenderContext<'_>,
+) -> Option<Button> {
+    if matches!(role, "Tool" | "Hook") {
+        return None;
+    }
+    let message_target = TranscriptCopyTarget::Message(key);
+    let weak = context.weak.clone();
+    let copy_text = if is_inbox_question {
+        message_text(message)
+    } else {
+        body.to_owned()
+    };
+    let accessible_label = if is_inbox_question {
+        format!("Copy full tool response for message {display_sequence}")
+    } else {
+        message_copy_accessibility_label(role, display_sequence)
+    };
+    let row_group = format!("transcript-message-{}", key.suffix());
+    Some(
+        crate::components::copy_button(
+            format!("transcript-message-copy-{}", key.suffix()),
+            accessible_label,
+            copy_text,
+            context.copied_target == Some(message_target),
+            context.theme,
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+            },
+        )
+        .opacity(0.)
+        .group_hover(row_group, |style| style.opacity(1.))
+        .focus_visible(|style| style.opacity(1.)),
+    )
 }
 
 fn render_compaction_summary_row(
@@ -2274,63 +2294,24 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let mut card = div().w_full().py(px(crate::theme::spacing::XXXS)).child(
-        Button::new(id.clone())
-            .debug_selector(move || id.clone())
-            .w_full()
-            .small()
-            .px_0()
-            .ghost()
-            .selected(expanded)
-            .accessibility_label(format!(
-                "{} details for {name}, status {status}",
-                if expanded { "Hide" } else { "Show" }
-            ))
-            .tooltip(if expanded {
-                "Hide tool details"
-            } else {
-                "Show tool details"
-            })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::theme::spacing::XS))
-                    .child(
-                        gpui_component::Icon::new(if expanded {
-                            gpui_component::IconName::ChevronDown
-                        } else {
-                            gpui_component::IconName::ChevronRight
-                        })
-                        .xsmall()
-                        .flex_none(),
-                    )
-                    .child(render_tool_card_title(
-                        &name,
-                        file_details
-                            .as_ref()
-                            .and_then(|details| details.preview.as_deref()),
-                        theme,
-                    ))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(crate::theme::LABEL_SIZE))
-                            .text_color(theme.text_muted)
-                            .text_right()
-                            .child(status),
-                    ),
-            )
-            .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if !this.expanded_tool_calls.remove(&call_key) {
-                        this.expanded_tool_calls.insert(call_key);
-                    }
-                    cx.notify();
-                });
-            }),
-    );
+    let preview = file_details
+        .as_ref()
+        .and_then(|details| details.preview.as_deref());
+    let summary_button = render_tool_call_summary_button(
+        id, &name, preview, status, expanded, theme,
+    )
+    .on_click(move |_, _, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            if !this.expanded_tool_calls.remove(&call_key) {
+                this.expanded_tool_calls.insert(call_key);
+            }
+            cx.notify();
+        });
+    });
+    let mut card = div()
+        .w_full()
+        .py(px(crate::theme::spacing::XXXS))
+        .child(summary_button);
     if expanded {
         let details = if is_hook_tool {
             hook_tool_result_details_text(result)
@@ -2350,6 +2331,58 @@ fn render_tool_call_card(
         }
     }
     card
+}
+
+fn render_tool_call_summary_button(
+    id: String,
+    name: &str,
+    preview: Option<&str>,
+    status: &'static str,
+    expanded: bool,
+    theme: &Theme,
+) -> Button {
+    let selector = id.clone();
+    Button::new(id)
+        .debug_selector(move || selector.clone())
+        .w_full()
+        .small()
+        .px_0()
+        .ghost()
+        .selected(expanded)
+        .accessibility_label(format!(
+            "{} details for {name}, status {status}",
+            if expanded { "Hide" } else { "Show" }
+        ))
+        .tooltip(if expanded {
+            "Hide tool details"
+        } else {
+            "Show tool details"
+        })
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(crate::theme::spacing::XS))
+                .child(
+                    gpui_component::Icon::new(if expanded {
+                        gpui_component::IconName::ChevronDown
+                    } else {
+                        gpui_component::IconName::ChevronRight
+                    })
+                    .xsmall()
+                    .flex_none(),
+                )
+                .child(render_tool_card_title(name, preview, theme))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(crate::theme::LABEL_SIZE))
+                        .text_color(theme.text_muted)
+                        .text_right()
+                        .child(status),
+                ),
+        )
 }
 
 fn render_tool_card_title(name: &str, preview: Option<&str>, theme: &Theme) -> gpui::Div {
