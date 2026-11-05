@@ -47,6 +47,15 @@ Each offscreen `shot` and `record` sample requests a repaint before reading the 
 
 Before either capture mode launches, `capture.sh` requires a valid Apple Development signature with identifier `com.hull.desktop.app`. Every capture launch also disables the OpenAI SIWC Keychain path, including scratch Runtime captures. Do not pass an override for `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN`.
 
+For **simulated New Work recording evidence**, set `HULL_VOICE_CAPTURE=recording` for an offscreen run with `--capture-fixture populated`. This capture-only composer reuses `ComposerPill`, disables its actions and voice button, and never starts Runtime, Store, provider, microphone or transcription work. The capture script requires an existing scratch `--data-dir`; fixture mode does not read or write it. Use the shared dev binary and put `SIMULATED` in the shot filename and PR evidence description.
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+CAPTURE_DATA=$(mktemp -d "$SCRATCH_ROOT/new-work-recording-data.XXXXXX")
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" \
+scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-new-work-recording" light 1280x900 scripts/ui-capture/workbench.scn HULL_VOICE_CAPTURE=recording -- --capture-fixture populated --data-dir "$CAPTURE_DATA"
+```
+
 For **simulated Loader visual evidence**, use a scratch Runtime project/seat and set `HULL_CAPTURE_LOADER_ACTIVITY=working|tool|working-then-finished` during an offscreen run, then select the seat. The fixture feeds synthetic activity into the production TranscriptView consumer and renders the production WaitingMark beside an in-memory user message. It does not submit work, write a transcript artifact, invoke a provider or run a tool. `working-then-finished` clears the activity after three seconds through the same consumer. `HULL_CAPTURE_LOADER_REDUCED_MOTION=1` makes the fixture use the production static reduced-motion mark without changing the system preference. Both switches are effective only in the offscreen-capture build with a configured offscreen scenario and isolated launch. Use `SIMULATED` in shot filenames and PR evidence descriptions, not product UI text. These frames prove visual fit only, not actual Runtime dispatch, native interaction, or real-provider acceptance.
 
 The offscreen-only `record NAME` step samples the renderer for five seconds, capped at 30 frames per second, and writes PNG frames plus `NAME/frames.ffconcat` with measured frame durations. Encode that manifest for a sampled-motion clip. This can show animation progression and slot stability, but is not a native interaction recording or proof of continuous real-time smoothness.
