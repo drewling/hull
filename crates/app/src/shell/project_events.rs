@@ -47,7 +47,11 @@ fn decision_notification_effect(
         DomainEvent::DecisionCancelled { snapshot, .. } => (snapshot, false),
         _ => return None,
     };
-    let tag = format!("hull-decision-{}", snapshot.request.id);
+    let tag = format!(
+        "hull-decision-{}-{}",
+        snapshot.request.scope.project(),
+        snapshot.request.id
+    );
     let waiting_for_user = can_notify
         && snapshot.request.state == DecisionState::Open
         && snapshot
@@ -67,6 +71,20 @@ fn decision_notification_effect(
     } else {
         Some(DecisionNotificationEffect::Dismiss(tag))
     }
+}
+
+/// Reads the project and decision back out of a tag made by `decision_notification_effect`.
+pub(super) fn parse_decision_notification_tag(
+    tag: &str,
+) -> Option<(hull_core::ProjectId, hull_core::DecisionId)> {
+    let ids = tag.strip_prefix("hull-decision-")?;
+    // A UUID is 36 characters: `<project>-<decision>`.
+    let (project, decision) = ids.split_at_checked(36)?;
+    let decision = decision.strip_prefix('-')?;
+    Some((
+        hull_core::ProjectId::from_uuid(project.parse().ok()?),
+        hull_core::DecisionId::from_uuid(decision.parse().ok()?),
+    ))
 }
 
 impl ProjectEventProgress {
@@ -694,6 +712,17 @@ mod tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn notification_tag_names_the_project_and_decision_to_open() {
+        let (project, decision) = (ProjectId::new(), DecisionId::new());
+        let tag = format!("hull-decision-{project}-{decision}");
+        assert_eq!(
+            super::parse_decision_notification_tag(&tag),
+            Some((project, decision))
+        );
+        assert_eq!(super::parse_decision_notification_tag("other"), None);
+    }
 
     #[test]
     fn terminal_run_events_refresh_cached_routine_status() {

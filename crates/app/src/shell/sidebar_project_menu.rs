@@ -32,6 +32,7 @@ impl ProjectMenuPresentation<'_> {
 
 pub(super) fn project_actions_button(
     presentation: ProjectMenuPresentation<'_>,
+    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let ProjectMenuPresentation {
@@ -52,14 +53,18 @@ pub(super) fn project_actions_button(
     let weak_menu_action = shell.clone();
 
     Button::new(format!("project-menu-{project_id:?}"))
-        .icon(IconName::Ellipsis)
         .flex_none()
         .accessibility_label("Project actions")
         .tooltip("Project actions")
         .small()
         .ghost()
         .rounded(px(CONTROL_RADIUS))
-        .loading(command_busy)
+        .child(if command_busy {
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
+                .into_any_element()
+        } else {
+            Icon::new(IconName::Ellipsis).into_any_element()
+        })
         .disabled(command_busy)
         .selected(menu_is_open)
         .group_hover(row_group.to_owned(), |style| style.opacity(1.))
