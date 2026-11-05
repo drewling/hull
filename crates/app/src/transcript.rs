@@ -3833,11 +3833,13 @@ pub(crate) mod tests {
         .expect("tool call construction accepts untrusted paths");
         assert!(tool_file_card_details(&invalid_path, None).is_none());
 
-        let hook = pre_tool_use_call(ToolCallId::new());
-        let ContentBlock::ToolCall(hook_call) = &hook.content()[0] else {
-            unreachable!("hook fixture contains a tool call");
-        };
-        assert!(tool_file_card_details(hook_call, None).is_none());
+        let hook_call = ToolCall::new(
+            ToolCallId::new(),
+            "hull_hook.PreToolUse",
+            serde_json::json!({}),
+        )
+        .expect("valid hook tool call");
+        assert!(tool_file_card_details(&hook_call, None).is_none());
     }
 
     #[test]
