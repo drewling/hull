@@ -1,4 +1,4 @@
-//! CSS-keyframe timing and projected 2D geometry for Loader 2.
+//! CSS-keyframe timing and projected 2D geometry for hull-spinner.
 
 pub(super) const CELL_SIZE: f32 = 24.0;
 pub(super) const ORBIT_SECONDS: f32 = 2.0;

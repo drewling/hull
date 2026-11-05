@@ -187,7 +187,7 @@ pub(super) fn project_list_rows(
         };
         let actions = menu.actions();
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
-            super::sidebar_project_menu::project_actions_button(menu, shell),
+            super::sidebar_project_menu::project_actions_button(menu, &theme, shell),
         ));
         let weak = shell.clone();
         let row = div()
