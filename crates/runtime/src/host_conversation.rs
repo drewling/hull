@@ -261,10 +261,27 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return mark_uncertain_and_load(self, command_id).await;
         }
-        let answer = match response {
+        let answer = self
+            .answer_to_host_response(command_id, text, response)
+            .await;
+        let turn = self
+            .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
+            .await?;
+        Ok(turn)
+    }
+
+    async fn answer_to_host_response(
+        &self,
+        command_id: CommandId,
+        text: String,
+        response: HostProviderResponse,
+    ) -> String {
+        match response {
             HostProviderResponse::Text(response) if !response.trim().is_empty() => {
                 let response = response.trim();
-                if delegation_requested && !host_text_is_clarification(response) {
+                if hull_store::host_delegation_request_is_explicit(&text)
+                    && !host_text_is_clarification(response)
+                {
                     HOST_DELEGATION_NOT_REQUESTED_FAILURE.to_owned()
                 } else {
                     response.to_owned()
@@ -274,33 +291,27 @@ impl Runtime {
             HostProviderResponse::Failure(failure) => failure.to_owned(),
             HostProviderResponse::Delegate { title } => {
                 match self.resolve_host_delegation_target(&text).await {
-                    Ok(Some(target)) => {
-                        match self
-                            .create_host_delegated_project_work(
-                                command_id,
-                                text,
-                                target.project,
-                                target.name.clone(),
-                                target.lead,
-                                title,
-                            )
-                            .await
-                        {
-                            Ok(_) => format!(
-                                "Recorded this request for the lead of {}. Hull cannot return the lead's result to this chat yet.",
-                                target.name
-                            ),
-                            Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
-                        }
-                    }
+                    Ok(Some(target)) => match self
+                        .create_host_delegated_project_work(
+                            command_id,
+                            text,
+                            target.project,
+                            target.name.clone(),
+                            target.lead,
+                            title,
+                        )
+                        .await
+                    {
+                        Ok(_) => format!(
+                            "Recorded this request for the lead of {}. Hull cannot return the lead's result to this chat yet.",
+                            target.name
+                        ),
+                        Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
+                    },
                     Ok(None) | Err(_) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
                 }
             }
-        };
-        let turn = self
-            .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
-            .await?;
-        Ok(turn)
+        }
     }
 
     async fn resolve_host_delegation_target(
@@ -466,42 +477,7 @@ async fn completed_host_response(
                 started.arguments = Some(arguments);
             }
             Ok(ProviderEvent::Completed) => {
-                if !response.trim().is_empty() {
-                    return Some(HostProviderResponse::Text(response));
-                }
-                let Some(started) = tool_call else {
-                    return Some(HostProviderResponse::Text(response));
-                };
-                if started.not_requested {
-                    return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE,
-                    ));
-                }
-                if started.name != HOST_DELEGATION_TOOL_NAME {
-                    return None;
-                }
-                let Some(arguments) = started.arguments else {
-                    return None;
-                };
-                let schema = host_delegation_tool_schema();
-                if !crate::tool_schema::tool_arguments_match(&schema.schema, &arguments) {
-                    return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_ARGUMENT_FAILURE,
-                    ));
-                }
-                let Some(title) = arguments.get("title").and_then(Value::as_str) else {
-                    return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_ARGUMENT_FAILURE,
-                    ));
-                };
-                if title.trim().is_empty() {
-                    return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_ARGUMENT_FAILURE,
-                    ));
-                }
-                return Some(HostProviderResponse::Delegate {
-                    title: title.to_owned(),
-                });
+                return completed_host_provider_response(response, tool_call);
             }
             // Host conversation intentionally has no tool dispatch path.
             Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
@@ -509,6 +485,46 @@ async fn completed_host_response(
         }
     }
     None
+}
+
+fn completed_host_provider_response(
+    response: String,
+    tool_call: Option<StartedHostToolCall>,
+) -> Option<HostProviderResponse> {
+    if !response.trim().is_empty() {
+        return Some(HostProviderResponse::Text(response));
+    }
+    let Some(started) = tool_call else {
+        return Some(HostProviderResponse::Text(response));
+    };
+    if started.not_requested {
+        return Some(HostProviderResponse::Failure(
+            HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE,
+        ));
+    }
+    if started.name != HOST_DELEGATION_TOOL_NAME {
+        return None;
+    }
+    let arguments = started.arguments?;
+    let schema = host_delegation_tool_schema();
+    if !crate::tool_schema::tool_arguments_match(&schema.schema, &arguments) {
+        return Some(HostProviderResponse::Failure(
+            HOST_DELEGATION_ARGUMENT_FAILURE,
+        ));
+    }
+    let Some(title) = arguments.get("title").and_then(Value::as_str) else {
+        return Some(HostProviderResponse::Failure(
+            HOST_DELEGATION_ARGUMENT_FAILURE,
+        ));
+    };
+    if title.trim().is_empty() {
+        return Some(HostProviderResponse::Failure(
+            HOST_DELEGATION_ARGUMENT_FAILURE,
+        ));
+    }
+    Some(HostProviderResponse::Delegate {
+        title: title.to_owned(),
+    })
 }
 
 fn host_delegation_tool_schema() -> ToolSchema {
@@ -890,11 +906,12 @@ mod tests {
                 .contains("Recorded this request for the lead of Atlas Project")
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let tools = registered_tools.lock().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
-        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
-        drop(tools);
+        {
+            let tools = registered_tools.lock().unwrap();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
+            assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+        }
 
         let (snapshot, wakes) = runtime
             .store_call(move |store| {
