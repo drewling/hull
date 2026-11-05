@@ -14,16 +14,16 @@ use gpui_component::{
 };
 use hull_core::SeatModelTarget;
 
+use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
-    META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, WAITING_MARK_INLINE_SIZE,
-    spacing,
+    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
+    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH,
+    SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
 };
-use crate::waiting_mark::waiting_mark;
 
 mod model_chip;
 mod model_menu;
@@ -45,7 +45,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(waiting_mark(WAITING_MARK_INLINE_SIZE, theme, true))
+        .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, theme, true))
         .child(progress)
 }
 
@@ -681,10 +681,11 @@ impl ComposerPill {
                     .clone()
                     .unwrap_or_else(|| presentation.send_accessibility_label.clone()),
             )
-            .icon(if self.props.sending {
-                IconName::LoaderCircle
+            .child(if self.props.sending {
+                hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
+                    .into_any_element()
             } else {
-                IconName::ArrowUp
+                Icon::new(IconName::ArrowUp).into_any_element()
             })
             .size(px(COMPOSER_ACTION_SIZE))
             .rounded_full()
@@ -1017,6 +1018,8 @@ impl ComposerPill {
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
+            let loading_notice =
+                notice == crate::shell::runtime_data::model_picker::LOADING_MODEL_STATUS;
             messages.push(
                 div()
                     .id(format!("{}.status-{index}", self.props.id_prefix))
@@ -1025,6 +1028,15 @@ impl ComposerPill {
                     .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
+                    .when(loading_notice, |this| {
+                        this.flex().items_center().gap(px(spacing::SM)).child(
+                            crate::hull_spinner::hull_spinner(
+                                crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                theme,
+                                true,
+                            ),
+                        )
+                    })
                     .child(notice)
                     .into_any_element(),
             );

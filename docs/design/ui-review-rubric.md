@@ -12,9 +12,13 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 4. **Score each measure 0 to 10 on what you see.** Any score of 7 or more names the specific thing it matches in the reference. A score of 9 means level with the reference.
 5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list, and a verdict. Every gap names what the reference does at that spot and what we do instead. A gap list that cites only the spec has not done step 2.
 
+**Score the screen, not the feature.** The PR's change is one part of the screen. Lead the gap list with the three biggest gaps anywhere on the screen as it appears in the frame, wherever they are. A review that only discusses the changed element has not scored the screen.
+
+**Score what is shown.** Measures 3 and 5 count the states this PR adds or changes, plus light and dark. A state no build can show yet goes under "Not shown" and becomes a capture item for main-lead. It does not lower the score, and it is not chased with new fixtures. A touched screen with no frame at all is still the "no screenshot" automatic fail.
+
 ## Pass rule
 
-- Every touched screen scores 9 or above on average, no measure under 8.
+- Every touched screen scores 9 or above on average, no measure under 8. Below that the PR is held. Source-only proof does not replace a frame, and nobody waives the bar on a reviewer's say.
 - Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
 - Gaps found on screens the PR does not touch are not blockers. File them as one rig queue item, worst first, with a named owner.
 
@@ -28,7 +32,8 @@ Before pixels, ask whether this should exist like this at all: is it needed, is 
 
 ## The 10 measures
 
-UX
+### UX
+
 1. **Job clarity.** A new user knows within five seconds what the screen is for and what to do next.
 2. **Necessity and content.** Only what the user needs. Nothing false, no internals, sensible defaults.
 3. **State coverage.** Empty, loading, error, long text, many items, narrow window, light and dark all hold up.
@@ -36,7 +41,8 @@ UX
 5. **Keyboard and accessibility.** Focus order, shortcuts, contrast, hit targets, VoiceOver.
 6. **Consistency and discoverability.** Things that look the same behave the same. Features can be found without being told.
 
-UI
+### UI
+
 7. **Hierarchy and density.** One focal point, a clear reading order, density comparable to the reference.
 8. **Layout and spacing.** Alignment, tokens, column width, no clipping, no dead space.
 9. **Type and colour.** A consistent scale and weight, a restrained palette, enough contrast.

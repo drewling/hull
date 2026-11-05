@@ -6,8 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::spinner::Spinner;
-use gpui_component::{Icon, IconName, Sizable, h_flex};
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
@@ -212,11 +211,13 @@ impl SeatTodoView {
                             .text_ellipsis()
                             .text_size(px(META_SIZE))
                             .text_color(summary_color)
-                            .children(
-                                matches!(self.state, TodoPlanLoadState::Loading).then(|| {
-                                    Spinner::new().xsmall().color(theme.text_muted.into())
-                                }),
-                            )
+                            .children(matches!(self.state, TodoPlanLoadState::Loading).then(|| {
+                                crate::hull_spinner::hull_spinner(
+                                    crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                    &theme,
+                                    true,
+                                )
+                            }))
                             .child(summary),
                     )
                     .child(
@@ -243,6 +244,7 @@ impl SeatTodoView {
             .small()
             .outline()
             .flex_shrink_0()
+            .disabled(matches!(self.state, TodoPlanLoadState::Loading))
             .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
     }
 

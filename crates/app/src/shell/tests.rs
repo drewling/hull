@@ -2085,6 +2085,41 @@ fn accessibility_label_helper_preserves_full_name_and_status_details() {
 }
 
 #[gpui::test]
+fn first_tab_on_project_home_starts_in_the_sidebar(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                },
+            )
+        }),
+    });
+    window.update(|_, cx| {
+        harness.read(cx).shell.clone().update(cx, |shell, cx| {
+            shell.destination = super::AppDestination::ProjectHome;
+            cx.notify();
+        });
+    });
+
+    window.simulate_keystrokes("tab");
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(
+            !shell.main_content_focus.contains_focused(window, cx),
+            "the first Tab must reach the sidebar before the main pane"
+        );
+    });
+}
+
+#[gpui::test]
 fn project_home_question_actions_are_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
