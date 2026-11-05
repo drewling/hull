@@ -316,24 +316,6 @@ CREATE TABLE slices(
     UNIQUE(project_id,mission_id,id),
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id)
 );
-CREATE TABLE staged_writes(
-    command_id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    root_identity TEXT NOT NULL,
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    path TEXT NOT NULL,
-    expected_hash TEXT,
-    new_hash TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','settled')),
-    status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
-    observed_hash TEXT,
-    conflict_reason TEXT CHECK(conflict_reason IN ('target_changed','post_install_hash_mismatch','project_root_changed','source_revision_changed')),
-    undo_unavailable_round_id INTEGER REFERENCES project_mutation_rounds(id),
-    source_entity_kind TEXT CHECK(source_entity_kind IS NULL OR source_entity_kind='seat'),
-    source_entity_id TEXT,
-    FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id),
-    CHECK((source_entity_kind IS NULL AND source_entity_id IS NULL) OR (source_entity_kind='seat' AND source_entity_id IS NOT NULL))
-);
 CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -517,5 +499,4 @@ CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updat
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
-CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
 CREATE INDEX user_model_sources_by_registration ON user_model_sources(model_id,registered_revision,source_id);

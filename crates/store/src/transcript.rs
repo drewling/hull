@@ -237,12 +237,25 @@ impl Store {
                         run,
                         sequence,
                         artifact: serde_json::from_str(&artifact)?,
+                        committed_at: None,
                     })
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             Ok(records)
         })
     }
+}
+
+pub(crate) fn parse_transcript_committed_at(
+    value: Option<String>,
+) -> Result<Option<Timestamp>, StoreError> {
+    value
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(&value)
+                .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })
+        .transpose()
 }
 
 fn validate_manual_compaction_source(

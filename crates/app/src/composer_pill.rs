@@ -660,12 +660,12 @@ impl ComposerPill {
     ) -> gpui::AnyElement {
         let id = format!("{}.send", self.props.id_prefix);
         let send_fill = if presentation.send_disabled {
-            theme.selected
+            theme.disabled_surface
         } else {
             theme.accent
         };
         let send_text = if presentation.send_disabled {
-            theme.text_muted
+            theme.disabled_text
         } else {
             theme.on_accent
         };
@@ -1044,7 +1044,7 @@ impl ComposerPill {
         messages
     }
 
-    fn recovery_notice_view(
+    pub(crate) fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
         theme: &Theme,
@@ -1105,6 +1105,7 @@ impl ComposerPill {
                     .flex_1()
                     .id(format!("{id_prefix}.recovery-status"))
                     .role(gpui::Role::Status)
+                    .text_color(theme.status_waiting)
                     .child(notice.message),
             )
             .children(actions)

@@ -1425,25 +1425,6 @@ impl RuntimeProjectData {
         let project = self.project;
         let create = plan.create.clone();
         let task = plan.create.task;
-        let runtime_for_snapshot = runtime.clone();
-        let snapshot = WorkStartError::execute(
-            &self.executor,
-            "check_seats",
-            "Project seats could not be checked. Try again.",
-            "Project seats could not be checked. Try again.",
-            async move {
-                runtime_for_snapshot
-                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
-                    .await
-            },
-        )
-        .await?;
-        if !hull_runtime::eligible_seat_ids(&snapshot).contains(&create.owner) {
-            return Err(WorkStartError::safe(
-                "check_seats",
-                "That seat is no longer available. Choose another seat and retry.",
-            ));
-        }
         let runtime_for_create = runtime.clone();
         let receipt = WorkStartError::execute(
             &self.executor,

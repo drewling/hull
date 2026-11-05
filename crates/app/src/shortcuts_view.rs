@@ -11,7 +11,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::components::{page_title, settings_section_heading};
+use crate::components::{page_title, settings_section, settings_section_heading};
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
@@ -391,6 +391,32 @@ impl Render for ShortcutsView {
         let conflicts = keymap.conflicts();
         let groups = render_shortcut_groups(self, &keymap, &theme, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
+        let trailing = keymap
+            .file_error_line
+            .is_none()
+            .then(|| open_keymap_file_button(cx, "open-keymap-file").into_any_element());
+        let shortcut_content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(render_shortcut_filter(&self.filter))
+            .when_some(keymap.file_error_line, |content, line| {
+                content.child(render_keymap_file_error(line, &theme, cx))
+            })
+            .when(no_results, |content| {
+                content.child(render_no_shortcut_matches(&self.filter, &theme, cx))
+            })
+            .child(
+                div()
+                    .id("settings-shortcuts-list")
+                    .track_focus(&self.list_focus)
+                    .tab_stop(true)
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::LG))
+                    .children(groups),
+            );
         div()
             .id("settings-shortcuts-page")
             .track_focus(&self.focus)
@@ -417,28 +443,13 @@ impl Render for ShortcutsView {
                         self.provider_profiles
                             .render(&theme, self.runtime_starting, cx),
                     )
-                    .child(render_shortcuts_section_header(
-                        keymap.file_error_line.is_none(),
+                    .child(settings_section(
+                        "Shortcuts",
+                        "Select a shortcut, then press the new keys.",
+                        trailing,
+                        shortcut_content,
                         &theme,
-                        cx,
                     ))
-                    .child(render_shortcut_filter(&self.filter))
-                    .when_some(keymap.file_error_line, |page, line| {
-                        page.child(render_keymap_file_error(line, &theme, cx))
-                    })
-                    .when(no_results, |page| {
-                        page.child(render_no_shortcut_matches(&self.filter, &theme, cx))
-                    })
-                    .child(
-                        div()
-                            .id("settings-shortcuts-list")
-                            .track_focus(&self.list_focus)
-                            .tab_stop(true)
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::LG))
-                            .children(groups),
-                    )
                     .child(render_voice_section(&theme, cx))
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
@@ -590,29 +601,6 @@ fn render_settings_title(theme: &Theme) -> impl IntoElement {
     page_title("Settings").text_color(theme.text)
 }
 
-fn render_shortcuts_section_header(
-    show_open_file: bool,
-    theme: &Theme,
-    cx: &mut Context<ShortcutsView>,
-) -> impl IntoElement {
-    let trailing =
-        show_open_file.then(|| open_keymap_file_button(cx, "open-keymap-file").into_any_element());
-    div()
-        .pt(px(spacing::MD))
-        .border_t_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXS))
-        .child(settings_section_heading("Shortcuts", trailing, theme))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("Select a shortcut, then press the new keys."),
-        )
-}
-
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
         .label("Open keymap file")
@@ -625,7 +613,7 @@ fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) ->
 fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
     div()
         .w_full()
-        .pt(px(spacing::MD))
+        .pt(px(spacing::SM))
         .border_t_1()
         .border_color(theme.border)
         .flex()
@@ -789,7 +777,8 @@ fn render_row(
                 .child(
                     Button::new(format!("shortcut-reset-{}", id.key()))
                         .label("Reset")
-                        .ghost()
+                        .outline()
+                        .small()
                         .on_click(move |_, _, cx| {
                             let _ = weak.update(cx, |this, cx| this.reset(id, cx));
                             cx.stop_propagation();
@@ -888,7 +877,12 @@ fn render_shortcut_chip(
         .min_w(px(CONTROL_HEIGHT_SM))
         .when_some(label, Button::label)
         .when_some(keystroke.filter(|_| !recording), |button, stroke| {
-            button.child(Kbd::new(stroke.clone()))
+            button.child(
+                Kbd::new(stroke.clone())
+                    .outline()
+                    .text_color(theme.text)
+                    .text_size(px(META_SIZE)),
+            )
         })
         .when(keystroke.is_none() && !recording, |button| {
             button.label(display.to_owned())

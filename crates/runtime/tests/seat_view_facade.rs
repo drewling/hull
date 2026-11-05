@@ -194,6 +194,25 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .await
         .unwrap();
     assert_eq!(first.high_water_sequence, Some(1));
+    let committed_at = events_before_read
+        .events
+        .iter()
+        .find(|envelope| {
+            matches!(
+                &envelope.event,
+                hull_core::DomainEvent::TranscriptCommitted {
+                    run: event_run,
+                    sequence: 0,
+                    ..
+                } if *event_run == run
+            )
+        })
+        .map(|envelope| envelope.occurred_at)
+        .expect("first transcript commit has a journal timestamp");
+    assert_eq!(
+        first.records.first().and_then(|record| record.committed_at),
+        Some(committed_at)
+    );
     assert_eq!(
         first
             .records
@@ -211,6 +230,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .unwrap();
     assert_eq!(content_first.blocks.len(), 1);
     assert_eq!(content_first.blocks[0].sequence, 0);
+    assert_eq!(content_first.blocks[0].committed_at, Some(committed_at));
     assert!(matches!(
         content_first.blocks[0].message.content(),
         [ContentBlock::Text { text }] if text == "transcript message 0"

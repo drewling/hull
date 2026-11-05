@@ -10,6 +10,7 @@ State: in progress. UX authority: [docs/design/ia.md](../../../../docs/design/ia
 - Measure launch-to-usable-shell under 500 ms median against a displayed frame; the readiness event alone is not presentation evidence.
 - Complete first-run onboarding checks for project/provider setup, skip and resume, picker cancellation/failure, unavailable provider, preserved draft, keyboard use and narrow light/dark states.
 - Main-lead owns final review and slice acceptance after the evidence is available. Historical captures and test results do not close these gaps.
+- Host delegation remains a bridge, not accepted end-to-end behavior. The Runtime and Store tests do not establish Inbox clarification, restart wake/result delivery to the originating chat, explicit project-target wording acceptance, or real-model/release-app behavior. QA reviewed `f7694dc20b47abd9c245af0aa8a86dc20899d213` read-only and found no source-level authorization bypass; the follow-on stream-safety change is not part of that reviewed commit. A failed final Store authorization can leave an unpinned content-addressed artifact, noted as an open race gap in the Slice 04 spec.
 
 ## Next
 
