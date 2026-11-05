@@ -24,7 +24,6 @@ use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
@@ -1813,7 +1812,7 @@ fn render_turn_status(
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(Spinner::new().small().color(theme.text_muted.into()))
+                            .child(crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true))
                             .child("Waiting for a reply…"),
                     )
                 },

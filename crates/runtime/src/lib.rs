@@ -1289,6 +1289,7 @@ impl Runtime {
             let mut retry_call_kind = None;
             let mut completed_work_landing = None;
             let mut generation_activity_started = false;
+            let mut generation_tool_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
@@ -1639,6 +1640,7 @@ impl Runtime {
                             let partial = *partial;
                             let activity_started = partial.activity_started;
                             generation_activity_started |= activity_started;
+                            generation_tool_activity_started |= partial.tool_activity_started;
                             let retryable_context_error = matches!(
                                 &error,
                                 RuntimeError::Provider(provider_error)
@@ -1666,6 +1668,7 @@ impl Runtime {
                         }
                     };
                     generation_activity_started |= turn.activity_started;
+                    generation_tool_activity_started |= turn.tool_activity_started;
                     every_provider_turn_reported_usage &= turn.tokens.is_some();
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
@@ -2175,12 +2178,17 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_artifact = None;
             let mut source_work_item = None;
+            let max_tokens_text_fallback = !generation_tool_activity_started
+                && matches!(
+                    provider_error.as_ref(),
+                    Some(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+                );
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
                 && !committed_turn
-                && !generation_activity_started
+                && (!generation_activity_started || max_tokens_text_fallback)
                 && provider_error.as_ref().is_some_and(is_route_fallback_error);
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
