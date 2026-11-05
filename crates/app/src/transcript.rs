@@ -2178,9 +2178,12 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         return "Still waiting for the tool result.".to_owned();
     };
     if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
-        return format!("{}\n{}", inbox_question.summary, inbox_question.details);
+        return redact_embedded_urls(&format!(
+            "{}\n{}",
+            inbox_question.summary, inbox_question.details
+        ));
     }
-    match result.outcome() {
+    let details = match result.outcome() {
         hull_core::ToolOutcome::Success { content } => {
             if let Some(research_result) = research_result_from_content(content) {
                 research_result.copy_text()
@@ -2202,7 +2205,8 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         }
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
-    }
+    };
+    redact_embedded_urls(&details)
 }
 
 fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -3548,7 +3552,8 @@ pub(crate) mod tests {
         assert!(denial_details.contains("[URL redacted]"));
         assert!(!denial_details.contains("policy.example"));
         let ordinary_details = tool_result_details_text(Some(hook_result_data));
-        assert!(ordinary_details.contains("https://secrets.example/path"));
+        assert!(ordinary_details.contains("Policy inspected the file at [URL redacted]"));
+        assert!(!ordinary_details.contains("secrets.example"));
 
         let mixed_message = Message::new(
             MessageId::new(),
@@ -3847,6 +3852,39 @@ pub(crate) mod tests {
         assert_eq!(
             tool_result_details_text(Some(&result)),
             "Tool denied: configured hook refused this write"
+        );
+    }
+
+    #[test]
+    fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
+        let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
+        let success = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!("Result at https://private.example/path?token=secret {tail}"),
+                }],
+            },
+        );
+        let details = tool_result_details_text(Some(&success));
+
+        assert!(details.starts_with("Result at [URL redacted] useful output "));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.ends_with(&tail));
+        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+
+        let unavailable = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Unknown {
+                reason: "Service details at https://private.example/status?token=secret".to_owned(),
+            },
+        );
+        assert_eq!(
+            tool_result_details_text(Some(&unavailable)),
+            "Unavailable: Service details at [URL redacted]"
         );
     }
 
