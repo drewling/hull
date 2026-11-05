@@ -7,10 +7,10 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 ## How to review
 
 1. **Use the running app, not only the frame.** Open the build, do the PR's job as a user would, then look at the frame. A frame that exists but was not looked at does not count.
-2. **Put the whole screen beside the closest reference** (Zed, Zeron, Linear, Claude Code, ChatGPT, per `docs/design/ia.md`; crops live in `docs/design/ia/`). A chat should be compared with a real agent chat, line by line.
-3. **Check it against the screen's spec** in `docs/design/screens/` and the shared patterns in `docs/design/patterns.md`. Every place the running screen contradicts the spec is a defect, whether or not this PR caused it.
+2. **Put the whole screen beside the closest reference** that `docs/design/ia.md` names for that screen, from the set in `docs/design/references/`. A chat should be compared with a real agent chat, line by line.
+3. **Then check it against the screen's spec** in `docs/design/screens/` and the shared patterns in `docs/design/patterns.md`. Every place the running screen contradicts the spec is a defect, whether or not this PR caused it.
 4. **Score each measure 0 to 10 on what you see.** Any score of 7 or more names the specific thing it matches in the reference. A score of 9 means level with the reference.
-5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list (location, reference, fix), and a verdict.
+5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list, and a verdict. Every gap names what the reference does at that spot and what we do instead. A gap list that cites only the spec has not done step 2.
 
 ## Pass rule
 
@@ -18,7 +18,9 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 - Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
 - Gaps found on screens the PR does not touch are not blockers. File them as one rig queue item, worst first, with a named owner.
 
-Automatic fails: false or misleading content, a contradiction of the screen's spec, a regression, internal detail shown to the user (hook lines, hashes, raw ids, process output), a duplicate or dead control, or no screenshot.
+The reference sets the bar; the spec records how we meet it. A screen can match its spec and still fail because it falls short of the reference. If the spec and reference disagree, the designer fixes the spec.
+
+Automatic fails: false or misleading content, a contradiction of the screen's spec, a place where the reference clearly works better and we have no reason written in the spec, a regression, internal detail shown to the user (hook lines, hashes, raw ids, process output), a duplicate or dead control, or no screenshot.
 
 ## Product questions come first
 
@@ -42,4 +44,4 @@ UI
 
 ## Calibration
 
-9 means level with the reference, not "fine". When unsure, score the reference's equivalent screen first and compare. Be hyper critical: a reviewer who finds few gaps has not looked hard enough. Review comments stay in concise plain English per AGENTS.md.
+9 means level with the reference, not "fine". When unsure, score the reference's equivalent screen first and compare. Be hyper critical: a scorer who finds few gaps has not looked hard enough. Review comments stay in concise plain English per AGENTS.md.

@@ -1,6 +1,6 @@
 # Shared patterns
 
-Every screen builds from these. Each is one function in `crates/app/src/components/` (or `theme.rs` for tokens), used everywhere it applies. A PR that changes one names every screen that uses it (AGENTS.md). Learned from Zed's `agent_ui` thread view and title bar (learn only) and gpui-component `Button`, `Tag` and `Icon` (may adapt).
+Every screen builds from these. Each is one function in `crates/app/src/components/` (or `theme.rs` for tokens), used everywhere it applies. A PR that changes one names every screen that uses it (AGENTS.md). Visual bar: [plane-agent-chat](references/plane-agent-chat.jpg) and [snowflake-agent-edits](references/snowflake-agent-edits.jpg). Built with gpui-component `Button`, `Tag` and `Icon` (may adapt).
 
 | Pattern | Shape | Where |
 |---|---|---|

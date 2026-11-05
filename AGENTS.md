@@ -1,5 +1,7 @@
 # Hull agent guide
 
+This file is the rule book. If a skill, role guidance or the rig's CULTURE.md disagrees with it, this file wins. CULTURE.md covers who does what on the team.
+
 ## Top goals
 
 - Build the running Hull app; Tayo judges the app, not documents.
@@ -14,7 +16,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 - [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the slice order and Slice 13 context; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each original slice has a `SPEC.md` and `PROGRESS.md`.
 - [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
-- `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
+- `docs/design/ia.md` is the UX authority: every screen, its user job, its references, and the build order. `docs/design/references/` is the one UI reference set.
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
@@ -22,9 +24,9 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
-3. Merge feature branches into shared `dev` at any time without review or a gate. Use its continuous build for UI review and screenshots. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
+3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. If `dev` gets messy, reset it to `staging`; this is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. The merge rule is in Pull requests below. Once a PR meets it, the reviewer (or the author, if the reviewer is busy) merges it right away. Merge each PR independently; do not batch merges.
-5. PR CI runs fmt and strict Clippy. The author runs the relevant tests on the PR head and says so in the description. The reviewer does not re-run the build. Do not re-test integrated trees per PR. If the merge reports a conflict, the owner merges `staging` in and pushes. Every push to `staging` runs fmt, Clippy and tests automatically. Green fast-forwards `main` to that exact SHA. Red files one rig queue item to main-lead with the run URL, head author and failing tests; main-lead routes the fix as a normal PR. Nobody dispatches or promotes by hand. Staging PRs use merge commits, never squash or rebase.
+5. PR CI runs fmt, strict Clippy and the tests. The reviewer does not re-run them. Do not re-test integrated trees per PR. If the merge reports a conflict, the owner merges `staging` in and pushes. Every push to `staging` runs fmt, Clippy and tests automatically. Green fast-forwards `main` to that exact SHA. Red files one rig queue item to main-lead with the run URL, head author and failing tests; main-lead routes the fix as a normal PR. Nobody dispatches or promotes by hand. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 7. After merging a PR, remove its disposable seat target with `scripts/cleanup-merged-target.sh <PR> <.hull-target-suffix>`. The script verifies the merge and protects `dev`, `staging`, `runner-2`, and the current seat's permanent target.
 
@@ -63,7 +65,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
-- **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the designer's rubric score passes. Nothing else blocks. Crash, race and data-loss worries are notes, not blockers.
+- **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the designer's rubric score passes. Nothing else blocks. A bug the reviewer can show (a failing input, a broken path) blocks; a speculative crash, race or data-loss worry is a note.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
@@ -75,14 +77,16 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - The reviewer reviews the code of every PR and blocks on any of these:
   - **Machinery:** the diff does more than the title says (unrequested layers, files, settings or state).
   - **Duplication:** it adds a helper, type, component or path that already exists in the codebase instead of reusing or extending it. Name the existing one.
-  - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code left behind).
+  - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
+  - **Bugs:** a defect the reviewer can show.
+- Review findings go in one PR comment, not in review files.
 - On UI PRs, design-designer scores the whole touched screen, using the running app, against the reference and spec, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the designer is hyper critical. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
-- Replacement designs delete the old code, UI, tests and docs in the same PR; the reviewer checks that the old path is removed.
+- Replacement designs delete the old code, UI, tests and docs in the same PR.
 
 ## UI work
 
-Start from the user's job and the reference pattern that `docs/design/ia.md` names for the screen; ia.md is the one place references are chosen. Then follow the screen's spec in `docs/design/screens/` and `docs/design/patterns.md`. Any change to what a user sees on a screen starts from its spec. If the spec doesn't cover it, design-designer updates the spec first and product-partner answers product questions. A new screen gets 2 or 3 layout directions built from the real app, and product-partner picks one. gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git.
+Start from the user's job and the references that `docs/design/ia.md` names for the screen, all from `docs/design/references/`. Compare with those, not other apps. Then follow the screen's spec in `docs/design/screens/` and `docs/design/patterns.md`. Any change to what a user sees on a screen starts from its spec. If the spec doesn't cover it, design-designer updates the spec first and product-partner answers product questions. A new screen gets 2 or 3 layout directions built from the real app, and product-partner picks one. gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git.
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
@@ -90,7 +94,7 @@ Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof.
 
 UI building rules:
 
-- Follow standard macOS, VS Code, Slack or Linear interaction conventions.
+- Follow standard macOS interaction conventions.
 - `scripts/token-ratchet.sh` counts raw colours, text sizes and spacing outside `theme.rs`. It fails if a count goes up. When you migrate strays, run it with `--update` and commit the lower baseline.
 - Captures and fixtures use the real components and theme, never a hand-built copy of header, sidebar or composer. The existing off-screen capture path stays as is.
 - Tests assert behaviour and data, not markup, classes, layout or snapshots.
@@ -103,7 +107,7 @@ Before opening a UI PR, score your own screen with the rubric and fix what you f
 
 ## Research before building
 
-Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it and check the web for current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
+For code, not screen design, ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it and check the web for current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
 
 ## Principles
 
@@ -113,7 +117,6 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 - Only the lead sends orders. One message, one owner, one outcome.
 - Process is build, check, one code review (plus the designer's rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
-- Changing tool behaviour (jcode, OpenRig, herdr forks) needs a before and after measurement from real logs.
 
 ## Rules
 
