@@ -19,6 +19,7 @@ pub(crate) struct SeatTodoView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     state: TodoPlanLoadState,
+    stale: bool,
     expanded: bool,
     has_completed_initial_load: bool,
     initial_expansion_override: Option<bool>,
@@ -40,6 +41,7 @@ impl SeatTodoView {
             data,
             target,
             state: TodoPlanLoadState::Loading,
+            stale: false,
             expanded: false,
             has_completed_initial_load: false,
             initial_expansion_override: None,
@@ -71,6 +73,13 @@ impl SeatTodoView {
         self.plan_scroll = ScrollHandle::new();
         self.cue_measure_scheduled = false;
         self.load(cx);
+    }
+
+    pub(crate) fn set_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
+        if self.stale != stale {
+            self.stale = stale;
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
@@ -141,9 +150,15 @@ impl SeatTodoView {
         let (summary, error) = match &self.state {
             TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
             TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
-            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+            TodoPlanLoadState::Ready(plan) => (plan_summary(plan, self.stale), None),
         };
-        let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
+        let summary_color = if error.is_some() {
+            self.theme.status_error
+        } else if self.stale {
+            self.theme.status_waiting
+        } else {
+            self.theme.text_muted
+        };
         h_flex()
             .w_full()
             .min_w_0()
@@ -356,13 +371,17 @@ fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
     content
 }
 
-pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
+pub(crate) fn plan_summary(plan: &TodoPlan, stale: bool) -> String {
     let completed = plan
         .items
         .iter()
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let mut summary = format!("{completed} of {} done", plan.items.len());
+    if stale {
+        summary.push_str(" · Waiting: this seat needs to be restarted");
+        return summary;
+    }
     let current_step = plan
         .items
         .iter()
@@ -563,8 +582,12 @@ mod tests {
             "a blocked plan stays collapsed on its seat's first load"
         );
         assert_eq!(
-            plan_summary(&blocked_plan),
+            plan_summary(&blocked_plan, false),
             "1 of 2 done · Blocked: Wait for approval"
+        );
+        assert_eq!(
+            plan_summary(&blocked_plan, true),
+            "1 of 2 done · Waiting: this seat needs to be restarted"
         );
     }
 
@@ -839,12 +862,12 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
+        assert_eq!(plan_summary(&plan, false), "1 of 2 done · Next step");
 
         let mut blocked_plan = plan;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
         assert_eq!(
-            plan_summary(&blocked_plan),
+            plan_summary(&blocked_plan, false),
             "1 of 2 done · Blocked: Next step"
         );
     }

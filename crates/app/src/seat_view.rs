@@ -304,8 +304,16 @@ impl SeatView {
                 cx,
             )
         });
-        let todo_view =
-            cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
+        let todo_stale = matches!(
+            crate::fixtures::app_seat_status_for_view(&seat),
+            crate::fixtures::AppSeatStatus::Stale
+        );
+        let todo_view = cx.new(|cx| {
+            let mut view =
+                crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx);
+            view.set_stale(todo_stale, cx);
+            view
+        });
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
                 .placeholder(format!("Message {}…", seat.display_name));
@@ -433,8 +441,13 @@ impl SeatView {
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_target(transcript_data, target, transcript_seat, window, cx);
         });
+        let todo_stale = matches!(
+            crate::fixtures::app_seat_status_for_view(&seat),
+            crate::fixtures::AppSeatStatus::Stale
+        );
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, cx);
+            todo_view.set_stale(todo_stale, cx);
         });
         let target_changed = self.target != target;
         let refresh_provider_recovery = target_changed
