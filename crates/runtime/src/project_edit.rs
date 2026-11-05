@@ -5,6 +5,8 @@ use hull_core::{
 };
 use std::{
     collections::{HashMap, VecDeque},
+    fs::File,
+    io::{Seek, SeekFrom, Write},
     path::PathBuf,
 };
 use tokio_util::sync::CancellationToken;
@@ -199,27 +201,34 @@ pub(super) async fn edit(
             "project file changed since it was read; read it again",
         );
     }
-    let Some((updated, count)) = replace_text(&current, old_string, new_string, replace_all) else {
-        return error(
-            "edit_match_failed",
-            "old_string must match the file exactly once unless replace_all is true",
-        );
+    let (updated, count) = match replace_text_to_file(&current, old_string, new_string, replace_all)
+    {
+        Ok(Some(result)) => result,
+        Ok(None) => {
+            return error(
+                "edit_match_failed",
+                "old_string must match the file exactly once unless replace_all is true",
+            );
+        }
+        Err(ReplaceOutputError::TooLarge) => {
+            return error(
+                "edit_too_large",
+                "edited file exceeds the project file limit",
+            );
+        }
+        Err(ReplaceOutputError::Io) => {
+            return error("edit_failed", "edited project file could not be prepared");
+        }
     };
-    if updated.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return error(
-            "edit_too_large",
-            "edited file exceeds the project file limit",
-        );
-    }
 
     match runtime
-        .write_project_file_for_turn(
+        .write_project_file_from_reader_for_turn(
             project,
             root,
             mutation,
             path.clone(),
             Some(current_hash),
-            updated.into_bytes(),
+            updated,
             cancellation,
         )
         .await
@@ -268,9 +277,19 @@ pub(super) fn error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
-fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option<(String, usize)> {
+enum ReplaceOutputError {
+    TooLarge,
+    Io,
+}
+
+fn replace_text_to_file(
+    source: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+) -> Result<Option<(File, usize)>, ReplaceOutputError> {
     if old.is_empty() {
-        return None;
+        return Ok(None);
     }
     let exact: Vec<_> = source
         .match_indices(old)
@@ -279,7 +298,7 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
     let (normalized_source, source_map) = normalize_with_offsets(source);
     let normalized_old = normalize_with_offsets(old).0;
     if normalized_old.is_empty() {
-        return None;
+        return Ok(None);
     }
     let normalized_matches: Vec<_> = normalized_source
         .match_indices(&normalized_old)
@@ -291,17 +310,24 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
         // Exact matches take precedence, but a looser normalized match elsewhere
         // would make the user's intended target ambiguous.
         if normalized_matches.len() > exact.len() {
-            return None;
+            return Ok(None);
         }
         exact
     };
     if matches.is_empty() || (!replace_all && matches.len() != 1) {
-        return None;
+        return Ok(None);
     }
     let count = matches.len();
-    let mut result = source.to_owned();
     let normalized_replacement = new.replace("\r\n", "\n").replace('\r', "\n");
-    for range in matches.into_iter().rev() {
+    let mut output = tempfile::tempfile().map_err(|_| ReplaceOutputError::Io)?;
+    let mut output_len = 0;
+    let mut source_cursor = 0;
+    for range in matches {
+        write_edit_part(
+            &mut output,
+            &mut output_len,
+            &source.as_bytes()[source_cursor..range.start],
+        )?;
         let mut replacement =
             adapt_line_endings(&normalized_replacement, &source[range.clone()], source);
         if range.end < source.len()
@@ -315,9 +341,34 @@ fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option
         {
             replacement.pop();
         }
-        result.replace_range(range, &replacement);
+        write_edit_part(&mut output, &mut output_len, replacement.as_bytes())?;
+        source_cursor = range.end;
     }
-    Some((result, count))
+    write_edit_part(
+        &mut output,
+        &mut output_len,
+        &source.as_bytes()[source_cursor..],
+    )?;
+    output
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| ReplaceOutputError::Io)?;
+    Ok(Some((output, count)))
+}
+
+fn write_edit_part(
+    output: &mut File,
+    output_len: &mut usize,
+    bytes: &[u8],
+) -> Result<(), ReplaceOutputError> {
+    let next_len = output_len
+        .checked_add(bytes.len())
+        .filter(|len| *len <= crate::MAX_PROJECT_FILE_BYTES)
+        .ok_or(ReplaceOutputError::TooLarge)?;
+    output
+        .write_all(bytes)
+        .map_err(|_| ReplaceOutputError::Io)?;
+    *output_len = next_len;
+    Ok(())
 }
 
 fn normalize_with_offsets(source: &str) -> (String, Vec<usize>) {
@@ -375,8 +426,21 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadLedger, replace_text};
+    use super::{ReadLedger, replace_text_to_file};
     use hull_core::{ContentHash, ProjectId, RunId, SeatId};
+    use std::io::Read;
+
+    fn replace_text(
+        source: &str,
+        old: &str,
+        new: &str,
+        replace_all: bool,
+    ) -> Option<(String, usize)> {
+        let (mut output, count) = replace_text_to_file(source, old, new, replace_all).ok()??;
+        let mut edited = String::new();
+        output.read_to_string(&mut edited).ok()?;
+        Some((edited, count))
+    }
 
     #[test]
     fn edit_receipt_is_one_shot_and_scoped_to_the_immediately_following_round_and_run() {
@@ -512,5 +576,14 @@ mod tests {
     #[test]
     fn normalized_ambiguous_edit_is_rejected() {
         assert!(replace_text("x  \ny  \nx\ny", "x\ny", "z", false).is_none());
+    }
+
+    #[test]
+    fn replacement_output_stops_at_the_project_file_limit() {
+        let replacement = "y".repeat(crate::MAX_PROJECT_FILE_BYTES / 2 + 1);
+        assert!(matches!(
+            replace_text_to_file("xx", "x", &replacement, true),
+            Err(super::ReplaceOutputError::TooLarge)
+        ));
     }
 }
