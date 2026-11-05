@@ -62,6 +62,7 @@ impl Runtime {
         bytes: Vec<u8>,
         cancellation: CancellationToken,
     ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError> {
+        let _admission = self.project_write_admission_gate(project).await;
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
