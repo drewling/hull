@@ -79,8 +79,8 @@ impl TranscriptView {
                         .gap(px(crate::theme::spacing::ICON_GAP))
                         .text_size(px(12.))
                         .text_color(theme.text_muted)
-                        .child(crate::waiting_mark::waiting_mark(
-                            crate::theme::WAITING_MARK_INLINE_SIZE,
+                        .child(crate::hull_spinner::hull_spinner(
+                            crate::theme::HULL_SPINNER_INLINE_SIZE,
                             theme,
                             true,
                         ))
