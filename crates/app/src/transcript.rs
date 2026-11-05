@@ -1971,43 +1971,6 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    if let Some(denial) = result.and_then(tool_denial_message) {
-        return div()
-            .w_full()
-            .px(px(crate::theme::spacing::MD))
-            .py(px(crate::theme::spacing::XS))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::theme::spacing::SM))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(crate::theme::META_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::META_SIZE))
-                            .text_color(status_color)
-                            .child(status),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .pl(px(crate::theme::spacing::LG))
-                    .pb(px(crate::theme::spacing::SM))
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(theme.text)
-                    .child(denial),
-            );
-    }
     let mut card = div()
         .w_full()
         .px(px(crate::theme::spacing::MD))
