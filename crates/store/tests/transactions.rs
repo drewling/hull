@@ -706,6 +706,73 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
     assert_eq!(no_dispatch_events.len(), 1);
 }
 
+#[test]
+fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_effect() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let attempt = AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        ),
+        credential_ref: None,
+    };
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+
+    let cancelled_call = ToolCallId::new();
+    let effect_call = ToolCallId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            EffectId::new(),
+            effect_call,
+            "project.write_file",
+            ContentHash::sha256(b"effect call"),
+            fence,
+        )
+        .unwrap();
+    store
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .unwrap();
+
+    let cancelled_input = |call| RecordToolCallNotDispatchedInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        call,
+        category: ToolActivityCategory::ProjectFile,
+        outcome: ToolCallNoDispatchOutcome::Cancelled,
+        fence,
+    };
+    store
+        .record_tool_call_not_dispatched(cancelled_input(cancelled_call))
+        .expect("a cancellation-only result without an effect should survive run cancellation");
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(cancelled_input(effect_call)),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(RecordToolCallNotDispatchedInput {
+            outcome: ToolCallNoDispatchOutcome::Denied,
+            ..cancelled_input(ToolCallId::new())
+        }),
+        Err(StoreError::InvalidTransition)
+    ));
+}
+
 fn assert_cancel_preconditions(
     store: &Store,
     run: RunId,
