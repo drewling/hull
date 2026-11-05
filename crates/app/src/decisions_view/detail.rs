@@ -439,7 +439,7 @@ impl DecisionsView {
                     .map(|notice| notice.kind);
                 let can_activate =
                     !is_pending && notice.is_none_or(ReviewLinkNoticeKind::can_retry);
-                let action_icon = can_activate.then(|| match link {
+                let action_icon = can_activate.then_some(match link {
                     hull_core::ReviewLink::Url { .. } => IconName::ExternalLink,
                     hull_core::ReviewLink::ProjectFile { .. }
                     | hull_core::ReviewLink::Artifact { .. } => IconName::Folder,
