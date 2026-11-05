@@ -789,7 +789,8 @@ fn render_row(
                 .child(
                     Button::new(format!("shortcut-reset-{}", id.key()))
                         .label("Reset")
-                        .ghost()
+                        .outline()
+                        .small()
                         .on_click(move |_, _, cx| {
                             let _ = weak.update(cx, |this, cx| this.reset(id, cx));
                             cx.stop_propagation();
@@ -888,7 +889,12 @@ fn render_shortcut_chip(
         .min_w(px(CONTROL_HEIGHT_SM))
         .when_some(label, Button::label)
         .when_some(keystroke.filter(|_| !recording), |button, stroke| {
-            button.child(Kbd::new(stroke.clone()))
+            button.child(
+                Kbd::new(stroke.clone())
+                    .outline()
+                    .text_color(theme.text)
+                    .text_size(px(META_SIZE)),
+            )
         })
         .when(keystroke.is_none() && !recording, |button| {
             button.label(display.to_owned())
