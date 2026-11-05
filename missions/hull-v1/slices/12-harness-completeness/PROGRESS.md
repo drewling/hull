@@ -6,6 +6,8 @@ Saved seat plans, lead reads, seat and project views, the open-todos nudge, shel
 
 Transcript tool-result safety follow-up (5 Nov 2026): ordinary Success and Unknown details are URL-redacted and capped at 1,200 characters plus an ellipsis. `ordinary_tool_result_details_redact_urls_and_bound_success_output` and `ordinary_unknown_tool_result_details_redact_urls_and_bound_output` cover secret-bearing URLs and long output. `cargo test -p hull-app --bin hull-app transcript::tests::` passed (35 tests).
 
+Inbox-question detail finding (5 Nov 2026): Runtime `ask_user` returns only a decision ID and `recorded` outcome, but the transcript detector accepts any successful JSON with those fields and displays all fields. A matching external tool result can therefore carry untrusted, long details. The question summary and decision ID remain intact; the same 1,200-character cap now applies after URL redaction. `inbox_question_details_keep_summary_and_bound_long_payload` covers the display cap and redaction; all 36 transcript tests passed.
+
 ## Next and acceptance gaps
 
 - Keep the saved Store plan authoritative across compaction and restart. Re-read it into continuation context, handle read failures honestly, and prove actual compaction and restart rather than only history replacement. Do not let summaries override the saved plan or replay duplicate work.
