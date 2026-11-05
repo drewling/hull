@@ -4,6 +4,8 @@
 
 Saved seat plans, lead reads, seat and project views, the open-todos nudge, shell and background task handling, and shared app/CLI tool registration are implemented. Invalid active-item counts now tell the model the exact `in_progress` rule and observed count. Existing evidence includes a fake-provider app flow and a real-model CLI flow; it does not establish a live-model app flow. See [SPEC](SPEC.md) for the capability and proof contract.
 
+Transcript tool-result safety follow-up (5 Nov 2026): ordinary Success and Unknown details are URL-redacted and capped at 1,200 characters plus an ellipsis. `ordinary_tool_result_details_redact_urls_and_bound_success_output` and `ordinary_unknown_tool_result_details_redact_urls_and_bound_output` cover secret-bearing URLs and long output. `cargo test -p hull-app --bin hull-app transcript::tests::` passed (35 tests).
+
 ## Next and acceptance gaps
 
 - Keep the saved Store plan authoritative across compaction and restart. Re-read it into continuation context, handle read failures honestly, and prove actual compaction and restart rather than only history replacement. Do not let summaries override the saved plan or replay duplicate work.
