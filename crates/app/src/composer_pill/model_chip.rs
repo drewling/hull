@@ -37,12 +37,9 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .tab_stop(false)
 }
 
-fn inactive_model_chip(id: String, label: &str, warning: bool, theme: &Theme) -> impl IntoElement {
-    let color = if warning {
-        theme.status_waiting
-    } else {
-        theme.text_muted
-    };
+fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoElement {
+    // The recovery notice already carries the warning, so the chip stays neutral.
+    let color = theme.text_muted;
     div()
         .id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -56,7 +53,7 @@ fn inactive_model_chip(id: String, label: &str, warning: bool, theme: &Theme) ->
         .px(px(spacing::ICON_GAP))
         .rounded(px(CONTROL_RADIUS))
         .border_1()
-        .border_color(if warning { color } else { theme.border })
+        .border_color(theme.border)
         .text_size(px(META_SIZE))
         .text_color(color)
         .child(Icon::new(IconName::Cpu).size(px(ICON_SIZE_SM)))
@@ -70,19 +67,16 @@ fn inactive_model_chip(id: String, label: &str, warning: bool, theme: &Theme) ->
         )
 }
 
-fn model_chip_presentation(state: ModelChipState, model: &str) -> (String, bool) {
-    let warning = state == ModelChipState::Unavailable;
-    let label = if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
+fn model_chip_label(state: ModelChipState, model: &str) -> String {
+    if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
         "Model".to_owned()
     } else {
         model.to_owned()
-    };
-    (label, warning)
+    }
 }
 
 struct ModelChipPresentation {
     label: String,
-    warning: bool,
     can_open: bool,
 }
 
@@ -125,10 +119,8 @@ impl ComposerPill {
     fn model_chip_presentation(&self) -> ModelChipPresentation {
         let state = self.props.model_chip_state;
         self.props.focus_handles.model_chip_state.set(state);
-        let (label, warning) = model_chip_presentation(state, &self.props.model);
         ModelChipPresentation {
-            label,
-            warning,
+            label: model_chip_label(state, &self.props.model),
             can_open: self.model_menu_actionable(),
         }
     }
@@ -157,8 +149,7 @@ impl ComposerPill {
         let id = format!("{}.model", self.props.id_prefix);
         let presentation = self.model_chip_presentation();
         if !presentation.can_open {
-            return inactive_model_chip(id, &presentation.label, presentation.warning, theme)
-                .into_any_element();
+            return inactive_model_chip(id, &presentation.label, theme).into_any_element();
         }
         self.active_model_chip(
             &id,
