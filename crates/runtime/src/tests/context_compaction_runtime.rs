@@ -1605,46 +1605,47 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         .await
         .unwrap();
 
-    let requests = observed_requests.lock().unwrap();
-    let reopened_dispatch = requests[request_start..]
-        .iter()
-        .find(|request| {
-            request.iter().any(|message| {
-                message.role() == Role::User
+    {
+        let requests = observed_requests.lock().unwrap();
+        let reopened_dispatch = requests[request_start..]
+            .iter()
+            .find(|request| {
+                request.iter().any(|message| {
+                    message.role() == Role::User
+                        && message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text == "verify saved plan after restart")
+                        })
+                })
+            })
+            .expect("the reopened provider dispatch includes the current user prompt");
+        let saved_plan_nudges = reopened_dispatch
+            .iter()
+            .filter(|message| {
+                message.role() == Role::System
                     && message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text } if text == "verify saved plan after restart")
+                        matches!(block, ContentBlock::Text { text } if text.starts_with("The saved work plan is at Store revision "))
                     })
             })
-        })
-        .expect("the reopened provider dispatch includes the current user prompt");
-    let saved_plan_nudges = reopened_dispatch
-        .iter()
-        .filter(|message| {
-            message.role() == Role::System
-                && message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.starts_with("The saved work plan is at Store revision "))
-                })
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(saved_plan_nudges.len(), 1);
-    let nudge_text = saved_plan_nudges[0]
-        .content()
-        .iter()
-        .find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text),
-            _ => None,
-        })
-        .expect("the saved-plan nudge contains text");
-    assert!(nudge_text.contains(&format!("Store revision {}", plan_after_restart.revision)));
-    assert!(nudge_text.contains(&format!(
-        "- active [id={}]: {:?}",
-        items[0].id, items[0].title
-    )));
-    assert!(nudge_text.contains(&format!(
-        "- pending [id={}]: {:?}",
-        items[1].id, items[1].title
-    )));
-    drop(requests);
+            .collect::<Vec<_>>();
+        assert_eq!(saved_plan_nudges.len(), 1);
+        let nudge_text = saved_plan_nudges[0]
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Text { text } => Some(text),
+                _ => None,
+            })
+            .expect("the saved-plan nudge contains text");
+        assert!(nudge_text.contains(&format!("Store revision {}", plan_after_restart.revision)));
+        assert!(nudge_text.contains(&format!(
+            "- active [id={}]: {:?}",
+            items[0].id, items[0].title
+        )));
+        assert!(nudge_text.contains(&format!(
+            "- pending [id={}]: {:?}",
+            items[1].id, items[1].title
+        )));
+    }
 
     let readback = observed_requests
         .lock()
