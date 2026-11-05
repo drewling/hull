@@ -127,17 +127,7 @@ pub(super) fn project_list_rows(
                         .px(px(crate::sidebar::ROW_PAD_X))
                         .text_size(px(BODY_SIZE))
                         .justify_start()
-                        .focus_visible(|style| {
-                            style.shadow(vec![
-                                gpui::BoxShadow::new(
-                                    gpui::px(0.),
-                                    gpui::px(0.),
-                                    theme.focus.into(),
-                                )
-                                .spread_radius(gpui::px(1.))
-                                .inset(),
-                            ])
-                        })
+                        .focus_visible(crate::theme::inset_focus_ring(&theme))
                         .accessibility_label(project_accessibility_label)
                         .child(
                             h_flex()
@@ -519,6 +509,7 @@ fn needs_you_sidebar_section(
                         .pl(px(spacing::XL + spacing::XS / 2.))
                         .pr(px(spacing::XL + spacing::XS / 2.))
                         .justify_start()
+                        .focus_visible(crate::theme::inset_focus_ring(theme))
                         .accessibility_label(format!("{title}, waiting {age}"))
                         .tooltip(title.clone())
                         .child(
@@ -553,38 +544,45 @@ fn needs_you_sidebar_section(
             }
             if let Some(label) = needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
             {
-                let project = home.project;
-                let weak = shell.clone();
-                section = section.child(
-                    Button::new("sidebar-needs-you-more")
-                        .ghost()
-                        .rounded_none()
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .min_w_0()
-                        .pl(px(spacing::XL + spacing::XS / 2.))
-                        .pr(px(spacing::XL + spacing::XS / 2.))
-                        .justify_start()
-                        .accessibility_label(label.clone())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(label),
-                        )
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx);
-                            });
-                        }),
-                );
+                section = section.child(needs_you_more_row(label, home.project, theme, shell));
             }
         }
     }
     section
+}
+
+fn needs_you_more_row(
+    label: String,
+    project: hull_core::ProjectId,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    Button::new("sidebar-needs-you-more")
+        .ghost()
+        .rounded_none()
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
+        .min_w_0()
+        .pl(px(spacing::XL + spacing::XS / 2.))
+        .pr(px(spacing::XL + spacing::XS / 2.))
+        .justify_start()
+        .focus_visible(crate::theme::inset_focus_ring(theme))
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(label),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.enter_project_inbox(project, window, cx);
+            });
+        })
 }
 
 const SIDEBAR_NEEDS_YOU_ROWS: usize = 5;
