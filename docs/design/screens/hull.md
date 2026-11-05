@@ -84,7 +84,7 @@ These checks describe the target, not evidence that it ships. QA uses a disposab
 
 ## Context usage and compaction (seat view and Hull chat)
 
-Spec only. No shot in `docs/design/references/` shows a context indicator, so follow standard macOS conventions for a small glance control with no cache-hit readout. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
+Spec only. No shot in `docs/design/references/` shows a context indicator, so follow standard macOS conventions for a small glance control. The cache readout lives only in its tooltip, see below. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
 
 | State | Control under the composer, right | Tooltip |
 |---|---|---|
@@ -95,7 +95,18 @@ Spec only. No shot in `docs/design/references/` shows a context indicator, so fo
 | Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
 
 - **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
-- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
+- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line.
+- **Cache readout (per seat).** One extra tooltip line under "Latest completed report", from cache data the provider already reported for that seat. The ring, percent and colours do not change, and nothing is added to the composer or transcript. Same line in the seat view and Hull chat.
+
+  | State | Cache line |
+  |---|---|
+  | Reported, price known | "Cache hit rate {n}% · saved about {amount}" |
+  | Reported, price unknown | "Cache hit rate {n}%" with no savings part |
+  | Provider reports no cache tokens | "Cache not reported" (never 0%) |
+  | Mixed or unclear provider data | "Cache not reported" |
+  | No completed report yet | no cache line, the single not-reported line stands |
+
+  A reported 0% is a measurement and shows as "Cache hit rate 0%". Savings are labelled "about" because they are an estimate, rounded to the nearest cent, and shown only when a price for that model exists. Never show a savings figure of zero for a missing price. It sits after the context lines in `text_muted`. The accessible label stays as is, with the cache line read last.
 - **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
 - **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast. The saved summary is shown under that row as an expandable, muted system note, never as a user message, and only once it covers all compacted turns.
 - **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
