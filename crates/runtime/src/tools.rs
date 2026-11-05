@@ -5,7 +5,7 @@ use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
 use std::{
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc,
@@ -19,6 +19,72 @@ pub(crate) mod delegation;
 pub(crate) mod handoff;
 pub(crate) mod routine;
 pub(crate) mod work_outcome;
+
+/// Builds the host-authorized tool set shared by app and CLI Runtime instances.
+///
+/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
+/// host API compatibility.
+#[must_use]
+pub fn host_tool_registrations(
+    project: ProjectId,
+    project_root: &Path,
+    data_dir: &Path,
+) -> Vec<ToolRegistration> {
+    host_tool_registrations_with_user_root(
+        project,
+        project_root,
+        data_dir,
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+pub(crate) fn host_tool_registrations_with_user_root(
+    project: ProjectId,
+    project_root: &Path,
+    data_dir: &Path,
+    user_root: Option<PathBuf>,
+) -> Vec<ToolRegistration> {
+    let mut tools = vec![
+        ToolRegistration::project_shell(),
+        ToolRegistration::project_file_read(project, project_root),
+        ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_set_working_directory(project, project_root),
+        crate::web_search::registration(data_dir),
+        ToolRegistration::project_edit(project, project_root),
+        ToolRegistration::project_grep(project, project_root),
+        ToolRegistration::project_glob(project, project_root),
+        ToolRegistration::project_list_dir(project, project_root),
+        ToolRegistration::project_apply_patch(project, project_root),
+    ];
+    tools.push(ToolRegistration::skill_for_project(
+        project,
+        project_root,
+        user_root,
+    ));
+    tools.push(crate::web_fetch::registration());
+    tools.push(ToolRegistration::project_create_pod(project));
+    tools.push(ToolRegistration::project_create_seat(project));
+    tools.push(ToolRegistration::project_rename_pod(project));
+    tools.push(ToolRegistration::project_set_seat_pod(project));
+    tools.push(ToolRegistration::project_delegate_work(project));
+    tools.push(ToolRegistration::project_handoff_work(project));
+    tools.push(ToolRegistration::project_complete_work(project));
+    tools.push(ToolRegistration::project_cancel_work(project));
+    tools.push(ToolRegistration::project_list_seats(project));
+    tools.push(ToolRegistration::project_list_missions(project));
+    tools.push(ToolRegistration::project_create_mission(project));
+    tools.push(ToolRegistration::project_create_slice(project));
+    tools.push(ToolRegistration::project_read_seat_plan(project));
+    tools.push(ToolRegistration::project_create_routine(project));
+    tools.push(ToolRegistration::project_create_own_routine(project));
+    tools.push(ToolRegistration::project_list_own_routines(project));
+    tools.push(ToolRegistration::project_cancel_own_routine(project));
+    tools.push(ToolRegistration::project_update_lead_seat_instructions(
+        project,
+        project_root,
+    ));
+    tools
+}
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
