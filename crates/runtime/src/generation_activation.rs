@@ -224,7 +224,9 @@ fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
     (message, persisted)
 }
 
-pub(super) fn is_default_seat_system_message(message: &Message) -> bool {
+/// Returns whether a message is Runtime's built-in seat system prompt.
+#[must_use]
+pub fn is_default_seat_system_message(message: &Message) -> bool {
     is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT)
         || is_single_text_system_message(message, LEGACY_SEAT_SYSTEM_PROMPT)
 }

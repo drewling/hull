@@ -494,9 +494,12 @@ impl Render for SeatView {
 impl SeatView {
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
         let is_run_unknown = matches!(&self.seat.current_run, ViewAvailability::Unknown);
+        // The route is unknown until the saved model selection loads, so say nothing yet.
+        let model_loading = self.model_picker.read(cx).first_load_blocker().is_some();
         let mut notice = self
             .provider_recovery
             .as_ref()
+            .filter(|_| !model_loading)
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
