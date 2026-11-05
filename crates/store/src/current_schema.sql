@@ -79,6 +79,8 @@ CREATE TABLE events(
     CHECK(COALESCE(
         (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
         OR
+        (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"host"}' AND json_extract(payload,'$.actor.kind')='seat' AND json_extract(payload,'$.actor.id')='00000000-0000-4000-8000-000000000001')
+        OR
         (project_id IS NOT NULL AND json_type(payload,'$.scope')='object' AND json_type(payload,'$.scope.kind') IS NULL AND json_type(payload,'$.scope.project')='text' AND json_extract(payload,'$.scope.project')=project_id),
         0
     ))
@@ -239,8 +241,8 @@ CREATE TABLE routines(
 );
 CREATE TABLE runs(
     id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    task_id TEXT NOT NULL REFERENCES tasks(id),
+    project_id TEXT REFERENCES projects(id),
+    task_id TEXT REFERENCES tasks(id),
     context_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
     owner_seat TEXT NOT NULL,
@@ -248,7 +250,27 @@ CREATE TABLE runs(
     source_queue_item_id TEXT REFERENCES queue_items(id),
     current_attempt_id TEXT,
     human_control_revision INTEGER NOT NULL DEFAULT 0 CHECK(human_control_revision >= 0),
-    UNIQUE(project_id,id)
+    UNIQUE(project_id,id),
+    CHECK(
+        (project_id IS NULL AND task_id IS NULL AND source_queue_item_id IS NULL
+            AND owner_seat='00000000-0000-4000-8000-000000000001'
+            AND json_extract(context_json,'$.run')=id
+            AND json_type(context_json,'$.task')='null'
+            AND json_type(context_json,'$.scope.kind')='text'
+            AND json_extract(context_json,'$.scope.kind')='host'
+            AND json_extract(context_json,'$.owner.seat')=owner_seat
+            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+        OR
+        (project_id IS NOT NULL AND task_id IS NOT NULL
+            AND owner_seat!='00000000-0000-4000-8000-000000000001'
+            AND json_extract(context_json,'$.run')=id
+            AND json_type(context_json,'$.task')='text'
+            AND json_extract(context_json,'$.task')=task_id
+            AND json_type(context_json,'$.scope.kind') IS NULL
+            AND json_extract(context_json,'$.scope.project')=project_id
+            AND json_extract(context_json,'$.owner.seat')=owner_seat
+            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+    )
 );
 CREATE TABLE seat_control_sessions(
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -296,7 +318,7 @@ CREATE TABLE seat_turn_limits(
 );
 CREATE TABLE seats(
     id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
+    project_id TEXT REFERENCES projects(id),
     name TEXT NOT NULL,
     role TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -306,7 +328,8 @@ CREATE TABLE seats(
     model_route_revision INTEGER NOT NULL DEFAULT 0 CHECK(model_route_revision >= 0),
     model_route_outcome TEXT CHECK(model_route_outcome IS NULL OR model_route_outcome IN ('applied','pending','superseded','cleared','failed')),
     working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
-    working_directory_path TEXT
+    working_directory_path TEXT,
+    CHECK((id='00000000-0000-4000-8000-000000000001' AND project_id IS NULL) OR (id!='00000000-0000-4000-8000-000000000001' AND project_id IS NOT NULL))
 );
 CREATE TABLE slices(
     id TEXT PRIMARY KEY,

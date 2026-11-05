@@ -203,7 +203,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 56;
+pub const CURRENT_SCHEMA_VERSION: i64 = 57;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -741,8 +741,9 @@ fn start_attempt_in_transaction(
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
     let context = load_run_context(transaction, run)?;
-    if !is_queue_less_execution_task(transaction, context.task)? {
-        validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+    let task = context.task;
+    if !is_queue_less_execution_task(transaction, task)? {
+        validate_unblocked_pending_obligation(transaction, task, fence.seat)?;
     }
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
@@ -851,7 +852,8 @@ fn restart_interrupted_run(
     if changed != 1 {
         return Err(StoreError::InvalidTransition);
     }
-    routine::occurrence_started(transaction, project, context.task, run, Timestamp::now())?;
+    let task = context.task;
+    routine::occurrence_started(transaction, project, task, run, Timestamp::now())?;
     append_event(
         transaction,
         &context.scope,

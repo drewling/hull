@@ -8,6 +8,8 @@ The trusted lead can read the current project's mission and slice tree through `
 
 Real-model proof of the portable instruction updater (3 Nov 2026, candidate `4a5f7982`, scratch data dir, throwaway portable project, Haiku low via the `hull` CLI): the seat read `roles/builder.md`, called `project.update_lead_seat_instructions`, and the file changed to the requested text with the reply "undo is available". `hull seat ID undo` then restored the original file. Not shown: the App path and conflict handling.
 
+Host Store persistence is implemented for the fixed Hull lead: lease fencing, project-free Host run context, atomic initial run/event/receipt, idempotent replay, and separation from legacy Host chat are covered by `fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat`. Runtime/App wiring and real lead/worker App acceptance remain open; this Store change does not claim them.
+
 ## Open gaps
 
 - Run one real Haiku-low Lead turn after merge to verify `project.create_seat`, seat visibility in the sidebar, and the first delegated task; this remains open alongside real lead/worker App acceptance.
