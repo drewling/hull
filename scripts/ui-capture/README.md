@@ -4,10 +4,9 @@ Native screenshots of the built app, taken any time. The app launches in the bac
 
 ## Shared dev build (use this first)
 
-One signed release build with the capture feature lives in `~/.hull-target-dev`. Do not build your own release binary for screenshots.
+One signed release build with the capture feature lives in `~/.hull-target-dev`. CI rebuilds it on every push to `dev` (`.github/workflows/dev-build.yml`). A started build always finishes, then the next one builds the latest `dev`, so a binary is always there. Do not build it by hand or build your own release binary for screenshots. To get your change into the build, merge your branch into `dev` and push.
 
 ```sh
-scripts/ui-capture/dev.sh build   # design-designer rebuilds after each staging merge batch
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
 
