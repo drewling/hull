@@ -253,6 +253,7 @@ impl Runtime {
             command_id,
             sequence,
             supports_delegation,
+            delegation_requested,
         )
         .await
         else {
@@ -388,6 +389,7 @@ async fn completed_host_response(
     command_id: CommandId,
     sequence: &mut u64,
     supports_delegation: bool,
+    delegation_requested: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
     let mut tool_call: Option<StartedHostToolCall> = None;
@@ -398,11 +400,13 @@ async fn completed_host_response(
         match event {
             Ok(ProviderEvent::TextDelta(delta)) => {
                 response.push_str(&delta);
-                runtime.publish_host_conversation_update(
-                    command_id,
-                    sequence,
-                    HostConversationStreamUpdate::TextDelta(delta),
-                );
+                if !delegation_requested {
+                    runtime.publish_host_conversation_update(
+                        command_id,
+                        sequence,
+                        HostConversationStreamUpdate::TextDelta(delta),
+                    );
+                }
             }
             Ok(ProviderEvent::ToolCallStarted {
                 index,
@@ -1017,6 +1021,7 @@ mod tests {
             ProviderEvent::Completed,
         ];
         let (runtime, _, _) = host_delegation_fixture(&directory, events);
+        let mut stream_events = runtime.subscribe_host_conversation();
         let submission = runtime
             .send_host_conversation_message(
                 CommandId::new(),
@@ -1030,6 +1035,14 @@ mod tests {
             submission.turn.assistant_text.as_deref(),
             Some(HOST_DELEGATION_NOT_REQUESTED_FAILURE)
         );
+        assert_eq!(
+            stream_events.recv().await.unwrap().update,
+            HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
+        );
+        assert!(matches!(
+            stream_events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         assert!(
             runtime
                 .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
