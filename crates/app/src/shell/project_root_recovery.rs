@@ -218,7 +218,7 @@ fn project_root_recovery_issue_notice(
             .child(project_root_recovery_details(
                 heading, helper, path, result, theme,
             ))
-            .child(project_root_recovery_retry_button(checking, shell))
+            .child(project_root_recovery_retry_button(checking, theme, shell))
             .into_any_element(),
     )
 }
@@ -347,6 +347,7 @@ fn project_root_recovery_details(
 
 fn project_root_recovery_retry_button(
     checking: bool,
+    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> AnyElement {
     Button::new("retry-project-root-recovery")
@@ -355,7 +356,10 @@ fn project_root_recovery_retry_button(
         .small()
         .secondary()
         .tab_stop(true)
-        .loading(checking)
+        .disabled(checking)
+        .children(checking.then(|| {
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
+        }))
         .on_click({
             let weak = shell.clone();
             move |_, window, cx| {

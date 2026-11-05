@@ -395,7 +395,13 @@ impl UserModelView {
             .ghost()
             .tab_stop(false)
             .disabled(update_disabled)
-            .loading(self.activity == UserModelActivity::Updating)
+            .children((self.activity == UserModelActivity::Updating).then(|| {
+                crate::hull_spinner::hull_spinner(
+                    crate::theme::HULL_SPINNER_INLINE_SIZE,
+                    theme,
+                    true,
+                )
+            }))
             .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |view, cx| {
