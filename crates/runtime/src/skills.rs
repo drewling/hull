@@ -281,8 +281,9 @@ impl SkillRegistry {
             .filter(|diagnostic| diagnostic.kind == SkillDiagnosticKind::Definition)
         {
             let line = format!(
-                "- Skill definition at {:?}: {}\n",
-                diagnostic.source, diagnostic.message
+                "- Skill definition at {}: {}\n",
+                diagnostic.source.display(),
+                diagnostic.message
             );
             let heading = if wrote_diagnostic_heading {
                 ""
@@ -683,12 +684,12 @@ mod tests {
         assert!(model_index.contains("review-diff"));
         assert!(!model_index.contains("manual-only"));
         assert!(model_index.contains(&format!(
-            "Skill definition at {:?}: duplicate skill `review-diff` is shadowed by a higher-priority source",
-            project.join(".claude/skills/review-diff/SKILL.md")
+            "Skill definition at {}: duplicate skill `review-diff` is shadowed by a higher-priority source",
+            project.join(".claude/skills/review-diff/SKILL.md").display()
         )));
         assert!(model_index.contains(&format!(
-            "Skill definition at {:?}: skill metadata requires non-empty `name` and `description`",
-            malformed
+            "Skill definition at {}: skill metadata requires non-empty `name` and `description`",
+            malformed.display()
         )));
         assert!(!model_index.contains("duplicate body"));
         assert!(!model_index.contains("private procedure"));
