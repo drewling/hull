@@ -7,7 +7,7 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 ## How to review
 
 1. **Use the running app, not only the frame.** Open the build, do the PR's job as a user would, then look at the frame. A frame that exists but was not looked at does not count.
-2. **Put the whole screen beside the closest reference** named for that screen in `docs/design/ia.md` (crops live in `docs/design/ia/`). A chat should be compared with a real agent chat, line by line.
+2. **Put the whole screen beside the closest reference** that `docs/design/ia.md` names for that screen, from the set in `docs/design/references/`. A chat should be compared with a real agent chat, line by line.
 3. **Then check it against the screen's spec** in `docs/design/screens/` and the shared patterns in `docs/design/patterns.md`. Every place the running screen contradicts the spec is a defect, whether or not this PR caused it.
 4. **Score each measure 0 to 10 on what you see.** Any score of 7 or more names the specific thing it matches in the reference. A score of 9 means level with the reference.
 5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list, and a verdict. Every gap names what the reference does at that spot and what we do instead. A gap list that cites only the spec has not done step 2.
