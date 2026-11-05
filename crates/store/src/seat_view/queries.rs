@@ -254,19 +254,34 @@ impl Store {
             };
 
             let mut statement = transaction.prepare(
-                "SELECT sequence,artifact_json FROM transcripts
-                 WHERE run_id=?1 AND (?2 IS NULL OR sequence>?2) AND sequence<=?3
-                 ORDER BY sequence LIMIT ?4",
+                "SELECT t.sequence,t.artifact_json,
+                        (SELECT json_extract(e.payload,'$.occurred_at')
+                         FROM events e
+                         WHERE e.project_id=?1
+                           AND json_extract(e.payload,'$.event.kind')='transcript_committed'
+                           AND json_extract(e.payload,'$.event.data.run')=t.run_id
+                           AND json_extract(e.payload,'$.event.data.sequence')=t.sequence
+                         ORDER BY e.cursor DESC LIMIT 1)
+                 FROM transcripts t
+                 WHERE t.run_id=?2 AND (?3 IS NULL OR t.sequence>?3) AND t.sequence<=?4
+                 ORDER BY t.sequence LIMIT ?5",
             )?;
             let rows = statement.query_map(
                 params![
+                    project.to_string(),
                     run.to_string(),
                     after_sequence,
                     high_water,
                     i64::try_from(limit + 1)
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )?;
             let mut records = Vec::with_capacity(limit.min(16));
             let mut serialized_bytes = 0usize;
@@ -275,7 +290,7 @@ impl Store {
                 .map(|sequence| sequence.checked_add(1).ok_or(StoreError::TranscriptGap))
                 .transpose()?;
             for row in rows {
-                let (sequence, artifact_json) = row?;
+                let (sequence, artifact_json, committed_at) = row?;
                 if records.len() == limit {
                     has_more = true;
                     break;
@@ -307,6 +322,7 @@ impl Store {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
                     artifact: serde_json::from_str(&artifact_json)?,
+                    committed_at: crate::transcript::parse_transcript_committed_at(committed_at)?,
                 });
             }
             let last_sequence = records

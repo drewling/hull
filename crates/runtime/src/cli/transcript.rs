@@ -324,6 +324,7 @@ mod tests {
                     text: format!("page {sequence}"),
                 }],
             ),
+            committed_at: None,
         }
     }
 
