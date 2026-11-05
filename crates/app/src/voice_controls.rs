@@ -16,8 +16,8 @@ use gpui_component::{
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     theme::{
-        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme,
-        WAITING_MARK_INLINE_SIZE, spacing,
+        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE,
+        Theme, spacing,
     },
 };
 
@@ -478,8 +478,8 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
                 .id(format!("{}.voice-transcribing-indicator", props.id_prefix))
                 .flex_shrink_0()
                 .text_color(props.theme.text_muted)
-                .child(crate::waiting_mark::waiting_mark(
-                    WAITING_MARK_INLINE_SIZE,
+                .child(crate::hull_spinner::hull_spinner(
+                    HULL_SPINNER_INLINE_SIZE,
                     props.theme,
                     true,
                 ))

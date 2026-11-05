@@ -291,6 +291,104 @@ async fn completion_fixture(
 }
 
 #[tokio::test]
+async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_run() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let arguments = serde_json::json!({
+        "reason": "The source material is no longer available",
+        "evidence": []
+    });
+    let provider = Arc::new(ConfigurableToolProvider {
+        calls: Arc::new(AtomicUsize::new(0)),
+        saw_tool_result: Arc::new(AtomicBool::new(false)),
+        tool_name: "project.cancel_work",
+        fragment: serde_json::to_string(&arguments).unwrap(),
+        arguments,
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![ToolRegistration::project_cancel_work(project)],
+    );
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Cancellation tool".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: hull_store::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Canceled task".into(),
+                outcome: "A durable cancellation reason".into(),
+                done_condition: "Declare the cancellation".into(),
+                first_obligation: QueueItemId::new(),
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Cancel this work",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
+    let cancellation = snapshot.cancellation.clone().unwrap();
+    assert_eq!(
+        cancellation.reason,
+        "The source material is no longer available"
+    );
+    assert!(snapshot.completion.is_none());
+    assert_eq!(snapshot.obligations.len(), 1);
+    assert_eq!(
+        snapshot.obligations[0].state,
+        hull_store::QueueItemState::Pending
+    );
+    assert_eq!(
+        runtime
+            .run_record(project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = store.work_snapshot(project, task, 16).unwrap();
+    assert_eq!(reopened.cancellation, Some(cancellation));
+    assert_eq!(
+        reopened.obligations[0].state,
+        hull_store::QueueItemState::Pending
+    );
+}
+
+#[tokio::test]
 async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let CompletionFixture {
         root,

@@ -276,6 +276,9 @@ pub(crate) enum ToolBackend {
     ProjectCompleteWork {
         project: ProjectId,
     },
+    ProjectCancelWork {
+        project: ProjectId,
+    },
     ProjectListSeats {
         project: ProjectId,
     },
@@ -380,6 +383,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectCompleteWork { project }
+            | ToolBackend::ProjectCancelWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectCreateMission { project }
