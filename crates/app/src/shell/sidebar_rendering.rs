@@ -491,8 +491,7 @@ fn needs_you_sidebar_section(
             if visible_rows.is_empty() && needs_you.next.is_none() {
                 return section;
             }
-            let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
-            section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
+            section = section.child(sidebar_tree_group_heading("Needs you", theme));
             for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
                 section = section.child(needs_you_question_row(index, row, theme, shell));
             }
@@ -557,13 +556,15 @@ fn needs_you_question_row(
                                 .truncate()
                                 .child(title),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_faint)
-                                .child(age),
-                        ),
+                        .when(asker.is_none(), |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_faint)
+                                    .child(age.clone()),
+                            )
+                        }),
                 )
                 .children(asker.map(|asker| {
                     div()
@@ -571,7 +572,7 @@ fn needs_you_question_row(
                         .truncate()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(asker)
+                        .child(format!("{asker} \u{b7} {age}"))
                 })),
         )
         .on_click(move |_, window, cx| {
@@ -647,7 +648,7 @@ fn mission_sidebar_section(
             section = section.child(sidebar_tree_status("Missions unavailable", theme));
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading("Missions", None, theme));
+            section = section.child(sidebar_tree_group_heading("Missions", theme));
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window
@@ -880,7 +881,7 @@ fn seats_sidebar_section(
             section = section.child(sidebar_tree_status("Loading seats…", theme));
         }
         (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
-            section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+            section = section.child(sidebar_tree_group_heading("Seats", theme));
             let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
             section = section.child(sidebar_seat_roster(
                 &flat_seats,
@@ -910,7 +911,7 @@ fn seats_sidebar_section(
                     if grouped.is_empty() {
                         continue;
                     }
-                    section = section.child(sidebar_tree_group_heading(&pod.name, None, theme));
+                    section = section.child(sidebar_tree_group_heading(&pod.name, theme));
                     section = section.child(sidebar_seat_roster(
                         &grouped,
                         sidebar_width,
@@ -931,7 +932,7 @@ fn seats_sidebar_section(
                     })
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
-                    section = section.child(sidebar_tree_group_heading("Ungrouped", None, theme));
+                    section = section.child(sidebar_tree_group_heading("Ungrouped", theme));
                     section = section.child(sidebar_seat_roster(
                         &ungrouped,
                         sidebar_width,
@@ -941,7 +942,7 @@ fn seats_sidebar_section(
                     ));
                 }
             } else if !seats.is_empty() {
-                section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+                section = section.child(sidebar_tree_group_heading("Seats", theme));
                 let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
                 section = section.child(sidebar_seat_roster(
                     &flat_seats,
@@ -956,11 +957,7 @@ fn seats_sidebar_section(
     section
 }
 
-fn sidebar_tree_group_heading(
-    label: &str,
-    count: Option<usize>,
-    theme: &Theme,
-) -> impl IntoElement {
+fn sidebar_tree_group_heading(label: &str, theme: &Theme) -> impl IntoElement {
     h_flex()
         .w_full()
         .h(px(24.))
@@ -968,14 +965,10 @@ fn sidebar_tree_group_heading(
         .pl(px(36.))
         .pr(px(12.))
         .items_center()
-        .justify_between()
         .text_size(px(LABEL_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_faint)
         .child(label.to_owned())
-        .when_some(count.filter(|count| *count > 0), |this, count| {
-            this.child(sidebar_tree_count(count, theme))
-        })
 }
 
 fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {
