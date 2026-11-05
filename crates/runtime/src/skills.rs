@@ -273,6 +273,37 @@ impl SkillRegistry {
                 "- {omitted} additional skills omitted from this index."
             );
         }
+        let mut diagnostics_omitted = 0;
+        let mut wrote_diagnostic_heading = false;
+        for diagnostic in self
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.kind == SkillDiagnosticKind::Definition)
+        {
+            let line = format!(
+                "- Skill definition at {:?}: {}\n",
+                diagnostic.source, diagnostic.message
+            );
+            let heading = if wrote_diagnostic_heading {
+                ""
+            } else {
+                "\nSkill definition issues:\n"
+            };
+            if index.len().saturating_add(heading.len() + line.len()) > MAX_INDEX_BYTES {
+                diagnostics_omitted += 1;
+                continue;
+            }
+            index.push_str(heading);
+            index.push_str(&line);
+            wrote_diagnostic_heading = true;
+        }
+        if diagnostics_omitted > 0 {
+            let line =
+                format!("- {diagnostics_omitted} additional skill definition issues omitted.\n");
+            if index.len().saturating_add(line.len()) <= MAX_INDEX_BYTES {
+                index.push_str(&line);
+            }
+        }
         if self
             .diagnostics
             .iter()
@@ -648,8 +679,19 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.source == malformed)
         );
-        assert!(registry.model_index().contains("review-diff"));
-        assert!(!registry.model_index().contains("manual-only"));
+        let model_index = registry.model_index();
+        assert!(model_index.contains("review-diff"));
+        assert!(!model_index.contains("manual-only"));
+        assert!(model_index.contains(&format!(
+            "Skill definition at {:?}: duplicate skill `review-diff` is shadowed by a higher-priority source",
+            project.join(".claude/skills/review-diff/SKILL.md")
+        )));
+        assert!(model_index.contains(&format!(
+            "Skill definition at {:?}: skill metadata requires non-empty `name` and `description`",
+            malformed
+        )));
+        assert!(!model_index.contains("duplicate body"));
+        assert!(!model_index.contains("private procedure"));
         assert!(matches!(
             registry.load_for_model("manual-only"),
             Err(SkillLoadError::NotFound)
