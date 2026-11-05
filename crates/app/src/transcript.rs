@@ -3707,10 +3707,16 @@ pub(crate) mod tests {
         );
         let display_message = transcript_message_for_display(&mixed_message, &hook_call_ids)
             .expect("ordinary text remains visible when a message also contains a hook call");
-        assert_eq!(
-            message_text(display_message.as_ref()),
-            "Visible assistant text"
-        );
+        let visible_text = display_message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(visible_text, "Visible assistant text");
         assert_eq!(display_message.content().len(), 2);
         assert_eq!(mixed_message.content().len(), 2);
     }
