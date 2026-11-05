@@ -14,8 +14,10 @@ pub(super) struct ProviderTurn {
     pub(super) tokens: Option<TokenUsage>,
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) unrequested_tool_calls: Vec<ToolCallId>,
-    /// True once provider text or tool-call activity has begun, preventing an unsafe replay.
+    /// True once provider text or tool-call activity has begun.
     pub(super) activity_started: bool,
+    /// True once the provider has started, streamed, or completed any tool call.
+    pub(super) tool_activity_started: bool,
 }
 
 struct StartedToolCall {
@@ -123,6 +125,7 @@ impl Runtime {
                     name,
                 })) => {
                     turn.activity_started = true;
+                    turn.tool_activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -163,6 +166,7 @@ impl Runtime {
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
                     turn.activity_started = true;
+                    turn.tool_activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -184,6 +188,7 @@ impl Runtime {
                     arguments,
                 })) => {
                     turn.activity_started = true;
+                    turn.tool_activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -288,5 +293,6 @@ fn empty_turn() -> ProviderTurn {
         tool_calls: Vec::new(),
         unrequested_tool_calls: Vec::new(),
         activity_started: false,
+        tool_activity_started: false,
     }
 }
