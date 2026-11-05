@@ -32,7 +32,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 `rig queue create` routes work and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check ownership and pickup when it matters; slice SPEC/PROGRESS and mission NOTES remain the product and acceptance record.
 
-Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
+When a seat finishes a piece of work it takes the next open box in its own slice PROGRESS, or the nearest open slice if its own has none. To claim a box, put your seat name on that line in the same PR, as slice 14 does. Do not wait to be assigned work.
 
 `rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Check pickup when it matters and report pending delivery honestly. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
 
@@ -70,7 +70,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
-- Findings outside the PR's scope go to the rig queue as one item with a named owner, not into the PR. That is the only place follow-ups go.
+- Findings outside the PR's scope go as a line in that screen's or area's slice PROGRESS, not into the PR and not the queue. Post-merge findings do the same within the hour. The queue is only for hand-offs.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
@@ -81,7 +81,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
   - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
   - **Bugs:** a defect the reviewer can show.
 - Review findings go in one PR comment, not in review files.
-- On UI PRs, design-researcher scores the whole touched screen cold, seeing only the running dev build and the reference, never the PR text, self-score or earlier review rounds, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat that has not touched the PR can score; never the author or the designer who guided it. design-designer guides fixes during the PR and does not give the merge score. A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the scorer is hyper critical. A slice-named test file is a note, not a block.
+- On UI PRs, design-researcher scores the whole touched screen cold, seeing only the running dev build and the reference, never the PR text, self-score or earlier review rounds, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat that has not touched the PR can score; never the author or the designer who guided it. design-designer guides fixes during the PR and does not give the merge score. The first cold score lists every gap keeping any measure under 9 and the author fixes them in one push; a later round adds a gap only if the fix caused it. Re-review only on a new commit; the same head gets no new comment. A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the scorer is hyper critical. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR.
 
