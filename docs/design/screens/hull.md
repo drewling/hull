@@ -125,4 +125,14 @@ For the voice work in progress, use "To record, run hull voice install in Termin
 
 When the Hull lead hands work to a project lead or seat, the chat shows a row naming the target and its live status, linking to that seat. A target that is unavailable says so with the reason. A question waiting on Tayo shows "Waiting in Inbox" and links to it. Results come back as the Hull lead's reply. Use the existing project authorization, work receipts, delegation and Inbox paths. Cmd-K "Go to Hull" and a View menu item are follow-ups.
 
+**First increment: one named project, one delegation, one result back (decided 2026-11-05).** No nested or multi-project routing yet.
+
+| State | What the chat shows |
+|---|---|
+| Asked a project lead | One muted, single-line row in the tool-row style, not a bubble: "Asked {Lead} in {project}", then the live status chip. The whole row opens that seat. Hover, focus and pointer like any row that acts. |
+| Target unavailable | "Can't reach {Lead} in {project}" with the plain reason on a second muted line (for example "The seat is stopped"). Never an id or a raw error. The row does not link anywhere it cannot go. |
+| Question waiting on Tayo | "Waiting in Inbox", one muted row. It opens that question in the Inbox. |
+| Result | A normal Hull reply in the chat. |
+| No project named | Hull asks "Which project?" as a normal reply, with the project names offered as quick answers. It starts no work until one is named. |
+
 Conversational voice is a future mode of this thread and needs its own spec.
