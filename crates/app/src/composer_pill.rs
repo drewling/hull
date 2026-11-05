@@ -1044,7 +1044,7 @@ impl ComposerPill {
         messages
     }
 
-    fn recovery_notice_view(
+    pub(crate) fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
         theme: &Theme,

@@ -34,6 +34,8 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::composer_pill::{ComposerRecoveryAction, ComposerRecoveryNotice};
+use crate::shell::runtime_data::RuntimeHostData;
 use crate::shell::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
@@ -125,6 +127,8 @@ pub(crate) struct HullConversationView {
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
     find_state: ChatFindState,
+    provider_notice: Option<ComposerRecoveryNotice>,
+    provider_notice_action_focus: FocusHandle,
     command_source: Option<RuntimeProjectData>,
     command_suggestion_state: CommandSuggestionState,
     command_discovery_generation: u64,
@@ -207,6 +211,8 @@ impl HullConversationView {
             find_input,
             _find_input_subscription: find_input_subscription,
             find_state: ChatFindState::Closed,
+            provider_notice: None,
+            provider_notice_action_focus: cx.focus_handle().tab_stop(true),
             command_source: None,
             command_suggestion_state: CommandSuggestionState::Idle,
             command_discovery_generation: 0,
@@ -357,6 +363,48 @@ impl HullConversationView {
         if self.editor.read(cx).value().starts_with('/') {
             self.update_command_suggestions(cx);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_provider_notice(
+        &mut self,
+        data: &RuntimeHostData,
+        cx: &mut Context<Self>,
+    ) {
+        use hull_runtime::ProviderRecoveryStatus;
+
+        let notice = match data.provider_recovery_status() {
+            ProviderRecoveryStatus::NoRoute => Some((
+                "No provider route is configured for Hull chat.".to_owned(),
+                "Configure provider".to_owned(),
+            )),
+            ProviderRecoveryStatus::CredentialsMissing { provider_name, .. } => Some((
+                format!("Sign in to {provider_name} to chat with Hull."),
+                format!("Sign in to {provider_name}"),
+            )),
+            ProviderRecoveryStatus::Configured { .. } => None,
+            ProviderRecoveryStatus::Unavailable { reason } => {
+                Some((reason.to_owned(), "Open Settings".to_owned()))
+            }
+        };
+        let Some((message, action_label)) = notice else {
+            self.provider_notice = None;
+            cx.notify();
+            return;
+        };
+
+        let listener = std::rc::Rc::new(cx.listener(|_, _, window, cx| {
+            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+        }));
+        self.provider_notice = Some(ComposerRecoveryNotice {
+            message,
+            action_label: action_label.clone(),
+            actions: vec![ComposerRecoveryAction {
+                label: action_label,
+                listener,
+            }],
+            busy: false,
+        });
         cx.notify();
     }
 
@@ -535,6 +583,9 @@ impl HullConversationView {
                 self.submission_notice = Some(BLOCKED_SEND_NOTICE.to_owned());
                 cx.notify();
             }
+            return;
+        }
+        if self.provider_notice.is_some() {
             return;
         }
         if self.history_load != HistoryLoad::Ready {
@@ -1166,6 +1217,7 @@ impl HullConversationView {
                             .min_w_0()
                             .child(Input::new(&self.find_input).w_full()),
                     )
+                    .child(Self::render_find_navigation(matches, theme, cx))
                     .child(
                         div()
                             .w(px(CHAT_FIND_COUNT_WIDTH))
@@ -1183,8 +1235,7 @@ impl HullConversationView {
                                 gpui::FontWeight::MEDIUM
                             })
                             .child(count),
-                    )
-                    .child(Self::render_find_navigation(matches, theme, cx)),
+                    ),
             )
             .child(
                 div()
@@ -1327,12 +1378,27 @@ impl HullConversationView {
             .gap(px(spacing::SM))
             .child(
                 div()
-                    .w_full()
-                    .text_center()
-                    .text_size(px(TITLE_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Start a conversation with Hull."),
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("Start a conversation with Hull."),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.7))
+                            .text_center()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Ask Hull to coordinate work across your projects."),
+                    ),
             )
             .child(self.render_composer(theme, cx))
             .child(chips)
