@@ -49,10 +49,10 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT,
-        INBOX_DETAIL_BREAKPOINT, INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH,
-        INBOX_SKELETON_LINE_HEIGHT, INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE,
-        PAGE_TITLE_LINE, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
+        INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
+        INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE, Theme,
+        spacing,
     },
 };
 
@@ -69,21 +69,6 @@ enum ConfirmationFocusState {
     Idle,
     InitialCancelPending,
     Active,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ReviewLinkPreview {
-    Text {
-        label: String,
-        file_name: String,
-        media_type: Option<String>,
-        content: String,
-    },
-    Binary {
-        label: String,
-        file_name: String,
-        media_type: Option<String>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,9 +105,10 @@ pub(crate) struct DecisionsView {
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
-    review_link_preview: Option<(DecisionId, ReviewLinkPreview)>,
-    review_link_activation_pending: Option<DecisionId>,
+    review_link_activation_pending: Option<(DecisionId, hull_core::ReviewLink)>,
     review_link_activation_request_id: u64,
+    pending_review_url_confirmation: Option<PendingReviewUrlConfirmation>,
+    review_link_notice: Option<ReviewLinkNotice>,
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     detail_visible: bool,
@@ -136,6 +122,43 @@ pub(crate) struct DecisionsView {
     answer_task: Option<Task<()>>,
     loop_stop_retry: loop_stop_retry::LoopStopRetryState,
     _clock: Task<()>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PendingReviewUrlConfirmation {
+    project: ProjectId,
+    decision: DecisionId,
+    link: hull_core::ReviewLink,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReviewLinkNoticeKind {
+    FileNotFound,
+    OutsideProject,
+    CouldNotOpen,
+    Retry,
+}
+
+impl ReviewLinkNoticeKind {
+    const fn message(self) -> &'static str {
+        match self {
+            Self::FileNotFound => "File not found.",
+            Self::OutsideProject => "Outside this project.",
+            Self::CouldNotOpen => "Could not open this link.",
+            Self::Retry => "Could not verify this link. Try again.",
+        }
+    }
+
+    const fn can_retry(self) -> bool {
+        matches!(self, Self::Retry)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ReviewLinkNotice {
+    decision: DecisionId,
+    link: hull_core::ReviewLink,
+    kind: ReviewLinkNoticeKind,
 }
 
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
@@ -306,9 +329,10 @@ impl DecisionsView {
             history_for: None,
             history_task: None,
             notices: Notices::default(),
-            review_link_preview: None,
             review_link_activation_pending: None,
             review_link_activation_request_id: 0,
+            pending_review_url_confirmation: None,
+            review_link_notice: None,
             confirmation: None,
             detail_open: false,
             detail_visible: false,
@@ -914,20 +938,25 @@ impl DecisionsView {
     }
 
     #[cfg(test)]
-    pub(crate) fn seed_review_link_activation_for_test(&mut self, decision: DecisionId) -> u64 {
+    pub(crate) fn seed_review_link_activation_for_test(
+        &mut self,
+        decision: DecisionId,
+        link: hull_core::ReviewLink,
+    ) -> u64 {
         self.detail_visible = true;
         self.state.selected = Some(decision);
         self.review_link_activation_request_id =
             self.review_link_activation_request_id.wrapping_add(1);
-        self.review_link_activation_pending = Some(decision);
+        self.review_link_activation_pending = Some((decision, link));
         self.review_link_activation_request_id
     }
 
     pub(crate) fn invalidate_review_link_activation(&mut self) {
         self.review_link_activation_request_id =
             self.review_link_activation_request_id.wrapping_add(1);
-        self.review_link_preview = None;
         self.review_link_activation_pending = None;
+        self.pending_review_url_confirmation = None;
+        self.review_link_notice = None;
     }
 
     fn close_detail(&mut self) {
@@ -935,10 +964,36 @@ impl DecisionsView {
         self.invalidate_review_link_activation();
     }
 
-    fn review_link_activation_is_current(&self, request_id: u64, decision: DecisionId) -> bool {
+    fn review_link_activation_is_current(
+        &self,
+        request_id: u64,
+        decision: DecisionId,
+        link: &hull_core::ReviewLink,
+    ) -> bool {
         self.review_link_activation_request_id == request_id
             && self.detail_visible
             && self.state.selected == Some(decision)
+            && self.review_link_activation_pending.as_ref().is_some_and(
+                |(pending_decision, pending_link)| {
+                    *pending_decision == decision && pending_link == link
+                },
+            )
+            && self.selected_review_link_is_current(decision, link)
+    }
+
+    fn selected_review_link_is_current(
+        &self,
+        decision: DecisionId,
+        link: &hull_core::ReviewLink,
+    ) -> bool {
+        self.state.selected().is_some_and(|snapshot| {
+            snapshot.request.id == decision
+                && snapshot
+                    .request
+                    .review_links
+                    .iter()
+                    .any(|current| current == link)
+        })
     }
 
     fn load_direct_decision(

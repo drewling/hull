@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 mod open;
 mod paging;
 pub(crate) use open::open as open_project_file;
+pub(crate) use open::{ReviewFileOpenFailure, open_for_review as open_project_file_for_review};
 
 impl Runtime {
     pub(super) async fn project_file_read(
