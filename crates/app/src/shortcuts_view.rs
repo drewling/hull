@@ -314,7 +314,7 @@ impl ShortcutsView {
 
     fn reveal_keymap_file(&mut self, cx: &mut Context<Self>) {
         let path = cx.global::<KeymapState>().file_path.clone();
-        self.notice = reveal_keymap_file(&path).err().map(|error| {
+        self.notice = reveal_file_in_file_manager(&path).err().map(|error| {
             (
                 ActionId::OpenCommandPalette,
                 format!("Could not open keymap file: {error}"),
@@ -360,7 +360,7 @@ fn normalize_query(value: &str) -> String {
         .replace(' ', "")
 }
 
-fn reveal_keymap_file(path: &std::path::Path) -> Result<(), String> {
+pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let result = Command::new("open").arg("-R").arg(path).spawn();
     #[cfg(target_os = "windows")]
