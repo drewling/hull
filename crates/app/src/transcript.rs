@@ -23,6 +23,7 @@ use hull_runtime::{
     CommandReceipt, RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     time::Duration,
 };
@@ -126,24 +127,39 @@ enum TranscriptRowKind {
     Block(TranscriptMessageBlock),
 }
 
+impl TranscriptRow {
+    fn message(&self) -> &Message {
+        match &self.kind {
+            TranscriptRowKind::Prompt { message, .. } => message,
+            TranscriptRowKind::Block(block) => &block.message,
+        }
+    }
+}
+
+fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
+    rows.iter()
+        .map(TranscriptRow::message)
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name().starts_with("hull_hook.") => {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct TranscriptToolPairs {
     results: HashMap<(RunId, ToolCallId), ToolResult>,
     paired_results: HashSet<(RunId, ToolCallId)>,
 }
 
-fn transcript_row_message(row: &TranscriptRow) -> &Message {
-    match &row.kind {
-        TranscriptRowKind::Prompt { message, .. } => message,
-        TranscriptRowKind::Block(block) => &block.message,
-    }
-}
-
 fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
     let mut calls = HashSet::new();
     let mut pairs = TranscriptToolPairs::default();
     for row in rows {
-        for block in transcript_row_message(row).content() {
+        for block in row.message().content() {
             match block {
                 ContentBlock::ToolCall(call) => {
                     calls.insert((row.run, call.id()));
@@ -189,6 +205,63 @@ fn transcript_message_without_paired_results(
         Some(message_id) => visible.with_covered_up_to(message_id),
         None => visible,
     })
+}
+
+fn transcript_message_for_display<'a>(
+    message: &'a Message,
+    hook_call_ids: &HashSet<ToolCallId>,
+) -> Option<Cow<'a, Message>> {
+    if message.covered_up_to().is_some() {
+        return Some(Cow::Borrowed(message));
+    }
+    if hull_runtime::is_default_seat_system_message(message) {
+        return None;
+    }
+    if message.role() == Role::System && is_internal_hook_system_message(message) {
+        return None;
+    }
+    if message
+        .content()
+        .iter()
+        .all(|block| matches!(block, ContentBlock::Text { .. }))
+        && hook_event_summary(message.role(), &message_text(message)).is_some()
+    {
+        return None;
+    }
+
+    let content: Vec<_> = message
+        .content()
+        .iter()
+        .filter(|block| match (message.role(), block) {
+            // Keep hook calls for the shared Result card and hide their linked result rows.
+            (Role::Tool, ContentBlock::ToolResult(result)) => {
+                !hook_call_ids.contains(&result.call_id())
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    if content.len() == message.content().len() {
+        return Some(Cow::Borrowed(message));
+    }
+    if content.is_empty() {
+        return None;
+    }
+    let display_message = Message::new(message.id(), message.role(), content);
+    Some(Cow::Owned(match message.covered_up_to() {
+        Some(covered_up_to) => display_message.with_covered_up_to(covered_up_to),
+        None => display_message,
+    }))
+}
+
+fn is_internal_hook_system_message(message: &Message) -> bool {
+    if message.role() != Role::System {
+        return false;
+    }
+    let text = message_text(message);
+    text.starts_with("hull_hook.")
+        || text.starts_with("Hook diagnostic from ")
+        || text.starts_with("Hook configuration diagnostic from ")
 }
 
 fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
@@ -1524,6 +1597,7 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
         let rows = self.rows.clone();
+        let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
         let weak = weak.clone();
@@ -1553,32 +1627,38 @@ impl TranscriptView {
                         };
                         rows.get(index).map_or_else(
                             || div().into_any(),
-                            |row| match &row.kind {
-                                TranscriptRowKind::Prompt {
-                                    task,
-                                    index,
-                                    message,
-                                } => render_message_row(
-                                    message,
-                                    TranscriptMessageKey::Prompt {
-                                        run: row.run,
-                                        task: *task,
-                                        index: *index,
-                                    },
-                                    (*index + 1) as u64,
-                                    &render_context,
-                                )
-                                .into_any(),
-                                TranscriptRowKind::Block(block) => render_message_row(
-                                    &block.message,
-                                    TranscriptMessageKey::Block {
-                                        run: row.run,
-                                        sequence: block.sequence,
-                                    },
-                                    block.sequence,
-                                    &render_context,
-                                )
-                                .into_any(),
+                            |row| {
+                                let Some(display_message) =
+                                    transcript_message_for_display(row.message(), &hook_call_ids)
+                                else {
+                                    return div().w_full().h(px(0.)).min_h_0().into_any();
+                                };
+                                let display_message = display_message.as_ref();
+                                match &row.kind {
+                                    TranscriptRowKind::Prompt { task, index, .. } => {
+                                        render_message_row(
+                                            display_message,
+                                            TranscriptMessageKey::Prompt {
+                                                run: row.run,
+                                                task: *task,
+                                                index: *index,
+                                            },
+                                            (*index + 1) as u64,
+                                            &render_context,
+                                        )
+                                        .into_any()
+                                    }
+                                    TranscriptRowKind::Block(block) => render_message_row(
+                                        display_message,
+                                        TranscriptMessageKey::Block {
+                                            run: row.run,
+                                            sequence: block.sequence,
+                                        },
+                                        block.sequence,
+                                        &render_context,
+                                    )
+                                    .into_any(),
+                                }
                             },
                         )
                     })
@@ -1959,7 +2039,10 @@ fn render_tool_call_card(
         .results
         .get(&(message_key.run(), call.id()));
     let is_hook_tool = call.name().starts_with("hull_hook.");
-    let (tool_name, host_name) = tool_name_display(call.name());
+    if is_hook_tool && result.is_none() {
+        return div().w_full().h(px(0.)).min_h_0();
+    }
+    let (tool_name, host_name) = tool_call_card_name(call.name());
     let (status, status_color) = tool_call_status(result, theme);
     let id = format!(
         "transcript-tool-call-{}-{}",
@@ -2095,9 +2178,12 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         return "Still waiting for the tool result.".to_owned();
     };
     if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
-        return format!("{}\n{}", inbox_question.summary, inbox_question.details);
+        return redact_embedded_urls(&format!(
+            "{}\n{}",
+            inbox_question.summary, inbox_question.details
+        ));
     }
-    match result.outcome() {
+    let details = match result.outcome() {
         hull_core::ToolOutcome::Success { content } => {
             if let Some(research_result) = research_result_from_content(content) {
                 research_result.copy_text()
@@ -2119,7 +2205,8 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         }
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
-    }
+    };
+    redact_embedded_urls(&details)
 }
 
 fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -2198,6 +2285,14 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
     String::from_utf8(bytes)
         .ok()
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
+}
+
+fn tool_call_card_name(name: &str) -> (String, Option<String>) {
+    if name.starts_with("hull_hook.") {
+        ("Result".to_owned(), None)
+    } else {
+        tool_name_display(name)
+    }
 }
 
 fn tool_name_display(name: &str) -> (String, Option<String>) {
@@ -3172,11 +3267,12 @@ pub(crate) mod tests {
         decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, merge_run_descriptor, message_text,
         research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
-        should_show_active_run_waiting, tool_denial_message, tool_name_display,
-        tool_result_details_text,
+        should_show_active_run_waiting, tool_call_card_name, tool_denial_message,
+        tool_name_display, tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
-        transcript_display_message, transcript_message_without_paired_results, transcript_segments,
-        transcript_tool_pairs, transcript_truncation_notice,
+        transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
+        transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
+        transcript_truncation_notice,
     };
     use hull_core::{
         AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
@@ -3260,6 +3356,264 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Covers hidden lifecycle and diagnostic rows, paired hook results, generic Result labels, and unchanged source data."
+    )]
+    fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results() {
+        let hook_call_id = ToolCallId::new();
+        let hook_call = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(
+                    hook_call_id,
+                    "hull_hook.SessionStart",
+                    serde_json::json!({}),
+                )
+                .expect("hook tool name is not empty"),
+            )],
+        );
+        let mut hook_block = transcript_block(1, "");
+        hook_block.message = hook_call.clone();
+        let rows = vec![TranscriptRow {
+            run: RunId::new(),
+            kind: TranscriptRowKind::Block(hook_block),
+        }];
+        let hook_call_ids = transcript_hook_call_ids(&rows);
+        assert!(hook_call_ids.contains(&hook_call_id));
+
+        let system_prompt = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.".to_owned(),
+            }],
+        );
+        let hook_label = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "hull_hook.SessionStartComplete: 1 handler(s)".to_owned(),
+            }],
+        );
+        let system_notice = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Work was denied because the seat is unavailable.".to_owned(),
+            }],
+        );
+        let hook_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "stdout:\nPolicy inspected the file at https://secrets.example/path\nstderr:\n".to_owned(),
+                    }],
+                },
+            ))],
+        );
+        let empty_hook_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "stdout:\n\nstderr:\n".to_owned(),
+                    }],
+                },
+            ))],
+        );
+        let hook_error_output = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
+                },
+            ))],
+        );
+        let hook_denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Denied {
+                    reason: "Policy gate blocked this write at https://policy.example/rules"
+                        .to_owned(),
+                },
+            ))],
+        );
+        let hook_diagnostic = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
+            }],
+        );
+        let hook_configuration_diagnostic = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook configuration diagnostic from project hooks.json: PreToolUse hook 'policy gate' is invalid".to_owned(),
+            }],
+        );
+        let summary = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Saved context summary".to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+        let denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Denied {
+                    reason: "The user-visible action was blocked".to_owned(),
+                },
+            ))],
+        );
+        let output = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "User-visible tool output".to_owned(),
+                    }],
+                },
+            ))],
+        );
+
+        assert!(transcript_message_for_display(&system_prompt, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&empty_hook_result, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_error_output, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_denial, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_label, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_diagnostic, &hook_call_ids).is_none());
+        assert!(
+            transcript_message_for_display(&hook_configuration_diagnostic, &hook_call_ids)
+                .is_none()
+        );
+        assert!(transcript_message_for_display(&system_notice, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&summary, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&denial, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&output, &hook_call_ids).is_some());
+        assert_eq!(rows[0].message(), &hook_call);
+        assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
+        assert_eq!(
+            tool_call_card_name("hull_hook.PreToolUse"),
+            ("Result".to_owned(), None)
+        );
+        assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
+
+        let run = rows[0].run;
+        let mut result_block = transcript_block(2, "");
+        result_block.message = hook_result.clone();
+        let paired_rows = vec![
+            rows[0].clone(),
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(result_block),
+            },
+        ];
+        let pairs = transcript_tool_pairs(&paired_rows);
+        assert!(pairs.results.contains_key(&(run, hook_call_id)));
+        assert!(transcript_message_without_paired_results(&hook_result, run, &pairs).is_none());
+        let [ContentBlock::ToolResult(hook_result_data)] = hook_result.content() else {
+            panic!("hook result fixture contains one tool result");
+        };
+        let hook_details = hook_tool_result_details_text(Some(hook_result_data));
+        assert!(hook_details.contains("[URL redacted]"));
+        assert!(!hook_details.contains("secrets.example"));
+        let [ContentBlock::ToolResult(denial_data)] = hook_denial.content() else {
+            panic!("hook denial fixture contains one tool result");
+        };
+        let denial_details = hook_tool_result_details_text(Some(denial_data));
+        assert!(denial_details.contains("Policy gate blocked this write"));
+        assert!(denial_details.contains("[URL redacted]"));
+        assert!(!denial_details.contains("policy.example"));
+
+        let mut error_block = transcript_block(3, "");
+        error_block.message = hook_error_output.clone();
+        let error_rows = vec![
+            rows[0].clone(),
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(error_block),
+            },
+        ];
+        let error_pairs = transcript_tool_pairs(&error_rows);
+        assert!(
+            transcript_message_without_paired_results(&hook_error_output, run, &error_pairs)
+                .is_none()
+        );
+        let error_card_details =
+            hook_tool_result_details_text(error_pairs.results.get(&(run, hook_call_id)));
+        assert!(error_card_details.contains("useful stdout detail"));
+        assert!(error_card_details.contains("useful stderr detail"));
+
+        let mut denial_block = transcript_block(4, "");
+        denial_block.message = hook_denial.clone();
+        let denial_rows = vec![
+            rows[0].clone(),
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(denial_block),
+            },
+        ];
+        let denial_pairs = transcript_tool_pairs(&denial_rows);
+        let denial_card_details =
+            hook_tool_result_details_text(denial_pairs.results.get(&(run, hook_call_id)));
+        assert!(denial_card_details.contains("Policy gate blocked this write"));
+        assert!(denial_card_details.contains("[URL redacted]"));
+
+        let ordinary_details = tool_result_details_text(Some(hook_result_data));
+        assert!(ordinary_details.contains("Policy inspected the file at [URL redacted]"));
+        assert!(!ordinary_details.contains("secrets.example"));
+
+        let mixed_message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "Visible assistant text".to_owned(),
+                },
+                ContentBlock::ToolCall(
+                    ToolCall::new(
+                        ToolCallId::new(),
+                        "hull_hook.PreToolUse",
+                        serde_json::json!({}),
+                    )
+                    .expect("hook tool name is not empty"),
+                ),
+            ],
+        );
+        let display_message = transcript_message_for_display(&mixed_message, &hook_call_ids)
+            .expect("ordinary text remains visible when a message also contains a hook call");
+        assert_eq!(display_message.content().len(), 2);
+        assert_eq!(mixed_message.content().len(), 2);
+    }
+
+    #[test]
     fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
         let hash = "ab".repeat(32);
         let hook_call = Message::new(
@@ -3302,6 +3656,10 @@ pub(crate) mod tests {
         assert_eq!(
             transcript_display_message(&hook_exit),
             ("Hook", "Exited with code 2".to_owned())
+        );
+        assert!(transcript_message_for_display(&hook, &std::collections::HashSet::new()).is_none());
+        assert!(
+            transcript_message_for_display(&hook_exit, &std::collections::HashSet::new()).is_none()
         );
 
         let write = Message::new(
@@ -3529,6 +3887,39 @@ pub(crate) mod tests {
         assert_eq!(
             tool_result_details_text(Some(&result)),
             "Tool denied: configured hook refused this write"
+        );
+    }
+
+    #[test]
+    fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
+        let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
+        let success = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!("Result at https://private.example/path?token=secret {tail}"),
+                }],
+            },
+        );
+        let details = tool_result_details_text(Some(&success));
+
+        assert!(details.starts_with("Result at [URL redacted] useful output "));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.ends_with(&tail));
+        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+
+        let unavailable = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Unknown {
+                reason: "Service details at https://private.example/status?token=secret".to_owned(),
+            },
+        );
+        assert_eq!(
+            tool_result_details_text(Some(&unavailable)),
+            "Unavailable: Service details at [URL redacted]"
         );
     }
 
