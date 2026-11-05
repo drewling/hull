@@ -32,6 +32,7 @@ pub struct EventEnvelope {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JournalScope {
     Project(Scope),
+    Host,
     OwnerGlobal,
 }
 
@@ -40,7 +41,7 @@ impl JournalScope {
     pub const fn project_scope(&self) -> Option<&Scope> {
         match self {
             Self::Project(scope) => Some(scope),
-            Self::OwnerGlobal => None,
+            Self::Host | Self::OwnerGlobal => None,
         }
     }
 
@@ -48,7 +49,7 @@ impl JournalScope {
     pub const fn project(&self) -> Option<ProjectId> {
         match self {
             Self::Project(scope) => Some(scope.project()),
-            Self::OwnerGlobal => None,
+            Self::Host | Self::OwnerGlobal => None,
         }
     }
 }
@@ -71,6 +72,13 @@ impl Serialize for JournalScope {
 
                 let mut marker = serializer.serialize_struct("JournalScope", 1)?;
                 marker.serialize_field("kind", "owner_global")?;
+                marker.end()
+            }
+            Self::Host => {
+                use serde::ser::SerializeStruct;
+
+                let mut marker = serializer.serialize_struct("JournalScope", 1)?;
+                marker.serialize_field("kind", "host")?;
                 marker.end()
             }
         }
@@ -129,6 +137,11 @@ impl<'de> Deserialize<'de> for JournalScope {
                 && object.get("kind").and_then(serde_json::Value::as_str) == Some("owner_global")
             {
                 return Ok(Self::OwnerGlobal);
+            }
+            if object.len() == 1
+                && object.get("kind").and_then(serde_json::Value::as_str) == Some("host")
+            {
+                return Ok(Self::Host);
             }
             return Err(serde::de::Error::custom(
                 "malformed or ambiguous journal scope marker",
@@ -587,6 +600,19 @@ mod journal_scope_tests {
         ] {
             assert!(serde_json::from_str::<JournalScope>(malformed).is_err());
         }
+    }
+
+    #[test]
+    fn host_journal_scope_uses_a_distinct_explicit_marker() {
+        assert_eq!(
+            serde_json::to_string(&JournalScope::Host).unwrap(),
+            r#"{"kind":"host"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<JournalScope>(r#"{"kind":"host"}"#).unwrap(),
+            JournalScope::Host
+        );
+        assert_eq!(JournalScope::Host.project(), None);
     }
 
     #[test]

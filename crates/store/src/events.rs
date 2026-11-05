@@ -1,7 +1,7 @@
 use super::{StoreError, is_unexpired};
 use hull_core::{
     Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope,
-    OwnerFence, ProjectId, Scope, Timestamp,
+    OwnerFence, ProjectId, Scope, SeatId, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -50,6 +50,7 @@ pub(super) fn append_event_with_scope(
     };
     match &event.scope {
         JournalScope::Project(scope) => append_project_event(transaction, &event, scope.project()),
+        JournalScope::Host => append_host_event(transaction, &event),
         JournalScope::OwnerGlobal => append_owner_global_event(transaction, &event),
     }
 }
@@ -71,6 +72,16 @@ fn append_owner_global_event(
 ) -> Result<EventCursor, StoreError> {
     if event.scope != JournalScope::OwnerGlobal {
         return Err(StoreError::MalformedRecord);
+    }
+    append_event_envelope(transaction, event, None)
+}
+
+fn append_host_event(
+    transaction: &Transaction<'_>,
+    event: &EventEnvelope,
+) -> Result<EventCursor, StoreError> {
+    if event.scope != JournalScope::Host || event.actor != Actor::Seat(SeatId::HULL_LEAD) {
+        return Err(StoreError::WrongOwner);
     }
     append_event_envelope(transaction, event, None)
 }
