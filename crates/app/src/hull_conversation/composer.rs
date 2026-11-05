@@ -5,8 +5,9 @@ const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 impl HullConversationView {
     pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();
-        let action_disabled = if self.sending {
-            self.stop_requested_for.is_some()
+        let response_active = self.sending || self.streaming_command.is_some();
+        let action_disabled = if response_active {
+            self.stop_requested_for.is_some() || self.cancellation.is_none()
         } else {
             self.streaming_command.is_some()
                 || self.history_load != HistoryLoad::Ready
@@ -111,7 +112,7 @@ impl HullConversationView {
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let has_load_retry = self.history_load == HistoryLoad::Failed;
-        let stop_pending = self.sending && self.stop_requested_for.is_some();
+        let stop_pending = self.streaming_command.is_some() && self.stop_requested_for.is_some();
         let submission_notice = self
             .submission_notice
             .as_deref()
@@ -204,54 +205,62 @@ impl HullConversationView {
         action_disabled: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let response_active = self.sending || self.streaming_command.is_some();
         div()
             .w_full()
             .flex()
             .items_center()
             .justify_between()
+            .when(!response_active, |actions| {
+                actions.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Enter to send · Shift+Enter for a new line"),
+                )
+            })
             .child(
                 div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Enter to send · Shift+Enter for a new line"),
-            )
-            .child(
-                Button::new("hull-chat-send")
-                    .icon(if self.sending {
-                        IconName::Square
-                    } else {
-                        IconName::ArrowUp
-                    })
-                    .accessibility_label(if self.sending {
-                        "Stop response"
-                    } else {
-                        "Send message to Hull"
-                    })
-                    .tooltip(if self.sending {
-                        "Stop (Esc)"
-                    } else {
-                        "Send message to Hull"
-                    })
-                    .size(px(COMPOSER_ACTION_SIZE))
-                    .rounded_full()
-                    .bg(if action_disabled {
-                        theme.selected
-                    } else {
-                        theme.accent
-                    })
-                    .text_color(if action_disabled {
-                        theme.text_muted
-                    } else {
-                        theme.on_accent
-                    })
-                    .disabled(action_disabled)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.sending {
-                            this.stop(cx);
-                        } else {
-                            this.submit(cx);
-                        }
-                    })),
+                    .debug_selector(|| "hull-chat-send".to_owned())
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("hull-chat-send")
+                            .icon(if response_active {
+                                IconName::Square
+                            } else {
+                                IconName::ArrowUp
+                            })
+                            .accessibility_label(if response_active {
+                                "Stop response"
+                            } else {
+                                "Send message to Hull"
+                            })
+                            .tooltip(if response_active {
+                                "Stop (Esc)"
+                            } else {
+                                "Send message to Hull"
+                            })
+                            .size(px(COMPOSER_ACTION_SIZE))
+                            .rounded_full()
+                            .bg(if action_disabled {
+                                theme.selected
+                            } else {
+                                theme.accent
+                            })
+                            .text_color(if action_disabled {
+                                theme.text_muted
+                            } else {
+                                theme.on_accent
+                            })
+                            .disabled(action_disabled)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.sending || this.streaming_command.is_some() {
+                                    this.stop(cx);
+                                } else {
+                                    this.submit(cx);
+                                }
+                            })),
+                    ),
             )
     }
 }
