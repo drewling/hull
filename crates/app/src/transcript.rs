@@ -4468,7 +4468,7 @@ pub(crate) mod tests {
             .iter()
             .filter_map(|row| match &row.kind {
                 TranscriptRowKind::Block(block) => {
-                    Some(transcript_display_message(&block.message).1)
+                    transcript_display_message(&block.message).map(|(_, display)| display)
                 }
                 TranscriptRowKind::Prompt { .. } => None,
             })
