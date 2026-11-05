@@ -613,9 +613,6 @@ impl AppShell {
         }
 
         if self.destination == AppDestination::ProjectHome {
-            if !self.main_content_focus.contains_focused(window, cx) {
-                self.main_content_focus.focus(window, cx);
-            }
             if reverse {
                 window.focus_prev(cx);
             } else {

@@ -127,17 +127,7 @@ pub(super) fn project_list_rows(
                         .px(px(crate::sidebar::ROW_PAD_X))
                         .text_size(px(BODY_SIZE))
                         .justify_start()
-                        .focus_visible(|style| {
-                            style.shadow(vec![
-                                gpui::BoxShadow::new(
-                                    gpui::px(0.),
-                                    gpui::px(0.),
-                                    theme.focus.into(),
-                                )
-                                .spread_radius(gpui::px(1.))
-                                .inset(),
-                            ])
-                        })
+                        .focus_visible(crate::theme::inset_focus_ring(&theme))
                         .accessibility_label(project_accessibility_label)
                         .child(
                             h_flex()
@@ -501,58 +491,142 @@ fn needs_you_sidebar_section(
             if visible_rows.is_empty() && needs_you.next.is_none() {
                 return section;
             }
-            let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
-            section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
-            for (index, row) in visible_rows.iter().take(5).enumerate() {
-                let decision = row.decision.request.id;
-                let project = row.decision.request.scope.project();
-                let title = row.decision.request.question.clone();
-                let age = crate::format::relative_age_since(row.decision.request.created_at);
-                let weak = shell.clone();
-                section = section.child(
-                    Button::new(("sidebar-needs-you", index))
-                        .ghost()
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .min_w_0()
-                        .pl(px(spacing::XL + spacing::XS / 2.))
-                        .pr(px(spacing::XL + spacing::XS / 2.))
-                        .justify_start()
-                        .accessibility_label(format!("{title}, waiting {age}"))
-                        .tooltip(title.clone())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(META_SIZE))
-                                        .truncate()
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_faint)
-                                        .child(age),
-                                ),
-                        )
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.open_inbox_decision(project, decision, window, cx);
-                            });
-                        }),
-                );
+            section = section.child(sidebar_tree_group_heading("Needs you", theme));
+            for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
+                section = section.child(needs_you_question_row(index, row, theme, shell));
+            }
+            if let Some(label) = needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
+            {
+                section = section.child(needs_you_more_row(label, home.project, theme, shell));
             }
         }
     }
     section
+}
+
+/// A question row reads like a seat row: 13px title, and a muted "{seat} asks" line when known.
+fn needs_you_question_row(
+    index: usize,
+    row: &crate::project_home::NeedsYouRow,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let decision = row.decision.request.id;
+    let project = row.decision.request.scope.project();
+    let title = row.decision.request.question.clone();
+    let age = crate::format::relative_age_since(row.decision.request.created_at);
+    let asker = row
+        .requester_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(|name| format!("{name} asks"));
+    let accessibility = match &asker {
+        Some(asker) => format!("{title}, {asker}, waiting {age}"),
+        None => format!("{title}, waiting {age}"),
+    };
+    let weak = shell.clone();
+    Button::new(("sidebar-needs-you", index))
+        .ghost()
+        .rounded_none()
+        .w_full()
+        .h(px(if asker.is_some() { 44. } else { 28. }))
+        .min_w_0()
+        .pl(px(spacing::XL + spacing::XS / 2.))
+        .pr(px(spacing::XL + spacing::XS / 2.))
+        .justify_start()
+        .focus_visible(crate::theme::inset_focus_ring(theme))
+        .accessibility_label(accessibility)
+        .tooltip(title.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(BODY_SIZE))
+                                .truncate()
+                                .child(title),
+                        )
+                        .when(asker.is_none(), |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_faint)
+                                    .child(age.clone()),
+                            )
+                        }),
+                )
+                .children(asker.map(|asker| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("{asker} \u{b7} {age}"))
+                })),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.open_inbox_decision(project, decision, window, cx);
+            });
+        })
+}
+
+fn needs_you_more_row(
+    label: String,
+    project: hull_core::ProjectId,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    Button::new("sidebar-needs-you-more")
+        .ghost()
+        .rounded_none()
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
+        .min_w_0()
+        .pl(px(spacing::XL + spacing::XS / 2.))
+        .pr(px(spacing::XL + spacing::XS / 2.))
+        .justify_start()
+        .focus_visible(crate::theme::inset_focus_ring(theme))
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(label),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.enter_project_inbox(project, window, cx);
+            });
+        })
+}
+
+const SIDEBAR_NEEDS_YOU_ROWS: usize = 5;
+
+/// Label for the row that opens the project Inbox when the sidebar cannot list every question.
+/// The count is exact only when no further page exists.
+fn needs_you_more_label(visible: usize, has_next_page: bool) -> Option<String> {
+    let hidden = visible.saturating_sub(SIDEBAR_NEEDS_YOU_ROWS);
+    match (hidden, has_next_page) {
+        (0, false) => None,
+        (hidden, false) => Some(format!("{hidden} more in Inbox")),
+        (_, true) => Some("More in Inbox".to_owned()),
+    }
 }
 
 fn mission_sidebar_section(
@@ -574,7 +648,7 @@ fn mission_sidebar_section(
             section = section.child(sidebar_tree_status("Missions unavailable", theme));
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading("Missions", None, theme));
+            section = section.child(sidebar_tree_group_heading("Missions", theme));
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window
@@ -807,7 +881,7 @@ fn seats_sidebar_section(
             section = section.child(sidebar_tree_status("Loading seats…", theme));
         }
         (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
-            section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+            section = section.child(sidebar_tree_group_heading("Seats", theme));
             let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
             section = section.child(sidebar_seat_roster(
                 &flat_seats,
@@ -837,7 +911,7 @@ fn seats_sidebar_section(
                     if grouped.is_empty() {
                         continue;
                     }
-                    section = section.child(sidebar_tree_group_heading(&pod.name, None, theme));
+                    section = section.child(sidebar_tree_group_heading(&pod.name, theme));
                     section = section.child(sidebar_seat_roster(
                         &grouped,
                         sidebar_width,
@@ -858,7 +932,7 @@ fn seats_sidebar_section(
                     })
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
-                    section = section.child(sidebar_tree_group_heading("Ungrouped", None, theme));
+                    section = section.child(sidebar_tree_group_heading("Ungrouped", theme));
                     section = section.child(sidebar_seat_roster(
                         &ungrouped,
                         sidebar_width,
@@ -868,7 +942,7 @@ fn seats_sidebar_section(
                     ));
                 }
             } else if !seats.is_empty() {
-                section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+                section = section.child(sidebar_tree_group_heading("Seats", theme));
                 let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
                 section = section.child(sidebar_seat_roster(
                     &flat_seats,
@@ -883,11 +957,7 @@ fn seats_sidebar_section(
     section
 }
 
-fn sidebar_tree_group_heading(
-    label: &str,
-    count: Option<usize>,
-    theme: &Theme,
-) -> impl IntoElement {
+fn sidebar_tree_group_heading(label: &str, theme: &Theme) -> impl IntoElement {
     h_flex()
         .w_full()
         .h(px(24.))
@@ -895,14 +965,10 @@ fn sidebar_tree_group_heading(
         .pl(px(36.))
         .pr(px(12.))
         .items_center()
-        .justify_between()
         .text_size(px(LABEL_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_faint)
         .child(label.to_owned())
-        .when_some(count.filter(|count| *count > 0), |this, count| {
-            this.child(sidebar_tree_count(count, theme))
-        })
 }
 
 fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {
@@ -922,4 +988,26 @@ fn sidebar_tree_status(message: &str, theme: &Theme) -> impl IntoElement {
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
         .child(message.to_owned())
+}
+
+#[cfg(test)]
+mod needs_you_more_tests {
+    use super::needs_you_more_label;
+
+    #[test]
+    fn more_row_counts_only_when_every_question_is_loaded() {
+        assert_eq!(needs_you_more_label(5, false), None);
+        assert_eq!(
+            needs_you_more_label(8, false).as_deref(),
+            Some("3 more in Inbox")
+        );
+        assert_eq!(
+            needs_you_more_label(5, true).as_deref(),
+            Some("More in Inbox")
+        );
+        assert_eq!(
+            needs_you_more_label(2, true).as_deref(),
+            Some("More in Inbox")
+        );
+    }
 }
