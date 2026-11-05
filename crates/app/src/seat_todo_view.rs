@@ -489,6 +489,85 @@ mod tests {
         window.simulate_event(KeyUpEvent { keystroke });
     }
 
+    fn assert_plan_updates_keep_collapsed(
+        view: &mut SeatTodoView,
+        data: &RuntimeProjectData,
+        project: hull_core::ProjectId,
+        old_target: SeatViewTarget,
+        current_target: SeatViewTarget,
+        cx: &mut Context<SeatTodoView>,
+    ) {
+        view.set_target(data.clone(), current_target, cx);
+        view.apply_projection(
+            old_target,
+            Ok(TodoPlan {
+                project,
+                seat: old_target.seat,
+                revision: 99,
+                items: Vec::new(),
+            }),
+            cx,
+        );
+        assert!(matches!(view.state, TodoPlanLoadState::Loading));
+
+        let mut plan = TodoPlan {
+            project,
+            seat: current_target.seat,
+            revision: 1,
+            items: vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Step".into(),
+                status: TodoStatus::Pending,
+                blocked_reason: None,
+            }],
+        };
+        view.apply_projection(current_target, Ok(plan.clone()), cx);
+        assert!(!view.expanded, "the first unblocked plan stays collapsed");
+
+        plan.revision += 1;
+        plan.items[0].title = "Updated step".into();
+        view.apply_projection(current_target, Ok(plan), cx);
+        assert!(
+            !view.expanded,
+            "a changed plan keeps the user's expansion state"
+        );
+
+        let blocked_target = SeatViewTarget {
+            project,
+            seat: hull_core::SeatId::new(),
+            epoch: 3,
+        };
+        view.set_target(data.clone(), blocked_target, cx);
+        let blocked_plan = TodoPlan {
+            project,
+            seat: blocked_target.seat,
+            revision: 1,
+            items: vec![
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Prepare request".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Wait for approval".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: Some("Waiting for lead confirmation".into()),
+                },
+            ],
+        };
+        view.apply_projection(blocked_target, Ok(blocked_plan.clone()), cx);
+        assert!(
+            !view.expanded,
+            "a blocked plan stays collapsed on its seat's first load"
+        );
+        assert_eq!(
+            plan_summary(&blocked_plan),
+            "1 of 2 done · Blocked: Wait for approval"
+        );
+    }
+
     #[gpui::test]
     fn blocked_seat_plan_starts_collapsed_and_ignores_old_projection(
         test_cx: &mut gpui::TestAppContext,
@@ -529,74 +608,13 @@ mod tests {
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.set_target(data.clone(), current_target, cx);
-                view.apply_projection(
+                assert_plan_updates_keep_collapsed(
+                    view,
+                    &data,
+                    project,
                     old_target,
-                    Ok(TodoPlan {
-                        project,
-                        seat: old_target.seat,
-                        revision: 99,
-                        items: Vec::new(),
-                    }),
+                    current_target,
                     cx,
-                );
-                assert!(matches!(view.state, TodoPlanLoadState::Loading));
-
-                let mut plan = TodoPlan {
-                    project,
-                    seat: current_target.seat,
-                    revision: 1,
-                    items: vec![TodoItem {
-                        id: hull_core::TodoItemId::new(),
-                        title: "Step".into(),
-                        status: TodoStatus::Pending,
-                        blocked_reason: None,
-                    }],
-                };
-                view.apply_projection(current_target, Ok(plan.clone()), cx);
-                assert!(!view.expanded, "the first unblocked plan stays collapsed");
-
-                plan.revision += 1;
-                plan.items[0].title = "Updated step".into();
-                view.apply_projection(current_target, Ok(plan), cx);
-                assert!(
-                    !view.expanded,
-                    "a changed plan keeps the user's expansion state"
-                );
-
-                let blocked_target = SeatViewTarget {
-                    project,
-                    seat: hull_core::SeatId::new(),
-                    epoch: 3,
-                };
-                view.set_target(data.clone(), blocked_target, cx);
-                let blocked_plan = TodoPlan {
-                    project,
-                    seat: blocked_target.seat,
-                    revision: 1,
-                    items: vec![
-                        TodoItem {
-                            id: hull_core::TodoItemId::new(),
-                            title: "Prepare request".into(),
-                            status: TodoStatus::Completed,
-                            blocked_reason: None,
-                        },
-                        TodoItem {
-                            id: hull_core::TodoItemId::new(),
-                            title: "Wait for approval".into(),
-                            status: TodoStatus::InProgress,
-                            blocked_reason: Some("Waiting for lead confirmation".into()),
-                        },
-                    ],
-                };
-                view.apply_projection(blocked_target, Ok(blocked_plan.clone()), cx);
-                assert!(
-                    !view.expanded,
-                    "a blocked plan stays collapsed on its seat's first load"
-                );
-                assert_eq!(
-                    plan_summary(&blocked_plan),
-                    "1 of 2 done · Blocked: Wait for approval"
                 );
             });
         });
