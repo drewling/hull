@@ -125,7 +125,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            if request.scope != context.scope {
+            if context.scope != request.scope {
                 return Err(StoreError::InvalidDecisionState);
             }
             crate::validate_scope_parents(&transaction, &request.scope)?;
@@ -165,7 +165,7 @@ impl Store {
             }
             super::super::routine::occurrence_run_transition(
                 &transaction,
-                context.scope.project(),
+                project,
                 input.run,
                 RunState::Interrupted,
                 Timestamp::now(),

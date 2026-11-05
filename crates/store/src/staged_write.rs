@@ -584,9 +584,10 @@ impl Store {
                 |row| row.get(0),
             )?;
             let context: RunContext = serde_json::from_str(&context_json)?;
-            let record_scope = context.scope;
-            if !is_queue_less_execution_task(&transaction, context.task)? {
-                validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            let task = context.task;
+            let record_scope = &context.scope;
+            if !is_queue_less_execution_task(&transaction, task)? {
+                validate_unblocked_pending_obligation(&transaction, task, fence.seat)?;
             }
             let undo_unavailable_round_id = match undo_unavailable_tool_round {
                 Some(tool_round) => {
@@ -622,7 +623,7 @@ impl Store {
             )?;
             append_event(
                 &transaction,
-                &record_scope,
+                record_scope,
                 AggregateId::Run(run),
                 1,
                 command_id,
@@ -801,8 +802,9 @@ impl Store {
         }
 
         let context = load_run_context(transaction, intent.run)?;
-        if !is_queue_less_execution_task(transaction, context.task)? {
-            validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+        let task = context.task;
+        if !is_queue_less_execution_task(transaction, task)? {
+            validate_unblocked_pending_obligation(transaction, task, fence.seat)?;
         }
 
         let stage_directory = stage_directory(root, true)?;
