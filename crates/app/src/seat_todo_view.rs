@@ -734,18 +734,27 @@ mod tests {
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
                 assert_refresh_preserves_collapse(view, project, target.seat);
+                view.apply_result(Err(ProjectLoadError::from(
+                    hull_runtime::RuntimeError::ShuttingDown,
+                )));
                 cx.notify();
             });
         });
 
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_focused_button(window, "Collapse work plan");
         window.simulate_keystrokes("tab");
-        assert_focused_button(window, "Refresh");
+        assert_focused_button(window, "Retry loading saved steps");
+        window.simulate_keystrokes("shift-tab");
+        assert_focused_button(window, "Collapse work plan");
+        window.simulate_keystrokes("tab");
+        assert_focused_button(window, "Retry loading saved steps");
         let generation_before_refresh = window.update(|_, cx| view.read(cx).load_generation);
         activate_button_key(window, "enter");
         window.update(|_, cx| {
             assert!(
                 view.read(cx).load_generation > generation_before_refresh,
-                "Enter on Refresh starts a new plan load"
+                "Enter on Retry starts a new plan load"
             );
         });
 
