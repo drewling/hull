@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    io::Read,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -10,7 +10,9 @@ use thiserror::Error;
 
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
-use hull_store::{ProjectMutationAfterImage, ProjectMutationCapture, StoreError};
+use hull_store::{
+    ProjectMutationCapture, StagedWriteBatchMember, StagedWriteBatchOutcome, StoreError,
+};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -61,6 +63,12 @@ pub(crate) struct PlannedFileChange {
     pub(crate) path: ProjectRelativePath,
     pub(crate) before: Option<Vec<u8>>,
     pub(crate) after: Option<Vec<u8>>,
+}
+
+struct StreamPlannedFileChange {
+    path: ProjectRelativePath,
+    before_hash: Option<ContentHash>,
+    after: Option<File>,
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -173,6 +181,7 @@ fn tool_outcome_message(outcome: ToolOutcome) -> String {
 }
 
 impl Runtime {
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn apply_project_patch(
         &self,
         project: ProjectId,
@@ -202,6 +211,7 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
+        let _admission = self.project_write_admission_gate(project).await;
         let captures = match self
             .capture_patch_snapshots(project, &root, context, &planned)
             .await
@@ -209,75 +219,124 @@ impl Runtime {
             Ok(captures) => captures,
             Err(error) => return patch_error("snapshot_failed", &error),
         };
-        let (planned, installed) = install_patch(&root, planned, cancellation).await;
-        if let Err(error) = installed {
-            if !is_unverified_patch_rollback(&error) {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-            }
-            return error;
-        }
-        if let Err(error) = self
-            .complete_patch_snapshots(project, context, &planned)
-            .await
-        {
-            let outcome = match rollback_async(&root, planned).await {
-                Ok(paths) if paths.is_empty() => patch_error("snapshot_failed", &error),
-                Ok(paths) => patch_error(
-                    "patch_rollback",
-                    &format!(
-                        "snapshot completion failed: {error}; rollback could not restore: {}",
-                        display_paths(&paths)
-                    ),
-                ),
-                Err(()) => patch_error(
-                    "patch_rollback",
-                    &format!("snapshot completion failed: {error}; rollback could not be verified"),
-                ),
-            };
-            if !is_unverified_patch_rollback(&outcome) {
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-            }
-            return outcome;
+        if cancellation.is_cancelled() {
+            self.discard_patch_captures(project, context, &captures)
+                .await;
+            return patch_error("cancelled", "patch was cancelled before installation");
         }
 
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("Applied patch to {} project files.", planned.len()),
-            }],
-        }
-    }
-
-    async fn complete_patch_snapshots(
-        &self,
-        project: ProjectId,
-        context: &ProjectMutationContext,
-        staged: &[PlannedFileChange],
-    ) -> Result<(), String> {
-        let after_images = staged
-            .iter()
-            .map(|item| ProjectMutationAfterImage {
-                path: item.path.clone(),
-                after_hash: item.after.as_deref().map(ContentHash::sha256),
+        let batch_id = hull_core::CommandId::from_uuid(call.id().as_uuid());
+        let planned_count = planned.len();
+        let members = planned
+            .into_iter()
+            .zip(&captures)
+            .map(|(change, captured)| StagedWriteBatchMember {
+                path: change.path,
+                expected_hash: change.before_hash,
+                after: change.after,
+                discard_snapshot_on_rollback: captured.capture.newly_captured,
+                undo_unavailable_on_install: false,
             })
             .collect::<Vec<_>>();
+        let prepare_root = root.clone();
         let run = context.run.run;
-        let seat = context.fence().seat;
         let tool_round = context.tool_round;
         let fence = context.fence();
-        self.store_call(move |store| {
-            store.complete_project_mutation_snapshots(
-                project,
-                run,
-                seat,
-                tool_round,
-                &after_images,
-                fence,
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())
+        let prepared = self
+            .store_call(move |store| {
+                store.prepare_staged_write_batch(
+                    batch_id,
+                    prepare_root,
+                    project,
+                    run,
+                    tool_round,
+                    members,
+                    fence,
+                )
+            })
+            .await;
+        if let Err(error) = prepared {
+            self.discard_patch_captures(project, context, &captures)
+                .await;
+            return patch_error("snapshot_failed", &error.to_string());
+        }
+        if cancellation.is_cancelled() {
+            let recovery_root = root.clone();
+            let recovery = self
+                .store_call(move |store| {
+                    store.reconcile_staged_write_batches_for_project(
+                        recovery_root,
+                        project,
+                        crate::DEFAULT_STARTUP_RECOVERY_LIMIT,
+                    )
+                })
+                .await;
+            return match recovery {
+                Ok(results) => match results
+                    .into_iter()
+                    .find(|result| result.command_id == batch_id)
+                    .map(|result| result.outcome)
+                {
+                    Some(StagedWriteBatchOutcome::RolledBack) => {
+                        patch_error("cancelled", "patch was cancelled before installation")
+                    }
+                    Some(StagedWriteBatchOutcome::Installed) => ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: format!("Applied patch to {planned_count} project files."),
+                        }],
+                    },
+                    Some(StagedWriteBatchOutcome::Conflict) | None => patch_error(
+                        "recovery_required",
+                        "patch cancellation requires project recovery before more files can change",
+                    ),
+                },
+                Err(_) => patch_error(
+                    "recovery_required",
+                    "patch cancellation requires project recovery before more files can change",
+                ),
+            };
+        }
+        let install_root = root.clone();
+        let fence = context.fence();
+        let installed = self
+            .store_call(move |store| {
+                store.install_staged_write_batch(install_root, batch_id, fence)
+            })
+            .await;
+        let result = match installed {
+            Ok(result) => result,
+            Err(error) => {
+                return patch_error(
+                    "recovery_required",
+                    &format!("patch installation requires project recovery: {error}"),
+                );
+            }
+        };
+        match result.outcome {
+            StagedWriteBatchOutcome::Installed => ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: format!("Applied patch to {planned_count} project files."),
+                }],
+            },
+            StagedWriteBatchOutcome::RolledBack => patch_error(
+                "patch_rolled_back",
+                "patch installation failed and Store restored every unchanged file",
+            ),
+            StagedWriteBatchOutcome::Conflict => patch_error(
+                "recovery_required",
+                &format!(
+                    "patch could not be fully rolled back safely; resolve project recovery before continuing: {}",
+                    result
+                        .members
+                        .iter()
+                        .filter_map(|member| member
+                            .conflict_reason
+                            .map(|reason| { format!("{} ({reason:?})", member.path) }))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+        }
     }
 
     async fn capture_patch_snapshots(
@@ -285,11 +344,11 @@ impl Runtime {
         project: ProjectId,
         root: &Path,
         context: &ProjectMutationContext,
-        changes: &[PlannedFileChange],
+        changes: &[StreamPlannedFileChange],
     ) -> Result<Vec<CapturedSnapshot>, String> {
         let mut captures = Vec::with_capacity(changes.len());
         for change in changes {
-            let expected_hash = change.before.as_deref().map(ContentHash::sha256);
+            let expected_hash = change.before_hash.clone();
             let path = change.path.clone();
             let capture_root = root.to_path_buf();
             let run = context.run.run;
@@ -377,10 +436,33 @@ impl Runtime {
 async fn validate_project_patch(
     root: PathBuf,
     patch: String,
-) -> Result<Vec<PlannedFileChange>, ToolOutcome> {
+) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
         let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
-        validate_patch(&patch, |path| read_project_file(&root, path))
+        plan_patch(
+            &patch,
+            |path| read_project_file(&root, path),
+            |path, before, after| {
+                let after = if let Some(bytes) = after {
+                    let mut spool =
+                        tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
+                    spool
+                        .write_all(&bytes)
+                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+                    spool
+                        .seek(SeekFrom::Start(0))
+                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+                    Some(spool)
+                } else {
+                    None
+                };
+                Ok(StreamPlannedFileChange {
+                    path,
+                    before_hash: before.as_deref().map(ContentHash::sha256),
+                    after,
+                })
+            },
+        )
     })
     .await
     {
@@ -416,25 +498,11 @@ async fn install_patch(
     }
 }
 
-async fn rollback_async(
-    root: &Path,
-    changes: Vec<PlannedFileChange>,
-) -> Result<Vec<ProjectRelativePath>, ()> {
-    let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || rollback(&root, &changes))
-        .await
-        .map_err(|_| ())
-}
-
 fn patch_error(code: &str, message: &str) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.to_owned(),
         message: message.to_owned(),
     }
-}
-
-fn is_unverified_patch_rollback(outcome: &ToolOutcome) -> bool {
-    matches!(outcome, ToolOutcome::Error { code, .. } if code == "patch_rollback")
 }
 
 fn display_paths(paths: &[ProjectRelativePath]) -> String {
@@ -447,10 +515,29 @@ fn display_paths(paths: &[ProjectRelativePath]) -> String {
 
 /// Parses V4A operations and validates every change against an immutable view of the files.
 /// Callers must not write anything until this function returns successfully.
+#[cfg(test)]
 pub(crate) fn validate_patch(
     patch_text: &str,
-    mut read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
 ) -> Result<Vec<PlannedFileChange>, ApplyPatchError> {
+    plan_patch(patch_text, read_file, |path, before, after| {
+        Ok(PlannedFileChange {
+            path,
+            before,
+            after,
+        })
+    })
+}
+
+fn plan_patch<T>(
+    patch_text: &str,
+    mut read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    mut keep_change: impl FnMut(
+        ProjectRelativePath,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    ) -> Result<T, ApplyPatchError>,
+) -> Result<Vec<T>, ApplyPatchError> {
     if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
         return Err(ApplyPatchError::PatchTooLarge);
     }
@@ -492,11 +579,7 @@ pub(crate) fn validate_patch(
         {
             return Err(ApplyPatchError::PatchTooLarge);
         }
-        changes.push(PlannedFileChange {
-            path,
-            before,
-            after,
-        });
+        changes.push(keep_change(path, before, after)?);
     }
     Ok(changes)
 }
