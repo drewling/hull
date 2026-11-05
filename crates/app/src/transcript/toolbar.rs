@@ -2,7 +2,7 @@
 
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{
-    Selectable, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
 };
 
