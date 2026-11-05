@@ -3,7 +3,7 @@ use std::{
     fs,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -251,6 +251,132 @@ async fn cancelling_a_running_hook_stops_its_process_group_and_records_unknown()
                 if matches!(result.outcome(), ToolOutcome::Unknown { .. }))
         })
     }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let marker = root.path().join("pre-tool-use-hook-started");
+    let command = format!("cat >/dev/null; touch '{}'; sleep 30", marker.display());
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({
+            "hooks": {
+                "PreToolUse": [{
+                    "matcher": "project.write_file",
+                    "hooks": [{"type": "command", "command": command}]
+                }]
+            }
+        }),
+    );
+
+    let arguments = serde_json::json!({
+        "path": "must-not-be-written.txt",
+        "content": "cancel before dispatch",
+        "expected_hash": null
+    });
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: Arc::new(AtomicBool::new(false)),
+            tool_name: "project.write_file",
+            arguments: arguments.clone(),
+            fragment: serde_json::to_string(&arguments).unwrap(),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    )
+    .await;
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .submit(generate_command(
+                    CommandId::new(),
+                    run,
+                    AttemptId::new(),
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    MessageId::new(),
+                    "Cancel while PreToolUse is running",
+                    Some(64),
+                ))
+                .await
+        })
+    };
+    timeout(Duration::from_secs(5), async {
+        while !marker.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("PreToolUse hook should start before cancellation");
+    runtime
+        .submit(RuntimeCommand::Cancel {
+            command_id: CommandId::new(),
+            run,
+        })
+        .await
+        .unwrap();
+    assert!(generation.await.unwrap().is_err());
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert!(!project_root.join("must-not-be-written.txt").exists());
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let cancelled_call = transcript
+        .iter()
+        .flat_map(Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "project.write_file" => Some(call.id()),
+            _ => None,
+        })
+        .expect("the provider's write-file call should remain in the transcript");
+    let result = transcript
+        .iter()
+        .flat_map(Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) if result.call_id() == cancelled_call => Some(result),
+            _ => None,
+        })
+        .expect("the cancelled tool call should have a paired result");
+    assert!(matches!(result.outcome(), ToolOutcome::Cancelled));
+    assert!(result.effect_id().is_none());
+
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            call,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Cancelled,
+            ..
+        } if call == cancelled_call
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::EffectIntent { call, .. } if call == cancelled_call
+    )));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
