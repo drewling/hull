@@ -10,7 +10,7 @@ use super::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub mod portable_source_write;
@@ -125,10 +125,10 @@ pub(super) fn hash_file_if_present(path: &Path) -> Result<Option<ContentHash>, S
     }
 }
 
-pub(super) fn ensure_stage_file(
+fn ensure_stage_file_from_reader(
     root: &Path,
     command_id: CommandId,
-    bytes: &[u8],
+    reader: &mut (impl Read + Seek),
     new_hash: &ContentHash,
     relative: &ProjectRelativePath,
 ) -> Result<(), StoreError> {
@@ -146,8 +146,19 @@ pub(super) fn ensure_stage_file(
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     let mut file = options.open(&stage)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let result = (|| {
+        reader.seek(SeekFrom::Start(0))?;
+        if copy_and_hash(reader, &mut file)? != *new_hash {
+            return Err(StoreError::StageFileConflict);
+        }
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        drop(file);
+        let _ = fs::remove_file(&stage);
+        return Err(error);
+    }
     File::open(directory)?.sync_all()?;
     Ok(())
 }
@@ -393,6 +404,36 @@ impl Store {
         bytes: &[u8],
         fence: OwnerFence,
     ) -> Result<FileWriteReceipt, StoreError> {
+        self.prepare_staged_write_from_reader(
+            command_id,
+            project_root,
+            project,
+            run,
+            path,
+            expected_hash,
+            Cursor::new(bytes),
+            fence,
+        )
+    }
+
+    /// Prepares a staged write from a seekable reader without collecting its contents in memory.
+    /// The reader is hashed before the durable intent is written and verified again when staged.
+    ///
+    /// # Errors
+    /// Returns the same authorization, validation, persistence, and filesystem errors as
+    /// [`Store::prepare_staged_write`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_staged_write_from_reader<R: Read + Seek>(
+        &self,
+        command_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        after: R,
+        fence: OwnerFence,
+    ) -> Result<FileWriteReceipt, StoreError> {
         self.prepare_staged_write_inner(
             command_id,
             project_root,
@@ -400,7 +441,7 @@ impl Store {
             run,
             path,
             expected_hash,
-            bytes,
+            after,
             fence,
             None,
             None,
@@ -427,6 +468,38 @@ impl Store {
         fence: OwnerFence,
         tool_round: u64,
     ) -> Result<FileWriteReceipt, StoreError> {
+        self.prepare_staged_write_for_mutation_round_from_reader(
+            command_id,
+            project_root,
+            project,
+            run,
+            path,
+            expected_hash,
+            Cursor::new(bytes),
+            fence,
+            tool_round,
+        )
+    }
+
+    /// Prepares a reader-backed staged write whose installation invalidates this mutation round's
+    /// undo snapshots when Store determines that a complete before-image was not retained.
+    ///
+    /// # Errors
+    /// Returns the same authorization, validation, persistence, and filesystem errors as
+    /// [`Store::prepare_staged_write_for_mutation_round`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_staged_write_for_mutation_round_from_reader<R: Read + Seek>(
+        &self,
+        command_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        after: R,
+        fence: OwnerFence,
+        tool_round: u64,
+    ) -> Result<FileWriteReceipt, StoreError> {
         self.prepare_staged_write_inner(
             command_id,
             project_root,
@@ -434,7 +507,7 @@ impl Store {
             run,
             path,
             expected_hash,
-            bytes,
+            after,
             fence,
             Some(tool_round),
             None,
@@ -446,7 +519,7 @@ impl Store {
         clippy::too_many_lines,
         reason = "Preparation must validate ownership, source revision, journal and staging in one transaction."
     )]
-    pub(super) fn prepare_staged_write_inner(
+    pub(super) fn prepare_staged_write_inner<R: Read + Seek>(
         &self,
         command_id: CommandId,
         project_root: impl AsRef<Path>,
@@ -454,14 +527,15 @@ impl Store {
         run: RunId,
         path: ProjectRelativePath,
         expected_hash: Option<ContentHash>,
-        bytes: &[u8],
+        mut after: R,
         fence: OwnerFence,
         undo_unavailable_tool_round: Option<u64>,
         source_seat: Option<SeatId>,
     ) -> Result<FileWriteReceipt, StoreError> {
         let root = canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
-        let new_hash = ContentHash::sha256(bytes);
+        let new_hash = hash_reader(&mut after)?;
+        after.seek(SeekFrom::Start(0))?;
         let payload_hash = payload_hash(
             "prepare_staged_write",
             &(
@@ -568,7 +642,13 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })?;
-        ensure_stage_file(&root, command_id, bytes, &receipt.new_hash, &receipt.path)?;
+        ensure_stage_file_from_reader(
+            &root,
+            command_id,
+            &mut after,
+            &receipt.new_hash,
+            &receipt.path,
+        )?;
         Ok(receipt)
     }
 
