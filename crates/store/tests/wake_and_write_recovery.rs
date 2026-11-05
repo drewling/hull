@@ -7,6 +7,7 @@ use hull_store::{
     WakeFailure, WakeState, WakeStopReason,
 };
 use rusqlite::Connection;
+use std::io::Cursor;
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -80,14 +81,14 @@ fn prepare_staged_write(
         .unwrap();
     let command = CommandId::new();
     store
-        .prepare_staged_write(
+        .prepare_staged_write_from_reader(
             command,
             root,
             project,
             run,
             ProjectRelativePath::new(path).unwrap(),
             None,
-            bytes,
+            Cursor::new(bytes),
             fence,
         )
         .unwrap();

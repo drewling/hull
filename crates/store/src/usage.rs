@@ -35,7 +35,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, usage.run)?;
-            if usage.scope != context.scope {
+            if context.scope != usage.scope {
                 return Err(StoreError::WrongOwner);
             }
             let attempt_row: Option<(String, String, i64)> = transaction
