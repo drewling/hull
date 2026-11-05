@@ -47,7 +47,7 @@ Each offscreen `shot` and `record` sample requests a repaint before reading the 
 
 Before either capture mode launches, `capture.sh` requires a valid Apple Development signature with identifier `com.hull.desktop.app`. Every capture launch also disables the OpenAI SIWC Keychain path, including scratch Runtime captures. Do not pass an override for `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN`.
 
-For **simulated New Work recording evidence**, set `HULL_VOICE_CAPTURE=recording` for an offscreen run with `--capture-fixture populated`. This capture-only composer reuses `ComposerPill`, disables its actions and voice button, and never starts Runtime, Store, provider, microphone or transcription work. The capture script requires an existing scratch `--data-dir`; fixture mode does not read or write it. Use the shared dev binary and put `SIMULATED` in the shot filename and PR evidence description.
+For **simulated New Work recording evidence**, set `HULL_VOICE_CAPTURE=recording` for an offscreen run with `--capture-fixture populated`. This capture-only composer reuses `ComposerPill`, uses inert handlers, and disables live voice recording. It never starts Runtime, accesses Store data, or invokes provider, microphone or transcription paths. The capture script requires an existing scratch `--data-dir`; fixture mode does not read or write Store data there. Use the shared dev binary and put `SIMULATED` in the shot filename and PR evidence description.
 
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
