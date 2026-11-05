@@ -563,9 +563,16 @@ fn needs_you_sidebar_section(
                         .pl(px(spacing::XL + spacing::XS / 2.))
                         .pr(px(spacing::XL + spacing::XS / 2.))
                         .justify_start()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .label(label)
+                        .accessibility_label(label.clone())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(label),
+                        )
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
                                 shell.enter_project_inbox(project, window, cx);
