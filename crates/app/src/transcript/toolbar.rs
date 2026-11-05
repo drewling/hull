@@ -113,14 +113,14 @@ impl TranscriptView {
         if internal_event_count > 0 {
             toolbar = toolbar.child(
                 Button::new("transcript-toggle-internal-events")
-                    .label(if self.show_internal_events {
+                    .label(if self.internal_event_visibility.is_visible() {
                         "System/hook events".to_owned()
                     } else {
                         format!("System/hook events ({internal_event_count})")
                     })
                     .accessibility_label(format!(
                         "{} system and hook events",
-                        if self.show_internal_events {
+                        if self.internal_event_visibility.is_visible() {
                             "Hide"
                         } else {
                             "Show"
@@ -128,14 +128,14 @@ impl TranscriptView {
                     ))
                     .small()
                     .ghost()
-                    .selected(self.show_internal_events)
-                    .tooltip(if self.show_internal_events {
+                    .selected(self.internal_event_visibility.is_visible())
+                    .tooltip(if self.internal_event_visibility.is_visible() {
                         "Hide system and hook events"
                     } else {
                         "Show system and hook events"
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_internal_events = !this.show_internal_events;
+                        this.internal_event_visibility.toggle();
                         cx.notify();
                     })),
             );

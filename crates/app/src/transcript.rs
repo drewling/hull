@@ -66,7 +66,7 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     expanded_tool_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
-    show_internal_events: bool,
+    internal_event_visibility: InternalEventVisibility,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -101,6 +101,26 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum InternalEventVisibility {
+    #[default]
+    Hidden,
+    Visible,
+}
+
+impl InternalEventVisibility {
+    fn is_visible(self) -> bool {
+        self == Self::Visible
+    }
+
+    fn toggle(&mut self) {
+        *self = match self {
+            Self::Hidden => Self::Visible,
+            Self::Visible => Self::Hidden,
+        };
+    }
 }
 
 #[derive(Clone)]
@@ -362,7 +382,7 @@ impl TranscriptView {
             code_scroll_controls: HashMap::new(),
             expanded_tool_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
-            show_internal_events: false,
+            internal_event_visibility: InternalEventVisibility::Hidden,
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -418,7 +438,7 @@ impl TranscriptView {
         self.code_scroll_controls.clear();
         self.expanded_tool_details.clear();
         self.expanded_tool_calls.clear();
-        self.show_internal_events = false;
+        self.internal_event_visibility = InternalEventVisibility::Hidden;
         self.data = data;
         self.target = target;
         self.seat_name = seat.display_name;
@@ -1534,7 +1554,7 @@ impl TranscriptView {
         let code_scroll_controls = self.code_scroll_controls.clone();
         let expanded_tool_details = self.expanded_tool_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
-        let show_internal_events = self.show_internal_events;
+        let show_internal_events = self.internal_event_visibility.is_visible();
         let tool_pairs = transcript_tool_pairs(&rows);
         let mut content = div()
             .flex_1()
@@ -1970,17 +1990,7 @@ fn render_tool_call_card(
         .results
         .get(&(message_key.run(), call.id()));
     let (tool_name, host_name) = tool_name_display(call.name());
-    let (status, status_color) = match result.map(ToolResult::outcome) {
-        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.status_running),
-        Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
-            ("Unavailable", theme.status_error)
-        }
-        Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
-        Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
-        Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
-        None => ("Running", theme.status_waiting),
-    };
+    let (status, status_color) = tool_call_status(result, theme);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -2066,6 +2076,20 @@ fn render_tool_call_card(
     card
 }
 
+fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str, gpui::Rgba) {
+    match result.map(ToolResult::outcome) {
+        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.status_running),
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
+            ("Unavailable", theme.status_error)
+        }
+        Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
+        Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
+        Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
+        None => ("Running", theme.status_waiting),
+    }
+}
+
 fn render_tool_detail_section(label: &str, text: &str, theme: &Theme) -> gpui::Div {
     let content = div()
         .w_full()
@@ -2102,12 +2126,16 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     }
     match result.outcome() {
         hull_core::ToolOutcome::Success { content } => {
-            let mut parts = Vec::new();
-            append_content(&mut parts, content);
-            if parts.is_empty() {
-                "Completed without output".to_owned()
+            if let Some(research_result) = research_result_from_content(content) {
+                research_result.copy_text()
             } else {
-                parts.join("\n")
+                let mut parts = Vec::new();
+                append_content(&mut parts, content);
+                if parts.is_empty() {
+                    "Completed without output".to_owned()
+                } else {
+                    parts.join("\n")
+                }
             }
         }
         hull_core::ToolOutcome::Error { code, message } => {
@@ -2132,7 +2160,7 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
         return None;
     }
     let mut bytes = Vec::with_capacity(encoded.len() / 2);
-    for pair in encoded.as_bytes().chunks_exact(2) {
+    for pair in encoded.as_bytes().as_chunks::<2>().0 {
         let pair = std::str::from_utf8(pair).ok()?;
         bytes.push(u8::from_str_radix(pair, 16).ok()?);
     }
@@ -3157,7 +3185,8 @@ pub(crate) mod tests {
         inbox_question_result_for_message, is_internal_transcript_event, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
-        tool_name_display, transcript_blocks_without_repeated_hook_configuration_diagnostics,
+        tool_name_display, tool_result_details_text,
+        transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_message_without_paired_results, transcript_segments,
         transcript_tool_pairs, transcript_truncation_notice,
     };
@@ -3166,6 +3195,7 @@ pub(crate) mod tests {
         ToolOutcome, ToolResult,
     };
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
+    use std::fmt::Write as _;
 
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
@@ -3463,7 +3493,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn persisted_tool_result_message_uses_the_safe_research_projection() {
+    fn persisted_and_expanded_tool_results_use_the_safe_research_projection() {
         let message = Message::new(
             MessageId::new(),
             Role::Tool,
@@ -3485,6 +3515,15 @@ pub(crate) mod tests {
         let copied = message_text(&message);
         assert!(copied.contains("https://example.com"));
         assert!(!copied.contains("private"));
+
+        let ContentBlock::ToolResult(result) = &message.content()[0] else {
+            panic!("test message contains a tool result");
+        };
+        let expanded_details = tool_result_details_text(Some(result));
+        assert!(expanded_details.contains("Web search · 1 result"));
+        assert!(expanded_details.contains("https://example.com"));
+        assert!(!expanded_details.contains("private"));
+        assert!(!expanded_details.contains("token=secret"));
     }
 
     #[test]
@@ -3727,13 +3766,11 @@ pub(crate) mod tests {
                 text: "session metadata".to_owned(),
             }],
         );
-        let hook_name = format!(
-            "hull_{}",
-            "hull_hook.UserPromptSubmit"
-                .bytes()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        );
+        let mut encoded_hook_name = String::new();
+        for byte in "hull_hook.UserPromptSubmit".bytes() {
+            let _ = write!(&mut encoded_hook_name, "{byte:02x}");
+        }
+        let hook_name = format!("hull_{encoded_hook_name}");
         let hook = Message::new(
             MessageId::new(),
             Role::Assistant,
