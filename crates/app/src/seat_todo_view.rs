@@ -123,10 +123,7 @@ impl SeatTodoView {
         self.state = match result {
             Ok(plan) => {
                 if !self.has_completed_initial_load {
-                    self.expanded = self
-                        .initial_expansion_override
-                        .take()
-                        .unwrap_or_else(|| plan_has_blocked_step(&plan));
+                    self.expanded = self.initial_expansion_override.take().unwrap_or(false);
                     self.has_completed_initial_load = true;
                 }
                 TodoPlanLoadState::Ready(plan)
@@ -366,14 +363,29 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let mut summary = format!("{completed} of {} done", plan.items.len());
-    if plan_has_blocked_step(plan) {
-        summary.push_str(" · Blocked");
+    let current_step = plan
+        .items
+        .iter()
+        .find(|item| item.blocked_reason.is_some())
+        .or_else(|| {
+            plan.items
+                .iter()
+                .find(|item| item.status == TodoStatus::InProgress)
+        })
+        .or_else(|| {
+            plan.items
+                .iter()
+                .find(|item| item.status == TodoStatus::Pending)
+        });
+    if let Some(item) = current_step {
+        if item.blocked_reason.is_some() {
+            summary.push_str(" · Blocked: ");
+        } else {
+            summary.push_str(" · ");
+        }
+        summary.push_str(&item.title);
     }
     summary
-}
-
-fn plan_has_blocked_step(plan: &TodoPlan) -> bool {
-    plan.items.iter().any(|item| item.blocked_reason.is_some())
 }
 
 fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
@@ -478,7 +490,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn old_seat_plan_projection_is_ignored_after_target_switch(test_cx: &mut gpui::TestAppContext) {
+    fn blocked_seat_plan_starts_collapsed_and_ignores_old_projection(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
         let root = tempfile::tempdir().expect("test data directory");
         let executor = tokio::runtime::Builder::new_current_thread()
@@ -560,17 +574,29 @@ mod tests {
                     project,
                     seat: blocked_target.seat,
                     revision: 1,
-                    items: vec![TodoItem {
-                        id: hull_core::TodoItemId::new(),
-                        title: "Blocked step".into(),
-                        status: TodoStatus::InProgress,
-                        blocked_reason: Some("Needs input".into()),
-                    }],
+                    items: vec![
+                        TodoItem {
+                            id: hull_core::TodoItemId::new(),
+                            title: "Prepare request".into(),
+                            status: TodoStatus::Completed,
+                            blocked_reason: None,
+                        },
+                        TodoItem {
+                            id: hull_core::TodoItemId::new(),
+                            title: "Wait for approval".into(),
+                            status: TodoStatus::InProgress,
+                            blocked_reason: Some("Waiting for lead confirmation".into()),
+                        },
+                    ],
                 };
                 view.apply_projection(blocked_target, Ok(blocked_plan.clone()), cx);
                 assert!(
-                    view.expanded,
-                    "a blocked plan auto-expands on its seat's first load"
+                    !view.expanded,
+                    "a blocked plan stays collapsed on its seat's first load"
+                );
+                assert_eq!(
+                    plan_summary(&blocked_plan),
+                    "1 of 2 done · Blocked: Wait for approval"
                 );
             });
         });
@@ -774,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_summary_keeps_progress_label_compact() {
+    fn plan_summary_surfaces_the_current_or_blocked_step() {
         let plan = TodoPlan {
             project: hull_core::ProjectId::new(),
             seat: hull_core::SeatId::new(),
@@ -789,17 +815,20 @@ mod tests {
                 TodoItem {
                     id: hull_core::TodoItemId::new(),
                     title: "Next step".into(),
-                    status: TodoStatus::Pending,
+                    status: TodoStatus::InProgress,
                     blocked_reason: None,
                 },
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done");
+        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
 
         let mut blocked_plan = plan;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
-        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Blocked");
+        assert_eq!(
+            plan_summary(&blocked_plan),
+            "1 of 2 done · Blocked: Next step"
+        );
     }
 
     #[test]
