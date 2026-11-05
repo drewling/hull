@@ -1157,12 +1157,6 @@ impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
-        let input_focused = self
-            .props
-            .editor
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
         let voice_busy = self.voice_state.is_busy();
         #[cfg(debug_assertions)]
         let voice_busy = voice_busy || crate::voice_controls::capture_fixture_busy();
@@ -1173,11 +1167,13 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
-        let composer_focus_active = input_focused
-            && !self.props.sending
-            && !voice_busy
-            && self.handlers.send.is_some()
-            && self.props.send_disabled_reason.is_none();
+        let composer_focus_active = composer_focus_border_active(
+            &self.props,
+            self.handlers.send.is_some(),
+            voice_busy,
+            window,
+            cx,
+        );
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
@@ -1268,6 +1264,20 @@ impl RenderOnce for ComposerPill {
             self.handlers.capture_key_down,
         )
     }
+}
+
+fn composer_focus_border_active(
+    props: &ComposerPillProps,
+    has_send_handler: bool,
+    voice_busy: bool,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    props.editor.read(cx).focus_handle(cx).is_focused(window)
+        && !props.sending
+        && !voice_busy
+        && has_send_handler
+        && props.send_disabled_reason.is_none()
 }
 
 #[cfg(test)]
