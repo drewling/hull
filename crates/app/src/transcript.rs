@@ -149,6 +149,28 @@ fn transcript_hook_call_ids(rows: &[TranscriptRow]) -> HashSet<ToolCallId> {
         .collect()
 }
 
+fn is_duplicate_compaction_divider(rows: &[TranscriptRow], index: usize) -> bool {
+    let Some(current) = rows.get(index) else {
+        return false;
+    };
+    let TranscriptRowKind::Block(current_block) = &current.kind else {
+        return false;
+    };
+    let Some(covered_up_to) = current_block.message.covered_up_to() else {
+        return false;
+    };
+    let Some(previous) = index.checked_sub(1).and_then(|previous| rows.get(previous)) else {
+        return false;
+    };
+    let TranscriptRowKind::Block(previous_block) = &previous.kind else {
+        return false;
+    };
+
+    previous.run == current.run
+        && previous_block.message.covered_up_to() == Some(covered_up_to)
+        && previous_block.committed_at == current_block.committed_at
+}
+
 #[derive(Default)]
 struct TranscriptToolPairs {
     results: HashMap<(RunId, ToolCallId), ToolResult>,
@@ -1649,6 +1671,7 @@ impl TranscriptView {
                                             },
                                             (*index + 1) as u64,
                                             None,
+                                            true,
                                             &render_context,
                                         )
                                         .into_any()
@@ -1661,6 +1684,7 @@ impl TranscriptView {
                                         },
                                         block.sequence,
                                         block.committed_at,
+                                        !is_duplicate_compaction_divider(&rows, index),
                                         &render_context,
                                     )
                                     .into_any(),
@@ -1875,6 +1899,7 @@ fn render_message_row(
     key: TranscriptMessageKey,
     display_sequence: u64,
     committed_at: Option<hull_core::Timestamp>,
+    show_compaction_divider: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let Some(message) =
@@ -1894,6 +1919,7 @@ fn render_message_row(
         key,
         display_sequence,
         committed_at,
+        show_compaction_divider,
         render_context,
     )
 }
@@ -1903,6 +1929,7 @@ fn render_plain_message_row(
     key: TranscriptMessageKey,
     display_sequence: u64,
     committed_at: Option<hull_core::Timestamp>,
+    show_compaction_divider: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
@@ -1916,6 +1943,7 @@ fn render_plain_message_row(
             committed_at,
             compaction_summary_display_text(message, expanded),
             expanded,
+            show_compaction_divider,
             render_context,
         );
     }
@@ -1996,12 +2024,18 @@ fn render_compaction_summary_row(
     committed_at: Option<hull_core::Timestamp>,
     summary: Option<String>,
     expanded: bool,
+    show_divider: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
     let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
     let toggle = Button::new(id.clone())
         .debug_selector(move || id.clone())
+        .icon(if expanded {
+            gpui_component::IconName::ChevronDown
+        } else {
+            gpui_component::IconName::ChevronRight
+        })
         .label(if expanded {
             "Hide summary"
         } else {
@@ -2012,7 +2046,7 @@ fn render_compaction_summary_row(
         } else {
             "Show compaction summary"
         })
-        .small()
+        .xsmall()
         .ghost()
         .toggled(expanded)
         .selected(expanded)
@@ -2040,12 +2074,14 @@ fn render_compaction_summary_row(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM))
-        .child(render_compaction_divider(
+        .py(px(crate::theme::spacing::SM));
+    if show_divider {
+        row = row.child(render_compaction_divider(
             compaction_divider_text(committed_at),
             theme,
-        ))
-        .child(div().w_full().flex().items_center().child(toggle));
+        ));
+    }
+    row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
         row = row.child(render_message_content(
             key,
@@ -2151,6 +2187,7 @@ fn render_tool_call_row(
             key,
             display_sequence,
             None,
+            true,
             render_context,
         ));
     }
@@ -3538,10 +3575,10 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS,
-        MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
-        TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
-        apply_activity_attempt_change, compaction_divider_text, compaction_summary_display_text,
-        decode_provider_tool_name, hook_tool_result_details_text,
+        MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent,
+        TranscriptRow, TranscriptRowKind, TranscriptSegment, TranscriptView,
+        append_provisional_output, apply_activity_attempt_change, compaction_divider_text,
+        compaction_summary_display_text, decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, merge_run_descriptor, message_text,
         research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
         should_show_active_run_waiting, tool_call_card_name, tool_denial_message,
@@ -3608,6 +3645,39 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(compaction_divider_text(None), "Context compacted");
+    }
+
+    #[test]
+    fn adjacent_duplicate_compaction_divider_keeps_both_summary_texts() {
+        let run = RunId::new();
+        let covered_up_to = MessageId::new();
+        let make_summary_row = |sequence| {
+            let mut block = transcript_block(sequence, "Earlier conversation summary");
+            block.message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Earlier conversation summary".to_owned(),
+                }],
+            )
+            .with_covered_up_to(covered_up_to);
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(block),
+            }
+        };
+        let rows = vec![make_summary_row(1), make_summary_row(2)];
+
+        assert!(!is_duplicate_compaction_divider(&rows, 0));
+        assert!(is_duplicate_compaction_divider(&rows, 1));
+        assert_eq!(
+            compaction_summary_display_text(rows[0].message(), true),
+            Some("Earlier conversation summary".to_owned())
+        );
+        assert_eq!(
+            compaction_summary_display_text(rows[1].message(), true),
+            Some("Earlier conversation summary".to_owned())
+        );
     }
 
     #[test]
