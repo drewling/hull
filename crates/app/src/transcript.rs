@@ -2522,7 +2522,9 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
 }
 
 fn tool_call_card_name(name: &str) -> (String, Option<String>) {
-    if name.starts_with("hull_hook.") {
+    if name == "hull_hook.PreToolUse" {
+        ("PreToolUse".to_owned(), None)
+    } else if name.starts_with("hull_hook.") {
         ("Result".to_owned(), None)
     } else {
         tool_name_display(name)
@@ -3966,7 +3968,7 @@ pub(crate) mod tests {
         assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
         assert_eq!(
             tool_call_card_name("hull_hook.PreToolUse"),
-            ("Result".to_owned(), None)
+            ("PreToolUse".to_owned(), None)
         );
         assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
 
