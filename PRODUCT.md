@@ -10,7 +10,7 @@ Native macOS desktop first. Fully Rust application and harness, no web shell. Na
 
 ## Users and purpose
 
-The owner wants to run coordinated teams of AI agents without reconstructing work across terminals. Hull combines the harness, team coordination, project work, every-seat visibility and human takeover in one fast, lightweight application. The primary communication path is through one advisor-facing decision inbox, with origin and project context retained.
+The owner wants to run coordinated teams of AI agents without reconstructing work across terminals. Hull combines the harness, team coordination, project work, every-seat visibility and human takeover in one fast, lightweight application. The primary communication path is the main Hull chat: the Hull lead acts as the owner's PM across every project, with the operator as its sidekick for staffing and repairs. It passes instructions to project leads and seats and brings results back. Project leads and seats can also be talked to directly. Questions that need the owner land in one decision inbox, with origin and project context retained.
 
 ## Product principles
 
