@@ -112,6 +112,10 @@ impl Runtime {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep hook execution, cancellation checks, and pre-dispatch decisions in order."
+    )]
     pub(super) async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
