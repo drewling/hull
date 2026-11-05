@@ -366,6 +366,23 @@ impl AppShell {
                 });
             }
         });
+        if !capture_mode {
+            let shell = cx.entity().downgrade();
+            let window_handle = window.window_handle();
+            cx.on_system_notification_response(move |response, cx| {
+                let Some((project, decision)) =
+                    project_events::parse_decision_notification_tag(&response.tag)
+                else {
+                    return;
+                };
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.open_notified_decision(project, decision, window, cx);
+                    });
+                });
+            });
+        }
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
