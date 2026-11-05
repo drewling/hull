@@ -1054,7 +1054,7 @@ async fn assert_worker_lookup_denied(
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_denied_result.load(Ordering::SeqCst));
     let roster = runtime.project_roster(project, 20).await.unwrap();
-    assert!(roster.pods.is_empty());
+    assert_eq!(roster.pods, Vec::new());
     assert_eq!(roster.seats.len(), 2);
     assert!(roster.seats.iter().any(|seat| seat.id == lead));
     assert!(roster.seats.iter().any(|seat| seat.id == worker));
