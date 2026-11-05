@@ -122,7 +122,10 @@ pub use project_definition::{
     PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::CreateProjectLeadWorkInput;
+pub use project_lead_work::{
+    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
+    host_delegation_request_is_explicit,
+};
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
