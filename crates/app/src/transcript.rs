@@ -2379,16 +2379,52 @@ fn tool_file_card_details(
             _ => None,
         })
     };
-    let preview = content.filter(|text| !text.trim().is_empty()).map(|text| {
-        let lines = text.lines().count();
-        let line_label = if lines == 1 { "line" } else { "lines" };
-        bounded_text(
-            &format!("{path}, {lines} {line_label}"),
-            MAX_TOOL_CARD_PREVIEW_CHARS,
-        )
-    });
+    let preview = content
+        .filter(|text| !text.trim().is_empty())
+        .and_then(|text| {
+            let lines = if is_write {
+                Some(text.lines().count())
+            } else {
+                read_file_preview_line_count(text)
+            }?;
+            let line_label = if lines == 1 { "line" } else { "lines" };
+            Some(bounded_text(
+                &format!("{lines} {line_label}"),
+                MAX_TOOL_CARD_PREVIEW_CHARS,
+            ))
+        });
 
     Some(ToolFileCardDetails { title, preview })
+}
+
+fn read_file_preview_line_count(text: &str) -> Option<usize> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Some(text.lines().count());
+    };
+    let Some(object) = value.as_object() else {
+        return Some(text.lines().count());
+    };
+    if object
+        .get("consistency")
+        .and_then(serde_json::Value::as_str)
+        != Some("observed_content_not_atomic_snapshot")
+    {
+        return Some(text.lines().count());
+    }
+
+    let complete = object
+        .get("complete")
+        .and_then(serde_json::Value::as_bool)?;
+    let has_more = object
+        .get("has_more")
+        .and_then(serde_json::Value::as_bool)?;
+    if !complete || has_more {
+        return None;
+    }
+    object
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .map(|page_text| page_text.lines().count())
 }
 
 fn tool_name_display(name: &str) -> (String, Option<String>) {
@@ -3722,7 +3758,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn file_tool_card_preview_shows_only_bounded_path_and_line_count() {
+    fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
         let read_id = ToolCallId::new();
         let read = ToolCall::new(
             read_id,
@@ -3742,7 +3778,7 @@ pub(crate) mod tests {
         let details = tool_file_card_details(&read, Some(&read_result))
             .expect("read_file is an allowlisted file tool");
         assert_eq!(details.title, "Read notes/todo.txt");
-        assert_eq!(details.preview.as_deref(), Some("notes/todo.txt, 3 lines"));
+        assert_eq!(details.preview.as_deref(), Some("3 lines"));
         assert!(
             !details
                 .preview
@@ -3774,7 +3810,7 @@ pub(crate) mod tests {
         let details = tool_file_card_details(&write, Some(&write_result))
             .expect("write_file is an allowlisted file tool");
         assert_eq!(details.title, "Wrote todo.txt");
-        assert_eq!(details.preview.as_deref(), Some("todo.txt, 2 lines"));
+        assert_eq!(details.preview.as_deref(), Some("2 lines"));
         assert!(
             !details
                 .preview
@@ -3782,6 +3818,58 @@ pub(crate) mod tests {
                 .unwrap_or_default()
                 .contains("WRITE_SECRET_MARKER")
         );
+    }
+
+    #[test]
+    fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count() {
+        let call_id = ToolCallId::new();
+        let call = ToolCall::new(
+            call_id,
+            "project.read_file",
+            serde_json::json!({"path":"large.txt"}),
+        )
+        .expect("valid file tool call");
+        let result_for_page = |text: String| {
+            ToolResult::new(
+                call_id,
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text { text }],
+                },
+            )
+        };
+        let page = |page_text: &str, offset: usize, complete: bool, has_more: bool| {
+            let end_offset = offset + page_text.len();
+            let total_bytes = if has_more { 1_048_577 } else { end_offset };
+            serde_json::json!({
+                "text": page_text,
+                "version": "observed-version",
+                "offset": offset,
+                "end_offset": end_offset,
+                "total_bytes": total_bytes,
+                "next_offset": if has_more { Some(end_offset) } else { None },
+                "has_more": has_more,
+                "complete": complete,
+                "edit_receipt": false,
+                "consistency": "observed_content_not_atomic_snapshot"
+            })
+            .to_string()
+        };
+
+        let complete = result_for_page(page("first\nsecond\nthird", 0, true, false));
+        let complete_details = tool_file_card_details(&call, Some(&complete))
+            .expect("read_file is an allowlisted file tool");
+        assert_eq!(complete_details.preview.as_deref(), Some("3 lines"));
+
+        let partial = result_for_page(page("first\nsecond", 0, false, true));
+        let partial_details = tool_file_card_details(&call, Some(&partial))
+            .expect("read_file is an allowlisted file tool");
+        assert_eq!(partial_details.preview, None);
+
+        let last_partial = result_for_page(page("second\nthird", 65_536, false, false));
+        let last_partial_details = tool_file_card_details(&call, Some(&last_partial))
+            .expect("read_file is an allowlisted file tool");
+        assert_eq!(last_partial_details.preview, None);
     }
 
     #[test]
