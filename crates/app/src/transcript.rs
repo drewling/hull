@@ -1442,9 +1442,6 @@ impl TranscriptView {
         if matches!(self.older_run_load_state, OlderRunLoadState::Loading(_)) {
             return Some("Loading older transcript".to_owned());
         }
-        if self.current_page_state().is_loading() && self.rows.is_empty() {
-            return Some("Loading transcript".to_owned());
-        }
         if self.rows.is_empty() {
             return None;
         }
