@@ -131,6 +131,12 @@ struct HeldDeliveryReviewState {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeldDeliveryAction {
+    Sending(HeldDeliveryId),
+    Discarding(HeldDeliveryId),
+}
+
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
     refresh_project_home: Option<Listener>,
@@ -146,9 +152,8 @@ pub(crate) struct SeatView {
     control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
     held_delivery: Option<HeldSeatMessage>,
-    held_submission_busy: bool,
     held_delivery_review: HeldDeliveryReviewState,
-    held_delivery_action_busy: Option<HeldDeliveryId>,
+    held_delivery_action_busy: Option<HeldDeliveryAction>,
     held_delivery_action_error: Option<String>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
@@ -400,7 +405,6 @@ impl SeatView {
             control_task: None,
             message_task: None,
             held_delivery: None,
-            held_submission_busy: false,
             held_delivery_review: HeldDeliveryReviewState::default(),
             held_delivery_action_busy: None,
             held_delivery_action_error: None,
@@ -491,7 +495,6 @@ impl SeatView {
             self.control_task = None;
             self.message_task = None;
             self.held_delivery = None;
-            self.held_submission_busy = false;
             self.held_delivery_review.items.clear();
             self.held_delivery_review.loading = false;
             self.held_delivery_review.error = None;
@@ -1125,8 +1128,7 @@ impl SeatView {
         revision: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.held_submission_busy
-            || self.held_delivery_action_busy.is_some()
+        if self.held_delivery_action_busy.is_some()
             || self.control != ControlPresentation::Observing
             || unknown_run_blocks_send(&self.seat.current_run)
         {
@@ -1147,16 +1149,19 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         let window_handle = self.window_handle;
-        self.held_submission_busy = true;
+        self.held_delivery_action_busy = Some(HeldDeliveryAction::Sending(delivery));
         self.composer_error = None;
         self.message_task = Some(cx.spawn(async move |this, cx| {
             let result = data.submit_held_seat_message(held).await;
             let _ = window_handle.update(cx, |_, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    if this.target != target {
+                    if this.target != target
+                        || this.held_delivery_action_busy
+                            != Some(HeldDeliveryAction::Sending(delivery))
+                    {
                         return;
                     }
-                    this.held_submission_busy = false;
+                    this.held_delivery_action_busy = None;
                     match result {
                         Ok(started) => {
                             this.held_delivery = None;
@@ -1197,8 +1202,7 @@ impl SeatView {
     }
 
     fn discard_held_delivery(&mut self, record: HeldDeliveryRecord, cx: &mut Context<Self>) {
-        if self.held_submission_busy
-            || self.held_delivery_action_busy.is_some()
+        if self.held_delivery_action_busy.is_some()
             || record.project != self.target.project
             || record.seat != self.target.seat
         {
@@ -1207,13 +1211,16 @@ impl SeatView {
         let target = self.target;
         let delivery = record.id;
         let data = self.data.clone();
-        self.held_delivery_action_busy = Some(delivery);
+        self.held_delivery_action_busy = Some(HeldDeliveryAction::Discarding(delivery));
         self.held_delivery_action_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data.discard_held_delivery(record).await;
             let _ = this.update(cx, |this, cx| {
-                if this.target != target || this.held_delivery_action_busy != Some(delivery) {
+                if this.target != target
+                    || this.held_delivery_action_busy
+                        != Some(HeldDeliveryAction::Discarding(delivery))
+                {
                     return;
                 }
                 this.held_delivery_action_busy = None;
@@ -2331,7 +2338,7 @@ mod tests {
             view.submit_held_delivery(delivery, held_record.revision, cx);
         });
         test_cx
-            .condition(&view, |view, _| !view.held_submission_busy)
+            .condition(&view, |view, _| view.held_delivery.is_none())
             .await;
         test_cx.update(|_, cx| {
             let view = view.read(cx);

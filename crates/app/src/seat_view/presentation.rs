@@ -404,8 +404,10 @@ impl SeatView {
                 && held.seat == record.seat
                 && held.revision == record.revision
         });
-        let send_busy = self.held_submission_busy && matching_context;
-        let actions_busy = self.held_submission_busy || self.held_delivery_action_busy.is_some();
+        let send_busy = self.held_delivery_action_busy
+            == Some(super::HeldDeliveryAction::Sending(delivery))
+            && matching_context;
+        let actions_busy = self.held_delivery_action_busy.is_some();
         let send_tooltip = if self.control != ControlPresentation::Observing {
             "Hand back before sending this message"
         } else if super::unknown_run_blocks_send(&self.seat.current_run) {
@@ -442,11 +444,15 @@ impl SeatView {
 
         actions = actions.child(
             Button::new(format!("seat-held-discard-{delivery}"))
-                .label(if self.held_delivery_action_busy == Some(delivery) {
-                    "Discarding…"
-                } else {
-                    "Discard"
-                })
+                .label(
+                    if self.held_delivery_action_busy
+                        == Some(super::HeldDeliveryAction::Discarding(delivery))
+                    {
+                        "Discarding…"
+                    } else {
+                        "Discard"
+                    },
+                )
                 .small()
                 .ghost()
                 .disabled(actions_busy)
