@@ -660,12 +660,12 @@ impl ComposerPill {
     ) -> gpui::AnyElement {
         let id = format!("{}.send", self.props.id_prefix);
         let send_fill = if presentation.send_disabled {
-            theme.selected
+            theme.disabled_surface
         } else {
             theme.accent
         };
         let send_text = if presentation.send_disabled {
-            theme.text_muted
+            theme.disabled_text
         } else {
             theme.on_accent
         };
