@@ -9,9 +9,9 @@ use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
-    DecisionOutboxPage, ReviewLinkActivation,
+    DecisionOutboxPage,
 };
-use hull_runtime::{DecisionReadContext, RuntimeError};
+use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 use std::collections::HashSet;
 
 #[derive(Debug)]
