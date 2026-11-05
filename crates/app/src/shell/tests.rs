@@ -770,7 +770,7 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::runtime_data::RuntimeProjectData;
-    use hull_core::{CommandId, DecisionId, ProjectId};
+    use hull_core::{CommandId, DecisionId, ProjectId, ReviewLink};
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
@@ -833,6 +833,10 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
 
     window.update(|window, cx| window.draw(cx).clear(cx));
     let decision = DecisionId::new();
+    let link = ReviewLink::Url {
+        label: "Review issue".into(),
+        target: "https://example.test/after-navigation".into(),
+    };
     let request_id = window.update(|_, cx| {
         let inbox = harness
             .read(cx)
@@ -842,7 +846,7 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
             .clone()
             .expect("mounted inbox");
         inbox.update(cx, |inbox, _| {
-            inbox.seed_review_link_activation_for_test(decision)
+            inbox.seed_review_link_activation_for_test(decision, link.clone())
         })
     });
 
@@ -853,9 +857,9 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     let delayed_result = || {
-        Ok(Some(
+        Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
             url::Url::parse("https://example.test/after-navigation").expect("test URL is valid"),
-        ))
+        )))
     };
     window.update(|_, cx| {
         let inbox = harness
@@ -869,6 +873,7 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
             inbox.complete_review_link_activation_for_test(
                 request_id,
                 decision,
+                link.clone(),
                 delayed_result(),
                 cx,
             );

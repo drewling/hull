@@ -8,6 +8,27 @@ use super::{
     SnapshotWithCursor, StoreError, TaskId,
 };
 use hull_core::DecisionSnapshot;
+use std::path::PathBuf;
+
+/// A review-link target revalidated for an explicit user action.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReviewLinkActivation {
+    ExternalUrl(url::Url),
+    FinderReveal {
+        path: PathBuf,
+        device: u64,
+        inode: u64,
+    },
+    Unavailable(ReviewLinkUnavailableReason),
+}
+
+/// Safe reasons the current review-link target cannot be revealed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReviewLinkUnavailableReason {
+    FileNotFound,
+    OutsideProject,
+    CouldNotOpen,
+}
 
 impl Runtime {
     /// Reads recorded mission usage, including work in its slices.
@@ -179,10 +200,12 @@ impl Runtime {
         .await
     }
 
-    /// Revalidates the exact selected URL against the current authorized decision.
+    /// Revalidates the exact selected review link against the current authorized decision.
     ///
-    /// Missing or unauthorized decisions, stale links, unsupported targets, and unsafe URLs return
-    /// `Ok(None)`.
+    /// File targets are opened through the descriptor-relative no-follow path and returned as a
+    /// Finder reveal path plus the descriptor's device/inode identity. File contents are not read.
+    /// Missing, unauthorized, or stale decisions return `Ok(None)`. Missing and out-of-scope file
+    /// targets return a safe unavailable reason without exposing the path or filesystem error.
     ///
     /// # Errors
     /// Returns a Runtime or Store error if the current decision cannot be read.
@@ -192,7 +215,7 @@ impl Runtime {
         project: ProjectId,
         decision: DecisionId,
         selected: &hull_core::ReviewLink,
-    ) -> Result<Option<url::Url>, RuntimeError> {
+    ) -> Result<Option<ReviewLinkActivation>, RuntimeError> {
         let Some(snapshot) = self.get_decision(context, project, decision).await? else {
             return Ok(None);
         };
@@ -205,7 +228,57 @@ impl Runtime {
             return Ok(None);
         }
 
-        Ok(safe_review_link_url(selected))
+        match selected {
+            hull_core::ReviewLink::Url { .. } => {
+                Ok(Some(safe_review_link_url(selected).map_or_else(
+                    || ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen),
+                    ReviewLinkActivation::ExternalUrl,
+                )))
+            }
+            hull_core::ReviewLink::ProjectFile { target, .. } => {
+                let roster = self.project_roster(project, 1).await?;
+                let Some(root) = roster.project.root else {
+                    return Ok(Some(ReviewLinkActivation::Unavailable(
+                        ReviewLinkUnavailableReason::CouldNotOpen,
+                    )));
+                };
+                let target = target.clone();
+                self.blocking_call(move || Ok(Some(review_file_activation(&root, &target))))
+                    .await
+            }
+            hull_core::ReviewLink::Artifact { target, .. } => {
+                if let Some(run) = snapshot.source_run {
+                    let records = self
+                        .store_call(move |store| store.transcripts_for_run(run))
+                        .await?;
+                    let messages = self.load_transcript_records(records).await?;
+                    let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
+                        .iter()
+                        .any(|artifact| {
+                            artifact.path == target.path
+                                && artifact.content_hash == target.content_hash
+                        });
+                    if !is_run_artifact {
+                        return Ok(Some(ReviewLinkActivation::Unavailable(
+                            ReviewLinkUnavailableReason::CouldNotOpen,
+                        )));
+                    }
+                } else if target
+                    .path
+                    .as_str()
+                    .split_once('/')
+                    .is_none_or(|(namespace, _)| namespace != project.to_string())
+                {
+                    return Ok(Some(ReviewLinkActivation::Unavailable(
+                        ReviewLinkUnavailableReason::OutsideProject,
+                    )));
+                }
+                let root = self.inner.artifact_root.clone();
+                let target = target.path.clone();
+                self.blocking_call(move || Ok(Some(review_file_activation(&root, &target))))
+                    .await
+            }
+        }
     }
 
     /// Reads one bounded, project-scoped decision event history page.
@@ -333,4 +406,71 @@ fn safe_review_link_url(link: &hull_core::ReviewLink) -> Option<url::Url> {
         return None;
     }
     Some(url)
+}
+
+#[cfg(target_os = "macos")]
+fn review_file_activation(
+    root: &std::path::Path,
+    relative: &hull_core::ProjectRelativePath,
+) -> ReviewLinkActivation {
+    use std::{
+        ffi::OsStr,
+        os::{
+            fd::AsRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        },
+    };
+
+    let file = match crate::project_file_read::open_project_file_for_review(root, relative) {
+        Ok(file) => file,
+        Err(crate::project_file_read::ReviewFileOpenFailure::MissingTarget) => {
+            return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::FileNotFound);
+        }
+        Err(crate::project_file_read::ReviewFileOpenFailure::CouldNotOpen) => {
+            return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+        }
+    };
+    let Ok(metadata) = file.metadata() else {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    };
+    if !metadata.is_file() {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    }
+
+    let mut path_buffer = vec![0_u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes a NUL-terminated path into the initialized PATH_MAX buffer.
+    let result = unsafe {
+        libc::fcntl(
+            file.as_raw_fd(),
+            libc::F_GETPATH,
+            path_buffer.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    if result == -1 {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    }
+    let Some(path_len) = path_buffer.iter().position(|byte| *byte == 0) else {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    };
+    if path_len == 0 {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    }
+    let path = PathBuf::from(OsStr::from_bytes(&path_buffer[..path_len]));
+    if !path.is_absolute() {
+        return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
+    }
+
+    ReviewLinkActivation::FinderReveal {
+        path,
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn review_file_activation(
+    _root: &std::path::Path,
+    _relative: &hull_core::ProjectRelativePath,
+) -> ReviewLinkActivation {
+    ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen)
 }
