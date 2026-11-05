@@ -1157,6 +1157,12 @@ impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
+        let input_focused = self
+            .props
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
         let voice_busy = self.voice_state.is_busy();
         #[cfg(debug_assertions)]
         let voice_busy = voice_busy || crate::voice_controls::capture_fixture_busy();
@@ -1167,6 +1173,11 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
+        let composer_focus_active = input_focused
+            && !self.props.sending
+            && !voice_busy
+            && self.handlers.send.is_some()
+            && self.props.send_disabled_reason.is_none();
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
@@ -1202,14 +1213,18 @@ impl RenderOnce for ComposerPill {
             .p(px(spacing::SM))
             .rounded(px(SURFACE_RADIUS))
             .border_1()
-            .border_color(theme.border)
+            .border_color(if composer_focus_active {
+                theme.accent
+            } else {
+                theme.border
+            })
             .bg(theme.raised)
             .shadow_lg()
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.props.editor)
                     .appearance(true)
-                    .bordered(true)
+                    .bordered(false)
                     .disabled(
                         self.props.sending
                             || matches!(
