@@ -650,9 +650,18 @@ fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
                 .clone()
                 .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
         ),
-        ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
+        ModelChipState::Unavailable => Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE.to_owned()),
         ModelChipState::Ready => picker.notice(),
     }
+}
+
+fn unavailable_model_send_blocker(
+    chip_state: ModelChipState,
+    routine_selected: bool,
+    explicit_seat_selected: bool,
+) -> Option<&'static str> {
+    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
+        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
 }
 
 fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
@@ -684,6 +693,14 @@ impl Render for NewWorkComposer {
         let model_picker = self.model_picker.read(cx);
         let model_chip_state = model_picker.chip_state();
         let model_status = model_status(model_picker);
+        let selected_draft = self
+            .status
+            .selected_project
+            .and_then(|project| self.drafts.get(&project));
+        let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
+        let explicit_seat_selected = selected_draft
+            .and_then(|draft| draft.seat)
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             title: Some("New work".to_owned()),
@@ -697,11 +714,7 @@ impl Render for NewWorkComposer {
             max_width: COMPOSER_MAX_WIDTH,
             show_schedule: false,
             show_routine: true,
-            routine_selected: self
-                .status
-                .selected_project
-                .and_then(|project| self.drafts.get(&project))
-                .is_some_and(|draft| draft.routine_intent),
+            routine_selected,
             seat: Some(presentation.seat_label),
             model: model_picker.label(),
             model_chip_state,
@@ -717,6 +730,13 @@ impl Render for NewWorkComposer {
             send_disabled_reason: model_picker
                 .submission_blocker()
                 .or_else(|| model_picker.first_load_blocker())
+                .or_else(|| {
+                    unavailable_model_send_blocker(
+                        model_chip_state,
+                        routine_selected,
+                        explicit_seat_selected,
+                    )
+                })
                 .map(str::to_owned)
                 .or(presentation.send_disabled_reason),
             progress: presentation.progress,
