@@ -81,6 +81,7 @@ pub(super) fn install(view: &mut TranscriptView, cx: &mut Context<TranscriptView
                 media_type: Some("application/json".to_owned()),
             },
             message,
+            committed_at: None,
         }),
     }];
     view.list.reset(view.rows.len());

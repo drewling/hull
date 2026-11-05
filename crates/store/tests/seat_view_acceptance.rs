@@ -670,6 +670,24 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
 
     let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
     assert_eq!(first.high_water_sequence, Some(2));
+    let committed_at = store
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events
+        .iter()
+        .find(|envelope| {
+            matches!(
+                &envelope.event,
+                hull_core::DomainEvent::TranscriptCommitted {
+                    run: event_run,
+                    sequence: 1,
+                    ..
+                } if *event_run == run
+            )
+        })
+        .map(|envelope| envelope.occurred_at)
+        .expect("first transcript commit has a journal timestamp");
+    assert_eq!(first.records[0].committed_at, Some(committed_at));
     assert_eq!(
         first
             .records

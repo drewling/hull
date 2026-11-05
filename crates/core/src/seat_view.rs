@@ -313,6 +313,9 @@ pub struct TranscriptRecord {
     pub run: RunId,
     pub sequence: u64,
     pub artifact: ArtifactRef,
+    /// Available on paged transcript reads for showing when the message was committed.
+    #[serde(default)]
+    pub committed_at: Option<Timestamp>,
 }
 
 /// One bounded page of durable transcript artifact references.
