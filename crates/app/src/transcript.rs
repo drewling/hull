@@ -2047,6 +2047,7 @@ fn render_tool_call_card(
         return div().w_full().h(px(0.)).min_h_0();
     }
     let (tool_name, host_name) = tool_call_card_name(call.name());
+    let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, theme);
     let id = format!(
         "transcript-tool-call-{}-{}",
@@ -2054,7 +2055,9 @@ fn render_tool_call_card(
         call.id()
     );
     let weak = render_context.weak.clone();
-    let name = if let Some(host) = host_name {
+    let name = if let Some(details) = &file_details {
+        details.title.clone()
+    } else if let Some(host) = host_name {
         format!("{host} · {tool_name}")
     } else {
         tool_name
@@ -2089,16 +2092,13 @@ fn render_tool_call_card(
                         } else {
                             gpui_component::IconName::ChevronRight
                         }))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_left()
-                                .text_size(px(crate::theme::META_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(name.clone()),
-                        )
+                        .child(render_tool_card_title(
+                            &name,
+                            file_details
+                                .as_ref()
+                                .and_then(|details| details.preview.as_deref()),
+                            theme,
+                        ))
                         .child(
                             div()
                                 .text_size(px(crate::theme::META_SIZE))
@@ -2134,6 +2134,33 @@ fn render_tool_call_card(
         }
     }
     card
+}
+
+fn render_tool_card_title(name: &str, preview: Option<&str>, theme: &Theme) -> gpui::Div {
+    let title = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .text_left()
+        .text_size(px(crate::theme::META_SIZE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
+
+    if let Some(preview) = preview {
+        title.child(
+            div()
+                .min_w_0()
+                .text_size(px(crate::theme::META_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .text_ellipsis()
+                .child(preview.to_owned()),
+        )
+    } else {
+        title
+    }
 }
 
 fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str, gpui::Rgba) {
@@ -2299,6 +2326,71 @@ fn tool_call_card_name(name: &str) -> (String, Option<String>) {
     }
 }
 
+struct ToolFileCardDetails {
+    title: String,
+    preview: Option<String>,
+}
+
+fn tool_file_card_details(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+) -> Option<ToolFileCardDetails> {
+    let decoded_name = decode_provider_tool_name(call.name())?;
+    let (action, is_write) = match decoded_name.as_str() {
+        "project.read_file" => ("Read", false),
+        "project.write_file" => ("Write", true),
+        _ => return None,
+    };
+    let raw_path = call.arguments().get("path")?.as_str()?;
+    if raw_path.chars().any(char::is_control) {
+        return None;
+    }
+    let path = hull_core::ProjectRelativePath::new(raw_path.to_owned()).ok()?;
+    let path = bounded_text(
+        &redact_embedded_urls(path.as_str()),
+        MAX_TOOL_CARD_PATH_CHARS,
+    );
+    if path.is_empty() {
+        return None;
+    }
+
+    let is_success = result
+        .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }));
+    let title = if is_write && is_success {
+        format!("Wrote {path}")
+    } else {
+        format!("{action} {path}")
+    };
+    let content = if !is_success {
+        None
+    } else if is_write {
+        call.arguments()
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+    } else {
+        result.and_then(|result| match result.outcome() {
+            hull_core::ToolOutcome::Success { content } => content.iter().find_map(|block| {
+                if let ContentBlock::Text { text } = block {
+                    Some(text.as_str())
+                } else {
+                    None
+                }
+            }),
+            _ => None,
+        })
+    };
+    let preview = content.filter(|text| !text.trim().is_empty()).map(|text| {
+        let lines = text.lines().count();
+        let line_label = if lines == 1 { "line" } else { "lines" };
+        bounded_text(
+            &format!("{path}, {lines} {line_label}"),
+            MAX_TOOL_CARD_PREVIEW_CHARS,
+        )
+    });
+
+    Some(ToolFileCardDetails { title, preview })
+}
+
 fn tool_name_display(name: &str) -> (String, Option<String>) {
     let Some(decoded) = decode_provider_tool_name(name) else {
         return ("Unknown tool".to_owned(), None);
@@ -2341,6 +2433,8 @@ const MAX_RESEARCH_RESULTS: usize = 20;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
 const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
+const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
+const MAX_TOOL_CARD_PREVIEW_CHARS: usize = 128;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResearchTranscript {
@@ -3266,13 +3360,14 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS,
-        ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptSegment,
-        TranscriptView, append_provisional_output, apply_activity_attempt_change,
+        MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent,
+        TranscriptRow, TranscriptRowKind, TranscriptSegment, TranscriptView,
+        append_provisional_output, apply_activity_attempt_change,
         decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, merge_run_descriptor, message_text,
         research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
         should_show_active_run_waiting, tool_call_card_name, tool_denial_message,
-        tool_name_display, tool_result_details_text,
+        tool_file_card_details, tool_name_display, tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
         transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
@@ -3613,8 +3708,165 @@ pub(crate) mod tests {
         );
         let display_message = transcript_message_for_display(&mixed_message, &hook_call_ids)
             .expect("ordinary text remains visible when a message also contains a hook call");
+        assert_eq!(
+            message_text(display_message.as_ref()),
+            "Visible assistant text"
+        );
         assert_eq!(display_message.content().len(), 2);
         assert_eq!(mixed_message.content().len(), 2);
+    }
+
+    #[test]
+    fn file_tool_card_preview_shows_only_bounded_path_and_line_count() {
+        let read_id = ToolCallId::new();
+        let read = ToolCall::new(
+            read_id,
+            "project.read_file",
+            serde_json::json!({"path":"notes/todo.txt"}),
+        )
+        .expect("valid file tool call");
+        let read_result = ToolResult::new(
+            read_id,
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "PRIVATE_CONTENT_MARKER\nsecond line\nthird line".to_owned(),
+                }],
+            },
+        );
+        let details = tool_file_card_details(&read, Some(&read_result))
+            .expect("read_file is an allowlisted file tool");
+        assert_eq!(details.title, "Read notes/todo.txt");
+        assert_eq!(details.preview.as_deref(), Some("notes/todo.txt, 3 lines"));
+        assert!(
+            !details
+                .preview
+                .as_deref()
+                .unwrap_or_default()
+                .contains("PRIVATE_CONTENT_MARKER")
+        );
+
+        let write_id = ToolCallId::new();
+        let write = ToolCall::new(
+            write_id,
+            "project.write_file",
+            serde_json::json!({
+                "path":"todo.txt",
+                "content":"WRITE_SECRET_MARKER\nsecond line",
+                "expected_hash":null
+            }),
+        )
+        .expect("valid file tool call");
+        let write_result = ToolResult::new(
+            write_id,
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "File installed".to_owned(),
+                }],
+            },
+        );
+        let details = tool_file_card_details(&write, Some(&write_result))
+            .expect("write_file is an allowlisted file tool");
+        assert_eq!(details.title, "Wrote todo.txt");
+        assert_eq!(details.preview.as_deref(), Some("todo.txt, 2 lines"));
+        assert!(
+            !details
+                .preview
+                .as_deref()
+                .unwrap_or_default()
+                .contains("WRITE_SECRET_MARKER")
+        );
+    }
+
+    #[test]
+    fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
+        let empty_id = ToolCallId::new();
+        let empty_read = ToolCall::new(
+            empty_id,
+            "project.read_file",
+            serde_json::json!({"path":"empty.txt"}),
+        )
+        .expect("valid file tool call");
+        let empty_result = ToolResult::new(
+            empty_id,
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "  \n".to_owned(),
+                }],
+            },
+        );
+        let details = tool_file_card_details(&empty_read, Some(&empty_result))
+            .expect("read_file is an allowlisted file tool");
+        assert_eq!(details.title, "Read empty.txt");
+        assert_eq!(details.preview, None);
+
+        let failed_id = ToolCallId::new();
+        let failed_write = ToolCall::new(
+            failed_id,
+            "project.write_file",
+            serde_json::json!({
+                "path":"todo.txt",
+                "content":"must not preview",
+                "expected_hash":null
+            }),
+        )
+        .expect("valid file tool call");
+        let failed_result = ToolResult::new(
+            failed_id,
+            None,
+            ToolOutcome::Error {
+                code: "write_failed".to_owned(),
+                message: "write failed".to_owned(),
+            },
+        );
+        let details = tool_file_card_details(&failed_write, Some(&failed_result))
+            .expect("write_file is an allowlisted file tool");
+        assert_eq!(details.title, "Write todo.txt");
+        assert_eq!(details.preview, None);
+
+        let invalid_path = ToolCall::new(
+            ToolCallId::new(),
+            "project.read_file",
+            serde_json::json!({"path":"../private.txt"}),
+        )
+        .expect("tool call construction accepts untrusted paths");
+        assert!(tool_file_card_details(&invalid_path, None).is_none());
+
+        let hook = pre_tool_use_call(ToolCallId::new());
+        let ContentBlock::ToolCall(hook_call) = &hook.content()[0] else {
+            unreachable!("hook fixture contains a tool call");
+        };
+        assert!(tool_file_card_details(hook_call, None).is_none());
+    }
+
+    #[test]
+    fn file_tool_card_path_and_preview_stay_bounded() {
+        let call_id = ToolCallId::new();
+        let path = format!("{}.txt", "nested/".repeat(40));
+        let call = ToolCall::new(
+            call_id,
+            "project.read_file",
+            serde_json::json!({"path":path}),
+        )
+        .expect("valid long project-relative path");
+        let result = ToolResult::new(
+            call_id,
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "line\n".repeat(1_000),
+                }],
+            },
+        );
+
+        let details = tool_file_card_details(&call, Some(&result))
+            .expect("read_file is an allowlisted file tool");
+        assert!(details.title.ends_with('…'));
+        assert!(details.title.chars().count() <= MAX_TOOL_CARD_PATH_CHARS + "Read ".len() + 1);
+        let preview = details.preview.expect("non-empty file has a line preview");
+        assert!(preview.chars().count() <= MAX_TOOL_CARD_PREVIEW_CHARS);
     }
 
     #[test]
