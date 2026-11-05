@@ -1787,44 +1787,62 @@ fn render_message_row(
             .flex()
             .items_center()
             .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::theme::spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::META_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_muted)
-                            .child(role),
-                    )
-                    .children(research_result.as_ref().map(|result| {
-                        result_details_button(
-                            key,
-                            "research",
-                            &result.summary,
-                            "details",
-                            expanded,
-                            theme,
-                            weak,
-                        )
-                    }))
-                    .children(inbox_question.as_ref().map(|result| {
-                        result_details_button(
-                            key,
-                            "inbox-question",
-                            result.summary,
-                            "full response",
-                            expanded,
-                            theme,
-                            weak,
-                        )
-                    })),
-            )
+            .child(render_message_row_labels(
+                role,
+                key,
+                expanded,
+                research_result.as_ref(),
+                inbox_question.as_ref(),
+                render_context,
+            ))
             .child(message_copy),
     )
     .child(rendered_message)
+}
+
+fn render_message_row_labels(
+    role: &'static str,
+    key: TranscriptMessageKey,
+    expanded: bool,
+    research_result: Option<&ResearchTranscript>,
+    inbox_question: Option<&InboxQuestionTranscript>,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let theme = render_context.theme;
+    let weak = render_context.weak;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::XS))
+        .child(
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(role),
+        )
+        .children(research_result.map(|result| {
+            result_details_button(
+                key,
+                "research",
+                &result.summary,
+                "details",
+                expanded,
+                theme,
+                weak,
+            )
+        }))
+        .children(inbox_question.map(|result| {
+            result_details_button(
+                key,
+                "inbox-question",
+                result.summary,
+                "full response",
+                expanded,
+                theme,
+                weak,
+            )
+        }))
 }
 
 fn compaction_divider_text(committed_at: Option<hull_core::Timestamp>) -> String {
