@@ -527,13 +527,13 @@ fn project_home_sections(
                         .items_center()
                         .gap(px(spacing::XS))
                         .px(px(spacing::MD))
-                        .border_1()
-                        .border_color(theme.border)
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
-                        .when(focus_handle.contains_focused(window, cx), |style| {
-                            style.border_color(theme.focus)
+                        .when(focus_handle.contains_focused(window, cx), |mut this| {
+                            let style = std::mem::take(this.style());
+                            *this.style() = crate::theme::inset_focus_ring(theme)(style);
+                            this
                         })
                         .child(
                             Button::new(("project-home-needs-you", index))
