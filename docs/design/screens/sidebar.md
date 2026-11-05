@@ -34,7 +34,7 @@ What Hull has learned
 ```
 
 1. **Project** (level 1). Chevron, folder icon, name, then its needs-you count on the right. Its `...` menu stays as is.
-2. **Needs you** (level 2), first under the project, shown only when the count is above zero. Enter opens the Inbox filtered to the project.
+2. **Needs you** (level 2), first under the project, shown only when the count is above zero. It lists up to five open questions, each a full-row button (who asks and waiting time) that opens that question in the Inbox. When more exist than the five shown, a muted "N more in Inbox" row follows, full-row hover and focus, and opens the Inbox filtered to the project. N appears only when every question is loaded. When more pages exist the row reads "More in Inbox" with no number, and the heading shows no count.
 3. **Missions** (level 2 group). One row per mission: chevron, name and its rolled-up count. Expanded, it lists its slices (level 3) in order, each with its own count. Enter on a mission or slice opens it in the main area. Ad-hoc work does not appear here. It shows on project home under Active work.
 4. **Seats** (level 2 group). Rows show current task first, role muted, and status dot on the left. If there are multiple pods, group seats under their actual pod names and include an **Ungrouped** group for seats whose pod assignment is absent. These groups are within Seats, not a separate Pods navigation level. If there is one pod or none, list seats flat under Seats.
 5. **Small setups stay flat.** With one pod or no pods, do not add pod headings. When a project has no missions, skip the Missions group.
