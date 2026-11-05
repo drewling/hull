@@ -1,5 +1,5 @@
 //! Actual CLI preview checks share the isolated provider-free help fixture.
-use super::cli_help::{command, durable_counts, fixture, succeeded};
+use super::cli_help::{assert_fixed_host_lead, command, durable_counts, fixture, succeeded};
 use serde_json::Value;
 use std::fs;
 
@@ -29,7 +29,8 @@ fn init_previews_missing_and_existing_instructions_without_rewriting() {
     );
     assert!(!target.exists());
     let before = durable_counts(root.path());
-    assert_eq!((before.0, before.1, before.2), (0, 0, 0));
+    assert_eq!((before.0, before.1, before.2), (1, 0, 0));
+    assert_fixed_host_lead(root.path());
     let original = "# Human instructions\r\n\nKeep café exactly.\n";
     fs::write(&target, original).unwrap();
     let output = command(root.path())
