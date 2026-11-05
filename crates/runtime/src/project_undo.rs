@@ -41,6 +41,7 @@ impl Runtime {
         fallback_root: PathBuf,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let _admission = self.project_write_admission_gate(project).await;
         let roster = self.project_roster(project, 1).await?;
         let root = roster.project.root.unwrap_or(fallback_root);
         let rounds = self
