@@ -375,7 +375,7 @@ impl HullConversationView {
 
         let notice = match data.provider_recovery_status() {
             ProviderRecoveryStatus::NoRoute => Some((
-                "No provider route is configured for Hull chat.".to_owned(),
+                "Add a provider in Settings to start chatting.".to_owned(),
                 "Configure provider".to_owned(),
             )),
             ProviderRecoveryStatus::CredentialsMissing { provider_name, .. } => Some((
@@ -1196,7 +1196,7 @@ impl HullConversationView {
         );
         let count_has_matches = !matches.is_empty();
 
-        div()
+        let toolbar = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .bg(theme.bg)
@@ -1217,13 +1217,12 @@ impl HullConversationView {
                             .min_w_0()
                             .child(Input::new(&self.find_input).w_full()),
                     )
-                    .child(Self::render_find_navigation(matches, theme, cx))
                     .child(
                         div()
                             .w(px(CHAT_FIND_COUNT_WIDTH))
                             .flex_shrink_0()
                             .text_size(px(META_SIZE))
-                            .text_right()
+                            .text_left()
                             .text_color(if count_has_matches {
                                 theme.text
                             } else {
@@ -1235,14 +1234,20 @@ impl HullConversationView {
                                 gpui::FontWeight::MEDIUM
                             })
                             .child(count),
-                    ),
-            )
-            .child(
+                    )
+                    .child(Self::render_find_navigation(matches, theme, cx)),
+            );
+
+        if let Some(history_status) = history_status {
+            toolbar.child(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(history_status),
             )
+        } else {
+            toolbar
+        }
     }
 
     fn render_messages(
@@ -1345,7 +1350,7 @@ impl HullConversationView {
                 .w_full()
                 .flex()
                 .flex_wrap()
-                .justify_center()
+                .justify_start()
                 .gap(px(spacing::SM))
                 .pt(px(spacing::XXS)),
             |row, (id, prompt)| {
@@ -1373,19 +1378,19 @@ impl HullConversationView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .flex()
             .flex_col()
-            .items_center()
+            .items_start()
             .justify_center()
             .gap(px(spacing::SM))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .items_center()
+                    .items_start()
                     .gap(px(spacing::XS))
                     .child(
                         div()
                             .w_full()
-                            .text_center()
+                            .text_left()
                             .text_size(px(TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
@@ -1394,7 +1399,7 @@ impl HullConversationView {
                     .child(
                         div()
                             .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.7))
-                            .text_center()
+                            .text_left()
                             .text_size(px(BODY_SIZE))
                             .text_color(theme.text_muted)
                             .child("Ask Hull to coordinate work across your projects."),
@@ -1419,11 +1424,14 @@ impl HullConversationView {
             .w_full()
             .relative()
             .when(empty_ready, |view| {
-                view.flex()
-                    .justify_center()
-                    .items_center()
-                    .px(px(spacing::LG))
-                    .child(self.render_empty_state(theme, cx))
+                view.flex().justify_center().items_start().child(
+                    div()
+                        .w_full()
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                        .px(px(spacing::LG))
+                        .pt(px(spacing::XL))
+                        .child(self.render_empty_state(theme, cx)),
+                )
             })
             .when(!empty_ready, |view| {
                 view.flex().justify_center().child(
@@ -1464,7 +1472,7 @@ fn find_toolbar_feedback(
     query_is_empty: bool,
     match_count: usize,
     active_index: Option<usize>,
-) -> (String, &'static str) {
+) -> (String, Option<&'static str>) {
     let count = if query_is_empty {
         "Type to search".to_owned()
     } else if let Some(active_index) = active_index {
@@ -1473,18 +1481,42 @@ fn find_toolbar_feedback(
         format!("0 of {match_count}")
     };
     let status = match (history_load, query_is_empty, active_index.is_none()) {
-        (HistoryLoad::Loading, _, true) if !query_is_empty => {
-            "No matches yet. History is still loading, so results may be incomplete."
+        (HistoryLoad::Loading, false, true) => {
+            Some("No matches yet. History is still loading, so results may be incomplete.")
         }
-        (HistoryLoad::Loading, _, _) => "History is still loading. Results may be incomplete.",
-        (HistoryLoad::Ready, false, true) => "No matches in loaded conversation.",
-        (HistoryLoad::Ready, _, _) => "Searching the loaded conversation.",
-        (HistoryLoad::Failed, _, true) if !query_is_empty => {
-            "No matches in available text. History could not be loaded."
+        (HistoryLoad::Loading, _, _) => {
+            Some("History is still loading. Results may be incomplete.")
         }
-        (HistoryLoad::Failed, _, _) => "History could not be loaded. Results may be incomplete.",
+        (HistoryLoad::Ready, _, _) => None,
+        (HistoryLoad::Failed, _, _) => {
+            Some("History could not be loaded. Results may be incomplete.")
+        }
     };
     (count, status)
+}
+
+#[cfg(test)]
+mod find_toolbar_feedback_tests {
+    use super::{HistoryLoad, find_toolbar_feedback};
+
+    #[test]
+    fn ready_no_match_feedback_uses_the_count_without_repeating_it() {
+        let (count, status) = find_toolbar_feedback(HistoryLoad::Ready, false, 0, None);
+
+        assert_eq!(count, "0 of 0");
+        assert_eq!(status, None);
+    }
+
+    #[test]
+    fn loading_no_match_feedback_keeps_the_incomplete_history_warning() {
+        let (count, status) = find_toolbar_feedback(HistoryLoad::Loading, false, 0, None);
+
+        assert_eq!(count, "0 of 0");
+        assert_eq!(
+            status,
+            Some("No matches yet. History is still loading, so results may be incomplete.")
+        );
+    }
 }
 
 impl Render for HullConversationView {
