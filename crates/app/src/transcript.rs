@@ -3105,8 +3105,13 @@ pub(crate) mod tests {
             "Tool denied: tool use was blocked by a configured hook"
         );
         assert_eq!(visible[2], "PreToolUse");
-        assert!(visible[3].contains("useful stdout detail"));
-        assert!(visible[3].contains("useful stderr detail"));
+        assert_eq!(visible[3], "Exited with code 2");
+        let TranscriptRowKind::Block(block) = &rows[3].kind else {
+            unreachable!("the output-bearing tool result remains a transcript block");
+        };
+        let captured_output = message_text(&block.message);
+        assert!(captured_output.contains("useful stdout detail"));
+        assert!(captured_output.contains("useful stderr detail"));
     }
 
     #[test]
