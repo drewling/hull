@@ -1,0 +1,10 @@
+   Compiling hull-providers v0.1.0 (/Users/light/Documents/GitHub/Hull/.worktrees/product-partner/crates/providers)
+   Compiling hull-runtime v0.1.0 (/Users/light/Documents/GitHub/Hull/.worktrees/product-partner/crates/runtime)
+   Compiling hull-app v0.1.0 (/Users/light/Documents/GitHub/Hull/.worktrees/product-partner/crates/app)
+    Finished `release` profile [optimized] target(s) in 8m 19s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+   Compiling hull-providers v0.1.0 (/Users/light/Documents/GitHub/Hull/.worktrees/product-partner/crates/providers)
+   Compiling hull-runtime v0.1.0 (/Users/light/Documents/GitHub/Hull/.worktrees/product-partner/crates/runtime)
+    Finished `release` profile [optimized] target(s) in 4m 46s
+fin12
