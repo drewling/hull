@@ -153,6 +153,67 @@ impl Store {
         self.acquire_owner_for_scope(project, seat, holder, expires_at)
     }
 
+    /// Acquires the owner fence for the one project-free Hull lead seat.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::WrongOwner`] if the fixed seat is not the Host lead,
+    /// [`StoreError::StaleFence`] for an invalid expiry or another live lease, and a database
+    /// error if persistence fails.
+    pub fn acquire_hull_lead_owner(
+        &self,
+        holder: &str,
+        expires_at: Timestamp,
+    ) -> Result<OwnerLease, StoreError> {
+        if expires_at.as_utc() <= chrono::Utc::now() {
+            return Err(StoreError::StaleFence);
+        }
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_hull_lead_seat(&transaction)?;
+            let seat = SeatId::HULL_LEAD;
+            let existing: Option<(i64, String)> = transaction
+                .query_row(
+                    "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+                    [seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let generation = match existing {
+                Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
+                    return Err(StoreError::StaleFence);
+                }
+                Some((generation, _)) => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
+                None => 1,
+            };
+            let generation = Generation::new(
+                u64::try_from(generation)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            )
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            transaction.execute(
+                "INSERT INTO owner_leases(seat_id,generation,holder,expires_at)
+                 VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation,
+                     holder=excluded.holder,expires_at=excluded.expires_at",
+                params![
+                    seat.to_string(),
+                    i64::try_from(generation.get()).map_err(|source| StoreError::caused(
+                        StoreError::MalformedRecord,
+                        source
+                    ))?,
+                    holder,
+                    expires_at.as_utc().to_rfc3339(),
+                ],
+            )?;
+            transaction.commit()?;
+            Ok(OwnerLease {
+                fence: OwnerFence::new(seat, generation),
+                expires_at,
+            })
+        })
+    }
+
     /// Acquires an expired owner lease while recovering the seat's project.
     ///
     /// # Errors
@@ -282,6 +343,47 @@ impl Store {
         self.renew_owner_for_scope(project, fence, holder, expires_at)
     }
 
+    /// Renews a live lease only for the fixed project-free Hull lead seat.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::WrongOwner`] for any other seat, [`StoreError::StaleFence`] for an
+    /// expired/mismatched lease or invalid expiry, and a database error if persistence fails.
+    pub fn renew_hull_lead_owner(
+        &self,
+        fence: OwnerFence,
+        holder: &str,
+        expires_at: Timestamp,
+    ) -> Result<OwnerLease, StoreError> {
+        if fence.seat != SeatId::HULL_LEAD {
+            return Err(StoreError::WrongOwner);
+        }
+        if expires_at.as_utc() <= chrono::Utc::now() {
+            return Err(StoreError::StaleFence);
+        }
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_hull_lead_seat(&transaction)?;
+            validate_fence(&transaction, fence)?;
+            let changed = transaction.execute(
+                "UPDATE owner_leases SET expires_at=?3
+                 WHERE seat_id=?1 AND generation=?2 AND holder=?4",
+                params![
+                    fence.seat.to_string(),
+                    i64::try_from(fence.generation.get())
+                        .map_err(|source| StoreError::caused(StoreError::StaleFence, source))?,
+                    expires_at.as_utc().to_rfc3339(),
+                    holder,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::StaleFence);
+            }
+            transaction.commit()?;
+            Ok(OwnerLease { fence, expires_at })
+        })
+    }
+
     fn renew_owner_for_scope(
         &self,
         project: ProjectId,
@@ -369,6 +471,20 @@ impl Store {
             transaction.commit()?;
             Ok(())
         })
+    }
+}
+
+pub(super) fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let seat: Option<(Option<String>, String)> = transaction
+        .query_row(
+            "SELECT project_id,role FROM seats WHERE id=?1",
+            [SeatId::HULL_LEAD.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match seat {
+        Some((None, role)) if role == "lead" => Ok(()),
+        _ => Err(StoreError::WrongOwner),
     }
 }
 

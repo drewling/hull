@@ -105,7 +105,7 @@ fn validate_run_decision_authority(
         || input.request.origin.task != Some(run_task)
         || (source_item.is_none() && !queue_less_task)
         || input.request.origin.obligation != source_item
-        || input.request.scope != context.scope
+        || context.scope != input.request.scope
     {
         return Err(StoreError::InvalidDecisionState);
     }
