@@ -66,7 +66,6 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     expanded_tool_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
-    internal_event_visibility: InternalEventVisibility,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -101,26 +100,6 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum InternalEventVisibility {
-    #[default]
-    Hidden,
-    Visible,
-}
-
-impl InternalEventVisibility {
-    fn is_visible(self) -> bool {
-        self == Self::Visible
-    }
-
-    fn toggle(&mut self) {
-        *self = match self {
-            Self::Hidden => Self::Visible,
-            Self::Visible => Self::Hidden,
-        };
-    }
 }
 
 #[derive(Clone)]
@@ -382,7 +361,6 @@ impl TranscriptView {
             code_scroll_controls: HashMap::new(),
             expanded_tool_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
-            internal_event_visibility: InternalEventVisibility::Hidden,
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -438,7 +416,6 @@ impl TranscriptView {
         self.code_scroll_controls.clear();
         self.expanded_tool_details.clear();
         self.expanded_tool_calls.clear();
-        self.internal_event_visibility = InternalEventVisibility::Hidden;
         self.data = data;
         self.target = target;
         self.seat_name = seat.display_name;
@@ -1554,7 +1531,6 @@ impl TranscriptView {
         let code_scroll_controls = self.code_scroll_controls.clone();
         let expanded_tool_details = self.expanded_tool_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
-        let show_internal_events = self.internal_event_visibility.is_visible();
         let tool_pairs = transcript_tool_pairs(&rows);
         let mut content = div()
             .flex_1()
@@ -1577,39 +1553,32 @@ impl TranscriptView {
                         };
                         rows.get(index).map_or_else(
                             || div().into_any(),
-                            |row| {
-                                if !show_internal_events
-                                    && is_internal_transcript_event(transcript_row_message(row))
-                                {
-                                    return div().into_any();
-                                }
-                                match &row.kind {
-                                    TranscriptRowKind::Prompt {
-                                        task,
-                                        index,
-                                        message,
-                                    } => render_message_row(
-                                        message,
-                                        TranscriptMessageKey::Prompt {
-                                            run: row.run,
-                                            task: *task,
-                                            index: *index,
-                                        },
-                                        (*index + 1) as u64,
-                                        &render_context,
-                                    )
-                                    .into_any(),
-                                    TranscriptRowKind::Block(block) => render_message_row(
-                                        &block.message,
-                                        TranscriptMessageKey::Block {
-                                            run: row.run,
-                                            sequence: block.sequence,
-                                        },
-                                        block.sequence,
-                                        &render_context,
-                                    )
-                                    .into_any(),
-                                }
+                            |row| match &row.kind {
+                                TranscriptRowKind::Prompt {
+                                    task,
+                                    index,
+                                    message,
+                                } => render_message_row(
+                                    message,
+                                    TranscriptMessageKey::Prompt {
+                                        run: row.run,
+                                        task: *task,
+                                        index: *index,
+                                    },
+                                    (*index + 1) as u64,
+                                    &render_context,
+                                )
+                                .into_any(),
+                                TranscriptRowKind::Block(block) => render_message_row(
+                                    &block.message,
+                                    TranscriptMessageKey::Block {
+                                        run: row.run,
+                                        sequence: block.sequence,
+                                    },
+                                    block.sequence,
+                                    &render_context,
+                                )
+                                .into_any(),
                             },
                         )
                     })
@@ -2002,6 +1971,43 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
+    if let Some(denial) = result.and_then(tool_denial_message) {
+        return div()
+            .w_full()
+            .px(px(crate::theme::spacing::MD))
+            .py(px(crate::theme::spacing::XS))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(status_color)
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .pl(px(crate::theme::spacing::LG))
+                    .pb(px(crate::theme::spacing::SM))
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text)
+                    .child(denial),
+            );
+    }
     let mut card = div()
         .w_full()
         .px(px(crate::theme::spacing::MD))
@@ -2141,11 +2147,20 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         hull_core::ToolOutcome::Error { code, message } => {
             format!("Error: {}", visible_tool_error(code, message))
         }
-        hull_core::ToolOutcome::Denied { reason } => {
-            format!("Blocked: {}", redact_embedded_urls(reason))
+        hull_core::ToolOutcome::Denied { .. } => {
+            tool_denial_message(result).unwrap_or_else(|| "Tool denied".to_owned())
         }
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
+    }
+}
+
+fn tool_denial_message(result: &ToolResult) -> Option<String> {
+    match result.outcome() {
+        hull_core::ToolOutcome::Denied { reason } => {
+            Some(format!("Tool denied: {}", redact_embedded_urls(reason)))
+        }
+        _ => None,
     }
 }
 
@@ -2954,11 +2969,6 @@ fn transcript_display_message(message: &Message) -> (&'static str, String) {
     (role_label(message.role()), text)
 }
 
-fn is_internal_transcript_event(message: &Message) -> bool {
-    message.role() == Role::System
-        || hook_event_summary(message.role(), &message_text(message)).is_some()
-}
-
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
     if role == Role::Assistant
         && let Some(name) = text.strip_prefix("Tool call: ")
@@ -3142,9 +3152,9 @@ pub(crate) mod tests {
         ActiveRunWaitingState, MAX_FETCH_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow,
         TranscriptRowKind, TranscriptSegment, TranscriptView, append_provisional_output,
         apply_activity_attempt_change, decode_provider_tool_name,
-        inbox_question_result_for_message, is_internal_transcript_event, merge_run_descriptor,
-        message_text, research_result_for_message, research_result_from_json,
-        run_metadata_with_authored_message, should_show_active_run_waiting, tool_name_display,
+        inbox_question_result_for_message, merge_run_descriptor, message_text,
+        research_result_for_message, research_result_from_json, run_metadata_with_authored_message,
+        should_show_active_run_waiting, tool_denial_message, tool_name_display,
         tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_message_without_paired_results, transcript_segments,
@@ -3155,8 +3165,6 @@ pub(crate) mod tests {
         ToolOutcome, ToolResult,
     };
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
-    use std::fmt::Write as _;
-
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
     }
@@ -3487,6 +3495,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn denied_tool_call_shows_its_reason_as_a_tool_denied_line() {
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Denied {
+                reason: "configured hook refused this write".to_owned(),
+            },
+        );
+
+        assert_eq!(
+            tool_denial_message(&result).as_deref(),
+            Some("Tool denied: configured hook refused this write")
+        );
+        assert_eq!(
+            tool_result_details_text(Some(&result)),
+            "Tool denied: configured hook refused this write"
+        );
+    }
+
+    #[test]
     fn recorded_inbox_question_has_a_readable_summary_and_keeps_the_full_payload() {
         let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
         let payload = format!(r#"{{"decision_id":"{decision_id}","outcome":"recorded"}}"#);
@@ -3709,41 +3737,6 @@ pub(crate) mod tests {
         assert!(
             transcript_message_without_paired_results(&result_message, other_run, &pairs).is_some()
         );
-    }
-
-    #[test]
-    fn system_and_hook_messages_are_classified_as_internal_transcript_events() {
-        let system = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: "session metadata".to_owned(),
-            }],
-        );
-        let mut encoded_hook_name = String::new();
-        for byte in "hull_hook.UserPromptSubmit".bytes() {
-            let _ = write!(&mut encoded_hook_name, "{byte:02x}");
-        }
-        let hook_name = format!("hull_{encoded_hook_name}");
-        let hook = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-                ToolCall::new(ToolCallId::new(), hook_name, serde_json::json!({}))
-                    .expect("test tool name is valid"),
-            )],
-        );
-        let user = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "hello".to_owned(),
-            }],
-        );
-
-        assert!(is_internal_transcript_event(&system));
-        assert!(is_internal_transcript_event(&hook));
-        assert!(!is_internal_transcript_event(&user));
     }
 
     #[test]
