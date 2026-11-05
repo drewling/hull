@@ -2440,7 +2440,8 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
-    redact_embedded_urls(&details)
+    let redacted = redact_embedded_urls(&details);
+    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
 fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -4553,7 +4554,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
+    fn ordinary_tool_result_details_redact_urls_and_bound_success_output() {
         let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
         let success = ToolResult::new(
             ToolCallId::new(),
@@ -4569,8 +4570,8 @@ pub(crate) mod tests {
         assert!(details.starts_with("Result at [URL redacted] useful output "));
         assert!(!details.contains("private.example"));
         assert!(!details.contains("token=secret"));
-        assert!(details.ends_with(&tail));
-        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
 
         let unavailable = ToolResult::new(
             ToolCallId::new(),
@@ -5001,5 +5002,22 @@ pub(crate) mod tests {
         ));
         assert_eq!(text, "first call then second call plus another delta");
         assert_eq!(last_sequence, 2);
+    }
+
+    #[test]
+    fn ordinary_unknown_tool_result_details_redact_urls_and_bound_output() {
+        let reason = format!(
+            "Service details at https://private.example/status?token=secret {}",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+        );
+        let unknown = ToolResult::new(ToolCallId::new(), None, ToolOutcome::Unknown { reason });
+
+        let details = tool_result_details_text(Some(&unknown));
+
+        assert!(details.contains("[URL redacted]"));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
     }
 }
