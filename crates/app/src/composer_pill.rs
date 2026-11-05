@@ -1178,12 +1178,7 @@ impl RenderOnce for ComposerPill {
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let schedule_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
-        let dictate_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        let (schedule_shortcut, dictate_shortcut) = toolbar_shortcuts(cx);
         let toolbar = self.toolbar(
             window,
             &theme,
@@ -1278,6 +1273,14 @@ fn composer_focus_border_active(
         && !voice_busy
         && has_send_handler
         && props.send_disabled_reason.is_none()
+}
+
+fn toolbar_shortcuts(cx: &App) -> (Option<String>, Option<String>) {
+    let keymap = cx.try_global::<KeymapState>();
+    (
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap)),
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap)),
+    )
 }
 
 #[cfg(test)]
