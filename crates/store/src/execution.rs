@@ -3,12 +3,13 @@ use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
     QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError,
-    Timestamp, append_event, current_cursor, load_run_context, load_unsettled_effects,
-    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
-    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
+    Timestamp, append_event, append_event_with_scope, current_cursor, load_run_context,
+    load_unsettled_effects, next_aggregate_version, parse_attempt_state, parse_id, parse_run_state,
+    payload_hash, replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
     validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
     validate_run_recovery_fence, validate_run_terminal_fence,
 };
+use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
@@ -65,33 +66,35 @@ impl Store {
                 return Ok(receipt);
             }
             validate_fence(&transaction, context.owner)?;
+            let project = context.scope.project();
+            let task = context.task;
             let project_text: Option<String> = transaction
                 .query_row(
                     "SELECT project_id FROM tasks WHERE id=?1",
-                    [context.task.to_string()],
+                    [task.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
             let Some(project_text) = project_text else {
                 return Err(StoreError::TaskNotFound);
             };
-            if parse_id::<ProjectId>(&project_text)? != context.scope.project() {
+            if parse_id::<ProjectId>(&project_text)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
             super::seat_view::ensure_automatic_admission(
                 &transaction,
-                context.scope.project(),
+                project,
                 context.owner.seat,
                 Timestamp::now(),
             )?;
             let human_control_revision = super::current_human_control_revision(
                 &transaction,
-                context.scope.project(),
+                project,
                 context.owner.seat,
             )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,
-                context.task,
+                task,
                 context.owner.seat,
             )?;
             let existing: Option<String> = transaction
@@ -108,8 +111,8 @@ impl Store {
                 "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
                 params![
                     context.run.to_string(),
-                    context.scope.project().to_string(),
-                    context.task.to_string(),
+                    project.to_string(),
+                    task.to_string(),
                     serde_json::to_string(&context)?,
                     context.owner.seat.to_string(),
                     i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
@@ -119,8 +122,8 @@ impl Store {
             )?;
             super::routine::occurrence_started(
                 &transaction,
-                context.scope.project(),
-                context.task,
+                project,
+                task,
                 context.run,
                 Timestamp::now(),
             )?;
@@ -148,6 +151,142 @@ impl Store {
             Ok(receipt)
         })?;
         Ok(receipt)
+    }
+
+    /// Persists an initial project-free run for the fixed Hull lead seat.
+    ///
+    /// Run admission, Host event attribution, and the replay receipt commit together. This API
+    /// does not create a project or task and cannot be used by a project seat.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::WrongOwner`] for any non-lead fence, [`StoreError::StaleFence`] for
+    /// an expired fence, [`StoreError::InvalidTransition`] when the run ID already exists, or a
+    /// database/serialization error if the transaction cannot be committed.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn begin_host_run(
+        &self,
+        command_id: CommandId,
+        context: HostRunContext,
+    ) -> Result<CommitReceipt, StoreError> {
+        let payload_hash = payload_hash("begin_host_run", &context)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            if context.owner.seat != SeatId::HULL_LEAD {
+                return Err(StoreError::WrongOwner);
+            }
+            super::lifecycle::validate_hull_lead_seat(&transaction)?;
+            validate_fence(&transaction, context.owner)?;
+            let existing: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
+                [context.run.to_string()],
+                |row| row.get(0),
+            )?;
+            if existing {
+                return Err(StoreError::InvalidTransition);
+            }
+            transaction.execute(
+                "INSERT INTO runs(
+                    id,project_id,task_id,context_json,state,owner_seat,owner_generation,
+                    source_queue_item_id
+                 ) VALUES(?1,NULL,NULL,?2,'running',?3,?4,NULL)",
+                rusqlite::params![
+                    context.run.to_string(),
+                    serde_json::to_string(&context)?,
+                    SeatId::HULL_LEAD.to_string(),
+                    i64::try_from(context.owner.generation.get()).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?,
+                ],
+            )?;
+            let cursor = append_event_with_scope(
+                &transaction,
+                JournalScope::Host,
+                AggregateId::Run(context.run),
+                1,
+                command_id,
+                Actor::Seat(SeatId::HULL_LEAD),
+                DomainEvent::RunTransitioned {
+                    run: context.run,
+                    state: RunState::Running,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: None,
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Loads a persisted project-free run after validating its Host-only row and fixed lead owner.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::RunNotFound`] if the run does not exist and
+    /// [`StoreError::MalformedRecord`] if the row is not a valid fixed-lead Host run.
+    pub fn load_host_run_context(&self, run: RunId) -> Result<HostRunContext, StoreError> {
+        type HostRunRow = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            i64,
+            String,
+        );
+
+        self.with_connection(|connection| {
+            let row: Option<HostRunRow> = connection
+                .query_row(
+                    "SELECT project_id,task_id,source_queue_item_id,owner_seat,
+                            owner_generation,context_json
+                     FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((project, task, source_item, owner_seat, owner_generation, context_json)) =
+                row
+            else {
+                return Err(StoreError::RunNotFound);
+            };
+            let context: HostRunContext = serde_json::from_str(&context_json)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let owner_seat = parse_id::<SeatId>(&owner_seat)?;
+            let owner_generation = Generation::new(
+                u64::try_from(owner_generation)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            )
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            if project.is_some()
+                || task.is_some()
+                || source_item.is_some()
+                || context.run != run
+                || context.owner.seat != SeatId::HULL_LEAD
+                || owner_seat != SeatId::HULL_LEAD
+                || context.owner.seat != owner_seat
+                || context.owner.generation != owner_generation
+            {
+                return Err(StoreError::MalformedRecord);
+            }
+            Ok(context)
+        })
     }
 
     /// Persists an approved provider route before the attempt can be dispatched.
