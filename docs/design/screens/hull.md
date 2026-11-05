@@ -2,7 +2,7 @@
 
 User job: "Talk to Hull without choosing a project." Hull is Tayo's primary surface, the conversation he uses most. Inbox remains structured questions. Project leads can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
 
-Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. Designer-approved first-increment exception: the Hull composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
+Build target: [seat-view chat](seat-view.md) without seat chrome. References are [plane-agent-chat](../references/plane-agent-chat.jpg), [hilos-team-chat](../references/hilos-team-chat.jpg) and [searchable-agent-home](../references/searchable-agent-home.jpg). Designer-approved first-increment exception: the Hull composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
 
 ## Layout and interaction
 
@@ -36,11 +36,11 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 - Preserve ordinary text paste. Image paste is not specified or supported today. Do not set file types, size/count limits, metadata handling, attachment-only sending or provider availability in this screen spec; each follows the Runtime and product contract. Never claim an attachment was sent unless the durable turn confirms it, and follow the existing no-replay rule for uncertain outcomes.
 - Apply the target only to Hull or seat routes explicitly supported by Runtime. A route without attachment support keeps the text composer and exposes no dead control.
 - **References:** [Apple drag-and-drop guidance](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop) and [AppKit open panel](https://developer.apple.com/documentation/appkit/nsopenpanel) for native interactions. Zed's GPUI drop surface and Zeron `crates/ui/src/composer/chip.rs` are pattern references only; confirm behavior against Hull's pinned GPUI version and Runtime contract. Do not copy reference code or product limits.
-- **Annotated reference:** REAL Zeron composer with wrapping image chips, `~/.jcode/scratch/sbs/attach-annotated.png`. This shows a reference pattern, not Hull support.
+- **Reference:** [searchable-agent-home](../references/searchable-agent-home.jpg) for the composer with attachments. It shows a pattern, not Hull support.
 
 ## Running turn (spec for the streaming PR)
 
-Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
+Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
 
 | State | Target |
 |---|---|
@@ -84,7 +84,7 @@ These checks describe the target, not evidence that it ships. QA uses a disposab
 
 ## Context usage and compaction (seat view and Hull chat)
 
-Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/context-indicator-annotated.png`. Spec only. Claude Code Desktop has a similar glance control, with no cache-hit readout, and Hull matches that. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
+Spec only. No shot in `docs/design/references/` shows a context indicator, so follow standard macOS conventions for a small glance control with no cache-hit readout. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
 
 | State | Control under the composer, right | Tooltip |
 |---|---|---|
@@ -103,7 +103,7 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 - **"Latest completed report"** is shown only when that report really is the source.
 - **Keyboard.** The control is a tab stop after the composer actions, and the tooltip shows on focus as well as hover. Activation has no detailed-inspector action; no Inspector is currently implemented. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
 - **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
-- **Reference.** zeron `docs/screenshots/context-usage/` (normal, near capacity, unavailable). Learn pattern only.
+- **Reference.** None fits in `docs/design/references/`. Follow standard macOS conventions for the normal, near capacity and unavailable states.
 
 ### Exact values for the context ring (core-app-split)
 
@@ -115,7 +115,7 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 - **Compaction divider.** Transcript row, centred, `META_SIZE` `text_muted`, hairline `border` either side with `spacing::SM` gaps, text "Context compacted · {time}", `my(spacing::MD)`.
 - **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
 
-Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
+Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" is the standard term.
 
 ## Voice interaction copy
 

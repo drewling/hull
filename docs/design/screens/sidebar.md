@@ -76,7 +76,7 @@ The `...` button opens a popover menu, also available from the project row's con
 - **Rename** closes the menu and opens the existing rename dialog.
 - **Evidence.** Window-only light and dark frames from the shared dev build showing the two remaining menu actions, the Archive/Restore state, and keyboard focus on an item.
 
-Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code: `crates/app/src/shell/sidebar_project_menu.rs` (`project_actions_menu`), wired from `sidebar_rendering.rs`.
+Sources: the left rails in [unify-agent-home](../references/unify-agent-home.jpg) and [plane-project-overview](../references/plane-project-overview.jpg), and the gpui-component popover menu (read only). Code: `crates/app/src/shell/sidebar_project_menu.rs` (`project_actions_menu`), wired from `sidebar_rendering.rs`.
 
 ## Data today
 
