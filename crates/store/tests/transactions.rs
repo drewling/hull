@@ -387,6 +387,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             run,
             sequence: 1,
             artifact: artifact.clone(),
+            committed_at: None,
         }]
     );
     let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();

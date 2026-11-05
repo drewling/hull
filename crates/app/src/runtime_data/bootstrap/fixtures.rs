@@ -36,6 +36,28 @@ impl Provider for StartProofProvider {
         [Capability::Streaming].into_iter().collect()
     }
 
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let characters = request
+                .messages()
+                .iter()
+                .flat_map(Message::content)
+                .map(|block| match block {
+                    ContentBlock::Text { text } => text.chars().count(),
+                    _ => 32,
+                })
+                .sum::<usize>();
+            Ok(u32::try_from(characters.div_ceil(4)).unwrap_or(u32::MAX))
+        })
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,
