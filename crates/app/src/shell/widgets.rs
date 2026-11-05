@@ -1,6 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
-use crate::components::{empty_state_note, page_title};
+use crate::components::{empty_state_note, page_title, section_heading};
 use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -1072,8 +1072,13 @@ fn loading_main(
                                     })),
                             ),
                     )
-                    .child(loading_section_placeholder("Needs you", theme, 2))
-                    .child(loading_section_placeholder("Active work", theme, 3)),
+                    .child(loading_section_placeholder("Active work", theme, 3, None))
+                    .child(loading_section_placeholder(
+                        "Needs you",
+                        theme,
+                        2,
+                        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
+                    )),
             ),
         )
 }
@@ -1082,6 +1087,7 @@ fn loading_section_placeholder(
     title: &'static str,
     theme: &Theme,
     row_count: usize,
+    fixed_row_height: Option<f32>,
 ) -> impl IntoElement {
     let mut list = div()
         .w_full()
@@ -1092,15 +1098,58 @@ fn loading_section_placeholder(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for index in 0..row_count {
+        // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
+        let bar = |width: gpui::Length, height: f32| div().w(width).h(px(height)).bg(theme.hover);
         list = list.child(
-            div()
+            h_flex()
                 .w_full()
-                .h(px(PROJECT_HOME_ROW_HEIGHT))
+                .items_start()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .when_some(fixed_row_height, |row, height| {
+                    row.h(px(height)).items_center()
+                })
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .bg(theme.hover),
+                .child(
+                    div()
+                        .when(fixed_row_height.is_none(), |dot| {
+                            dot.mt(px(spacing::XXS + spacing::XXXS))
+                        })
+                        .size(px(spacing::XS))
+                        .rounded(px(SURFACE_RADIUS))
+                        .bg(theme.hover),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXXS))
+                        .child(bar(gpui::relative(0.55).into(), BODY_SIZE))
+                        .child(bar(gpui::relative(0.3).into(), META_SIZE)),
+                )
+                .child(bar(px(48.).into(), META_SIZE)),
         );
     }
-    super::project_home_rendering::project_home_section(title, list, theme)
+    let heading = section_heading(
+        title,
+        Some(
+            div()
+                .w(px(16.))
+                .h(px(META_SIZE))
+                .bg(theme.hover)
+                .into_any_element(),
+        ),
+        theme,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(spacing::XS))
+        .child(heading)
+        .child(list)
 }
 
 pub(super) fn main_region(
