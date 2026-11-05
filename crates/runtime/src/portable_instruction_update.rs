@@ -50,6 +50,7 @@ pub(super) async fn update(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let _admission = runtime.project_write_admission_gate(project).await;
     let run = &mutation.run;
     let seat = run.owner.seat;
     let validated = match validate_update(runtime, project, mutation, call, cancellation).await {
