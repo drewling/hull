@@ -45,9 +45,9 @@ Code: `crates/app/src/user_model_view/`.
 
 ## Empty and evidence wording (Slice 06 honesty rule)
 
-No scored labels exist, and no verified path shows Inbox answers feeding the model. The screen must not claim either.
+No scored labels exist yet. Manual Inbox answers and corrections feed the model through Hull's project journal; the screen must not claim a measured quality result.
 
-- **Subtitle.** "How you decide, from past decisions and corrections." (as shipped). Say "Hull uses it to suggest Inbox answers" only once Runtime confirms they feed the model.
+- **Subtitle.** "How you decide, from past decisions and corrections." (as shipped). Do not imply that the model suggests Inbox answers; proposed answers remain deferred.
 - **Empty.** As in States above: "Nothing learned yet", one muted line, no "Go to Inbox" button.
 - **Confidence chip.** Show what is true: "Not yet checked" while no scored labels exist. Do not show Supported or Tentative as if validated.
 - **Evidence rows.** Each carries its origin chip (Corrected by you, Hull inferred) and a date. Preview three, "Show all N" and "Show fewer" keep their focus ring. Empty evidence reads "No evidence recorded" with no Show all.

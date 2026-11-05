@@ -3,7 +3,11 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
     TaskId, Timestamp,
 };
-use hull_store::{ProjectMutationAfterImage, ProjectMutationSnapshotState, Store};
+use hull_store::{
+    ProjectMutationAfterImage, ProjectMutationSnapshotState, StagedWriteBatchMember,
+    StagedWriteBatchOutcome, Store,
+};
+use std::io::Cursor;
 use tempfile::TempDir;
 
 fn create_project_and_run(
@@ -126,6 +130,198 @@ fn finish_run_without_attempt(store: &Store, run: RunId, fence: OwnerFence) {
     store
         .transition_run(CommandId::new(), run, RunState::Completed, fence)
         .unwrap();
+}
+
+#[test]
+fn staged_batch_install_updates_files_and_undo_images_together() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("update.txt"), b"before update").unwrap();
+    std::fs::write(project_root.join("delete.txt"), b"before delete").unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run) = create_project_and_run(&store, owner, project);
+    let paths = ["update.txt", "delete.txt", "add.txt"];
+    let mut members = Vec::new();
+    for path in paths {
+        let path = ProjectRelativePath::new(path).unwrap();
+        let capture = store
+            .capture_project_mutation_before(
+                &project_root,
+                project,
+                run.run,
+                owner,
+                1,
+                &path,
+                fence,
+            )
+            .unwrap();
+        let after = match path.as_str() {
+            "update.txt" => Some(Cursor::new(b"after update".to_vec())),
+            "delete.txt" => None,
+            _ => Some(Cursor::new(b"new file".to_vec())),
+        };
+        members.push(StagedWriteBatchMember {
+            path,
+            expected_hash: capture.observed_hash,
+            after,
+            discard_snapshot_on_rollback: capture.newly_captured,
+            undo_unavailable_on_install: capture.undo_unavailable_on_install,
+        });
+    }
+    let batch = CommandId::new();
+    store
+        .prepare_staged_write_batch(batch, &project_root, project, run.run, 1, members, fence)
+        .unwrap();
+
+    let result = store
+        .install_staged_write_batch(&project_root, batch, fence)
+        .unwrap();
+
+    assert_eq!(result.outcome, StagedWriteBatchOutcome::Installed);
+    assert_eq!(
+        std::fs::read(project_root.join("update.txt")).unwrap(),
+        b"after update"
+    );
+    assert_eq!(
+        std::fs::read(project_root.join("add.txt")).unwrap(),
+        b"new file"
+    );
+    assert!(!project_root.join("delete.txt").exists());
+    let snapshots = store
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
+        .unwrap();
+    assert_eq!(snapshots.len(), 3);
+    assert!(
+        snapshots
+            .iter()
+            .all(|snapshot| { snapshot.state == ProjectMutationSnapshotState::Installed })
+    );
+    assert_eq!(
+        snapshots
+            .iter()
+            .find(|snapshot| snapshot.path.as_str() == "delete.txt")
+            .unwrap()
+            .after_hash,
+        None
+    );
+}
+
+#[test]
+fn prepared_batch_recovery_rolls_back_and_discards_only_new_snapshots() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("small.txt"), b"before").unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, batch) = {
+        let store = Store::open(&database).unwrap();
+        let (fence, run) = create_project_and_run(&store, owner, project);
+        let path = ProjectRelativePath::new("small.txt").unwrap();
+        let capture = store
+            .capture_project_mutation_before(
+                &project_root,
+                project,
+                run.run,
+                owner,
+                1,
+                &path,
+                fence,
+            )
+            .unwrap();
+        let batch = CommandId::new();
+        store
+            .prepare_staged_write_batch(
+                batch,
+                &project_root,
+                project,
+                run.run,
+                1,
+                vec![StagedWriteBatchMember {
+                    path,
+                    expected_hash: capture.observed_hash,
+                    after: Some(Cursor::new(b"after".to_vec())),
+                    discard_snapshot_on_rollback: capture.newly_captured,
+                    undo_unavailable_on_install: capture.undo_unavailable_on_install,
+                }],
+                fence,
+            )
+            .unwrap();
+        (fence, run, batch)
+    };
+    let store = Store::open(&database).unwrap();
+
+    let results = store
+        .reconcile_staged_write_batches_for_project(&project_root, project, 10)
+        .unwrap();
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].outcome, StagedWriteBatchOutcome::RolledBack);
+    assert_eq!(
+        std::fs::read(project_root.join("small.txt")).unwrap(),
+        b"before"
+    );
+    assert_no_round_snapshots(&store, project, run.run, owner, 1, fence);
+    assert_eq!(
+        store
+            .install_staged_write_batch(&project_root, batch, fence)
+            .unwrap()
+            .outcome,
+        StagedWriteBatchOutcome::RolledBack
+    );
+}
+
+#[test]
+fn batch_recovery_preserves_third_party_changes_and_pending_snapshots() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("small.txt"), b"before").unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run) = create_project_and_run(&store, owner, project);
+    let path = ProjectRelativePath::new("small.txt").unwrap();
+    let capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    store
+        .prepare_staged_write_batch(
+            CommandId::new(),
+            &project_root,
+            project,
+            run.run,
+            1,
+            vec![StagedWriteBatchMember {
+                path,
+                expected_hash: capture.observed_hash,
+                after: Some(Cursor::new(b"agent after".to_vec())),
+                discard_snapshot_on_rollback: capture.newly_captured,
+                undo_unavailable_on_install: capture.undo_unavailable_on_install,
+            }],
+            fence,
+        )
+        .unwrap();
+    std::fs::write(project_root.join("small.txt"), b"external edit").unwrap();
+
+    let results = store
+        .reconcile_staged_write_batches_for_project(&project_root, project, 10)
+        .unwrap();
+
+    assert_eq!(results[0].outcome, StagedWriteBatchOutcome::Conflict);
+    assert_eq!(
+        std::fs::read(project_root.join("small.txt")).unwrap(),
+        b"external edit"
+    );
+    let snapshots = store
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Pending);
 }
 
 #[test]

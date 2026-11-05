@@ -367,14 +367,6 @@ fn provider_name(provider: AuthProvider) -> &'static str {
 }
 
 fn render_auth_status(value: &serde_json::Value) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    render_auth_status_at(value, now)
-}
-
-fn render_auth_status_at(value: &serde_json::Value, now: u64) -> String {
     let Some(providers) = value.get("providers").and_then(serde_json::Value::as_array) else {
         return "Provider status is unavailable.".to_owned();
     };
@@ -390,21 +382,17 @@ fn render_auth_status_at(value: &serde_json::Value, now: u64) -> String {
                 Some(route) => format!("{provider} ({route})"),
                 None => provider.to_owned(),
             };
+            // Access tokens renew on use, so their expiry is not shown.
             let description = if status
                 .get("configured")
                 .and_then(serde_json::Value::as_bool)
                 != Some(true)
             {
-                "not configured".to_owned()
+                "not configured"
             } else if status.get("signed_in").and_then(serde_json::Value::as_bool) != Some(true) {
-                "not signed in".to_owned()
-            } else if let Some(expires_at) = status
-                .get("expires_at_unix_seconds")
-                .and_then(serde_json::Value::as_u64)
-            {
-                format!("signed in, {}", format_auth_expiry(expires_at, now))
+                "not signed in"
             } else {
-                "signed in, expiry unknown".to_owned()
+                "signed in"
             };
             format!("{label}: {description}")
         })
@@ -417,42 +405,13 @@ fn render_auth_status_at(value: &serde_json::Value, now: u64) -> String {
     }
 }
 
-fn format_auth_expiry(expires_at: u64, now: u64) -> String {
-    let remaining = expires_at.saturating_sub(now);
-    if remaining == 0 {
-        return "expired".to_owned();
-    }
-    if remaining < 60 {
-        return format!("expires in {remaining}s");
-    }
-    if remaining < 3_600 {
-        return format!("expires in {}m", remaining.div_ceil(60));
-    }
-    if remaining < 86_400 {
-        let hours = remaining / 3_600;
-        let minutes = (remaining % 3_600) / 60;
-        return if minutes == 0 {
-            format!("expires in {hours}h")
-        } else {
-            format!("expires in {hours}h {minutes}m")
-        };
-    }
-    let days = remaining / 86_400;
-    let hours = (remaining % 86_400) / 3_600;
-    if hours == 0 {
-        format!("expires in {days}d")
-    } else {
-        format!("expires in {days}d {hours}h")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{format_auth_expiry, render_auth_status, render_auth_status_at};
+    use super::render_auth_status;
     use serde_json::json;
 
     #[test]
-    fn auth_status_shows_expiry_as_a_relative_time_without_raw_timestamps() {
+    fn auth_status_shows_sign_in_state_without_token_expiry() {
         let value = json!({
             "providers": [
                 {
@@ -472,19 +431,10 @@ mod tests {
             ]
         });
 
-        let rendered = render_auth_status_at(&value, 1_000);
-
         assert_eq!(
-            rendered,
-            "openai (main): signed in, expires in 1h\nanthropic: not configured"
+            render_auth_status(&value),
+            "openai (main): signed in\nanthropic: not configured"
         );
-        assert!(!rendered.contains("expires_at_unix_seconds"));
-    }
-
-    #[test]
-    fn auth_expiry_handles_expired_and_near_expiry_sessions() {
-        assert_eq!(format_auth_expiry(9, 10), "expired");
-        assert_eq!(format_auth_expiry(1_030, 1_000), "expires in 30s");
     }
 
     #[test]
