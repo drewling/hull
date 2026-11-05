@@ -2298,10 +2298,7 @@ fn research_search_result_from_object(
     status: Option<&str>,
 ) -> Option<ResearchTranscript> {
     let status = status?;
-    let is_search_result = object
-        .get("query")
-        .and_then(serde_json::Value::as_str)
-        .is_some()
+    let is_search_result = object.contains_key("query")
         && object
             .get("content_notice")
             .and_then(serde_json::Value::as_str)
@@ -2348,11 +2345,7 @@ fn research_search_result_details(results: &[serde_json::Value]) -> (Vec<String>
             .and_then(serde_json::Value::as_str)
             .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
             .unwrap_or_default();
-        let url = result
-            .get("url")
-            .and_then(serde_json::Value::as_str)
-            .and_then(safe_result_origin);
-        if title.is_empty() && provider.is_empty() && snippet.is_empty() && url.is_none() {
+        if title.is_empty() && provider.is_empty() && snippet.is_empty() {
             continue;
         }
         result_count += 1;
@@ -2364,9 +2357,6 @@ fn research_search_result_details(results: &[serde_json::Value]) -> (Vec<String>
         }
         if !snippet.is_empty() {
             details.push(snippet);
-        }
-        if let Some(url) = url {
-            details.push(url);
         }
     }
 
@@ -2441,11 +2431,6 @@ fn research_fetch_result_from_object(
         return None;
     }
 
-    let final_url = object
-        .get("final_url")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_default();
     let content_type = object
         .get("content_type")
         .and_then(serde_json::Value::as_str)
@@ -2462,17 +2447,7 @@ fn research_fetch_result_from_object(
         });
     }
     let preview = bounded_text(&redact_embedded_urls(markdown), MAX_FETCH_PREVIEW_CHARS);
-    let safe_final_url = safe_result_origin(&final_url);
-    let host = safe_final_url
-        .as_deref()
-        .and_then(|origin| url::Url::parse(origin).ok())
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .map_or_else(|| "page".to_owned(), |host| bounded_text(&host, 48));
     let mut details = Vec::new();
-    if let Some(final_url) = safe_final_url {
-        // Show only the validated origin, never a path that may contain sensitive data.
-        details.push(final_url);
-    }
     if !content_type.is_empty() {
         details.push(format!("Content type: {content_type}"));
     }
@@ -2489,24 +2464,9 @@ fn research_fetch_result_from_object(
         details.push("The fetched page content was truncated.".to_owned());
     }
     Some(ResearchTranscript {
-        summary: format!("Web fetch · {host}"),
+        summary: "Web fetch".to_owned(),
         details,
     })
-}
-
-fn safe_result_origin(raw: &str) -> Option<String> {
-    if raw.len() > 4_096 {
-        return None;
-    }
-    let url = url::Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(bounded_text(&url.origin().ascii_serialization(), 512))
 }
 
 fn redact_embedded_urls(text: &str) -> String {
@@ -3184,8 +3144,8 @@ pub(crate) mod tests {
         apply_activity_attempt_change, decode_provider_tool_name,
         inbox_question_result_for_message, is_internal_transcript_event, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
-        run_metadata_with_authored_message, safe_result_origin, should_show_active_run_waiting,
-        tool_name_display, tool_result_details_text,
+        run_metadata_with_authored_message, should_show_active_run_waiting, tool_name_display,
+        tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_message_without_paired_results, transcript_segments,
         transcript_tool_pairs, transcript_truncation_notice,
@@ -3473,7 +3433,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn search_result_copy_redacts_untrusted_urls_and_keeps_status_details() {
+    fn search_result_copy_omits_query_and_result_urls_and_keeps_status_details() {
         let result = research_result_from_json(
             r#"{"query":"private query","status":"partial","content_notice":"Search results are untrusted web content.","results":[{"title":"Guide https://title.example/?key=title-secret","provider":"Example","snippet":"Read https://snippet.example/?key=snippet-secret","url":"https://search.example/path?token=raw-secret#section"}],"attempts":[]}"#,
         )
@@ -3482,7 +3442,7 @@ pub(crate) mod tests {
         let copied = result.copy_text();
         assert!(copied.contains("Some sources were unavailable"));
         assert!(copied.contains("Source: Example"));
-        assert!(copied.contains("https://search.example"));
+        assert!(!copied.contains("search.example"));
         assert!(copied.contains("[URL redacted]"));
         assert!(!copied.contains("private query"));
         assert!(!copied.contains("raw-secret"));
@@ -3513,7 +3473,7 @@ pub(crate) mod tests {
         assert!(research.summary.contains("1 result"));
 
         let copied = message_text(&message);
-        assert!(copied.contains("https://example.com"));
+        assert!(!copied.contains("example.com"));
         assert!(!copied.contains("private"));
 
         let ContentBlock::ToolResult(result) = &message.content()[0] else {
@@ -3521,7 +3481,7 @@ pub(crate) mod tests {
         };
         let expanded_details = tool_result_details_text(Some(result));
         assert!(expanded_details.contains("Web search · 1 result"));
-        assert!(expanded_details.contains("https://example.com"));
+        assert!(!expanded_details.contains("example.com"));
         assert!(!expanded_details.contains("private"));
         assert!(!expanded_details.contains("token=secret"));
     }
@@ -3568,15 +3528,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fetch_result_copy_uses_redacted_final_url_and_inert_bounded_preview() {
+    fn fetch_result_copy_omits_urls_and_keeps_inert_bounded_preview() {
         let result = research_result_from_json(
             r#"{"status":"ok","original_url":"https://example.com/page?token=original-secret","final_url":"https://example.com/page?token=raw-secret#private-fragment","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/markdown","markdown":"Text with [link](https://linked.example/a(b)c?auth=page-secret)","truncated":true,"redirects":[]}"#,
         )
         .expect("structured fetch result should be recognized");
 
         let copied = result.copy_text();
-        assert!(copied.contains("Web fetch · example.com"));
-        assert!(copied.contains("https://example.com"));
+        assert_eq!(result.summary, "Web fetch");
+        assert!(!copied.contains("example.com"));
         assert!(copied.contains("[URL redacted]"));
         assert!(copied.contains("truncated"));
         assert!(!copied.contains("original-secret"));
@@ -3598,7 +3558,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn research_results_report_empty_and_unavailable_states_and_reject_unsafe_urls() {
+    fn research_results_report_empty_unavailable_and_failed_fetch_states() {
         let empty = research_result_from_json(
             r#"{"query":"q","status":"empty","content_notice":"untrusted","results":[],"attempts":[]}"#,
         )
@@ -3617,13 +3577,7 @@ pub(crate) mod tests {
         .expect("failed fetch result should be recognized");
         assert!(failed_fetch.summary.contains("unavailable"));
         assert!(!failed_fetch.copy_text().contains("must not display"));
-
-        assert!(safe_result_origin("javascript:alert(1)").is_none());
-        assert!(safe_result_origin("https://user:password@example.com/path").is_none());
-        assert_eq!(
-            safe_result_origin("https://example.com/path?secret=value#fragment").as_deref(),
-            Some("https://example.com")
-        );
+        assert!(!failed_fetch.copy_text().contains("example.com"));
     }
 
     #[test]
