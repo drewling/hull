@@ -33,3 +33,5 @@ The pending-snapshot preservation cut fails startup closed before run interrupti
 ## Open gaps
 
 All four SPEC proof boxes remain open. Finish each batch's representative acceptance and integrated review without weakening identity, cancellation, paging, replay or persistence safeguards. A package test or Runtime-only result is not slice-wide acceptance.
+
+Post-merge review of #1797 (5 Nov 2026, merged `f4c609c9`): matches its title, remaining limits stated accurately. Open note: the old in-memory patch path survives under `cfg(test)` (`apply_hunks`, `join_added_lines`), so unit tests no longer exercise the spool writers production uses. Have the test helpers call the writers into a Vec and delete the two test-only copies.
