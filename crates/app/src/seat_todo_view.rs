@@ -718,11 +718,15 @@ mod tests {
         seat: hull_core::SeatId,
     ) {
         window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, _| {
+            assert!(
+                !gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|snapshot| snapshot.label() == Some("Refresh")),
+                "a ready plan does not expose Refresh"
+            );
+        });
         window.update(gpui::Window::focus_next);
-        assert_focused_button(window, "Expand work plan");
-        window.simulate_keystrokes("tab");
-        assert_focused_button(window, "Refresh");
-        window.simulate_keystrokes("shift-tab");
         assert_focused_button(window, "Expand work plan");
 
         window.simulate_keystrokes("cmd-enter");
