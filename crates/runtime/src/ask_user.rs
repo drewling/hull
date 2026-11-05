@@ -906,68 +906,16 @@ mod tests {
             .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
         assert_eq!(inbox.decisions[0].source_run, Some(run_id));
-        let artifact_link = inbox.decisions[0].request.review_links[0].clone();
-        let runtime = crate::Runtime::new(
-            store.clone(),
-            directory.path().to_path_buf(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        let read_context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
-        assert!(matches!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &artifact_link,
-                )
-                .await
-                .unwrap(),
-            Some(crate::ReviewLinkActivation::FilePreview { content, media_type: Some(media_type), .. })
-                if content == artifact_bytes && media_type == "image/png"
-        ));
-        let ReviewLink::Artifact { label, target } = &artifact_link else {
+        assert_eq!(inbox.decisions[0].request.review_links.len(), 1);
+        let [ReviewLink::Artifact { label, target }] =
+            inbox.decisions[0].request.review_links.as_slice()
+        else {
             panic!("the ask-user artifact link must remain an artifact link");
         };
-        let tampered_link = ReviewLink::Artifact {
-            label: label.clone(),
-            target: ArtifactRef {
-                path: target.path.clone(),
-                content_hash: ContentHash::sha256(b"tampered selector"),
-                media_type: target.media_type.clone(),
-            },
-        };
-        assert!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &tampered_link,
-                )
-                .await
-                .unwrap()
-                .is_none()
-        );
-        std::fs::write(
-            directory.path().join("outputs/diagram.png"),
-            b"changed bytes",
-        )
-        .unwrap();
-        assert!(
-            runtime
-                .authorized_review_link_activation(
-                    &read_context,
-                    project,
-                    inbox.decisions[0].request.id,
-                    &artifact_link,
-                )
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert_eq!(label, "Output");
+        assert_eq!(target.path.as_str(), "outputs/diagram.png");
+        assert_eq!(target.content_hash, ContentHash::sha256(artifact_bytes));
+        assert_eq!(target.media_type.as_deref(), Some("image/png"));
         let source_obligation = store
             .run_source_obligation(run_id, attempt, owner)
             .unwrap()
@@ -1031,5 +979,165 @@ mod tests {
             store.run_source_obligation(run_id, AttemptId::new(), owner),
             Err(error) if error.is_kind(&StoreError::AttemptNotFound)
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The regression seeds a run transcript and current decision, then exercises independent path and hash tampering through Runtime activation."
+    )]
+    async fn artifact_review_activation_rejects_tampered_run_path_and_hash() {
+        let directory = TempDir::new().unwrap();
+        let (store, project, run, attempt) = authorized_run_fixture(&directory);
+
+        let canonical_a_path = ProjectRelativePath::new("outputs/canonical-a.png").unwrap();
+        let canonical_b_path = ProjectRelativePath::new("outputs/canonical-b.png").unwrap();
+        let tampered_path = ProjectRelativePath::new("outputs/not-in-transcript.png").unwrap();
+        std::fs::create_dir_all(directory.path().join("outputs")).unwrap();
+        std::fs::write(
+            directory.path().join(canonical_a_path.as_str()),
+            b"canonical a",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join(canonical_b_path.as_str()),
+            b"canonical b",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join(tampered_path.as_str()),
+            b"canonical b",
+        )
+        .unwrap();
+
+        let canonical_a = ArtifactRef {
+            path: canonical_a_path,
+            content_hash: ContentHash::sha256(b"canonical a"),
+            media_type: Some("image/png".to_owned()),
+        };
+        let canonical_b = ArtifactRef {
+            path: canonical_b_path,
+            content_hash: ContentHash::sha256(b"canonical b"),
+            media_type: Some("image/png".to_owned()),
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                Some(EffectId::new()),
+                ToolOutcome::Success {
+                    content: vec![
+                        ContentBlock::Image {
+                            artifact: canonical_a.clone(),
+                        },
+                        ContentBlock::Image {
+                            artifact: canonical_b.clone(),
+                        },
+                    ],
+                },
+            ))],
+        );
+        let transcript_bytes = serde_json::to_vec(&message).unwrap();
+        let transcript_path =
+            ProjectRelativePath::new(format!("{project}/transcripts/{}-seed-0.json", run.run))
+                .unwrap();
+        std::fs::create_dir_all(directory.path().join(format!("{project}/transcripts"))).unwrap();
+        std::fs::write(
+            directory.path().join(transcript_path.as_str()),
+            &transcript_bytes,
+        )
+        .unwrap();
+        store
+            .commit_transcript(
+                CommandId::new(),
+                run.run,
+                ArtifactRef {
+                    path: transcript_path,
+                    content_hash: ContentHash::sha256(&transcript_bytes),
+                    media_type: Some("application/json".to_owned()),
+                },
+                0,
+                run.owner,
+            )
+            .unwrap();
+
+        let call_id = ToolCallId::new();
+        let arguments = serde_json::from_value::<AskUserArguments>(json!({
+            "question": "Review these outputs?",
+            "options": ["Review", "Skip"],
+            "references": [
+                {"kind": "artifact", "label": "Hash mismatch", "artifact": {
+                    "path": canonical_a.path.as_str(),
+                    "content_hash": canonical_a.content_hash.to_string()
+                }},
+                {"kind": "artifact", "label": "Path mismatch", "artifact": {
+                    "path": canonical_b.path.as_str(),
+                    "content_hash": canonical_b.content_hash.to_string()
+                }}
+            ]
+        }))
+        .unwrap();
+        let mut request = build_decision_request(
+            &ToolExecutionContext {
+                run: run.clone(),
+                attempt,
+                effect: EffectId::new(),
+            },
+            call_id,
+            arguments,
+            &[canonical_a, canonical_b],
+        )
+        .unwrap();
+        request.origin.obligation = store
+            .run_source_obligation(
+                run.run,
+                attempt,
+                OwnerFence::new(run.owner.seat, run.owner.generation),
+            )
+            .unwrap();
+
+        let ReviewLink::Artifact { target, .. } = &mut request.review_links[0] else {
+            panic!("the first reference must be an artifact");
+        };
+        target.content_hash = ContentHash::sha256(b"tampered hash");
+        request.evidence[0] = target.clone();
+        let ReviewLink::Artifact { target, .. } = &mut request.review_links[1] else {
+            panic!("the second reference must be an artifact");
+        };
+        target.path = tampered_path;
+        request.evidence[1] = target.clone();
+
+        store
+            .create_decision_for_run(CreateDecisionForRunInput {
+                command_id: CommandId::from_uuid(call_id.as_uuid()),
+                run: run.run,
+                attempt,
+                actor: Actor::Seat(run.owner.seat),
+                fence: OwnerFence::new(run.owner.seat, run.owner.generation),
+                request: request.clone(),
+            })
+            .unwrap();
+
+        let runtime = crate::Runtime::new(
+            store,
+            directory.path().to_path_buf(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let read_context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
+        for link in &request.review_links {
+            assert!(matches!(
+                runtime
+                    .authorized_review_link_activation(&read_context, project, request.id, link)
+                    .await
+                    .unwrap(),
+                Some(crate::ReviewLinkActivation::Unavailable(
+                    crate::ReviewLinkUnavailableReason::CouldNotOpen
+                ))
+            ));
+        }
     }
 }
