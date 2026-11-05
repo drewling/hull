@@ -171,6 +171,7 @@ fn transcript_message_for_display<'a>(
             }
             (Role::Tool, ContentBlock::ToolResult(result)) => {
                 !hook_call_ids.contains(&result.call_id())
+                    || hook_result_should_remain_visible(result)
             }
             _ => true,
         })
@@ -194,10 +195,35 @@ fn is_internal_hook_system_message(message: &Message) -> bool {
     if message.role() != Role::System {
         return false;
     }
-    let text = message_text(message);
-    text.starts_with("Hook configuration diagnostic from ")
-        || text.starts_with("Hook diagnostic from ")
-        || text.starts_with("hull_hook.")
+    message_text(message).starts_with("hull_hook.")
+}
+
+fn hook_result_should_remain_visible(result: &hull_core::ToolResult) -> bool {
+    match result.outcome() {
+        hull_core::ToolOutcome::Success { content } => content.iter().any(|block| match block {
+            ContentBlock::Text { text } => hook_result_text_has_displayable_output(text),
+            _ => true,
+        }),
+        // The separate veto projection owns empty PreToolUse process-exit rows.
+        hull_core::ToolOutcome::Error { .. } => true,
+        hull_core::ToolOutcome::Denied { reason } | hull_core::ToolOutcome::Unknown { reason } => {
+            !reason.trim().is_empty()
+        }
+        hull_core::ToolOutcome::Cancelled => false,
+    }
+}
+
+fn hook_result_text_has_displayable_output(text: &str) -> bool {
+    let Some((prefix, output)) = text.split_once("stdout:\n") else {
+        return !text.trim().is_empty();
+    };
+    let Some((stdout, stderr)) = output.split_once("\nstderr:\n") else {
+        return !text.trim().is_empty();
+    };
+
+    !stdout.trim().is_empty()
+        || !stderr.trim().is_empty()
+        || (!prefix.trim().is_empty() && !prefix.trim().starts_with("exit_status:"))
 }
 
 fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
@@ -2957,9 +2983,9 @@ pub(crate) mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "Covers hidden hook content, visible exceptions, mixed messages, and unchanged source data."
+        reason = "Covers hidden lifecycle rows, visible hook output and diagnostics, mixed messages, and unchanged source data."
     )]
-    fn transcript_projection_hides_internal_rows_but_keeps_user_output_and_summaries() {
+    fn transcript_projection_hides_lifecycle_rows_but_keeps_hook_output_and_diagnostics() {
         let hook_call_id = ToolCallId::new();
         let hook_call = Message::new(
             MessageId::new(),
@@ -3011,10 +3037,60 @@ pub(crate) mod tests {
                 None,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text {
-                        text: "hook completed".to_owned(),
+                        text: "stdout:\nPolicy inspected the file\nstderr:\n".to_owned(),
                     }],
                 },
             ))],
+        );
+        let empty_hook_result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "stdout:\n\nstderr:\n".to_owned(),
+                    }],
+                },
+            ))],
+        );
+        let hook_error_output = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
+                },
+            ))],
+        );
+        let hook_denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                hook_call_id,
+                None,
+                ToolOutcome::Denied {
+                    reason: "Policy gate blocked this write".to_owned(),
+                },
+            ))],
+        );
+        let hook_diagnostic = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
+            }],
+        );
+        let hook_configuration_diagnostic = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook configuration diagnostic from project hooks.json: PreToolUse hook 'policy gate' is invalid".to_owned(),
+            }],
         );
         let summary = Message::new(
             MessageId::new(),
@@ -3051,8 +3127,16 @@ pub(crate) mod tests {
 
         assert!(transcript_message_for_display(&system_prompt, &hook_call_ids).is_none());
         assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_none());
-        assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&empty_hook_result, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_error_output, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&hook_denial, &hook_call_ids).is_some());
         assert!(transcript_message_for_display(&hook_label, &hook_call_ids).is_none());
+        assert!(transcript_message_for_display(&hook_diagnostic, &hook_call_ids).is_some());
+        assert!(
+            transcript_message_for_display(&hook_configuration_diagnostic, &hook_call_ids)
+                .is_some()
+        );
         assert!(transcript_message_for_display(&system_notice, &hook_call_ids).is_some());
         assert!(transcript_message_for_display(&summary, &hook_call_ids).is_some());
         assert!(transcript_message_for_display(&denial, &hook_call_ids).is_some());
