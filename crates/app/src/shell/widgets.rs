@@ -1073,7 +1073,7 @@ fn loading_main(
                             ),
                     )
                     .child(loading_section_placeholder("Needs you", theme, 2))
-                    .child(loading_section_placeholder("Seats", theme, 5)),
+                    .child(loading_section_placeholder("Active work", theme, 3)),
             ),
         )
 }
