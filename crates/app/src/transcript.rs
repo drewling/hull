@@ -2361,7 +2361,9 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
 }
 
 fn tool_call_card_name(name: &str) -> (String, Option<String>) {
-    if name.starts_with("hull_hook.") {
+    if name == "hull_hook.PreToolUse" {
+        ("PreToolUse".to_owned(), None)
+    } else if name.starts_with("hull_hook.") {
         ("Result".to_owned(), None)
     } else {
         tool_name_display(name)
@@ -3601,7 +3603,7 @@ pub(crate) mod tests {
         assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
         assert_eq!(
             tool_call_card_name("hull_hook.PreToolUse"),
-            ("Result".to_owned(), None)
+            ("PreToolUse".to_owned(), None)
         );
         assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
 
@@ -3790,6 +3792,30 @@ pub(crate) mod tests {
                 },
             ))],
         )
+    }
+
+    #[test]
+    fn failed_pre_tool_use_result_card_identifies_its_hook_event() {
+        let call_id = ToolCallId::new();
+        let call_message = pre_tool_use_call(call_id);
+        let error_message =
+            process_exit_error(call_id, "exit_status: Some(2)\nstdout:\n\nstderr:\n");
+        let [ContentBlock::ToolCall(call)] = call_message.content() else {
+            panic!("the fixture contains one PreToolUse call");
+        };
+        let [ContentBlock::ToolResult(result)] = error_message.content() else {
+            panic!("the fixture contains one failed result");
+        };
+
+        assert_eq!(result.call_id(), call.id());
+        assert!(matches!(
+            result.outcome(),
+            ToolOutcome::Error { code, .. } if code == "process_exit_2"
+        ));
+        assert_eq!(
+            tool_call_card_name(call.name()),
+            ("PreToolUse".to_owned(), None)
+        );
     }
 
     #[test]
