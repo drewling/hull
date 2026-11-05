@@ -11,6 +11,8 @@
 #   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
 #   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>, move:x,y). Lines starting with # are ignored.
 # Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
+#   HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV=1 is only for the owner-authorized proof. It reads
+#   the repo key through the exec wrapper and passes it only to the app. Requires scratch --data-dir.
 #   HULL_CAPTURE_OFFSCREEN=1 plays the scenario inside the app against a hidden window and reads
 #   frames back from the renderer. Needs a binary built with `--features offscreen-capture`.
 #   No window, Space, focus or Accessibility involved. Pointer coordinates are window points.
@@ -36,6 +38,61 @@ while (($#)); do
 done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
+OPENROUTER_FROM_REPO_ENV=${HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV:-0}
+case "$OPENROUTER_FROM_REPO_ENV" in
+  0|1) ;;
+  *) echo "capture.sh: HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV must be 0 or 1" >&2; exit 2 ;;
+esac
+unset HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV
+
+APP_COMMAND=("$BIN")
+if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+  unset OPENROUTER_API_KEY
+  DATA_DIR=
+  DATA_DIR_COUNT=0
+  for ((i = 0; i < ${#APP_ARGS[@]}; i++)); do
+    case "${APP_ARGS[$i]}" in
+      --data-dir)
+        ((DATA_DIR_COUNT += 1))
+        if ((i + 1 < ${#APP_ARGS[@]})); then
+          DATA_DIR=${APP_ARGS[$((i + 1))]}
+        else
+          echo "capture.sh: repo OpenRouter credentials require --data-dir PATH" >&2
+          exit 2
+        fi
+        ((i += 1))
+        ;;
+      --data-dir=*)
+        echo "capture.sh: use --data-dir PATH for the proof scratch directory" >&2
+        exit 2
+        ;;
+    esac
+  done
+  if ((DATA_DIR_COUNT != 1)) || [[ "$DATA_DIR" != /* ]] || [[ ! -d "$DATA_DIR" ]]; then
+    echo "capture.sh: repo OpenRouter credentials require one existing absolute scratch --data-dir" >&2
+    exit 2
+  fi
+  DATA_DIR_REAL=$(cd -P -- "$DATA_DIR" && pwd -P)
+  OWNER_DATA_PARENT="$HOME/Library/Application Support"
+  if [[ ! -d "$OWNER_DATA_PARENT" ]]; then
+    echo "capture.sh: cannot resolve the normal Hull data directory; refusing credential launch" >&2
+    exit 2
+  fi
+  OWNER_DATA_PARENT=$(cd -P -- "$OWNER_DATA_PARENT" && pwd -P)
+  OWNER_DATA_DIR="$OWNER_DATA_PARENT/Hull"
+  if [[ -d "$OWNER_DATA_DIR" ]]; then
+    OWNER_DATA_DIR=$(cd -P -- "$OWNER_DATA_DIR" && pwd -P)
+  fi
+  if [[ "$DATA_DIR_REAL" == / || "$DATA_DIR_REAL" == "$OWNER_DATA_DIR" ||
+        "$DATA_DIR_REAL" == "$OWNER_DATA_DIR/"* || "$OWNER_DATA_DIR" == "$DATA_DIR_REAL/"* ]]; then
+    echo "capture.sh: repo OpenRouter credentials require an isolated scratch --data-dir" >&2
+    exit 2
+  fi
+  WORKTREE_ROOT="$(cd "$HERE/../.." && pwd)"
+  COMMON_GIT_DIR="$(git -C "$WORKTREE_ROOT" rev-parse --path-format=absolute --git-common-dir)"
+  REPO_ROOT="$(cd "$COMMON_GIT_DIR/.." && pwd)"
+  APP_COMMAND=(/bin/sh "$HERE/with-openrouter-key.sh" "$REPO_ROOT/.env" "$BIN")
+fi
 
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
   for arg in "${ENV_ARGS[@]}"; do
@@ -61,16 +118,19 @@ fi
 
 if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   mkdir -p "$OUT"
-  LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
+  APP_ENV_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
     "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+  if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+    APP_ENV_ARGS+=("HULL_CAPTURE_SKIP_DOTENV=1")
+  fi
   if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
-    LAUNCH_ARGS+=("${ENV_ARGS[@]}")
+    APP_ENV_ARGS+=("${ENV_ARGS[@]}")
   fi
-  LAUNCH_ARGS+=("$BIN")
+  APP_ENV_ARGS+=("${APP_COMMAND[@]}")
   if [ "${#APP_ARGS[@]}" -gt 0 ]; then
-    LAUNCH_ARGS+=("${APP_ARGS[@]}")
+    APP_ENV_ARGS+=("${APP_ARGS[@]}")
   fi
-  env "${LAUNCH_ARGS[@]}" </dev/null 2>"$OUT/app.log" &
+  env "${APP_ENV_ARGS[@]}" </dev/null 2>"$OUT/app.log" &
   PID=$!
   trap 'kill $PID 2>/dev/null || true' EXIT
   # The app quits after the last step. A binary built without the feature ignores the
@@ -101,15 +161,18 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
   echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
-LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+APP_ENV_ARGS=("HULL_APPEARANCE=$THEME" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+  APP_ENV_ARGS+=("HULL_CAPTURE_SKIP_DOTENV=1")
+fi
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
-  LAUNCH_ARGS+=("${ENV_ARGS[@]}")
+  APP_ENV_ARGS+=("${ENV_ARGS[@]}")
 fi
-LAUNCH_ARGS+=("$BIN")
+APP_ENV_ARGS+=("${APP_COMMAND[@]}")
 if [ "${#APP_ARGS[@]}" -gt 0 ]; then
-  LAUNCH_ARGS+=("${APP_ARGS[@]}")
+  APP_ENV_ARGS+=("${APP_ARGS[@]}")
 fi
-env "${LAUNCH_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
+env "${APP_ENV_ARGS[@]}" </dev/null >"$OUT/app.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
 for _ in $(seq 50); do
