@@ -1,9 +1,11 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
-use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
+use crate::theme::{
+    CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE_SM, INBOX_REVIEW_LINK_KIND_WIDTH, spacing,
+};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{IconName, kbd::Kbd};
+use gpui_component::{Icon, IconName, kbd::Kbd};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -437,7 +439,13 @@ impl DecisionsView {
                     .map(|notice| notice.kind);
                 let can_activate =
                     !is_pending && notice.is_none_or(ReviewLinkNoticeKind::can_retry);
-                let row_content = Self::render_review_link_row_content(kind, label, target, theme);
+                let action_icon = can_activate.then(|| match link {
+                    hull_core::ReviewLink::Url { .. } => IconName::ExternalLink,
+                    hull_core::ReviewLink::ProjectFile { .. }
+                    | hull_core::ReviewLink::Artifact { .. } => IconName::Folder,
+                });
+                let row_content =
+                    Self::render_review_link_row_content(kind, label, target, action_icon, theme);
 
                 let row = if can_activate {
                     let click_link = link.clone();
@@ -503,9 +511,13 @@ impl DecisionsView {
         kind: &'static str,
         label: String,
         target: String,
+        action_icon: Option<IconName>,
         theme: &Theme,
     ) -> gpui::Div {
         let kind = div()
+            .w(px(INBOX_REVIEW_LINK_KIND_WIDTH))
+            .flex_shrink_0()
+            .truncate()
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(kind);
@@ -530,14 +542,22 @@ impl DecisionsView {
                     .child(target),
             );
 
-        div()
+        let mut content = div()
             .w_full()
             .min_w_0()
             .flex()
             .items_center()
             .gap_2()
             .child(kind)
-            .child(label_and_target)
+            .child(label_and_target);
+        if let Some(icon) = action_icon {
+            content = content.child(
+                Icon::new(icon)
+                    .size(px(ICON_SIZE_SM))
+                    .text_color(theme.text_muted),
+            );
+        }
+        content
     }
 
     fn render_review_link_status(
@@ -866,7 +886,9 @@ impl DecisionsView {
 
     fn review_link_display(link: &hull_core::ReviewLink) -> (&'static str, String) {
         let (kind, target) = match link {
-            hull_core::ReviewLink::Url { target, .. } => ("URL", target.clone()),
+            hull_core::ReviewLink::Url { target, .. } => {
+                ("URL", Self::review_url_confirmation_copy(target).0)
+            }
             hull_core::ReviewLink::ProjectFile { target, .. } => {
                 ("Project file", Self::short_project_path(target.as_str()))
             }
@@ -1723,7 +1745,7 @@ mod review_link_display_tests {
     }
 
     #[test]
-    fn review_link_display_keeps_typed_targets_and_removes_display_controls() {
+    fn review_link_display_formats_destinations_and_removes_display_controls() {
         let url = ReviewLink::Url {
             label: "Release notes\u{202e}".into(),
             target: "https://example.test/re\u{202e}leases".into(),
@@ -1742,10 +1764,9 @@ mod review_link_display_tests {
         };
 
         assert_eq!(url.display_label(), "Release notes");
-        assert_eq!(
-            DecisionsView::review_link_display(&url),
-            ("URL", "https://example.test/releases".into())
-        );
+        let (_, url_destination) = DecisionsView::review_link_display(&url);
+        assert_eq!(url_destination, "example.test/re%E2%80%AEleases");
+        assert!(!url_destination.contains('\u{202e}'));
         assert_eq!(
             DecisionsView::review_link_display(&file),
             ("Project file", "plans/next.md".into())
