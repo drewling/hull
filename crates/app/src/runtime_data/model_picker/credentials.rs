@@ -87,7 +87,7 @@ mod tests {
             status: SeatModelCredentialStatus::OAuthProfile(
                 OAuthCredentialObservationState::SavedSession {
                     access_token_expires_at_unix_seconds: 2,
-                    access_token_expired: false,
+                    access_token_expired: true,
                 },
             ),
         };
