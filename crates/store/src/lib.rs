@@ -122,7 +122,9 @@ pub use project_definition::{
     PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::CreateProjectLeadWorkInput;
+pub use project_lead_work::{
+    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput, literal_project_name_match,
+};
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
@@ -189,7 +191,8 @@ pub(crate) use wake_commands::{
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
+    WorkOutcomeReplayInput,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;

@@ -21,6 +21,20 @@ pub(crate) fn focus_ring(
         .child(child)
 }
 
+/// Inset keyboard-focus ring for sidebar rows that are buttons.
+pub(crate) fn inset_focus_ring(
+    theme: &Theme,
+) -> impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement + 'static {
+    let color = theme.focus;
+    move |style| {
+        style.shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(0.), color.into())
+                .spread_radius(px(1.))
+                .inset(),
+        ])
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,

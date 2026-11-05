@@ -310,10 +310,7 @@ impl AppShell {
                 self.away.returned_interval = ReturnedIntervalState::Loading;
             }
             match scenario {
-                AwayCaptureScenario::Failed => {
-                    self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
-                }
-                AwayCaptureScenario::Partial => {
+                AwayCaptureScenario::Failed | AwayCaptureScenario::Partial => {
                     self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
                 }
                 _ => {}
