@@ -7,6 +7,7 @@ Saved seat plans, lead reads, seat and project views, the open-todos nudge, shel
 ## Next and acceptance gaps
 
 - Keep the saved Store plan authoritative across compaction and restart. Re-read it into continuation context, handle read failures honestly, and prove actual compaction and restart rather than only history replacement. Do not let summaries override the saved plan or replay duplicate work.
+  PR #1806 merged at `3984d756` (Rust CI run `42072772372` passed). `saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart` verifies that after actual compaction and Runtime reopen, the subsequent provider dispatch includes the persisted Store revision and the same stable active/pending item IDs and statuses. This is deterministic Runtime evidence, not real-seat or user/lead visibility acceptance; the SPEC proof box remains open. Next (owner: core-runtime-split): use the preserved scratch fixture and existing offscreen app, then directly verify the same revision and stable item IDs/statuses in the user seat view and project-lead Runtime read after restart. Do not reseed or alter the fixture.
 - Verify native keyboard access to saved-plan views and the shared app/CLI flow, including configured MCP success and failure. Do not claim fake-provider app evidence as live-model app proof.
 - Preserve cancellation, human control, ownership and configured stops during nudges. Shell restart must not replay an uncertain process or report it as successful.
 
