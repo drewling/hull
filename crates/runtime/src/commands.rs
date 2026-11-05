@@ -815,12 +815,29 @@ fn command_description(
     let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
         return fallback;
     };
-    parse_command_description(prefix, fallback)
+    parse_command_description(prefix, fallback, path, diagnostics)
 }
 
-fn parse_command_description(prefix: &str, fallback: String) -> String {
+fn parse_command_description(
+    prefix: &str,
+    fallback: String,
+    path: &Path,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> String {
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
+        if prefix.lines().skip(1).any(|line| line.trim() == "---") {
+            push_diagnostic(
+                diagnostics,
+                CommandDiagnostic {
+                    source: path.to_path_buf(),
+                    message:
+                        "command frontmatter has a closing delimiter without an opening delimiter"
+                            .to_owned(),
+                    kind: CommandDiagnosticKind::Definition,
+                },
+            );
+        }
         return fallback;
     }
     let mut parsed_description = None;
@@ -1476,5 +1493,24 @@ mod tests {
             registry.expand(&invocation, Some(&project)),
             Err(CommandError::TooLarge)
         );
+    }
+
+    #[test]
+    fn command_with_closing_frontmatter_delimiter_but_no_opener_is_diagnosed() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let command = write(
+            &project,
+            ".agents/commands/bad.md",
+            "Plain body text.\n---\ndescription: Not metadata without an opener.\n",
+        );
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+
+        assert!(registry.entries().iter().any(|entry| entry.name == "bad"));
+        assert!(registry.diagnostics().iter().any(|diagnostic| {
+            diagnostic.source == command
+                && diagnostic.kind == CommandDiagnosticKind::Definition
+                && diagnostic.message.contains("without an opening")
+        }));
     }
 }
