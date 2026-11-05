@@ -1,7 +1,8 @@
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
+    AttemptId, CommandId, ContentHash, EffectId, EventCursor, Generation, HostRunContext,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
+    RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId,
+    ToolCallNoDispatchOutcome,
 };
 use hull_store::{OwnerLease, RecordToolCallNotDispatchedInput, Store, StoreError};
 use std::time::Duration;
@@ -9,6 +10,66 @@ use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
+}
+
+#[test]
+fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
+    let owner = store
+        .acquire_hull_lead_owner("host-run-test", expires_at)
+        .unwrap();
+    let renewed_expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(120));
+    let owner = store
+        .renew_hull_lead_owner(owner.fence, "host-run-test", renewed_expiry)
+        .unwrap();
+    assert_eq!(owner.fence.seat, SeatId::HULL_LEAD);
+    assert_eq!(owner.expires_at, renewed_expiry);
+
+    let unrelated_fence = OwnerFence::new(SeatId::new(), Generation::new(1).unwrap());
+    assert!(matches!(
+        store.begin_host_run(
+            CommandId::new(),
+            HostRunContext::new(RunId::new(), unrelated_fence, Vec::new()),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    let stale_fence = OwnerFence::new(
+        SeatId::HULL_LEAD,
+        Generation::new(owner.fence.generation.get().checked_add(1).unwrap()).unwrap(),
+    );
+    assert!(matches!(
+        store.begin_host_run(
+            CommandId::new(),
+            HostRunContext::new(RunId::new(), stale_fence, Vec::new()),
+        ),
+        Err(StoreError::StaleFence)
+    ));
+
+    let (legacy_turn, inserted) = store
+        .begin_host_conversation_turn(CommandId::new(), "legacy host turn")
+        .unwrap();
+    assert!(inserted);
+    let command_id = CommandId::new();
+    let run = RunId::new();
+    let context = HostRunContext::new(run, owner.fence, Vec::new());
+    let receipt = store.begin_host_run(command_id, context.clone()).unwrap();
+    assert_eq!(receipt.task, None);
+    assert_eq!(
+        store.begin_host_run(command_id, context.clone()).unwrap(),
+        receipt
+    );
+    assert_eq!(store.load_host_run_context(run).unwrap(), context);
+
+    let stored = serde_json::to_value(context).unwrap();
+    assert_eq!(stored["task"], serde_json::Value::Null);
+    assert_eq!(stored["scope"]["kind"], "host");
+    assert!(stored["scope"].get("project").is_none());
+    assert_eq!(
+        store.host_conversation_history().unwrap(),
+        vec![legacy_turn]
+    );
 }
 
 fn create_project(store: &Store) -> ProjectId {
@@ -704,6 +765,73 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         })
         .collect();
     assert_eq!(no_dispatch_events.len(), 1);
+}
+
+#[test]
+fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_effect() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let attempt = AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        ),
+        credential_ref: None,
+    };
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+
+    let cancelled_call = ToolCallId::new();
+    let effect_call = ToolCallId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            EffectId::new(),
+            effect_call,
+            "project.write_file",
+            ContentHash::sha256(b"effect call"),
+            fence,
+        )
+        .unwrap();
+    store
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .unwrap();
+
+    let cancelled_input = |call| RecordToolCallNotDispatchedInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        call,
+        category: ToolActivityCategory::ProjectFile,
+        outcome: ToolCallNoDispatchOutcome::Cancelled,
+        fence,
+    };
+    store
+        .record_tool_call_not_dispatched(cancelled_input(cancelled_call))
+        .expect("a cancellation-only result without an effect should survive run cancellation");
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(cancelled_input(effect_call)),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(RecordToolCallNotDispatchedInput {
+            outcome: ToolCallNoDispatchOutcome::Denied,
+            ..cancelled_input(ToolCallId::new())
+        }),
+        Err(StoreError::InvalidTransition)
+    ));
 }
 
 fn assert_cancel_preconditions(
