@@ -97,8 +97,8 @@ pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
-    initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
-    open_project_free_host_runtime,
+    host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
+    open_host_runtime, open_project_free_host_runtime,
 };
 pub use host_conversation::{
     HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
