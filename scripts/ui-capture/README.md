@@ -12,6 +12,18 @@ scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/w
 
 `shot` prints the binary SHA and mtime, then writes the PNGs. Default store is a fresh scratch dir. Pass `-- --data-dir <dir>` to use a seeded one.
 
+## Free OpenRouter scenario runs
+
+Use the free OpenRouter route for scenario runs and their screenshots by default. Reserve real providers for final acceptance of provider-specific behavior. Prepare `provider-routes.json` in a scratch data dir, then set `HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV=1` when calling `capture.sh`. Its existing exec wrapper reads the single simple, unquoted `OPENROUTER_API_KEY` from the repository `.env` and gives it only to the app process. This mode requires `--data-dir` outside the normal Hull data directory, skips the app's own dotenv loading, and always sets `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1`.
+
+```sh
+HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" \
+HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV=1 \
+scripts/ui-capture/capture.sh "$JCODE_SCRATCH_DIR/shots" light 1280x800 scripts/ui-capture/workbench.scn -- --data-dir "$SCRATCH_DATA"
+```
+
+Do not use launchd for this credential route. Never copy the key to a file, pass it in arguments, expose it through a global environment, or print it.
+
 ## Offscreen mode
 
 `HULL_CAPTURE_OFFSCREEN=1` runs the scenario inside the app against a window that is never shown, and reads each `shot` back from the renderer. Nothing depends on window placement, Spaces, focus, Accessibility permission or an unlocked screen, so the limits below do not apply. Build the app with the capture feature first:

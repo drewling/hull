@@ -11,6 +11,8 @@
 #   scenario-file: one step per line. `shot <name>` captures, any other line is passed to `keys`
 #   (cmd+k, down, tab, shift+tab, enter, esc, text:<s>, sleep:<ms>, move:x,y). Lines starting with # are ignored.
 # Env: HULL_APP_BIN (default target/debug/hull-app under the repo root).
+#   HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV=1 reads the repo key through the exec wrapper
+#   and passes it only to the app. Requires a scratch --data-dir.
 #   HULL_CAPTURE_OFFSCREEN=1 plays the scenario inside the app against a hidden window and reads
 #   frames back from the renderer. Needs a binary built with `--features offscreen-capture`.
 #   No window, Space, focus or Accessibility involved. Pointer coordinates are window points.
@@ -36,6 +38,38 @@ while (($#)); do
 done
 W=${SIZE%x*} H=${SIZE#*x}
 BIN=${HULL_APP_BIN:-/Users/light/.hull-target/debug/hull-app}
+OPENROUTER_FROM_REPO_ENV=${HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV:-0}
+case "$OPENROUTER_FROM_REPO_ENV" in
+  0|1) ;;
+  *) echo "capture.sh: HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV must be 0 or 1" >&2; exit 2 ;;
+esac
+unset HULL_CAPTURE_OPENROUTER_KEY_FROM_REPO_ENV
+
+APP_COMMAND=("$BIN")
+if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+  unset OPENROUTER_API_KEY
+  DATA_DIR=
+  for ((i = 0; i < ${#APP_ARGS[@]}; i++)); do
+    if [[ "${APP_ARGS[$i]}" == --data-dir ]]; then
+      if ((i + 1 < ${#APP_ARGS[@]})); then
+        DATA_DIR=${APP_ARGS[$((i + 1))]}
+      fi
+      break
+    fi
+  done
+  case "$DATA_DIR" in
+    ""|/*/Library/Application\ Support/Hull|/*/Library/Application\ Support/Hull/*)
+      echo "capture.sh: repo OpenRouter credentials require a scratch --data-dir" >&2
+      exit 2
+      ;;
+  esac
+  if [[ "$DATA_DIR" != /* ]]; then
+    echo "capture.sh: repo OpenRouter credentials require an absolute scratch --data-dir" >&2
+    exit 2
+  fi
+  REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+  APP_COMMAND=(/bin/sh "$HERE/with-openrouter-key.sh" "$REPO_ROOT/.env" "$BIN")
+fi
 
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
   for arg in "${ENV_ARGS[@]}"; do
@@ -63,10 +97,13 @@ if [ "${HULL_CAPTURE_OFFSCREEN:-}" = 1 ]; then
   mkdir -p "$OUT"
   LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
     "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+  if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+    LAUNCH_ARGS+=("HULL_CAPTURE_SKIP_DOTENV=1")
+  fi
   if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
     LAUNCH_ARGS+=("${ENV_ARGS[@]}")
   fi
-  LAUNCH_ARGS+=("$BIN")
+  LAUNCH_ARGS+=("${APP_COMMAND[@]}")
   if [ "${#APP_ARGS[@]}" -gt 0 ]; then
     LAUNCH_ARGS+=("${APP_ARGS[@]}")
   fi
@@ -102,10 +139,13 @@ if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
 fi
 
 LAUNCH_ARGS=("HULL_APPEARANCE=$THEME" "HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1")
+if [[ "$OPENROUTER_FROM_REPO_ENV" == 1 ]]; then
+  LAUNCH_ARGS+=("HULL_CAPTURE_SKIP_DOTENV=1")
+fi
 if [ "${#ENV_ARGS[@]}" -gt 0 ]; then
   LAUNCH_ARGS+=("${ENV_ARGS[@]}")
 fi
-LAUNCH_ARGS+=("$BIN")
+LAUNCH_ARGS+=("${APP_COMMAND[@]}")
 if [ "${#APP_ARGS[@]}" -gt 0 ]; then
   LAUNCH_ARGS+=("${APP_ARGS[@]}")
 fi
