@@ -21,16 +21,21 @@ mod stream;
 pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
 
 const HOST_CHAT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, or seats from this conversation. Do not claim to have taken project actions.";
-const HOST_DELEGATION_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You have exactly one action: hull_delegate_project_lead. It records a task for the designated lead of one active project and accepts only a short task title. Use it only when the current user message explicitly asks you to delegate work and itself contains exactly one active project's full name. Never infer a project from selection, earlier turns, or context. If intent or project is unclear, ask a clarifying question and do not call the tool. Never claim a delegation succeeded; Hull will report the result.";
+const HOST_DELEGATION_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You may chat normally and have one optional action: hull_delegate_project_lead. Interpret the current message in plain language. Call the action only when the user clearly asks Hull to send a specific task to the lead of an active project. Do not treat questions, hypotheticals, conditions, negations, retractions, or incidental project mentions as a request. If delegation intent is unclear, ask one short question and do not call the action. If intent is clear but one unique active project cannot be identified from its full name in the current message, ask one short question and do not call the action. Never infer the project from selection, earlier turns, or context. The action records a concise task title. Never claim a task was recorded unless the action succeeds. Hull will report the actual task and project after success.";
 const HOST_DELEGATION_TOOL_NAME: &str = "hull_delegate_project_lead";
 const NO_PROVIDER_FAILURE: &str =
     "No provider is configured. Connect a provider in Settings, then try again.";
 const EMPTY_REPLY_FAILURE: &str = "The provider returned no reply. Try sending a new message.";
-const HOST_DELEGATION_TARGET_FAILURE: &str = "Hull could not verify one active project named exactly in your current message with an available designated lead, so it did not submit the request. Name one active project by its full name and try again.";
+const HOST_DELEGATION_TARGET_FAILURE: &str = "Which active project do you mean? I created no work.";
+const HOST_DELEGATION_TARGET_CHECK_FAILURE: &str =
+    "Hull could not check active project availability. No work was created; please try again.";
 const HOST_DELEGATION_UNCERTAIN_FAILURE: &str = "Hull could not confirm that the request was recorded. Check the project's work before retrying.";
 const HOST_DELEGATION_ARGUMENT_FAILURE: &str = "Hull could not record this request because the provider returned an invalid task title. Please resend the request.";
 const HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE: &str = "Hull could not record this request because the provider did not run the delegation action. No project work was submitted.";
-const HOST_DELEGATION_NOT_REQUESTED_FAILURE: &str = "Hull did not record project work. Try again with a direct request that includes the word 'delegate' and one active project's full name.";
+const HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE: &str =
+    "Delegation is unavailable on this provider. No project work was submitted.";
+const HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE: &str =
+    "Hull did not record project work. No work was submitted.";
 
 enum HostProviderResponse {
     Text(String),
@@ -217,11 +222,9 @@ impl Runtime {
             return Ok(failed);
         }
 
-        let delegation_requested = hull_store::host_delegation_request_is_explicit(&text);
-        let supports_delegation = delegation_requested
-            && route
-                .available_capabilities
-                .contains(crate::Capability::ToolCalls)
+        let supports_delegation = route
+            .available_capabilities
+            .contains(crate::Capability::ToolCalls)
             && provider
                 .adapter
                 .capabilities(&route)
@@ -253,7 +256,6 @@ impl Runtime {
             command_id,
             sequence,
             supports_delegation,
-            delegation_requested,
         )
         .await
         else {
@@ -263,7 +265,7 @@ impl Runtime {
             return mark_uncertain_and_load(self, command_id).await;
         }
         let answer = self
-            .answer_to_host_response(command_id, text, response)
+            .answer_to_host_response(command_id, text, response, supports_delegation)
             .await;
         let turn = self
             .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
@@ -276,14 +278,13 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         response: HostProviderResponse,
+        supports_delegation: bool,
     ) -> String {
         match response {
             HostProviderResponse::Text(response) if !response.trim().is_empty() => {
                 let response = response.trim();
-                if hull_store::host_delegation_request_is_explicit(&text)
-                    && !host_text_is_clarification(response)
-                {
-                    HOST_DELEGATION_NOT_REQUESTED_FAILURE.to_owned()
+                if supports_delegation && host_text_claims_delegation(response) {
+                    HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.to_owned()
                 } else {
                     response.to_owned()
                 }
@@ -291,6 +292,7 @@ impl Runtime {
             HostProviderResponse::Text(_) => EMPTY_REPLY_FAILURE.to_owned(),
             HostProviderResponse::Failure(failure) => failure.to_owned(),
             HostProviderResponse::Delegate { title } => {
+                let title = title.trim().to_owned();
                 match self.resolve_host_delegation_target(&text).await {
                     Ok(Some(target)) => match self
                         .create_host_delegated_project_work(
@@ -299,17 +301,18 @@ impl Runtime {
                             target.project,
                             target.name.clone(),
                             target.lead,
-                            title,
+                            title.clone(),
                         )
                         .await
                     {
                         Ok(_) => format!(
-                            "Recorded this request for the lead of {}. Hull cannot return the lead's result to this chat yet.",
-                            target.name
+                            "Recorded task \"{title}\" for the lead of {}. Hull cannot return the lead's result to this chat yet.",
+                            target.name,
                         ),
                         Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
                     },
-                    Ok(None) | Err(_) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
+                    Ok(None) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
+                    Err(_) => HOST_DELEGATION_TARGET_CHECK_FAILURE.to_owned(),
                 }
             }
         }
@@ -389,7 +392,6 @@ async fn completed_host_response(
     command_id: CommandId,
     sequence: &mut u64,
     supports_delegation: bool,
-    delegation_requested: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
     let mut tool_call: Option<StartedHostToolCall> = None;
@@ -400,7 +402,7 @@ async fn completed_host_response(
         match event {
             Ok(ProviderEvent::TextDelta(delta)) => {
                 response.push_str(&delta);
-                if !delegation_requested {
+                if !supports_delegation {
                     runtime.publish_host_conversation_update(
                         command_id,
                         sequence,
@@ -415,7 +417,7 @@ async fn completed_host_response(
             }) => {
                 if !supports_delegation {
                     return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_NOT_REQUESTED_FAILURE,
+                        HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE,
                     ));
                 }
                 if name.trim().is_empty() || tool_call.is_some() {
@@ -433,7 +435,7 @@ async fn completed_host_response(
             Ok(ProviderEvent::ToolCallNotRequested { index }) => {
                 let Some(started) = tool_call.as_mut() else {
                     return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_NOT_REQUESTED_FAILURE,
+                        HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE,
                     ));
                 };
                 if started.index != index || started.not_requested || started.arguments.is_some() {
@@ -537,7 +539,7 @@ fn host_delegation_tool_schema() -> ToolSchema {
         "properties": {
             "title": {
                 "type": "string",
-                "description": "A concise title for the user's explicitly requested work.",
+                "description": "A concise title for the specific task the user clearly asked you to send to a project lead.",
                 "minLength": 1,
                 "maxLength": 180
             }
@@ -575,21 +577,21 @@ fn is_project_name_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-fn host_text_is_clarification(text: &str) -> bool {
+fn host_text_claims_delegation(text: &str) -> bool {
     let lowered = text.to_ascii_lowercase();
-    text.ends_with('?')
-        && ![
-            "done",
-            "recorded",
-            "submitted",
-            "sent",
-            "assigned",
-            "delegated",
-            "queued",
-            "created",
-        ]
-        .iter()
-        .any(|claim| lowered.contains(claim))
+    [
+        "i delegated ",
+        "i've delegated ",
+        "i have delegated ",
+        "we delegated ",
+        "recorded this request",
+        "submitted this request",
+        "queued this task",
+        "assigned this task",
+        "sent this task to",
+    ]
+    .iter()
+    .any(|claim| lowered.contains(claim))
 }
 
 async fn mark_uncertain_and_load(
@@ -894,7 +896,7 @@ mod tests {
         let submission = runtime
             .send_host_conversation_message(
                 command_id,
-                "Please delegate a release review to Atlas Project.".into(),
+                "Could you have the Atlas Project lead review release readiness?".into(),
                 CancellationToken::new(),
             )
             .await
@@ -902,12 +904,9 @@ mod tests {
 
         assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
         assert!(
-            submission
-                .turn
-                .assistant_text
-                .as_deref()
-                .unwrap()
-                .contains("Recorded this request for the lead of Atlas Project")
+            submission.turn.assistant_text.as_deref().unwrap().contains(
+                "Recorded task \"Review release readiness\" for the lead of Atlas Project"
+            )
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         {
@@ -955,7 +954,7 @@ mod tests {
             panic!("host-delegated execution input should preserve the user's request");
         };
         assert!(text.starts_with("Asked by Hull for Tayo:\n"));
-        assert!(text.contains("Please delegate a release review to Atlas Project."));
+        assert!(text.contains("Could you have the Atlas Project lead review release readiness?"));
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
@@ -1003,6 +1002,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let lead = hull_core::SeatId::new();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Atlas Project")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        drop(store);
+
+        let (runtime, _, _) = host_delegation_fixture(&directory, delegate_tool_events(false));
+        let submission = runtime
+            .send_host_conversation_message(
+                CommandId::new(),
+                "Could you ask the project lead to review release readiness?".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+        assert_eq!(
+            submission.turn.assistant_text.as_deref(),
+            Some(HOST_DELEGATION_TARGET_FAILURE)
+        );
+        assert!(
+            runtime
+                .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+                .await
+                .unwrap()
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn host_does_not_claim_delegation_when_provider_returns_text_only() {
         let directory = tempfile::tempdir().unwrap();
         let project = hull_core::ProjectId::new();
@@ -1033,7 +1070,7 @@ mod tests {
         assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
         assert_eq!(
             submission.turn.assistant_text.as_deref(),
-            Some(HOST_DELEGATION_NOT_REQUESTED_FAILURE)
+            Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
         );
         assert_eq!(
             stream_events.recv().await.unwrap().update,
