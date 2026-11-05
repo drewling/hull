@@ -1,6 +1,31 @@
 use super::*;
 use hull_core::{DeliveryPolicy, SeatModelRoute, SeatModelTarget};
 
+fn assert_large_patch_file(path: &std::path::Path, content_len: usize) {
+    let contents = fs::read(path).unwrap();
+    assert_eq!(contents.len(), content_len + 1);
+    assert!(contents[..content_len].iter().all(|byte| *byte == b'x'));
+    assert_eq!(contents.get(content_len), Some(&b'\n'));
+}
+
+fn assert_file_contents(path: &std::path::Path, expected: &str) {
+    assert_eq!(fs::read_to_string(path).unwrap(), expected);
+}
+
+fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
+    assert_eq!(
+        undo.restored_paths.len(),
+        expected.len(),
+        "undo result: {undo:?}"
+    );
+    for path in expected {
+        assert!(
+            undo.restored_paths
+                .contains(&ProjectRelativePath::new(*path).unwrap())
+        );
+    }
+}
+
 struct UndoAvailabilityProvider {
     calls: Arc<AtomicUsize>,
     observed_outcome: Arc<Mutex<Option<ToolOutcome>>>,
@@ -586,10 +611,14 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("updated.txt"), "before\n").unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
+    let large_line = "x".repeat(2 * 1024 * 1024);
+    let patch = format!(
+        "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** Add File: large.txt\n+{large_line}\n*** Update File: updated.txt\n@@\n-before\n+after\n*** End Patch"
+    );
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -652,6 +681,8 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         fs::read_to_string(project_root.join("second.txt")).unwrap(),
         "second patch\n"
     );
+    assert_large_patch_file(&project_root.join("large.txt"), large_line.len());
+    assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
     let undo = crate::cli::execute(
@@ -670,17 +701,15 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     .await
     .unwrap();
     let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
-    assert_eq!(
-        undo.restored_paths,
-        vec![
-            ProjectRelativePath::new("created.txt").unwrap(),
-            ProjectRelativePath::new("second.txt").unwrap(),
-        ],
-        "undo result: {undo:?}"
+    assert_undo_paths(
+        &undo,
+        &["created.txt", "second.txt", "large.txt", "updated.txt"],
     );
     assert_eq!(undo.seat, seat);
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
+    assert!(!project_root.join("large.txt").exists());
+    assert_file_contents(&project_root.join("updated.txt"), "before\n");
 }
 
 #[tokio::test]
