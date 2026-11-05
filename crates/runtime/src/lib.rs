@@ -6,7 +6,6 @@
 
 mod ask_user;
 pub mod auth;
-mod auto_seat;
 mod bounded_process;
 pub mod cli;
 mod command_submission;
@@ -92,7 +91,6 @@ pub mod voice_model_install;
 mod web_fetch;
 mod web_search;
 mod workflows;
-pub use auto_seat::eligible_seat_ids;
 pub use generation_activation::is_default_seat_system_message;
 pub use hooks::session_start_context_display_copy;
 pub use host_config::{
