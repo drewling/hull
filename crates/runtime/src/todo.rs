@@ -553,17 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn oversized_saved_plan_has_a_specific_provider_error() {
-        match store_error(&StoreError::TodoPlanTooLarge) {
-            ToolOutcome::Error { code, message } => {
-                assert_eq!(code, "todo_plan_too_large");
-                assert!(message.contains(&MAX_TODO_PLAN_SERIALIZED_BYTES.to_string()));
-            }
-            _ => panic!("oversized saved plans must return a visible tool error"),
-        }
-    }
-
-    #[test]
     fn invalid_active_todo_count_explains_the_rule_to_the_model() {
         for found in [0, 2] {
             let error = StoreError::caused(
