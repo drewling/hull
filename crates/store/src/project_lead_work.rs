@@ -28,65 +28,6 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
-/// Returns whether the current message uses a supported direct delegation request form.
-///
-/// This is a conservative lexical gate, not a general natural-language intent classifier. It
-/// requires request detail after the action and rejects negated or conditional tails.
-#[must_use]
-pub fn host_delegation_request_is_explicit(source_user_text: &str) -> bool {
-    let words: Vec<_> = source_user_text
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let starts_with = |phrase: &[&str]| {
-        words
-            .iter()
-            .map(String::as_str)
-            .take(phrase.len())
-            .eq(phrase.iter().copied())
-    };
-    let is_direct_request = starts_with(&["delegate"])
-        || starts_with(&["please", "delegate"])
-        || starts_with(&["kindly", "delegate"])
-        || starts_with(&["can", "you", "delegate"])
-        || starts_with(&["could", "you", "delegate"])
-        || starts_with(&["would", "you", "delegate"])
-        || starts_with(&["will", "you", "delegate"])
-        || starts_with(&["i", "want", "you", "to", "delegate"])
-        || starts_with(&["i", "need", "you", "to", "delegate"])
-        || starts_with(&["i", "would", "like", "you", "to", "delegate"]);
-    let Some(delegation_index) = words.iter().position(|word| word == "delegate") else {
-        return false;
-    };
-    let request_tail = &words[delegation_index + 1..];
-    let negated_or_conditional = request_tail.iter().any(|word| {
-        matches!(
-            word.as_str(),
-            "no" | "none"
-                | "nothing"
-                | "not"
-                | "never"
-                | "zero"
-                | "cannot"
-                | "if"
-                | "unless"
-                | "maybe"
-                | "perhaps"
-                | "whether"
-        )
-    }) || request_tail.windows(2).any(|pair| {
-        matches!(
-            (pair[0].as_str(), pair[1].as_str()),
-            ("don" | "can", "t")
-                | ("do", "not")
-                | ("never", "mind")
-                | ("forget" | "scratch" | "cancel", "that")
-        )
-    });
-    is_direct_request && !request_tail.is_empty() && !negated_or_conditional
-}
-
 impl Store {
     /// Resolves an exact host-delegation receipt before Runtime writes its immutable input artifact.
     ///
@@ -126,7 +67,6 @@ impl Store {
                 .media_type
                 .as_deref()
                 .is_some_and(|media_type| media_type != "application/json")
-            || !host_delegation_request_is_explicit(&input.source_user_text)
         {
             return Err(StoreError::InvalidWorkExecutionInput);
         }
@@ -597,29 +537,6 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn host_delegation_is_bound_to_one_pending_turn_and_current_project_lead() {
-        assert!(host_delegation_request_is_explicit(
-            "Please delegate a release review to Atlas Project."
-        ));
-        assert!(host_delegation_request_is_explicit(
-            "Could you delegate a release review to Atlas Project?"
-        ));
-        assert!(!host_delegation_request_is_explicit(
-            "What does delegation mean for Atlas Project?"
-        ));
-        assert!(!host_delegation_request_is_explicit(
-            "Do not delegate this release review to Atlas Project."
-        ));
-        assert!(!host_delegation_request_is_explicit(
-            "Please delegate no work to Atlas Project."
-        ));
-        assert!(!host_delegation_request_is_explicit(
-            "Please delegate a release review to Atlas Project, but don't do it."
-        ));
-        assert!(!host_delegation_request_is_explicit("Can you delegate?"));
-        assert!(!host_delegation_request_is_explicit(
-            "Please delegate a release review to Atlas Project only if the lead agrees."
-        ));
-
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("host-lead-work.sqlite3")).unwrap();
         let project = ProjectId::new();
