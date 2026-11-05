@@ -513,43 +513,26 @@ pub(crate) fn validate_patch(
     patch_text: &str,
     read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
 ) -> Result<Vec<PlannedFileChange>, ApplyPatchError> {
-    plan_patch(patch_text, read_file, |path, before, after| {
-        Ok(PlannedFileChange {
-            path,
-            before,
-            after,
-        })
-    })
-}
-
-#[cfg(test)]
-fn plan_patch<T>(
-    patch_text: &str,
-    read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
-    mut keep_change: impl FnMut(
-        ProjectRelativePath,
-        Option<Vec<u8>>,
-        Option<Vec<u8>>,
-    ) -> Result<T, ApplyPatchError>,
-) -> Result<Vec<T>, ApplyPatchError> {
     plan_patch_with_after(
         patch_text,
         read_file,
-        |operation, before| {
-            let after = match operation {
-                Operation::Add { lines, .. } => Some(join_added_lines(lines).into_bytes()),
-                Operation::Update { hunks, .. } => Some(
-                    apply_hunks(before.ok_or(ApplyPatchError::InvalidFileState)?, hunks)?
-                        .into_bytes(),
-                ),
-                Operation::Delete { .. } => None,
-            };
-            Ok(after.map(|content| PlannedAfter {
-                bytes: content.len() as u64,
-                content,
-            }))
+        spool_patch_after,
+        |path, before, after| {
+            let after = after
+                .map(|planned| -> Result<Vec<u8>, ApplyPatchError> {
+                    let mut content = Vec::with_capacity(planned.bytes as usize);
+                    let mut file = planned.content;
+                    file.read_to_end(&mut content)
+                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+                    Ok(content)
+                })
+                .transpose()?;
+            Ok(PlannedFileChange {
+                path,
+                before,
+                after,
+            })
         },
-        |path, before, after| keep_change(path, before, after.map(|planned| planned.content)),
     )
 }
 
@@ -721,13 +704,6 @@ fn is_operation_header(line: &str) -> bool {
     line.starts_with(ADD) || line.starts_with(UPDATE) || line.starts_with(DELETE)
 }
 
-#[cfg(test)]
-fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError> {
-    let mut result = Vec::new();
-    write_hunks(source, hunks, &mut result)?;
-    String::from_utf8(result).map_err(|_| ApplyPatchError::InvalidContext)
-}
-
 fn write_hunks(
     source: &[u8],
     hunks: &[Hunk],
@@ -893,15 +869,6 @@ fn split_source_lines(source: &str) -> (Vec<SourceLine>, &'static str) {
         }
     }
     (lines, newline)
-}
-
-#[cfg(test)]
-fn join_added_lines(lines: &[String]) -> String {
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", lines.join("\n"))
-    }
 }
 
 fn read_project_file(
