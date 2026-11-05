@@ -1018,6 +1018,8 @@ impl ComposerPill {
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
+            let loading_notice =
+                notice == crate::shell::runtime_data::model_picker::LOADING_MODEL_STATUS;
             messages.push(
                 div()
                     .id(format!("{}.status-{index}", self.props.id_prefix))
@@ -1026,6 +1028,15 @@ impl ComposerPill {
                     .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
+                    .when(loading_notice, |this| {
+                        this.flex().items_center().gap(px(spacing::SM)).child(
+                            crate::hull_spinner::hull_spinner(
+                                crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                theme,
+                                true,
+                            ),
+                        )
+                    })
                     .child(notice)
                     .into_any_element(),
             );
