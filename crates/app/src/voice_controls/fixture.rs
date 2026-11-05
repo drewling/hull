@@ -1,4 +1,4 @@
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
 use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
@@ -8,10 +8,10 @@ use super::{
     VoiceStatusSource,
 };
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "offscreen-capture"))]
 static CAPTURE_FIXTURE_STATE: OnceLock<Option<VoiceControlState>> = OnceLock::new();
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, debug_assertions, feature = "offscreen-capture"))]
 fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
     match setting {
         Some("ready") => Some(VoiceControlState::Ready),
@@ -30,12 +30,12 @@ fn simulated_status(state: VoiceControlState) -> Option<&'static str> {
 }
 
 pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "offscreen-capture"))]
     {
         *CAPTURE_FIXTURE_STATE
             .get_or_init(|| state_for_setting(std::env::var("HULL_VOICE_CAPTURE").ok().as_deref()))
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, feature = "offscreen-capture")))]
     {
         None
     }
