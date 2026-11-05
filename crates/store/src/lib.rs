@@ -6,11 +6,11 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
-    WakeId,
+    EventCursor, EventEnvelope, FileWriteBatchOutcome, FileWriteConflictReason, FileWriteStatus,
+    Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 pub use hull_core::{
     DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
@@ -58,6 +58,11 @@ mod seat_view;
 mod seat_working_directory;
 mod staged_write;
 pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
+mod staged_write_batch;
+pub use staged_write_batch::{
+    StagedWriteBatchIntent, StagedWriteBatchMember, StagedWriteBatchMemberIntent,
+    StagedWriteBatchMemberResult, StagedWriteBatchOutcome, StagedWriteBatchResult,
+};
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
@@ -198,7 +203,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 55;
+pub const CURRENT_SCHEMA_VERSION: i64 = 56;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
