@@ -6,7 +6,7 @@ use gpui_component::{Disableable, Sizable, h_flex};
 
 use super::ShortcutsView;
 use crate::{
-    components::settings_section_heading,
+    components::settings_section,
     shell::runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
@@ -198,27 +198,16 @@ impl ProviderProfiles {
         runtime_starting: bool,
         cx: &mut Context<ShortcutsView>,
     ) -> impl gpui::IntoElement {
-        let mut section = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM))
-            .child(settings_section_heading("Providers", None, theme))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Sign in to use your subscription."),
-            );
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
-            section = section.child(Self::render_runtime_unavailable(
+            content = content.child(Self::render_runtime_unavailable(
                 theme,
                 runtime_starting,
                 cx,
             ));
         } else if self.load_error {
-            section = section.child(
+            content = content.child(
                 div()
                     .flex()
                     .items_center()
@@ -241,7 +230,7 @@ impl ProviderProfiles {
                     ),
             );
         } else if self.rows.is_empty() {
-            section = section.child(
+            content = content.child(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
@@ -276,9 +265,15 @@ impl ProviderProfiles {
                     );
                 }
             }
-            section = section.children(groups);
+            content = content.children(groups);
         }
-        section
+        settings_section(
+            "Providers",
+            "Sign in to use your subscription.",
+            None,
+            content,
+            theme,
+        )
     }
 
     fn observe_row(&mut self, index: usize, generation: u64, cx: &mut Context<ShortcutsView>) {
