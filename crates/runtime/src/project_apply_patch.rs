@@ -71,6 +71,11 @@ struct StreamPlannedFileChange {
     after: Option<File>,
 }
 
+struct PlannedAfter<T> {
+    content: T,
+    bytes: u64,
+}
+
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub(crate) enum ApplyPatchError {
     #[error("invalid V4A patch: {0}")]
@@ -439,27 +444,15 @@ async fn validate_project_patch(
 ) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
         let root = fs::canonicalize(root).map_err(|_| ApplyPatchError::InvalidPath)?;
-        plan_patch(
+        plan_patch_with_after(
             &patch,
             |path| read_project_file(&root, path),
+            spool_patch_after,
             |path, before, after| {
-                let after = if let Some(bytes) = after {
-                    let mut spool =
-                        tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
-                    spool
-                        .write_all(&bytes)
-                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-                    spool
-                        .seek(SeekFrom::Start(0))
-                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-                    Some(spool)
-                } else {
-                    None
-                };
                 Ok(StreamPlannedFileChange {
                     path,
                     before_hash: before.as_deref().map(ContentHash::sha256),
-                    after,
+                    after: after.map(|planned| planned.content),
                 })
             },
         )
@@ -529,15 +522,50 @@ pub(crate) fn validate_patch(
     })
 }
 
+#[cfg(test)]
 fn plan_patch<T>(
     patch_text: &str,
-    mut read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
     mut keep_change: impl FnMut(
         ProjectRelativePath,
         Option<Vec<u8>>,
         Option<Vec<u8>>,
     ) -> Result<T, ApplyPatchError>,
 ) -> Result<Vec<T>, ApplyPatchError> {
+    plan_patch_with_after(
+        patch_text,
+        read_file,
+        |operation, before| {
+            let after = match operation {
+                Operation::Add { lines, .. } => Some(join_added_lines(lines).into_bytes()),
+                Operation::Update { hunks, .. } => Some(
+                    apply_hunks(before.ok_or(ApplyPatchError::InvalidFileState)?, hunks)?
+                        .into_bytes(),
+                ),
+                Operation::Delete { .. } => None,
+            };
+            Ok(after.map(|content| PlannedAfter {
+                bytes: content.len() as u64,
+                content,
+            }))
+        },
+        |path, before, after| keep_change(path, before, after.map(|planned| planned.content)),
+    )
+}
+
+fn plan_patch_with_after<T, U>(
+    patch_text: &str,
+    mut read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    mut build_after: impl FnMut(
+        &Operation,
+        Option<&[u8]>,
+    ) -> Result<Option<PlannedAfter<T>>, ApplyPatchError>,
+    mut keep_change: impl FnMut(
+        ProjectRelativePath,
+        Option<Vec<u8>>,
+        Option<PlannedAfter<T>>,
+    ) -> Result<U, ApplyPatchError>,
+) -> Result<Vec<U>, ApplyPatchError> {
     if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
         return Err(ApplyPatchError::PatchTooLarge);
     }
@@ -555,33 +583,51 @@ fn plan_patch<T>(
             return Err(ApplyPatchError::DuplicatePath);
         }
         let before = read_file(&path)?;
-        let after = match operation {
-            Operation::Add { lines, .. } => {
-                if before.is_some() {
-                    return Err(ApplyPatchError::InvalidFileState);
-                }
-                Some(join_added_lines(&lines).into_bytes())
+        match operation {
+            Operation::Add { .. } if before.is_some() => {
+                return Err(ApplyPatchError::InvalidFileState);
             }
-            Operation::Update { hunks, .. } => {
-                let current = before.as_deref().ok_or(ApplyPatchError::InvalidFileState)?;
-                Some(apply_hunks(current, &hunks)?.into_bytes())
+            Operation::Update { .. } | Operation::Delete { .. } if before.is_none() => {
+                return Err(ApplyPatchError::InvalidFileState);
             }
-            Operation::Delete { .. } => {
-                if before.is_none() {
-                    return Err(ApplyPatchError::InvalidFileState);
-                }
-                None
-            }
-        };
+            _ => {}
+        }
+        let after = build_after(&operation, before.as_deref())?;
         if after
             .as_ref()
-            .is_some_and(|bytes| bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES)
+            .is_some_and(|planned| planned.bytes > MAX_BEFORE_IMAGE_BYTES)
         {
             return Err(ApplyPatchError::PatchTooLarge);
         }
         changes.push(keep_change(path, before, after)?);
     }
     Ok(changes)
+}
+
+fn spool_patch_after(
+    operation: &Operation,
+    before: Option<&[u8]>,
+) -> Result<Option<PlannedAfter<File>>, ApplyPatchError> {
+    if matches!(operation, Operation::Delete { .. }) {
+        return Ok(None);
+    }
+    let mut spool = tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    let bytes = match operation {
+        Operation::Add { lines, .. } => write_added_lines(lines, &mut spool)?,
+        Operation::Update { hunks, .. } => write_hunks(
+            before.ok_or(ApplyPatchError::InvalidFileState)?,
+            hunks,
+            &mut spool,
+        )?,
+        Operation::Delete { .. } => return Ok(None),
+    };
+    spool
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    Ok(Some(PlannedAfter {
+        content: spool,
+        bytes,
+    }))
 }
 
 fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
@@ -675,7 +721,18 @@ fn is_operation_header(line: &str) -> bool {
     line.starts_with(ADD) || line.starts_with(UPDATE) || line.starts_with(DELETE)
 }
 
+#[cfg(test)]
 fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError> {
+    let mut result = Vec::new();
+    write_hunks(source, hunks, &mut result)?;
+    String::from_utf8(result).map_err(|_| ApplyPatchError::InvalidContext)
+}
+
+fn write_hunks(
+    source: &[u8],
+    hunks: &[Hunk],
+    writer: &mut impl Write,
+) -> Result<u64, ApplyPatchError> {
     let source = std::str::from_utf8(source).map_err(|_| ApplyPatchError::InvalidContext)?;
     let (mut lines, newline) = split_source_lines(source);
     let mut cursor = 0;
@@ -772,12 +829,42 @@ fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError>
                 .count();
     }
 
-    let result = lines.into_iter().fold(String::new(), |mut output, line| {
-        output.push_str(&line.text);
-        output.push_str(&line.ending);
-        output
-    });
-    Ok(result)
+    let mut written = 0;
+    for line in lines {
+        write_patch_bytes(writer, line.text.as_bytes(), &mut written)?;
+        write_patch_bytes(writer, line.ending.as_bytes(), &mut written)?;
+    }
+    Ok(written)
+}
+
+fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<u64, ApplyPatchError> {
+    let mut written = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            write_patch_bytes(writer, b"\n", &mut written)?;
+        }
+        write_patch_bytes(writer, line.as_bytes(), &mut written)?;
+    }
+    if !lines.is_empty() {
+        write_patch_bytes(writer, b"\n", &mut written)?;
+    }
+    Ok(written)
+}
+
+fn write_patch_bytes(
+    writer: &mut impl Write,
+    bytes: &[u8],
+    written: &mut u64,
+) -> Result<(), ApplyPatchError> {
+    let next = written
+        .checked_add(bytes.len() as u64)
+        .filter(|size| *size <= MAX_BEFORE_IMAGE_BYTES)
+        .ok_or(ApplyPatchError::PatchTooLarge)?;
+    writer
+        .write_all(bytes)
+        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    *written = next;
+    Ok(())
 }
 
 fn split_source_lines(source: &str) -> (Vec<SourceLine>, &'static str) {
@@ -808,6 +895,7 @@ fn split_source_lines(source: &str) -> (Vec<SourceLine>, &'static str) {
     (lines, newline)
 }
 
+#[cfg(test)]
 fn join_added_lines(lines: &[String]) -> String {
     if lines.is_empty() {
         String::new()
