@@ -29,14 +29,8 @@ pub(super) fn notice(
             OAuthCredentialObservationState::NoSavedSession,
         ) => "No saved OAuth session found",
         SeatModelCredentialStatus::OAuthProfile(
-            OAuthCredentialObservationState::SavedSession {
-                access_token_expired: true,
-                ..
-            },
-        ) => "Saved OAuth session found; access token expired",
-        SeatModelCredentialStatus::OAuthProfile(
             OAuthCredentialObservationState::SavedSession { .. },
-        ) => "Saved OAuth session found; provider access not verified",
+        ) => "Signed in",
         SeatModelCredentialStatus::OAuthProfile(
             OAuthCredentialObservationState::LookupUnavailable { .. }
             | OAuthCredentialObservationState::Uninspectable { .. },
@@ -100,7 +94,7 @@ mod tests {
         assert!(notice(Ok(&observation), &selection, &settings).contains("Unknown"));
         observation.selection_revision = 2;
         let saved = notice(Ok(&observation), &selection, &settings);
-        assert!(saved.contains("provider access not verified"));
+        assert!(saved.contains("Signed in"));
         observation.status = SeatModelCredentialStatus::Unknown {
             reason: SeatModelCredentialUnknownReason::UnsupportedAuth {
                 provider_id: "custom".to_owned(),
