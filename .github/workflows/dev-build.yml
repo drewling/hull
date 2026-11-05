@@ -1,0 +1,27 @@
+name: Dev build
+
+# Keeps the shared UI build in ~/.hull-target-dev current: every push to `dev` rebuilds it.
+# A started build always finishes, so a usable binary is always there. GitHub keeps only the
+# newest waiting run, so after a build finishes the next one builds the latest `dev`.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build shared dev app
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: |
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          scripts/ui-capture/dev.sh build
