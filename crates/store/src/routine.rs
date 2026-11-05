@@ -1084,18 +1084,7 @@ fn routine_project(
     transaction: &rusqlite::Transaction<'_>,
     routine: RoutineId,
 ) -> Result<ProjectId, StoreError> {
-    let project: Option<String> = transaction
-        .query_row(
-            "SELECT project_id FROM routines WHERE routine_id=?1",
-            [routine.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    project
-        .as_deref()
-        .map(parse_id)
-        .transpose()?
-        .ok_or(StoreError::RoutineNotFound)
+    routine_project_optional(transaction, routine)?.ok_or(StoreError::RoutineNotFound)
 }
 
 fn routine_project_optional(
