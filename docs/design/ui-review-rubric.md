@@ -32,7 +32,8 @@ Before pixels, ask whether this should exist like this at all: is it needed, is 
 
 ## The 10 measures
 
-UX
+### UX
+
 1. **Job clarity.** A new user knows within five seconds what the screen is for and what to do next.
 2. **Necessity and content.** Only what the user needs. Nothing false, no internals, sensible defaults.
 3. **State coverage.** Empty, loading, error, long text, many items, narrow window, light and dark all hold up.
@@ -40,7 +41,8 @@ UX
 5. **Keyboard and accessibility.** Focus order, shortcuts, contrast, hit targets, VoiceOver.
 6. **Consistency and discoverability.** Things that look the same behave the same. Features can be found without being told.
 
-UI
+### UI
+
 7. **Hierarchy and density.** One focal point, a clear reading order, density comparable to the reference.
 8. **Layout and spacing.** Alignment, tokens, column width, no clipping, no dead space.
 9. **Type and colour.** A consistent scale and weight, a restrained palette, enough contrast.
