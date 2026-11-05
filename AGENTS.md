@@ -16,7 +16,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 - [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the slice order and Slice 13 context; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each original slice has a `SPEC.md` and `PROGRESS.md`.
 - [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
-- `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
+- `docs/design/ia.md` is the UX authority: every screen, its user job, its references, and the build order. `docs/design/references/` is the one UI reference set.
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
@@ -86,7 +86,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ## UI work
 
-Start from the user's job and the reference pattern that `docs/design/ia.md` names for the screen; ia.md is the one place references are chosen. Then follow the screen's spec in `docs/design/screens/` and `docs/design/patterns.md`. Any change to what a user sees on a screen starts from its spec. If the spec doesn't cover it, design-designer updates the spec first and product-partner answers product questions. A new screen gets 2 or 3 layout directions built from the real app, and product-partner picks one. gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git.
+Start from the user's job and the references that `docs/design/ia.md` names for the screen, all from `docs/design/references/`. Compare with those, not other apps. Then follow the screen's spec in `docs/design/screens/` and `docs/design/patterns.md`. Any change to what a user sees on a screen starts from its spec. If the spec doesn't cover it, design-designer updates the spec first and product-partner answers product questions. A new screen gets 2 or 3 layout directions built from the real app, and product-partner picks one. gpui-component and gpui-kit are our UI library. Screenshots come from `scripts/ui-capture` and stay out of git.
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
@@ -94,7 +94,7 @@ Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof.
 
 UI building rules:
 
-- Follow standard macOS, VS Code, Slack or Linear interaction conventions.
+- Follow standard macOS interaction conventions.
 - `scripts/token-ratchet.sh` counts raw colours, text sizes and spacing outside `theme.rs`. It fails if a count goes up. When you migrate strays, run it with `--update` and commit the lower baseline.
 - Captures and fixtures use the real components and theme, never a hand-built copy of header, sidebar or composer. The existing off-screen capture path stays as is.
 - Tests assert behaviour and data, not markup, classes, layout or snapshots.
@@ -107,7 +107,7 @@ Before opening a UI PR, score your own screen with the rubric and fix what you f
 
 ## Research before building
 
-Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it and check the web for current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
+For code, not screen design, ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, gpui-component, hummingbird, tty7, arbor, zedis, sonora, waku and runner. Before building any piece, read how they build it and check the web for current standards and APIs. Then write our own code to that standard. Learn only, never copy. Name the files and sources you learned from in the PR body.
 
 ## Principles
 
