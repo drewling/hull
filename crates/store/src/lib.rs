@@ -189,7 +189,8 @@ pub(crate) use wake_commands::{
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
+    WorkOutcomeReplayInput,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
