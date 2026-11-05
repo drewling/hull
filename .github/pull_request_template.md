@@ -5,18 +5,18 @@ Write this for someone who has never seen the code. Two to five short sentences,
 **Why it matters:** one line on the benefit.
 
 ## Show it
-- **Anything visible:** screenshot of the feature running, from `scripts/ui-capture` (before and after if it replaced something). Attach to the PR, not git. Put it next to the matching reference crop (Zed, Zeron, Linear, per ia.md) and name every element that has no counterpart in the reference. Fake affordances (text glyphs standing in for icons, controls that do nothing yet) are removed or called out here.
+- **Anything visible:** one full-screen after frame of the running app from `scripts/ui-capture`, plus a before frame only if it replaced visible UI. Attach to the PR, not git. Score your own screen with `docs/design/ui-review-rubric.md` beside the reference ia.md names, and fix what you find.
 - **Not screenshot-able (runtime, store, CLI, protocol):** clear list of what was built: the commands, APIs or behaviours added, the exact command or test that demonstrates it, and its real output.
 
 ## User job (UI only)
 Which ia.md job this serves and the reference pattern it follows.
 
-## Polish check (UI only)
-In a few lines: what you compared against, what awkward cases you tried (long text, empty, error, small window, light and dark), and what you fixed because of it. See the polish bar in AGENTS.md.
+## What still looks rough (UI only)
+One or two honest lines. Nothing is fine if true.
 
 ## Checked
 - [ ] Formatting CI passed.
-- [ ] Tests and strict Clippy passed on the staging head after this batch merged (record once per head, not as a per-PR pre-merge gate).
+- [ ] Relevant tests passed on this head (PR CI runs fmt and strict Clippy).
 - [ ] Slice PROGRESS.md updated when the PR changes slice implementation or status.
 
 <details><summary>Details for reviewers</summary>
