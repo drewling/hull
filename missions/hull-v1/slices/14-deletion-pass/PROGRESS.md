@@ -50,6 +50,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - [ ] 9. Seat start eligibility and `WorkStartError`, core-store-split (3k)
 - [ ] 10. Runtime tool modules and config, core-impl (3k)
   Runtime transcript-artifact cut (this PR): removed the test-only verifier wrapper and duplicate post-write verification. The private writer already checks reachability and content hash; its write path, read helpers, traversal tests, and path-swap security coverage remain. Net 45 Rust lines removed. `cargo fmt --all -- --check`, `git diff --check`, Runtime all-target tests, Runtime doc tests, and strict Runtime Clippy pass. Item 10 remains open.
+- #1797 project-patch test cleanup (this PR): removed the test-only `plan_patch`, `apply_hunks`, and `join_added_lines` copies. The existing planner assertions now materialize output from production `spool_patch_after`, `write_hunks`, and `write_added_lines`; the public Runtime `project.apply_patch` acceptance coverage remains. Formatting and diff checks pass; test validation is left to PR CI.
 
 ## Batch 2 (est. lines)
 
