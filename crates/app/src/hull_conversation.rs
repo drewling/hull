@@ -375,7 +375,7 @@ impl HullConversationView {
 
         let notice = match data.provider_recovery_status() {
             ProviderRecoveryStatus::NoRoute => Some((
-                "Add a provider in Settings to start chatting.".to_owned(),
+                "Add a provider in Settings to start work.".to_owned(),
                 "Configure provider".to_owned(),
             )),
             ProviderRecoveryStatus::CredentialsMissing { provider_name, .. } => Some((
