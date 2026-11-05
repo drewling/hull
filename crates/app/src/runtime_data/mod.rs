@@ -13,9 +13,10 @@ pub(crate) use bootstrap::test_support;
     reason = "Project and Routines screens consume these adapters in their UI steps"
 )]
 pub(crate) use bootstrap::{
-    HeldSeatMessage, InboxCountOutcome, PortableProjectFolderOutcome, ProjectCommandError,
-    ProjectListLoadOutcome, ProjectListSnapshotLoadOutcome, SeatControlRequest, SeatMessageResult,
-    StartedRun, WorkStartOutcome, WorkStartPlan, routines, user_model,
+    HeldDeliveryReview, HeldSeatMessage, InboxCountOutcome, PortableProjectFolderOutcome,
+    ProjectCommandError, ProjectListLoadOutcome, ProjectListSnapshotLoadOutcome,
+    SeatControlRequest, SeatMessageResult, StartedRun, WorkStartOutcome, WorkStartPlan, routines,
+    user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

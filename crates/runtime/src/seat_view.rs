@@ -684,6 +684,27 @@ impl Runtime {
             .await
     }
 
+    /// Reads the immutable user message for one held delivery through Runtime's bounded artifact
+    /// verification path. Reading does not submit the message or wake the seat.
+    ///
+    /// # Errors
+    /// Returns an error if the delivery is unavailable, its artifact is missing or corrupt, or the
+    /// message exceeds Runtime's artifact size limit.
+    pub async fn held_delivery_message(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        delivery: HeldDeliveryId,
+    ) -> Result<Message, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let record = self
+            .store_call(move |store| store.held_delivery(project, seat, delivery))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || load_held_delivery_message(&artifact_root, &record.payload))
+            .await
+    }
+
     /// Changes the desired delivery policy using the caller's expected generation and control
     /// revision. This is a durable preference, not proof that the effective runtime guard changed.
     ///

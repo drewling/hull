@@ -44,6 +44,7 @@ pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
+pub(crate) use seat_message::HeldDeliveryReview;
 pub(crate) use todo::TodoPlanLoadState;
 #[cfg(target_os = "macos")]
 pub(crate) use voice::VoiceTaskError;

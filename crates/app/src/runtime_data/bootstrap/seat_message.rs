@@ -1,14 +1,101 @@
 use super::{HeldSeatMessage, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
 use hull_core::{
-    Actor, AttemptId, CommandId, Generation, HeldDeliveryId, Message, MessageId, Role, RunId,
-    ViewAvailability,
+    Actor, AttemptId, CommandId, ContentBlock, Generation, HeldDeliveryId, HeldDeliveryRecord,
+    HeldDeliveryRetirementReason, Message, MessageId, Role, RunId, SeatId, ViewAvailability,
 };
 use hull_runtime::{
-    DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput,
+    DeliverSeatMessageInput, RetireHeldDeliveryInput, SeatMessageDelivery, SeatMessageExecution,
+    SubmitHeldDeliveryInput,
 };
 use tokio::sync::oneshot;
 
+#[derive(Clone)]
+pub(crate) struct HeldDeliveryReview {
+    pub record: HeldDeliveryRecord,
+    pub text: Option<String>,
+}
+
 impl RuntimeProjectData {
+    pub(crate) async fn held_delivery_review(
+        &self,
+        seat: SeatId,
+    ) -> Result<Vec<HeldDeliveryReview>, String> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let mut cursor = None;
+                let mut items = Vec::new();
+                loop {
+                    let page = runtime
+                        .held_delivery_page(project, seat, cursor, 50)
+                        .await
+                        .map_err(|error| {
+                            format!("Waiting messages could not be loaded: {error}")
+                        })?;
+                    cursor = page.next_cursor;
+                    for record in page.records {
+                        let text = match runtime
+                            .held_delivery_message(project, seat, record.id)
+                            .await
+                        {
+                            Ok(message) => Some(
+                                message
+                                    .content()
+                                    .iter()
+                                    .filter_map(|block| match block {
+                                        ContentBlock::Text { text } => Some(text.as_str()),
+                                        _ => None,
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n\n"),
+                            ),
+                            Err(error) => {
+                                tracing::warn!(%error, delivery = %record.id, "failed to read held delivery content");
+                                None
+                            }
+                        };
+                        items.push(HeldDeliveryReview { record, text });
+                    }
+                    if cursor.is_none() {
+                        break;
+                    }
+                }
+                Ok(items)
+            })
+            .await
+            .map_err(|_| "Hull stopped before waiting messages could be loaded.".to_owned())?
+    }
+
+    pub(crate) async fn discard_held_delivery(
+        &self,
+        record: HeldDeliveryRecord,
+    ) -> Result<(), String> {
+        if record.project != self.project {
+            return Err("That waiting message belongs to a different project.".to_owned());
+        }
+        let runtime = self.runtime.clone();
+        let input = RetireHeldDeliveryInput {
+            command_id: CommandId::new(),
+            project: record.project,
+            seat: record.seat,
+            delivery: record.id,
+            expected_revision: record.revision,
+            actor: Actor::User,
+            reason: HeldDeliveryRetirementReason::UserDiscarded,
+        };
+        self.executor
+            .spawn(async move {
+                runtime
+                    .retire_held_delivery(input)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| format!("The waiting message could not be discarded: {error}"))
+            })
+            .await
+            .map_err(|_| "Hull stopped before the waiting message could be discarded.".to_owned())?
+    }
+
     pub(super) async fn send_seat_message_with_instruction_inner(
         &self,
         seat: hull_core::SeatView,
