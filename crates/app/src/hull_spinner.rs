@@ -1,27 +1,38 @@
-//! Loader 2 for real, labeled in-flight work states.
+//! hull-spinner for real, labeled in-flight work states.
 
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui::{Hsla, IntoElement, Styled, canvas, px};
 
-use crate::loader_motion::{
+use crate::hull_spinner_motion::{
     MOVER_OPACITY, ORBIT_SECONDS, REDUCED_MOTION_OPACITY, TRAIL_SECONDS, mover_at, trail_at,
 };
-use crate::theme::{Theme, WAITING_MARK_INLINE_SIZE};
+use crate::theme::{HULL_SPINNER_INLINE_SIZE, Theme};
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
-pub(crate) fn waiting_mark(size: f32, theme: &Theme, muted: bool) -> impl IntoElement {
-    let high_contrast = theme.increase_contrast;
-    let ink: Hsla = if muted && !high_contrast {
-        theme.text_muted.into()
+pub(crate) fn hull_spinner(size: f32, theme: &Theme, muted: bool) -> impl IntoElement {
+    let ink = if muted && !theme.increase_contrast {
+        theme.text_muted
     } else {
-        theme.text.into()
+        theme.text
     };
-    let static_ink: Hsla = theme.text.into();
+    hull_spinner_inked(size, theme, ink, theme.text)
+}
+
+/// The spinner in an explicit ink, for surfaces like the accent Send pill.
+pub(crate) fn hull_spinner_inked(
+    size: f32,
+    theme: &Theme,
+    ink: gpui::Rgba,
+    static_ink: gpui::Rgba,
+) -> impl IntoElement {
+    let high_contrast = theme.increase_contrast;
+    let ink: Hsla = ink.into();
+    let static_ink: Hsla = static_ink.into();
     let size = if size <= 0.0 {
-        WAITING_MARK_INLINE_SIZE
+        HULL_SPINNER_INLINE_SIZE
     } else {
         size
     };
@@ -44,7 +55,7 @@ pub(crate) fn waiting_mark(size: f32, theme: &Theme, muted: bool) -> impl IntoEl
                 };
                 // Muted ink at 60% fell below 3:1 on the light surface. Preserve
                 // the reduced-motion opacity with primary ink instead.
-                crate::loader_two::paint(
+                crate::hull_spinner_grid::paint(
                     bounds, [alpha; 4], None, cell_size, 1.0, window, static_ink,
                 );
                 return;
@@ -52,7 +63,7 @@ pub(crate) fn waiting_mark(size: f32, theme: &Theme, muted: bool) -> impl IntoEl
 
             window.request_animation_frame();
             let elapsed = EPOCH.get_or_init(Instant::now).elapsed().as_secs_f32();
-            crate::loader_two::paint(
+            crate::hull_spinner_grid::paint(
                 bounds,
                 trail_at((elapsed / TRAIL_SECONDS).fract()),
                 Some(mover_at((elapsed / ORBIT_SECONDS).fract())),

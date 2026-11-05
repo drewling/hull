@@ -14,11 +14,12 @@ mod focus_trap;
 mod format;
 mod hull_conversation;
 mod hull_row;
+mod hull_spinner;
+mod hull_spinner_grid;
+mod hull_spinner_motion;
 mod keymap;
 mod launch;
 mod list_nav;
-mod loader_motion;
-mod loader_two;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
@@ -38,7 +39,6 @@ mod user_model_view;
 mod voice_capture;
 mod voice_controls;
 mod voice_preferences;
-mod waiting_mark;
 
 use about::AboutWindow;
 use gpui::{

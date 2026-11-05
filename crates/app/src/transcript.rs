@@ -1394,8 +1394,8 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(crate::waiting_mark::waiting_mark(
-                crate::theme::WAITING_MARK_HERO_SIZE,
+            .child(crate::hull_spinner::hull_spinner(
+                crate::theme::HULL_SPINNER_HERO_SIZE,
                 theme,
                 false,
             ))
@@ -1416,8 +1416,8 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(crate::waiting_mark::waiting_mark(
-                crate::theme::WAITING_MARK_HERO_SIZE,
+            .child(crate::hull_spinner::hull_spinner(
+                crate::theme::HULL_SPINNER_HERO_SIZE,
                 theme,
                 false,
             ))
