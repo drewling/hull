@@ -1053,10 +1053,11 @@ async fn assert_worker_lookup_denied(
     assert!(!saw_operator_prompt.load(Ordering::SeqCst));
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_denied_result.load(Ordering::SeqCst));
-    assert_eq!(
-        runtime.project_roster(project, 20).await.unwrap().pods,
-        Vec::new()
-    );
+    let roster = runtime.project_roster(project, 20).await.unwrap();
+    assert_eq!(roster.pods, Vec::new());
+    assert_eq!(roster.seats.len(), 2);
+    assert!(roster.seats.iter().any(|seat| seat.id == lead));
+    assert!(roster.seats.iter().any(|seat| seat.id == worker));
     let missions = runtime.project_mission_snapshot(project).await.unwrap();
     assert_eq!(missions.missions.len(), 0);
 }
