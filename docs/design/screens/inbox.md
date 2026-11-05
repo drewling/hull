@@ -1,6 +1,6 @@
 # Inbox
 
-User job: "Answer what's blocking the team, fast." Product shape is in [ia.md](../ia.md) (Inbox row). This file is the build target for the Slice 11 Inbox fixes. Keep what already ships: the grouped list, the suggestion block, choice rows, Retry that is safe, Snooze with Undo, draft kept on every error.
+User job: "Answer what's blocking the team, fast." Product shape is in [ia.md](../ia.md) (Inbox row). This file is the build target for the Slice 11 Inbox fixes. Keep what already ships: the grouped list, choice rows, Retry that is safe, Snooze with Undo, and draft kept on every error. Proposed answers remain deferred.
 
 ## Layout
 

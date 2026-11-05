@@ -6,14 +6,14 @@ Updated 2026-10-25 for Tayo's [one-switch autonomy direction](autonomy.md). This
 
 Keep a compact, replaceable understanding of the user's priorities, tradeoffs, risk posture, taste and communication. Learn from actual choices and corrections. Keep attributable episodes and counterevidence outside the active prompt. Rewrite the active model rather than appending instructions forever. Silence and an agent repeating its own suggestion are not user endorsements.
 
-The model helps propose and make ordinary decisions. Its measured quality and uncertainty must be reported honestly, but they are not a second permission system. One app-wide autonomy switch controls ordinary automatic answers. There is no separate self-answer control, 95 percent unlock or per-scope evaluation approval. There is no ask-first list or consequence-based approval hold. Shell and MCP are ordinary tools. Project-root checks stay.
+The model may inform ordinary decisions, but proposed answers in the Inbox remain deferred. Its measured quality and uncertainty must be reported honestly, but they are not a second permission system. One app-wide autonomy switch controls ordinary automatic answers. There is no separate self-answer control, 95 percent unlock or per-scope evaluation approval. There is no ask-first list or consequence-based approval hold. Shell and MCP are ordinary tools. Project-root checks stay.
 
 ## Ownership
 
 - Core owns the typed model, source, evidence and confidence values, with no SQL or provider dependencies.
 - Store owns episodes, complete model replacements, source removal, command receipts and event cursors. Provider calls do not run inside transactions.
 - Runtime owns ingestion, bounded model jobs, request assembly, configured provider dispatch, usage accounting and restart-safe cleanup through the existing harness. Ordinary in-project data use does not require a separate disclosure/consent prompt.
-- App reads and mutates through Runtime. It shows the model, sources, corrections, uncertainty and automatic-answer history. Import selection and preview are useful user controls, not a per-tool permission matrix.
+- App reads and mutates through Runtime. It shows the model, Hull-observed sources, corrections, uncertainty and automatic-answer history. It exposes no external import UI; Runtime/Store import APIs and stored imported evidence remain compatibility-only.
 - QA's existing evaluation measures real answer quality. Synthetic fixtures prove mechanics, not that Hull understands this owner. This contract does not create a separate quality-acceptance gate.
 
 ## Data and consistency
