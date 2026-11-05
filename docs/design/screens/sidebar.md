@@ -39,6 +39,15 @@ What Hull has learned
 4. **Seats** (level 2 group). Rows show current task first, role muted, and status dot on the left. If there are multiple pods, group seats under their actual pod names and include an **Ungrouped** group for seats whose pod assignment is absent. These groups are within Seats, not a separate Pods navigation level. If there is one pod or none, list seats flat under Seats.
 5. **Small setups stay flat.** With one pod or no pods, do not add pod headings. When a project has no missions, skip the Missions group.
 
+### Question rows under Needs you
+
+When Needs you is expanded it lists the open questions, newest first, with a "N more in Inbox" row after the first few.
+
+- **Title.** Same size and weight as a seat name in the same sidebar. Never smaller, so a question reads at least as strongly as the seat that asked it.
+- **Who asks.** A second line under the title in `META_SIZE`, `text_muted`: "{Seat name} asks". One line, truncated with an ellipsis. The row is 44 px high, like a seat row with a task line. If the asker is unknown, show no second line and keep the row at 28 px. Never write "Unknown".
+- **Count.** Only the row that owns the question shows the `status_waiting` count.
+- **States.** Hover fills the full row, selected and pressed as other rows, and a visible keyboard focus ring on question rows and the "more" row. Enter opens that question in the Inbox. The "more" row opens the Inbox filtered to the project.
+
 ## Counts
 
 Each row's count is the sum of the open questions at or below it, so a collapsed row still tells you something needs you. The project and its Needs you row show the project total. A mission, slice, pod group, or Ungrouped group shows only the questions raised by its own work or seats, so those can add up to less than the project total. Zero shows nothing. Counts use `META_SIZE`, `text_muted`, and turn `status_waiting` only on the row that owns the question. An unknown count shows nothing, never 0.
