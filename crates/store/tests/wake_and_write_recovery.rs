@@ -3,9 +3,10 @@ use hull_core::{
     RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
-    LifecyclePreconditions, SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
-    WakeStopReason,
+    CURRENT_SCHEMA_VERSION, LifecyclePreconditions, SeatLifecycleState, Store, StoreError,
+    WakeFailure, WakeState, WakeStopReason,
 };
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -91,6 +92,311 @@ fn prepare_staged_write(
         )
         .unwrap();
     (run, command)
+}
+
+fn downgrade_staged_writes_to_v55(database: &std::path::Path, source_command: CommandId) {
+    let connection = Connection::open(database).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             BEGIN EXCLUSIVE;
+             ALTER TABLE staged_writes RENAME TO staged_writes_v56_fixture;
+             DROP INDEX IF EXISTS staged_writes_by_project_state;
+             DROP INDEX IF EXISTS staged_writes_by_batch_member;
+             CREATE TABLE staged_writes(
+                 command_id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 root_identity TEXT NOT NULL,
+                 run_id TEXT NOT NULL REFERENCES runs(id),
+                 path TEXT NOT NULL,
+                 expected_hash TEXT,
+                 new_hash TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('pending','settled')),
+                 status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
+                 observed_hash TEXT,
+                 conflict_reason TEXT CHECK(conflict_reason IN ('target_changed','post_install_hash_mismatch','project_root_changed','source_revision_changed')),
+                 undo_unavailable_round_id INTEGER REFERENCES project_mutation_rounds(id),
+                 source_entity_kind TEXT CHECK(source_entity_kind IS NULL OR source_entity_kind='seat'),
+                 source_entity_id TEXT,
+                 FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id),
+                 CHECK((source_entity_kind IS NULL AND source_entity_id IS NULL) OR (source_entity_kind='seat' AND source_entity_id IS NOT NULL))
+             );
+             INSERT INTO staged_writes(
+                 rowid,command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,
+                 observed_hash,conflict_reason,undo_unavailable_round_id,source_entity_kind,source_entity_id
+             )
+             SELECT rowid,command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,
+                    observed_hash,conflict_reason,undo_unavailable_round_id,source_entity_kind,source_entity_id
+               FROM staged_writes_v56_fixture;
+             DROP TABLE staged_writes_v56_fixture;
+             CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);
+             PRAGMA user_version=55;
+             COMMIT;
+             PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE staged_writes SET source_entity_kind='seat',source_entity_id='legacy-seat'
+              WHERE command_id=?1",
+            [source_command.to_string()],
+        )
+        .unwrap();
+}
+
+type PendingLegacyFields = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One reopened-store scenario verifies legacy rows and reconciliation together."
+)]
+fn opening_v55_store_preserves_and_reconciles_pending_staged_write() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(project_root.join("notes")).unwrap();
+    let project;
+    let seat = SeatId::new();
+    let fence;
+    let pending_command = CommandId::new();
+    let settled_command = CommandId::new();
+    let pending_path = ProjectRelativePath::new("notes/pending.md").unwrap();
+    let large_before_image = vec![b'x'; 8 * 1024 * 1024 + 1];
+    std::fs::write(
+        project_root.join(pending_path.as_str()),
+        &large_before_image,
+    )
+    .unwrap();
+    let pending_bytes = b"installed after v55 migration";
+    let settled_bytes = b"already settled before v55 migration";
+    let pending_hash;
+    let undo_round_id;
+
+    {
+        let store = open_store(&directory);
+        project = create_project(&store);
+        let (task, _) = create_task(&store, project, seat);
+        fence = acquire(&store, project, seat, "v55-migration-owner");
+        let run = RunId::new();
+        store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    run,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    fence,
+                    vec![source_revision()],
+                ),
+            )
+            .unwrap();
+
+        store
+            .prepare_staged_write(
+                settled_command,
+                &project_root,
+                project,
+                run,
+                ProjectRelativePath::new("notes/settled.md").unwrap(),
+                None,
+                settled_bytes,
+                fence,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .reconcile_staged_writes_for_project(&project_root, project, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let capture = store
+            .capture_project_mutation_before(
+                &project_root,
+                project,
+                run,
+                seat,
+                7,
+                &pending_path,
+                fence,
+            )
+            .unwrap();
+        assert!(capture.undo_unavailable_on_install);
+        pending_hash = capture.observed_hash.unwrap();
+        store
+            .prepare_staged_write_for_mutation_round(
+                pending_command,
+                &project_root,
+                project,
+                run,
+                pending_path.clone(),
+                Some(pending_hash.clone()),
+                pending_bytes,
+                fence,
+                7,
+            )
+            .unwrap();
+
+        let connection = Connection::open(&database).unwrap();
+        undo_round_id = connection
+            .query_row(
+                "SELECT undo_unavailable_round_id FROM staged_writes WHERE command_id=?1",
+                [pending_command.to_string()],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap();
+    }
+
+    downgrade_staged_writes_to_v55(&database, settled_command);
+    let migrated = Store::open(&database).unwrap();
+    assert_eq!(
+        migrated
+            .startup_snapshot(project, 100)
+            .unwrap()
+            .staged_writes
+            .iter()
+            .map(|write| write.command_id)
+            .collect::<Vec<_>>(),
+        vec![pending_command]
+    );
+
+    let migrated_connection = Connection::open(&database).unwrap();
+    let version: i64 = migrated_connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    let pending_legacy_fields: PendingLegacyFields = migrated_connection
+        .query_row(
+            "SELECT state,root_identity,path,expected_hash,undo_unavailable_round_id,
+                    source_entity_kind,source_entity_id
+               FROM staged_writes WHERE command_id=?1",
+            [pending_command.to_string()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(pending_legacy_fields.0, "pending");
+    assert_eq!(
+        pending_legacy_fields.1,
+        project_root
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    );
+    assert_eq!(pending_legacy_fields.2, pending_path.as_str());
+    assert_eq!(
+        pending_legacy_fields.3.as_deref(),
+        Some(pending_hash.as_str())
+    );
+    assert_eq!(pending_legacy_fields.4, Some(undo_round_id));
+    assert_eq!(pending_legacy_fields.5, None);
+    assert_eq!(pending_legacy_fields.6, None);
+
+    let settled_legacy_fields: (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = migrated_connection
+        .query_row(
+            "SELECT state,status,observed_hash,source_entity_kind,source_entity_id
+               FROM staged_writes WHERE command_id=?1",
+            [settled_command.to_string()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(settled_legacy_fields.0, "settled");
+    assert_eq!(settled_legacy_fields.1.as_deref(), Some("installed"));
+    assert_eq!(
+        settled_legacy_fields.2.as_deref(),
+        Some(ContentHash::sha256(settled_bytes).as_str())
+    );
+    assert_eq!(settled_legacy_fields.3.as_deref(), Some("seat"));
+    assert_eq!(settled_legacy_fields.4.as_deref(), Some("legacy-seat"));
+
+    let fresh_database = directory.path().join("fresh-v56.sqlite3");
+    let fresh = Store::open(&fresh_database).unwrap();
+    drop(fresh);
+    let fresh_connection = Connection::open(&fresh_database).unwrap();
+    let staged_write_schema = |connection: &Connection| -> Vec<(String, String)> {
+        let mut statement = connection
+            .prepare(
+                "SELECT type,name,sql FROM sqlite_master
+                  WHERE name IN ('staged_writes','staged_writes_by_project_state','staged_writes_by_batch_member')
+                  ORDER BY type,name",
+            )
+            .unwrap();
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .map(|(kind, name, sql)| (format!("{kind}:{name}"), sql.unwrap_or_default()))
+            .collect()
+    };
+    assert_eq!(
+        staged_write_schema(&migrated_connection),
+        staged_write_schema(&fresh_connection)
+    );
+    drop(migrated_connection);
+    drop(fresh_connection);
+
+    migrated
+        .release_owner_during_recovery(project, fence, "v55-migration-owner")
+        .unwrap();
+    let replacement = migrated
+        .acquire_owner_during_recovery(
+            project,
+            seat,
+            "v55-migration-replacement",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )
+        .unwrap()
+        .fence;
+    assert_ne!(replacement, fence);
+    let reconciled = migrated
+        .reconcile_staged_writes_for_project(&project_root, project, 10)
+        .unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].command_id, pending_command);
+    assert_eq!(
+        std::fs::read(project_root.join(pending_path.as_str())).unwrap(),
+        pending_bytes
+    );
 }
 
 #[test]
