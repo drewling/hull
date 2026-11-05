@@ -50,3 +50,14 @@ The About window shows the installed version only. The release check was removed
 
 The 900px Routines row's `Run now` button and adjacent overflow control now share `CONTROL_HEIGHT_SM`, fixing their height mismatch on current staging. Strict App validation passed, with 524 tests passing and 3 ignored. Shared-dev running-app capture remains pending while core-qa retains the shared app and normal Store.
 - **Whole app:** refresh README screenshots. Designer compares each screen to its closest reference and walks the app by mouse and keyboard in light and dark at 900 and 1280 widths. Cover empty, error, long text and focus states. Record and fix remaining noticeable gaps. Main-lead owns acceptance.
+
+Post-merge review findings, 4 to 5 Nov 2026 (swept from PR comments by product-partner; nothing here is new proof):
+
+- #1762 decision notification click: NOT verified. The CI dev app is a bare binary with no bundle id, so no system notification shows, and fixtures cannot fire the click. Covered only by the tag round-trip test. Handler wiring exists in `shell.rs` (source read, not run). Open: needs the packaged signed `com.hull.desktop.app`.
+- #1768 expandable tool cards: merged with no designer score. Review said URL redaction and a size cap applied to hook details but not to the normal tool-result path or the Unknown reason. `transcript.rs` now redacts in `tool_result_details_text` (source read, not run, cap on that path not checked). Open: one real expanded-card frame. Also open: `transcript.rs` grew 649 lines and three helpers rebuild the same Message, so reuse one.
+- #1766 hidden hook rows: fixed for the System/hook events bar (frame on dev `3886b45c8`). Open: denial row with its reason, output-bearing hook result, expanded card. The Builder seed sat on "Loading transcript history..." for 35s there, cause unknown.
+- #1768 and #1766 score gaps still open as of dev `3886b45c8`: card titles read "project · Write File" with no file name, collapsed cards have no one-line result, "Sign in to Anthropic" sits over an enabled box. #1805 covers the hook card title only.
+- #1763 one spinner: only Seat view loading scored on real frames. Other host screens, loaded, empty, error, narrow and real motion are unshown, so #1763 is not cleared.
+- #1778 and #1780 loading and blocked composer: the "No provider route" line above "Loading saved model selection..." still showed for a Builder with no route (dev `067b8679`). Loading, narrow, signed-in and expired sign-in unshown on #1780.
+- #1743 Inbox focus: ring seen on question rows and on "6 more in Inbox". Dark, five or fewer questions, second project unshown.
+- #1814 free OpenRouter route: CI passed; the real tool-call proof stays open for the stated missing-project reason.
