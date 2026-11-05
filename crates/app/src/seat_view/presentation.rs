@@ -362,6 +362,7 @@ impl SeatView {
         });
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
+        self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
@@ -493,6 +494,32 @@ impl Render for SeatView {
 }
 
 impl SeatView {
+    /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
+    fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let send_blocked = self.provider_recovery_blocks_send_now(cx);
+        if send_blocked == self.send_blocked_placeholder {
+            return;
+        }
+        self.send_blocked_placeholder = send_blocked;
+        let name = self.seat.display_name.clone();
+        let placeholder = if send_blocked {
+            format!("Connect a provider to message {name}")
+        } else {
+            format!("Message {name}…")
+        };
+        self.editor.update(cx, |editor, editor_cx| {
+            editor.set_placeholder(placeholder, window, editor_cx);
+        });
+    }
+
+    fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
+        !self.model_picker.read(cx).is_loading()
+            && self
+                .provider_recovery
+                .as_ref()
+                .is_some_and(|recovery| recovery.blocks_send)
+    }
+
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
         let is_run_unknown = matches!(&self.seat.current_run, ViewAvailability::Unknown);
         // The route is unknown until the saved model selection loads, so say nothing yet.
