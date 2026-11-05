@@ -295,7 +295,14 @@ fn opening_v55_store_preserves_and_reconciles_pending_staged_write() {
         )
         .unwrap();
     assert_eq!(pending_legacy_fields.0, "pending");
-    assert_eq!(pending_legacy_fields.1, project_root.to_string_lossy());
+    assert_eq!(
+        pending_legacy_fields.1,
+        project_root
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    );
     assert_eq!(pending_legacy_fields.2, pending_path.as_str());
     assert_eq!(
         pending_legacy_fields.3.as_deref(),
