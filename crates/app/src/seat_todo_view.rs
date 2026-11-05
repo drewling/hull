@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Icon, IconName, Sizable, h_flex};
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
@@ -244,6 +244,7 @@ impl SeatTodoView {
             .small()
             .outline()
             .flex_shrink_0()
+            .disabled(matches!(self.state, TodoPlanLoadState::Loading))
             .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
     }
 
