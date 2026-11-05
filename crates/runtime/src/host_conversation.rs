@@ -5,21 +5,53 @@
 
 use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
-use hull_core::{CommandId, ContentBlock, Message, MessageId, Role};
+use hull_core::{
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProviderCallId, Role,
+    SeatId, ToolSchema,
+};
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState,
 };
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 #[path = "host_conversation/stream.rs"]
 mod stream;
 pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
 
-const HOST_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, seats, or tools from this conversation. Do not claim to have taken project actions.";
+const HOST_CHAT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, or seats from this conversation. Do not claim to have taken project actions.";
+const HOST_DELEGATION_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You have exactly one action: hull_delegate_project_lead. It records a task for the designated lead of one active project and accepts only a short task title. Use it only when the current user message explicitly asks you to delegate work and itself contains exactly one active project's full name. Never infer a project from selection, earlier turns, or context. If intent or project is unclear, ask a clarifying question and do not call the tool. Never claim a delegation succeeded; Hull will report the result.";
+const HOST_DELEGATION_TOOL_NAME: &str = "hull_delegate_project_lead";
 const NO_PROVIDER_FAILURE: &str =
     "No provider is configured. Connect a provider in Settings, then try again.";
 const EMPTY_REPLY_FAILURE: &str = "The provider returned no reply. Try sending a new message.";
+const HOST_DELEGATION_TARGET_FAILURE: &str = "Hull could not verify one active project named exactly in your current message with an available designated lead, so it did not submit the request. Name one active project by its full name and try again.";
+const HOST_DELEGATION_UNCERTAIN_FAILURE: &str = "Hull could not confirm that the request was recorded. Check the project's work before retrying.";
+const HOST_DELEGATION_ARGUMENT_FAILURE: &str = "Hull could not record this request because the provider returned an invalid task title. Please resend the request.";
+const HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE: &str = "Hull could not record this request because the provider did not run the delegation action. No project work was submitted.";
+const HOST_DELEGATION_NOT_REQUESTED_FAILURE: &str = "Hull did not record project work. Try again with a direct request that includes the word 'delegate' and one active project's full name.";
+
+enum HostProviderResponse {
+    Text(String),
+    Failure(&'static str),
+    Delegate { title: String },
+}
+
+struct HostDelegationTarget {
+    project: ProjectId,
+    name: String,
+    lead: SeatId,
+}
+
+struct StartedHostToolCall {
+    index: u32,
+    provider_call_id: ProviderCallId,
+    name: String,
+    argument_fragments: String,
+    arguments: Option<Value>,
+    not_requested: bool,
+}
 
 /// Result of a host-conversation submission. `admitted_new` is false for a durable replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -185,12 +217,26 @@ impl Runtime {
             return Ok(failed);
         }
 
+        let delegation_requested = hull_store::host_delegation_request_is_explicit(&text);
+        let supports_delegation = delegation_requested
+            && route
+                .available_capabilities
+                .contains(crate::Capability::ToolCalls)
+            && provider
+                .adapter
+                .capabilities(&route)
+                .contains(crate::Capability::ToolCalls);
+
         let history = self
             .store_call(|store| store.host_conversation_history())
             .await?;
-        let messages = host_messages(history, command_id, text);
+        let messages = host_messages(history, command_id, text.clone(), supports_delegation);
 
-        let request = ProviderRequest::new(route, messages, Vec::new(), None);
+        let tools = supports_delegation
+            .then(host_delegation_tool_schema)
+            .into_iter()
+            .collect();
+        let request = ProviderRequest::new(route, messages, tools, None);
         if cancellation.is_cancelled() {
             return mark_uncertain_and_load(self, command_id).await;
         }
@@ -200,23 +246,100 @@ impl Runtime {
         }) else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) =
-            completed_host_response(stream, &cancellation, self, command_id, sequence).await
+        let Some(response) = completed_host_response(
+            stream,
+            &cancellation,
+            self,
+            command_id,
+            sequence,
+            supports_delegation,
+        )
+        .await
         else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        if !response.trim().is_empty() {
-            let answer = response.trim().to_owned();
-            let turn = self
-                .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
-                .await?;
-            return Ok(turn);
+        if cancellation.is_cancelled() {
+            return mark_uncertain_and_load(self, command_id).await;
         }
-        let failure = EMPTY_REPLY_FAILURE.to_owned();
+        let answer = match response {
+            HostProviderResponse::Text(response) if !response.trim().is_empty() => {
+                let response = response.trim();
+                if delegation_requested && !host_text_is_clarification(response) {
+                    HOST_DELEGATION_NOT_REQUESTED_FAILURE.to_owned()
+                } else {
+                    response.to_owned()
+                }
+            }
+            HostProviderResponse::Text(_) => EMPTY_REPLY_FAILURE.to_owned(),
+            HostProviderResponse::Failure(failure) => failure.to_owned(),
+            HostProviderResponse::Delegate { title } => {
+                match self.resolve_host_delegation_target(&text).await {
+                    Ok(Some(target)) => {
+                        match self
+                            .create_host_delegated_project_work(
+                                command_id,
+                                text,
+                                target.project,
+                                target.name.clone(),
+                                target.lead,
+                                title,
+                            )
+                            .await
+                        {
+                            Ok(_) => format!(
+                                "Recorded this request for the lead of {}. Hull cannot return the lead's result to this chat yet.",
+                                target.name
+                            ),
+                            Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
+                        }
+                    }
+                    Ok(None) | Err(_) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
+                }
+            }
+        };
         let turn = self
-            .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
+            .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
             .await?;
         Ok(turn)
+    }
+
+    async fn resolve_host_delegation_target(
+        &self,
+        source_user_text: &str,
+    ) -> Result<Option<HostDelegationTarget>, RuntimeError> {
+        const PAGE_SIZE: usize = 500;
+        let mut offset = 0;
+        let mut target: Option<(ProjectId, String)> = None;
+        loop {
+            let page = self.list_projects(offset, PAGE_SIZE).await?;
+            for project in page.projects {
+                if project.archived_at.is_some()
+                    || !literal_project_name_match(source_user_text, &project.name)
+                {
+                    continue;
+                }
+                if target.is_some() {
+                    return Ok(None);
+                }
+                target = Some((project.id, project.name));
+            }
+            let Some(next_offset) = page.next_offset else {
+                break;
+            };
+            offset = next_offset;
+        }
+        let Some((project, name)) = target else {
+            return Ok(None);
+        };
+        let designation = self.project_lead_designation(project).await?;
+        let Some(lead) = designation.seat else {
+            return Ok(None);
+        };
+        Ok(Some(HostDelegationTarget {
+            project,
+            name,
+            lead,
+        }))
     }
 }
 
@@ -224,8 +347,14 @@ fn host_messages(
     history: Vec<HostConversationTurn>,
     command_id: CommandId,
     text: String,
+    supports_delegation: bool,
 ) -> Vec<Message> {
-    let mut messages = vec![text_message(Role::System, HOST_SYSTEM_PROMPT.to_owned())];
+    let system_prompt = if supports_delegation {
+        HOST_DELEGATION_SYSTEM_PROMPT
+    } else {
+        HOST_CHAT_SYSTEM_PROMPT
+    };
+    let mut messages = vec![text_message(Role::System, system_prompt.to_owned())];
     for prior in history {
         if prior.command_id == command_id {
             break;
@@ -247,8 +376,10 @@ async fn completed_host_response(
     runtime: &Runtime,
     command_id: CommandId,
     sequence: &mut u64,
-) -> Option<String> {
+    supports_delegation: bool,
+) -> Option<HostProviderResponse> {
     let mut response = String::new();
+    let mut tool_call: Option<StartedHostToolCall> = None;
     while let Some(event) = tokio::select! {
         () = cancellation.cancelled() => None,
         event = stream.next() => event,
@@ -262,13 +393,183 @@ async fn completed_host_response(
                     HostConversationStreamUpdate::TextDelta(delta),
                 );
             }
-            Ok(ProviderEvent::Completed) => return Some(response),
+            Ok(ProviderEvent::ToolCallStarted {
+                index,
+                provider_call_id,
+                name,
+            }) => {
+                if !supports_delegation {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_NOT_REQUESTED_FAILURE,
+                    ));
+                }
+                if name.trim().is_empty() || tool_call.is_some() {
+                    return None;
+                }
+                tool_call = Some(StartedHostToolCall {
+                    index,
+                    provider_call_id,
+                    name,
+                    argument_fragments: String::new(),
+                    arguments: None,
+                    not_requested: false,
+                });
+            }
+            Ok(ProviderEvent::ToolCallNotRequested { index }) => {
+                let Some(started) = tool_call.as_mut() else {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_NOT_REQUESTED_FAILURE,
+                    ));
+                };
+                if started.index != index || started.not_requested || started.arguments.is_some() {
+                    return None;
+                }
+                started.not_requested = true;
+            }
+            Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment }) => {
+                let started = tool_call.as_mut()?;
+                if started.index != index
+                    || started.not_requested
+                    || started.arguments.is_some()
+                    || started
+                        .argument_fragments
+                        .len()
+                        .saturating_add(fragment.len())
+                        > 4096
+                {
+                    return None;
+                }
+                started.argument_fragments.push_str(&fragment);
+            }
+            Ok(ProviderEvent::ToolCallComplete {
+                index,
+                provider_call_id,
+                name,
+                arguments,
+            }) => {
+                let started = tool_call.as_mut()?;
+                if started.index != index
+                    || started.provider_call_id != provider_call_id
+                    || started.name != name
+                    || started.not_requested
+                    || started.arguments.is_some()
+                {
+                    return None;
+                }
+                if !started.argument_fragments.is_empty() {
+                    let fragment_arguments =
+                        serde_json::from_str::<Value>(&started.argument_fragments).ok()?;
+                    if fragment_arguments != arguments {
+                        return None;
+                    }
+                }
+                started.arguments = Some(arguments);
+            }
+            Ok(ProviderEvent::Completed) => {
+                if !response.trim().is_empty() {
+                    return Some(HostProviderResponse::Text(response));
+                }
+                let Some(started) = tool_call else {
+                    return Some(HostProviderResponse::Text(response));
+                };
+                if started.not_requested {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE,
+                    ));
+                }
+                if started.name != HOST_DELEGATION_TOOL_NAME {
+                    return None;
+                }
+                let Some(arguments) = started.arguments else {
+                    return None;
+                };
+                let schema = host_delegation_tool_schema();
+                if !crate::tool_schema::tool_arguments_match(&schema.schema, &arguments) {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_ARGUMENT_FAILURE,
+                    ));
+                }
+                let Some(title) = arguments.get("title").and_then(Value::as_str) else {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_ARGUMENT_FAILURE,
+                    ));
+                };
+                if title.trim().is_empty() {
+                    return Some(HostProviderResponse::Failure(
+                        HOST_DELEGATION_ARGUMENT_FAILURE,
+                    ));
+                }
+                return Some(HostProviderResponse::Delegate {
+                    title: title.to_owned(),
+                });
+            }
             // Host conversation intentionally has no tool dispatch path.
             Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
             Ok(_) | Err(_) => return None,
         }
     }
     None
+}
+
+fn host_delegation_tool_schema() -> ToolSchema {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "A concise title for the user's explicitly requested work.",
+                "minLength": 1,
+                "maxLength": 180
+            }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+    });
+    ToolSchema {
+        name: HOST_DELEGATION_TOOL_NAME.to_owned(),
+        version: 1,
+        schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
+        schema,
+    }
+}
+
+fn literal_project_name_match(text: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    text.match_indices(name).any(|(start, matched)| {
+        let end = start + matched.len();
+        let left_is_boundary = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|character| !is_project_name_character(character));
+        let right_is_boundary = text[end..]
+            .chars()
+            .next()
+            .is_none_or(|character| !is_project_name_character(character));
+        left_is_boundary && right_is_boundary
+    })
+}
+
+fn is_project_name_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+fn host_text_is_clarification(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    text.ends_with('?')
+        && ![
+            "done",
+            "recorded",
+            "submitted",
+            "sent",
+            "assigned",
+            "delegated",
+            "queued",
+            "created",
+        ]
+        .iter()
+        .any(|claim| lowered.contains(claim))
 }
 
 async fn mark_uncertain_and_load(
@@ -301,7 +602,7 @@ mod tests {
     use futures_util::{StreamExt, stream};
     use hull_providers::{CapabilityAvailability, ProviderId, RouteId};
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     };
@@ -313,6 +614,12 @@ mod tests {
         calls: Arc<AtomicUsize>,
         wait_after_delta: bool,
         fail_after_delta: bool,
+    }
+
+    struct ScriptedToolProvider {
+        calls: Arc<AtomicUsize>,
+        tools: Arc<Mutex<Vec<ToolSchema>>>,
+        events: Vec<ProviderEvent>,
     }
 
     fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
@@ -334,6 +641,40 @@ mod tests {
             vec![ProviderRegistration {
                 id: ProviderId::from("host-stream-provider"),
                 name: "Host stream fixture".into(),
+                adapter: provider,
+            }],
+        )
+        .unwrap();
+        runtime
+            .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+                default_route: Some(route_id),
+                ..HostProviderRouteSettings::default()
+            })
+            .unwrap();
+        runtime
+    }
+
+    fn tool_capable_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
+        let route_id = RouteId::from("host-delegation-test");
+        let runtime = Runtime::new(
+            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            vec![Route::new(
+                route_id.clone(),
+                ProviderId::from("host-delegation-provider"),
+                "https://provider.invalid",
+                "fixture-model",
+                None,
+                RouteCapabilities {
+                    required: [Capability::Streaming].into_iter().collect(),
+                    available: [Capability::Streaming, Capability::ToolCalls]
+                        .into_iter()
+                        .collect(),
+                },
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("host-delegation-provider"),
+                name: "Host delegation fixture".into(),
                 adapter: provider,
             }],
         )
@@ -426,6 +767,259 @@ mod tests {
                 Ok(stream)
             })
         }
+    }
+
+    impl Provider for ScriptedToolProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect()
+        }
+
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            *self.tools.lock().unwrap() = request.tools().to_vec();
+            let events = self.events.clone().into_iter().map(Ok).collect::<Vec<_>>();
+            Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
+        }
+    }
+
+    fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
+        let arguments = serde_json::json!({ "title": "Review release readiness" });
+        let mut events = Vec::new();
+        if include_clarification {
+            events.push(ProviderEvent::TextDelta(
+                "Which project do you mean?".into(),
+            ));
+        }
+        events.extend([
+            ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: ProviderCallId::new("host-delegation-call").unwrap(),
+                name: HOST_DELEGATION_TOOL_NAME.into(),
+            },
+            ProviderEvent::ToolCallArgumentsDelta {
+                index: 0,
+                fragment: arguments.to_string(),
+            },
+            ProviderEvent::ToolCallComplete {
+                index: 0,
+                provider_call_id: ProviderCallId::new("host-delegation-call").unwrap(),
+                name: HOST_DELEGATION_TOOL_NAME.into(),
+                arguments,
+            },
+            ProviderEvent::Completed,
+        ]);
+        events
+    }
+
+    fn host_delegation_fixture(
+        directory: &tempfile::TempDir,
+        events: Vec<ProviderEvent>,
+    ) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tools = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(ScriptedToolProvider {
+            calls: calls.clone(),
+            tools: tools.clone(),
+            events,
+        });
+        (tool_capable_runtime(directory, provider), calls, tools)
+    }
+
+    #[test]
+    fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
+        let schema = host_delegation_tool_schema();
+        assert!(crate::tool_schema::supported_host_tool_schema(
+            &schema.schema
+        ));
+        assert!(crate::tool_schema::tool_arguments_match(
+            &schema.schema,
+            &serde_json::json!({ "title": "Review release readiness" })
+        ));
+        assert!(!crate::tool_schema::tool_arguments_match(
+            &schema.schema,
+            &serde_json::json!({
+                "title": "Review release readiness",
+                "project": "Atlas Project"
+            })
+        ));
+        assert!(!crate::tool_schema::tool_arguments_match(
+            &schema.schema,
+            &serde_json::json!({ "title": "" })
+        ));
+    }
+
+    #[tokio::test]
+    async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let lead = hull_core::SeatId::new();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Atlas Project")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        drop(store);
+
+        let (runtime, calls, registered_tools) =
+            host_delegation_fixture(&directory, delegate_tool_events(false));
+        let command_id = CommandId::new();
+        let submission = runtime
+            .send_host_conversation_message(
+                command_id,
+                "Please delegate a release review to Atlas Project.".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+        assert!(
+            submission
+                .turn
+                .assistant_text
+                .as_deref()
+                .unwrap()
+                .contains("Recorded this request for the lead of Atlas Project")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let tools = registered_tools.lock().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
+        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+        drop(tools);
+
+        let (snapshot, wakes) = runtime
+            .store_call(move |store| {
+                Ok((
+                    store.work_snapshot(
+                        project,
+                        hull_core::TaskId::from_uuid(uuid::Uuid::new_v5(
+                            &command_id.as_uuid(),
+                            b"host-delegated-project-work",
+                        )),
+                        8,
+                    )?,
+                    store.pending_wakes(project)?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(snapshot.title, "Review release readiness");
+        assert_eq!(snapshot.obligations[0].owner, lead);
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].target, lead);
+
+        let artifact = snapshot.execution_input.unwrap().artifact;
+        let bytes = std::fs::read(
+            directory
+                .path()
+                .join("artifacts")
+                .join(artifact.path.as_str()),
+        )
+        .unwrap();
+        assert_eq!(
+            hull_core::ContentHash::sha256(&bytes),
+            artifact.content_hash
+        );
+        let input: crate::WorkExecutionInputV1 = serde_json::from_slice(&bytes).unwrap();
+        let ContentBlock::Text { text } = &input.messages[0].content()[0] else {
+            panic!("host-delegated execution input should preserve the user's request");
+        };
+        assert!(text.starts_with("Asked by Hull for Tayo:\n"));
+        assert!(text.contains("Please delegate a release review to Atlas Project."));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let lead = hull_core::SeatId::new();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Atlas Project")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        drop(store);
+
+        let (runtime, calls, _) = host_delegation_fixture(&directory, delegate_tool_events(true));
+        let command_id = CommandId::new();
+        let text = "Please delegate a release review to Atlas Project.";
+        let submission = runtime
+            .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+        assert_eq!(
+            submission.turn.assistant_text.as_deref(),
+            Some("Which project do you mean?")
+        );
+
+        let replay = runtime
+            .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(replay.turn, submission.turn);
+        assert!(!replay.admitted_new);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(
+            runtime
+                .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+                .await
+                .unwrap()
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_does_not_claim_delegation_when_provider_returns_text_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let lead = hull_core::SeatId::new();
+        let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Atlas Project")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .unwrap();
+        drop(store);
+
+        let events = vec![
+            ProviderEvent::TextDelta("Done, I delegated the review.".into()),
+            ProviderEvent::Completed,
+        ];
+        let (runtime, _, _) = host_delegation_fixture(&directory, events);
+        let submission = runtime
+            .send_host_conversation_message(
+                CommandId::new(),
+                "Please delegate a release review to Atlas Project.".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+        assert_eq!(
+            submission.turn.assistant_text.as_deref(),
+            Some(HOST_DELEGATION_NOT_REQUESTED_FAILURE)
+        );
+        assert!(
+            runtime
+                .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+                .await
+                .unwrap()
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
