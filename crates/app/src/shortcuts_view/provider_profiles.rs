@@ -263,7 +263,6 @@ impl ProviderProfiles {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(spacing::XS))
                             .child(
                                 div()
                                     .pt(px(spacing::SM))
@@ -272,7 +271,7 @@ impl ProviderProfiles {
                                     .text_color(theme.text_muted)
                                     .child(provider_label(provider)),
                             )
-                            .children(rows)
+                            .child(div().border_1().border_color(theme.border).children(rows))
                             .into_any_element(),
                     );
                 }
