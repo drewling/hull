@@ -36,10 +36,38 @@ use crate::{
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
+const TRANSCRIPT_SKELETON_WIDTHS: [(f32, f32); 3] = [
+    (CHAT_COLUMN_MAX_WIDTH * 0.72, CHAT_COLUMN_MAX_WIDTH * 0.48),
+    (CHAT_COLUMN_MAX_WIDTH * 0.61, CHAT_COLUMN_MAX_WIDTH * 0.39),
+    (CHAT_COLUMN_MAX_WIDTH * 0.82, CHAT_COLUMN_MAX_WIDTH * 0.55),
+];
 
 /// The centred chat column every transcript renders into.
 fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().h_full()
+}
+
+fn render_transcript_skeleton_message(
+    first_width: f32,
+    second_width: f32,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .child(transcript_skeleton_line(first_width, theme))
+        .child(transcript_skeleton_line(second_width, theme))
+}
+
+fn transcript_skeleton_line(width: f32, theme: &Theme) -> gpui::Div {
+    div()
+        .w(px(width))
+        .max_w_full()
+        .h(px(crate::theme::BODY_SIZE))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .bg(theme.hover)
 }
 
 pub(crate) struct TranscriptView {
@@ -59,6 +87,8 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
+    slow_load_task: Option<Task<()>>,
+    slow_load_visible: bool,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -281,7 +311,12 @@ fn transcript_message_for_display<'a>(
         .content()
         .iter()
         .filter(|block| match (message.role(), block) {
-            // Keep hook calls for the shared Result card and hide their linked result rows.
+            // Hook lifecycle calls and their results are runtime detail, not chat rows.
+            (Role::Assistant, ContentBlock::ToolCall(call))
+                if call.name().starts_with("hull_hook.") =>
+            {
+                false
+            }
             (Role::Tool, ContentBlock::ToolResult(result)) => {
                 !hook_call_ids.contains(&result.call_id())
             }
@@ -473,6 +508,8 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
+            slow_load_task: None,
+            slow_load_visible: false,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -531,6 +568,7 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.copied_target = None;
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
@@ -628,6 +666,7 @@ impl TranscriptView {
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.run = Some(started.run);
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
@@ -821,6 +860,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
+        self.start_slow_load_timer(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -857,6 +897,7 @@ impl TranscriptView {
                             this.load_run_page(run, None, cx);
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
+                        this.clear_slow_load_if_idle();
                         if let Some(run) = this.pending_run_refresh.take() {
                             let page_is_loading = this
                                 .loaded_runs
@@ -871,6 +912,7 @@ impl TranscriptView {
                     Err(error) => {
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+                        this.clear_slow_load();
                     }
                 }
                 if std::mem::take(&mut this.history_reload_pending) {
@@ -1179,12 +1221,19 @@ impl TranscriptView {
         {
             return;
         }
-        let loading_next_page = cursor.is_some();
+        let starts_initial_page = self.run == Some(run)
+            && cursor.is_none()
+            && self.rows.is_empty()
+            && self.provisional_text.is_empty();
         loaded.page_load_state = loaded.page_load_state.begin_loading();
+        let loading_next_page = cursor.is_some();
         let target = self.target;
         let request_generation = self.request_generation;
         let data = self.data.clone();
         self.error = None;
+        if starts_initial_page {
+            self.start_slow_load_timer(cx);
+        }
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
             let _ = this.update(cx, |this, cx| {
@@ -1235,6 +1284,7 @@ impl TranscriptView {
                         this.error = Some(transcript_error_copy(&error));
                     }
                 }
+                this.clear_slow_load_if_idle();
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
                     this.request_older_run(cx);
@@ -1326,13 +1376,69 @@ impl TranscriptView {
     }
 
     fn retry_load(&mut self, cx: &mut Context<Self>) {
-        if self.older_run_load_state == OlderRunLoadState::Retry {
+        if self.initial_load_is_active() {
+            self.request_generation = self.request_generation.wrapping_add(1);
+            self.load_task = None;
+            self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+            for loaded in &mut self.loaded_runs {
+                if loaded.page_load_state == TranscriptPageLoadState::LoadingFirstPage {
+                    loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
+                }
+            }
+            self.clear_slow_load();
+            self.error = None;
+            self.load_history(cx);
+        } else if self.older_run_load_state == OlderRunLoadState::Retry {
             self.older_run_load_state = OlderRunLoadState::Idle;
             self.request_older_run(cx);
         } else if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
+        } else if self.rows.is_empty()
+            && let Some(run) = self.run
+        {
+            self.load_run_page(run, None, cx);
         } else {
             self.load_next_page(cx);
+        }
+    }
+
+    fn initial_load_is_active(&self) -> bool {
+        self.rows.is_empty()
+            && self.provisional_text.is_empty()
+            && (self.history_load_state == TranscriptHistoryLoadState::Loading
+                || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+    }
+
+    fn start_slow_load_timer(&mut self, cx: &mut Context<Self>) {
+        if !self.rows.is_empty()
+            || !self.provisional_text.is_empty()
+            || self.slow_load_task.is_some()
+        {
+            return;
+        }
+        let generation = self.request_generation;
+        self.slow_load_visible = false;
+        self.slow_load_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(10))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.request_generation == generation && this.initial_load_is_active() {
+                    this.slow_load_visible = true;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn clear_slow_load(&mut self) {
+        self.slow_load_task.take();
+        self.slow_load_visible = false;
+    }
+
+    fn clear_slow_load_if_idle(&mut self) {
+        if !self.initial_load_is_active() {
+            self.clear_slow_load();
         }
     }
 
@@ -1510,11 +1616,7 @@ impl TranscriptView {
                 return Self::render_tool_waiting(theme);
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
-                return div()
-                    .flex_1()
-                    .p_4()
-                    .text_color(theme.text_muted)
-                    .child("Loading transcript entries…");
+                return self.render_initial_loading_content(theme, cx);
             }
             if self.provisional_text.is_empty() {
                 return self.render_empty_content(theme, cx);
@@ -1525,14 +1627,7 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_size(px(crate::theme::META_SIZE))
-                .child(crate::components::loading_state(
-                    "Loading transcript history…",
-                    theme,
-                ));
+            return self.render_initial_loading_content(theme, cx);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -1579,6 +1674,47 @@ impl TranscriptView {
             return failed;
         }
         div()
+    }
+
+    fn render_initial_loading_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut content = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::theme::spacing::LG))
+            .px(px(crate::theme::spacing::MD))
+            .py(px(crate::theme::spacing::LG));
+        if self.slow_load_visible {
+            content = content.child(
+                gpui_component::h_flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::SM))
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Taking longer than usual")
+                    .child(
+                        Button::new("transcript-slow-load-retry")
+                            .label("Retry")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                    ),
+            );
+        } else {
+            content = content.child(crate::components::loading_state(
+                "Loading this seat…",
+                theme,
+            ));
+        }
+        for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
+            content = content.child(render_transcript_skeleton_message(
+                first_width,
+                second_width,
+                theme,
+            ));
+        }
+        content
     }
 
     fn render_run_waiting(theme: &Theme) -> gpui::Div {
@@ -2245,10 +2381,8 @@ fn render_tool_call_card(
         .tool_pairs
         .results
         .get(&(message_key.run(), call.id()));
-    let is_hook_tool = call.name().starts_with("hull_hook.");
-    if is_hook_tool && result.is_none() {
-        return div().w_full().h(px(0.)).min_h_0();
-    }
+    let denied = result
+        .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Denied { .. }));
     let (tool_name, host_name) = tool_call_card_name(call.name());
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, theme);
@@ -2258,7 +2392,9 @@ fn render_tool_call_card(
         call.id()
     );
     let weak = render_context.weak.clone();
-    let name = if let Some(details) = &file_details {
+    let name = if denied {
+        denied_tool_call_title(file_details.as_ref())
+    } else if let Some(details) = &file_details {
         details.title.clone()
     } else if let Some(host) = host_name {
         format!("{host} · {tool_name}")
@@ -2297,9 +2433,13 @@ fn render_tool_call_card(
                         }))
                         .child(render_tool_card_title(
                             &name,
-                            file_details
-                                .as_ref()
-                                .and_then(|details| details.preview.as_deref()),
+                            (!denied)
+                                .then(|| {
+                                    file_details
+                                        .as_ref()
+                                        .and_then(|details| details.preview.as_deref())
+                                })
+                                .flatten(),
                             theme,
                         ))
                         .child(
@@ -2319,12 +2459,18 @@ fn render_tool_call_card(
                 }),
         );
     if expanded {
-        let details = if is_hook_tool {
-            hook_tool_result_details_text(result)
-        } else {
-            tool_result_details_text(result)
-        };
+        let details = tool_result_details_text(result);
         if !details.is_empty() {
+            let detail = if denied {
+                div()
+                    .w_full()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(details)
+                    .into_any_element()
+            } else {
+                render_tool_detail_section("Result", &details, theme).into_any_element()
+            };
             card = card.child(
                 div()
                     .w_full()
@@ -2332,7 +2478,7 @@ fn render_tool_call_card(
                     .flex_col()
                     .pl(px(crate::theme::spacing::LG))
                     .pb(px(crate::theme::spacing::SM))
-                    .child(render_tool_detail_section("Result", &details, theme)),
+                    .child(detail),
             );
         }
     }
@@ -2373,7 +2519,7 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
         Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
@@ -2435,7 +2581,7 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
             format!("Error: {}", visible_tool_error(code, message))
         }
         hull_core::ToolOutcome::Denied { .. } => {
-            tool_denial_message(result).unwrap_or_else(|| "Tool denied".to_owned())
+            tool_denial_message(result).unwrap_or_else(|| "This action was not allowed.".to_owned())
         }
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
@@ -2443,62 +2589,37 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     redact_embedded_urls(&details)
 }
 
-fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
-    let Some(result) = result else {
-        return tool_result_details_text(None);
-    };
-    let text = match result.outcome() {
-        hull_core::ToolOutcome::Success { content } => {
-            if let Some(research_result) = research_result_from_content(content) {
-                research_result.copy_text()
-            } else {
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } if !text.trim().is_empty() => {
-                            Some(text.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        hull_core::ToolOutcome::Error { code, message } => {
-            let message = visible_tool_error(code, message);
-            if message.trim().is_empty() {
-                return String::new();
-            }
-            format!("Error: {message}")
-        }
-        hull_core::ToolOutcome::Denied { reason } => {
-            if reason.trim().is_empty() {
-                return String::new();
-            }
-            format!("Tool denied: {reason}")
-        }
-        hull_core::ToolOutcome::Unknown { reason } => {
-            if reason.trim().is_empty() {
-                return String::new();
-            }
-            format!("Unavailable: {reason}")
-        }
-        hull_core::ToolOutcome::Cancelled => return String::new(),
-    };
-    if text.trim().is_empty() || text == "Completed without output" {
-        return String::new();
-    }
-    let bounded = bounded_text(&text, MAX_HOOK_TOOL_RESULT_CHARS);
-    bounded_text(&redact_embedded_urls(&bounded), MAX_HOOK_TOOL_RESULT_CHARS)
-}
-
 fn tool_denial_message(result: &ToolResult) -> Option<String> {
     match result.outcome() {
         hull_core::ToolOutcome::Denied { reason } => {
-            Some(format!("Tool denied: {}", redact_embedded_urls(reason)))
+            let reason = redact_embedded_urls(reason.trim());
+            let lower = reason.to_ascii_lowercase();
+            Some(
+                if reason.is_empty()
+                    || ["pretooluse", "hook", "script", "exit_status", "exit code"]
+                        .iter()
+                        .any(|detail| lower.contains(detail))
+                {
+                    "A project rule stopped this action.".to_owned()
+                } else {
+                    reason
+                },
+            )
         }
         _ => None,
     }
+}
+
+fn denied_tool_call_title(file_details: Option<&ToolFileCardDetails>) -> String {
+    if let Some(details) = file_details {
+        if let Some(path) = details.title.strip_prefix("Read ") {
+            return format!("Blocked: read {path}");
+        }
+        if let Some(path) = details.title.strip_prefix("Write ") {
+            return format!("Blocked: write {path}");
+        }
+    }
+    "Blocked: a tool action".to_owned()
 }
 
 fn decode_provider_tool_name(name: &str) -> Option<String> {
@@ -2522,10 +2643,8 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
 }
 
 fn tool_call_card_name(name: &str) -> (String, Option<String>) {
-    if name == "hull_hook.PreToolUse" {
-        ("PreToolUse".to_owned(), None)
-    } else if name.starts_with("hull_hook.") {
-        ("Result".to_owned(), None)
+    if name.starts_with("hull_hook.") {
+        ("Tool".to_owned(), None)
     } else {
         tool_name_display(name)
     }
@@ -2673,7 +2792,6 @@ struct TranscriptRenderContext<'a> {
 const MAX_RESEARCH_RESULTS: usize = 20;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
 const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
-const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
 const MAX_TOOL_CARD_PREVIEW_CHARS: usize = 128;
 
@@ -3412,8 +3530,8 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
         return None;
     }
     let text = message_text(message);
-    if let Some(summary) = hook_event_summary(message.role(), &text) {
-        return Some(("Hook", summary));
+    if hook_event_summary(message.role(), &text).is_some() {
+        return None;
     }
     if message.role() == Role::Tool
         && let Some(summary) = file_tool_result_summary(&text)
@@ -3608,13 +3726,12 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 pub(crate) mod tests {
     use super::{
         ActiveRunWaitingState, CompactionDivider, MAX_FETCH_PREVIEW_CHARS,
-        MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS,
-        ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptSegment,
-        TranscriptView, append_provisional_output, apply_activity_attempt_change,
-        compaction_divider, compaction_divider_text, compaction_summary_display_text,
-        decode_provider_tool_name, hook_tool_result_details_text,
-        inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
-        message_text, research_result_for_message, research_result_from_json,
+        MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent,
+        ToolFileCardDetails, TranscriptRow, TranscriptRowKind, TranscriptSegment, TranscriptView,
+        append_provisional_output, apply_activity_attempt_change, compaction_divider,
+        compaction_divider_text, compaction_summary_display_text, decode_provider_tool_name,
+        denied_tool_call_title, inbox_question_result_for_message, is_duplicate_compaction_divider,
+        merge_run_descriptor, message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
         tool_denial_message, tool_file_card_details, tool_name_display, tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
@@ -3805,7 +3922,7 @@ pub(crate) mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "Covers hidden lifecycle and diagnostic rows, paired hook results, generic Result labels, and unchanged source data."
+        reason = "Covers hidden lifecycle and diagnostic rows, paired results, and unchanged source data."
     )]
     fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results() {
         let hook_call_id = ToolCallId::new();
@@ -3949,7 +4066,7 @@ pub(crate) mod tests {
         );
 
         assert!(transcript_message_for_display(&system_prompt, &hook_call_ids).is_none());
-        assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_some());
+        assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_none());
         assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_none());
         assert!(transcript_message_for_display(&empty_hook_result, &hook_call_ids).is_none());
         assert!(transcript_message_for_display(&hook_error_output, &hook_call_ids).is_none());
@@ -3966,10 +4083,6 @@ pub(crate) mod tests {
         assert!(transcript_message_for_display(&output, &hook_call_ids).is_some());
         assert_eq!(rows[0].message(), &hook_call);
         assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
-        assert_eq!(
-            tool_call_card_name("hull_hook.PreToolUse"),
-            ("PreToolUse".to_owned(), None)
-        );
         assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
 
         let run = rows[0].run;
@@ -3985,20 +4098,6 @@ pub(crate) mod tests {
         let pairs = transcript_tool_pairs(&paired_rows);
         assert!(pairs.results.contains_key(&(run, hook_call_id)));
         assert!(transcript_message_without_paired_results(&hook_result, run, &pairs).is_none());
-        let [ContentBlock::ToolResult(hook_result_data)] = hook_result.content() else {
-            panic!("hook result fixture contains one tool result");
-        };
-        let hook_details = hook_tool_result_details_text(Some(hook_result_data));
-        assert!(hook_details.contains("[URL redacted]"));
-        assert!(!hook_details.contains("secrets.example"));
-        let [ContentBlock::ToolResult(denial_data)] = hook_denial.content() else {
-            panic!("hook denial fixture contains one tool result");
-        };
-        let denial_details = hook_tool_result_details_text(Some(denial_data));
-        assert!(denial_details.contains("Policy gate blocked this write"));
-        assert!(denial_details.contains("[URL redacted]"));
-        assert!(!denial_details.contains("policy.example"));
-
         let mut error_block = transcript_block(3, "");
         error_block.message = hook_error_output.clone();
         let error_rows = vec![
@@ -4013,10 +4112,7 @@ pub(crate) mod tests {
             transcript_message_without_paired_results(&hook_error_output, run, &error_pairs)
                 .is_none()
         );
-        let error_card_details =
-            hook_tool_result_details_text(error_pairs.results.get(&(run, hook_call_id)));
-        assert!(error_card_details.contains("useful stdout detail"));
-        assert!(error_card_details.contains("useful stderr detail"));
+        assert!(error_pairs.results.contains_key(&(run, hook_call_id)));
 
         let mut denial_block = transcript_block(4, "");
         denial_block.message = hook_denial.clone();
@@ -4028,14 +4124,7 @@ pub(crate) mod tests {
             },
         ];
         let denial_pairs = transcript_tool_pairs(&denial_rows);
-        let denial_card_details =
-            hook_tool_result_details_text(denial_pairs.results.get(&(run, hook_call_id)));
-        assert!(denial_card_details.contains("Policy gate blocked this write"));
-        assert!(denial_card_details.contains("[URL redacted]"));
-
-        let ordinary_details = tool_result_details_text(Some(hook_result_data));
-        assert!(ordinary_details.contains("Policy inspected the file at [URL redacted]"));
-        assert!(!ordinary_details.contains("secrets.example"));
+        assert!(denial_pairs.results.contains_key(&(run, hook_call_id)));
 
         let mixed_message = Message::new(
             MessageId::new(),
@@ -4066,7 +4155,7 @@ pub(crate) mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(visible_text, "Visible assistant text");
-        assert_eq!(display_message.content().len(), 2);
+        assert_eq!(display_message.content().len(), 1);
         assert_eq!(mixed_message.content().len(), 2);
     }
 
@@ -4278,7 +4367,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
+    fn transcript_rows_hide_hook_events_and_file_hashes() {
         let hash = "ab".repeat(32);
         let hook_call = Message::new(
             MessageId::new(),
@@ -4292,10 +4381,7 @@ pub(crate) mod tests {
                 .unwrap(),
             )],
         );
-        assert_eq!(
-            transcript_display_message(&hook_call),
-            Some(("Hook", "PreToolUse".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook_call), None);
 
         let hook = Message::new(
             MessageId::new(),
@@ -4304,10 +4390,7 @@ pub(crate) mod tests {
                 text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
             }],
         );
-        assert_eq!(
-            transcript_display_message(&hook),
-            Some(("Hook", "Blocked: policy gate".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook), None);
 
         let hook_exit = Message::new(
             MessageId::new(),
@@ -4317,10 +4400,7 @@ pub(crate) mod tests {
                     .to_owned(),
             }],
         );
-        assert_eq!(
-            transcript_display_message(&hook_exit),
-            Some(("Hook", "Exited with code 2".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook_exit), None);
         assert!(transcript_message_for_display(&hook, &std::collections::HashSet::new()).is_none());
         assert!(
             transcript_message_for_display(&hook_exit, &std::collections::HashSet::new()).is_none()
@@ -4535,28 +4615,36 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn denied_tool_call_shows_its_reason_as_a_tool_denied_line() {
+    fn denied_action_names_its_tool_and_shows_a_safe_reason() {
         let result = ToolResult::new(
             ToolCallId::new(),
             None,
             ToolOutcome::Denied {
-                reason: "configured hook refused this write".to_owned(),
+                reason: "The workspace rule stopped writing todo.txt. See https://policy.example/rules?token=secret".to_owned(),
             },
         );
 
         assert_eq!(
             tool_denial_message(&result).as_deref(),
-            Some("Tool denied: configured hook refused this write")
+            Some("The workspace rule stopped writing todo.txt. See [URL redacted]")
         );
         assert_eq!(
             tool_result_details_text(Some(&result)),
-            "Tool denied: configured hook refused this write"
+            "The workspace rule stopped writing todo.txt. See [URL redacted]"
         );
+        assert_eq!(
+            denied_tool_call_title(Some(&ToolFileCardDetails {
+                title: "Write todo.txt".to_owned(),
+                preview: None,
+            }),),
+            "Blocked: write todo.txt"
+        );
+        assert_eq!(denied_tool_call_title(None), "Blocked: a tool action");
     }
 
     #[test]
     fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
-        let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
+        let tail = "useful output ".repeat(1_210);
         let success = ToolResult::new(
             ToolCallId::new(),
             None,
@@ -4572,7 +4660,7 @@ pub(crate) mod tests {
         assert!(!details.contains("private.example"));
         assert!(!details.contains("token=secret"));
         assert!(details.ends_with(&tail));
-        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+        assert!(details.chars().count() > 1_200);
 
         let unavailable = ToolResult::new(
             ToolCallId::new(),
@@ -4585,78 +4673,6 @@ pub(crate) mod tests {
             tool_result_details_text(Some(&unavailable)),
             "Unavailable: Service details at [URL redacted]"
         );
-    }
-
-    #[test]
-    fn hook_tool_results_are_redacted_bounded_and_exclude_nested_calls() {
-        let long_output = format!(
-            "hook output https://private.example/path?token=secret {}",
-            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2)
-        );
-        let nested_call = ToolCall::new(
-            ToolCallId::new(),
-            "shell_exec",
-            serde_json::json!({"command": "private-tool-argument"}),
-        )
-        .expect("valid test tool call");
-        let outcomes = [
-            ToolOutcome::Success {
-                content: vec![
-                    ContentBlock::Text { text: long_output },
-                    ContentBlock::ToolCall(nested_call),
-                ],
-            },
-            ToolOutcome::Error {
-                code: "hook_failed".to_owned(),
-                message: "Hook failed at https://private.example/error?token=secret".to_owned(),
-            },
-            ToolOutcome::Denied {
-                reason: "Hook denied https://private.example/denied?token=secret".to_owned(),
-            },
-            ToolOutcome::Unknown {
-                reason: "Hook result missing at https://private.example/unknown?token=secret"
-                    .to_owned(),
-            },
-        ];
-
-        for outcome in outcomes {
-            let result = ToolResult::new(ToolCallId::new(), None, outcome);
-            let details = hook_tool_result_details_text(Some(&result));
-            assert!(!details.contains("private.example"));
-            assert!(details.contains("[URL redacted]"));
-            assert!(!details.contains("private-tool-argument"));
-            assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
-        }
-    }
-
-    #[test]
-    fn hook_tool_details_suppress_empty_and_cancelled_output() {
-        let cancelled = ToolResult::new(ToolCallId::new(), None, ToolOutcome::Cancelled);
-        let empty_reason = ToolResult::new(
-            ToolCallId::new(),
-            None,
-            ToolOutcome::Unknown {
-                reason: String::new(),
-            },
-        );
-        let internal_only = ToolResult::new(
-            ToolCallId::new(),
-            None,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::ToolCall(
-                    ToolCall::new(
-                        ToolCallId::new(),
-                        "shell_exec",
-                        serde_json::json!({"command": "do-not-show"}),
-                    )
-                    .expect("valid test tool call"),
-                )],
-            },
-        );
-
-        for result in [&cancelled, &empty_reason, &internal_only] {
-            assert_eq!(hook_tool_result_details_text(Some(result)), "");
-        }
     }
 
     #[test]

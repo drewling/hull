@@ -164,12 +164,19 @@ impl SeatView {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
+        let role = self.role.as_deref().map(|role| match role {
+            "operator" | "lead" => "Project lead".to_owned(),
+            other => {
+                let mut characters = other.chars();
+                characters.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().collect::<String>() + characters.as_str()
+                })
+            }
+        });
+        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
+        let stale_explanation = matches!(seat_status, crate::fixtures::AppSeatStatus::Stale);
         let metadata = [
-            self.role.as_deref().map(|role| match role {
-                "operator" | "lead" => "Project lead".to_owned(),
-                other => other.to_owned(),
-            }),
-            Some(self.data.project_name().to_owned()),
+            role,
             self.model_label().map(str::to_owned),
             self.cost_label(),
         ]
@@ -183,7 +190,7 @@ impl SeatView {
                 .flex()
                 .justify_center()
                 .child(crate::components::status_chip(
-                    crate::fixtures::app_seat_status_for_view(&self.seat),
+                    seat_status,
                     format!("seat-view-status-{}", self.target.seat),
                     &self.theme,
                 ))
@@ -224,6 +231,16 @@ impl SeatView {
                             .child(title),
                     )
                     .child(status)
+                    .when(stale_explanation, |this| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(self.theme.text_muted)
+                                .text_ellipsis()
+                                .child("Not updated since the seat stopped"),
+                        )
+                    })
                     .when_some(stop_action, gpui::ParentElement::child)
                     .when_some(action, gpui::ParentElement::child)
                     .child(overflow),
