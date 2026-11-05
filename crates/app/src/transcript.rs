@@ -3551,6 +3551,41 @@ pub(crate) mod tests {
         assert!(denial_details.contains("Policy gate blocked this write"));
         assert!(denial_details.contains("[URL redacted]"));
         assert!(!denial_details.contains("policy.example"));
+
+        let mut error_block = transcript_block(3, "");
+        error_block.message = hook_error_output.clone();
+        let error_rows = vec![
+            rows[0].clone(),
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(error_block),
+            },
+        ];
+        let error_pairs = transcript_tool_pairs(&error_rows);
+        assert!(
+            transcript_message_without_paired_results(&hook_error_output, run, &error_pairs)
+                .is_none()
+        );
+        let error_card_details =
+            hook_tool_result_details_text(error_pairs.results.get(&(run, hook_call_id)));
+        assert!(error_card_details.contains("useful stdout detail"));
+        assert!(error_card_details.contains("useful stderr detail"));
+
+        let mut denial_block = transcript_block(4, "");
+        denial_block.message = hook_denial.clone();
+        let denial_rows = vec![
+            rows[0].clone(),
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(denial_block),
+            },
+        ];
+        let denial_pairs = transcript_tool_pairs(&denial_rows);
+        let denial_card_details =
+            hook_tool_result_details_text(denial_pairs.results.get(&(run, hook_call_id)));
+        assert!(denial_card_details.contains("Policy gate blocked this write"));
+        assert!(denial_card_details.contains("[URL redacted]"));
+
         let ordinary_details = tool_result_details_text(Some(hook_result_data));
         assert!(ordinary_details.contains("Policy inspected the file at [URL redacted]"));
         assert!(!ordinary_details.contains("secrets.example"));
