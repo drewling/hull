@@ -905,7 +905,7 @@ async fn anthropic_idle_read_timeout_maps_to_transient_error() {
         endpoint.clone(),
         Arc::new(FixtureCredentials),
         Duration::from_secs(10),
-        Some(Duration::from_millis(250)),
+        Some(Duration::from_secs(1)),
     );
     let stream = adapter
         .stream(

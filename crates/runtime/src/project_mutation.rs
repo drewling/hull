@@ -3,7 +3,10 @@ use hull_core::{
     ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
 use hull_store::{FileWriteReceipt, ProjectMutationCapture, StagedWriteRecord};
-use std::path::PathBuf;
+use std::{
+    io::{Cursor, Read, Seek},
+    path::PathBuf,
+};
 use tokio_util::sync::CancellationToken;
 
 /// Dispatch-authored identity for one tool round that may mutate project files.
@@ -20,13 +23,13 @@ pub(crate) struct ProjectMutationWriteResult {
     pub(crate) undo_unavailable: bool,
 }
 
-struct StagedProjectWriteInput {
+struct StagedProjectWriteInput<R> {
     project: ProjectId,
     root: PathBuf,
     mutation: ProjectMutationContext,
     path: ProjectRelativePath,
     expected_hash: Option<ContentHash>,
-    bytes: Vec<u8>,
+    after: R,
 }
 
 struct PreparedProjectWriteInstall {
@@ -62,6 +65,35 @@ impl Runtime {
         bytes: Vec<u8>,
         cancellation: CancellationToken,
     ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError> {
+        self.write_project_file_from_reader_for_turn(
+            project,
+            root,
+            context,
+            path,
+            expected_hash,
+            Cursor::new(bytes),
+            cancellation,
+        )
+        .await
+    }
+
+    /// Captures and installs a project mutation from a seekable output without materializing the
+    /// after-image in memory. It shares the ordinary single-file capture, conflict, and recovery
+    /// path with byte-backed project writes.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn write_project_file_from_reader_for_turn<R>(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+        context: &ProjectMutationContext,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        after: R,
+        cancellation: CancellationToken,
+    ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError>
+    where
+        R: Read + Seek + Send + 'static,
+    {
         let _admission = self.project_write_admission_gate(project).await;
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(
@@ -98,62 +130,53 @@ impl Runtime {
                 .await;
             return Ok(None);
         }
-        let mut input = StagedProjectWriteInput {
+        let input = StagedProjectWriteInput {
             project,
             root,
             mutation: context.clone(),
             path,
             expected_hash: capture.observed_hash.clone(),
-            bytes,
+            after,
         };
-        let prepared = self
-            .prepare_staged_project_write(&mut input, &capture)
-            .await?;
+        let prepared = self.prepare_staged_project_write(input, capture).await?;
         if cancellation.is_cancelled() {
             return Err(RuntimeError::EffectOutcomeUncertain);
         }
+        self.install_project_write_for_turn(prepared).await
+    }
+
+    async fn prepare_staged_project_write<R>(
+        &self,
+        input: StagedProjectWriteInput<R>,
+        capture: ProjectMutationCapture,
+    ) -> Result<PreparedProjectWriteInstall, RuntimeError>
+    where
+        R: Read + Seek + Send + 'static,
+    {
         let StagedProjectWriteInput {
             project,
             root,
             mutation,
             path,
-            ..
+            expected_hash,
+            after,
         } = input;
-        self.install_project_write_for_turn(PreparedProjectWriteInstall {
-            project,
-            root,
-            context: mutation,
-            path,
-            capture,
-            prepared,
-        })
-        .await
-    }
-
-    async fn prepare_staged_project_write(
-        &self,
-        input: &mut StagedProjectWriteInput,
-        capture: &ProjectMutationCapture,
-    ) -> Result<FileWriteReceipt, RuntimeError> {
         let command_id = hull_core::CommandId::new();
-        let root = input.root.clone();
-        let path = input.path.clone();
-        let bytes = std::mem::take(&mut input.bytes);
-        let project = input.project;
-        let run = input.mutation.run.run;
-        let fence = input.mutation.fence();
-        let tool_round = input.mutation.tool_round;
-        let expected_hash = input.expected_hash.clone();
+        let run = mutation.run.run;
+        let fence = mutation.fence();
+        let tool_round = mutation.tool_round;
+        let store_root = root.clone();
+        let store_path = path.clone();
         let prepared = if capture.undo_unavailable_on_install {
             self.store_call(move |store| {
-                store.prepare_staged_write_for_mutation_round(
+                store.prepare_staged_write_for_mutation_round_from_reader(
                     command_id,
-                    root,
+                    store_root,
                     project,
                     run,
-                    path,
+                    store_path,
                     expected_hash,
-                    &bytes,
+                    after,
                     fence,
                     tool_round,
                 )
@@ -161,29 +184,31 @@ impl Runtime {
             .await
         } else {
             self.store_call(move |store| {
-                store.prepare_staged_write(
+                store.prepare_staged_write_from_reader(
                     command_id,
-                    root,
+                    store_root,
                     project,
                     run,
-                    path,
+                    store_path,
                     expected_hash,
-                    &bytes,
+                    after,
                     fence,
                 )
             })
             .await
         };
         match prepared {
-            Ok(prepared) => Ok(prepared),
+            Ok(prepared) => Ok(PreparedProjectWriteInstall {
+                project,
+                root,
+                context: mutation,
+                path,
+                capture,
+                prepared,
+            }),
             Err(error) => {
-                self.discard_capture_if_new(
-                    input.project,
-                    &input.mutation,
-                    &input.path,
-                    capture.newly_captured,
-                )
-                .await;
+                self.discard_capture_if_new(project, &mutation, &path, capture.newly_captured)
+                    .await;
                 Err(error)
             }
         }
