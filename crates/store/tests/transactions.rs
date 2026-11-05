@@ -1096,6 +1096,54 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
     assert!(!outside.join("target.md").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn staged_write_rejects_symlinked_stage_file_without_touching_external_file() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    let outside = directory.path().join("outside");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let command = CommandId::new();
+    let bytes = b"checkpoint";
+    let target = project_root.join("checkpoint.md");
+    let external_stage = outside.join("stage");
+    std::fs::write(&external_stage, bytes).unwrap();
+    store
+        .prepare_staged_write(
+            command,
+            &project_root,
+            project,
+            run,
+            ProjectRelativePath::new("checkpoint.md").unwrap(),
+            None,
+            bytes,
+            fence,
+        )
+        .unwrap();
+    let stage = project_root
+        .join(".hull/staging")
+        .join(format!("{command}.stage"));
+    std::fs::remove_file(&stage).unwrap();
+    symlink(&external_stage, &stage).unwrap();
+
+    let error = store
+        .install_staged_write(&project_root, command, fence)
+        .unwrap_err();
+
+    assert!(matches!(error, StoreError::InvalidStagedWritePath));
+    assert!(!target.exists());
+    assert_eq!(std::fs::read(external_stage).unwrap(), bytes);
+}
+
 #[test]
 fn handoff_events_are_appended_in_transaction_order() {
     let directory = TempDir::new().unwrap();
