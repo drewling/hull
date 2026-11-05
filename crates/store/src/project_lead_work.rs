@@ -28,10 +28,10 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
-/// Returns whether the current message uses a direct delegation request form.
+/// Returns whether the current message uses a supported direct delegation request form.
 ///
-/// The host tool is intentionally narrow: it accepts direct requests such as “please delegate”
-/// or “could you delegate”, not project mentions or questions about delegation.
+/// This is a conservative lexical gate, not a general natural-language intent classifier. It
+/// requires request detail after the action and rejects negated or conditional tails.
 #[must_use]
 pub fn host_delegation_request_is_explicit(source_user_text: &str) -> bool {
     let words: Vec<_> = source_user_text
@@ -46,7 +46,7 @@ pub fn host_delegation_request_is_explicit(source_user_text: &str) -> bool {
             .take(phrase.len())
             .eq(phrase.iter().copied())
     };
-    starts_with(&["delegate"])
+    let is_direct_request = starts_with(&["delegate"])
         || starts_with(&["please", "delegate"])
         || starts_with(&["kindly", "delegate"])
         || starts_with(&["can", "you", "delegate"])
@@ -55,7 +55,36 @@ pub fn host_delegation_request_is_explicit(source_user_text: &str) -> bool {
         || starts_with(&["will", "you", "delegate"])
         || starts_with(&["i", "want", "you", "to", "delegate"])
         || starts_with(&["i", "need", "you", "to", "delegate"])
-        || starts_with(&["i", "would", "like", "you", "to", "delegate"])
+        || starts_with(&["i", "would", "like", "you", "to", "delegate"]);
+    let Some(delegation_index) = words.iter().position(|word| word == "delegate") else {
+        return false;
+    };
+    let request_tail = &words[delegation_index + 1..];
+    let negated_or_conditional = request_tail.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "no" | "none"
+                | "nothing"
+                | "not"
+                | "never"
+                | "zero"
+                | "cannot"
+                | "if"
+                | "unless"
+                | "maybe"
+                | "perhaps"
+                | "whether"
+        )
+    }) || request_tail.windows(2).any(|pair| {
+        matches!(
+            (pair[0].as_str(), pair[1].as_str()),
+            ("don" | "can", "t")
+                | ("do", "not")
+                | ("never", "mind")
+                | ("forget" | "scratch" | "cancel", "that")
+        )
+    });
+    is_direct_request && !request_tail.is_empty() && !negated_or_conditional
 }
 
 impl Store {
@@ -579,6 +608,16 @@ mod tests {
         ));
         assert!(!host_delegation_request_is_explicit(
             "Do not delegate this release review to Atlas Project."
+        ));
+        assert!(!host_delegation_request_is_explicit(
+            "Please delegate no work to Atlas Project."
+        ));
+        assert!(!host_delegation_request_is_explicit(
+            "Please delegate a release review to Atlas Project, but don't do it."
+        ));
+        assert!(!host_delegation_request_is_explicit("Can you delegate?"));
+        assert!(!host_delegation_request_is_explicit(
+            "Please delegate a release review to Atlas Project only if the lead agrees."
         ));
 
         let directory = tempfile::tempdir().unwrap();
