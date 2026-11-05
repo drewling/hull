@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use gpui_component::{Icon, IconName, Sizable, h_flex};
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
@@ -147,13 +147,15 @@ impl SeatTodoView {
             TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
         };
         let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
+        let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
+            .then(|| self.render_plan_refresh(cx));
         h_flex()
             .w_full()
             .min_w_0()
             .items_center()
             .gap(px(spacing::SM))
             .child(self.render_plan_toggle(summary, summary_color, cx))
-            .child(self.render_plan_refresh(cx))
+            .children(refresh)
     }
 
     fn render_plan_toggle(
@@ -235,16 +237,18 @@ impl SeatTodoView {
 
     fn render_plan_refresh(&mut self, cx: &mut Context<Self>) -> Button {
         let theme = self.theme;
+        let label = todo_plan_refresh_label(&self.state);
         Button::new("refresh-seat-todo-plan")
             .rounded(px(CONTROL_RADIUS))
             .border_1()
             .border_color(gpui::rgba(0x0000_0000))
             .focus_visible(|style| style.border_color(theme.focus))
-            .label(todo_plan_refresh_label(&self.state))
+            .icon(IconName::RefreshCw)
             .small()
-            .outline()
+            .ghost()
             .flex_shrink_0()
-            .disabled(matches!(self.state, TodoPlanLoadState::Loading))
+            .accessibility_label(label)
+            .tooltip(label)
             .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
     }
 
@@ -440,7 +444,7 @@ fn todo_load_error(error: &ProjectLoadError) -> &'static str {
 
 fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
     if matches!(state, TodoPlanLoadState::Failed(_)) {
-        "Retry"
+        "Retry loading saved steps"
     } else {
         "Refresh"
     }
@@ -815,7 +819,7 @@ mod tests {
             todo_plan_refresh_label(&TodoPlanLoadState::Failed(ProjectLoadError::from(
                 hull_runtime::RuntimeError::ShuttingDown,
             ))),
-            "Retry"
+            "Retry loading saved steps"
         );
         assert_eq!(
             todo_plan_refresh_label(&TodoPlanLoadState::Loading),

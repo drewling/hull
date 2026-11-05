@@ -1984,11 +1984,6 @@ fn render_plain_message_row(
                 .map(|result| result.summary.to_owned())
         })
         .unwrap_or(display_text);
-    let copy_body = if inbox_question.is_some() {
-        message_text(message)
-    } else {
-        body.clone()
-    };
     let rendered_message = if let Some(result) = &inbox_question {
         render_inbox_question_details(result, expanded, theme)
     } else {
@@ -1997,27 +1992,53 @@ fn render_plain_message_row(
             |result| render_research_result_details(result, expanded, theme),
         )
     };
-    let message_target = TranscriptCopyTarget::Message(key);
     let suffix = key.suffix();
-    let message_copy = crate::components::copy_button(
-        format!("transcript-message-copy-{suffix}"),
-        if inbox_question.is_some() {
-            format!("Copy full tool response for message {display_sequence}")
+    let row_group = format!("transcript-message-{suffix}");
+    let is_tool_row = matches!(role, "Tool" | "Hook");
+    let message_copy = (!is_tool_row).then(|| {
+        let copy_body = if inbox_question.is_some() {
+            message_text(message)
         } else {
-            message_copy_accessibility_label(role, display_sequence)
-        },
-        copy_body,
-        copied_target == Some(message_target),
-        theme,
-        {
-            let weak = weak.clone();
-            move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
-            }
-        },
-    );
+            body.clone()
+        };
+        let message_target = TranscriptCopyTarget::Message(key);
+        crate::components::copy_button(
+            format!("transcript-message-copy-{suffix}"),
+            if inbox_question.is_some() {
+                format!("Copy full tool response for message {display_sequence}")
+            } else {
+                message_copy_accessibility_label(role, display_sequence)
+            },
+            copy_body,
+            copied_target == Some(message_target),
+            theme,
+            {
+                let weak = weak.clone();
+                move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+                }
+            },
+        )
+        .opacity(0.)
+        .group_hover(row_group.clone(), |style| style.opacity(1.))
+        .focus_visible(|style| style.opacity(1.))
+    });
+    let is_user_message = role == "You";
+    let rendered_message = div()
+        .w_full()
+        .when(is_user_message, |content| {
+            content
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
+                .px(px(crate::theme::spacing::SM))
+                .py(px(crate::theme::spacing::SM))
+        })
+        .child(rendered_message);
     let row = div()
         .w_full()
+        .group(row_group)
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
@@ -2030,14 +2051,13 @@ fn render_plain_message_row(
             .items_center()
             .justify_between()
             .child(render_message_row_labels(
-                role,
                 key,
                 expanded,
                 research_result.as_ref(),
                 inbox_question.as_ref(),
                 render_context,
             ))
-            .child(message_copy),
+            .children(message_copy),
     )
     .child(rendered_message)
 }
@@ -2117,7 +2137,6 @@ fn render_compaction_summary_row(
 }
 
 fn render_message_row_labels(
-    role: &'static str,
     key: TranscriptMessageKey,
     expanded: bool,
     research_result: Option<&ResearchTranscript>,
@@ -2130,13 +2149,6 @@ fn render_message_row_labels(
         .flex()
         .items_center()
         .gap(px(crate::theme::spacing::XS))
-        .child(
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child(role),
-        )
         .children(research_result.map(|result| {
             result_details_button(
                 key,
@@ -2248,7 +2260,7 @@ fn render_tool_call_card(
     }
     let (tool_name, host_name) = tool_call_card_name(call.name());
     let file_details = tool_file_card_details(call, result);
-    let (status, status_color) = tool_call_status(result, theme);
+    let (status, _status_color) = tool_call_status(result, theme);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -2262,59 +2274,63 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let mut card = div()
-        .w_full()
-        .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::XS))
-        .child(
-            Button::new(id.clone())
-                .debug_selector(move || id.clone())
-                .w_full()
-                .ghost()
-                .selected(expanded)
-                .accessibility_label(format!(
-                    "{} details for {name}, status {status}",
-                    if expanded { "Hide" } else { "Show" }
-                ))
-                .tooltip(if expanded {
-                    "Hide tool details"
-                } else {
-                    "Show tool details"
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::SM))
-                        .child(gpui_component::Icon::new(if expanded {
+    let mut card = div().w_full().py(px(crate::theme::spacing::XXXS)).child(
+        Button::new(id.clone())
+            .debug_selector(move || id.clone())
+            .w_full()
+            .small()
+            .px_0()
+            .ghost()
+            .selected(expanded)
+            .accessibility_label(format!(
+                "{} details for {name}, status {status}",
+                if expanded { "Hide" } else { "Show" }
+            ))
+            .tooltip(if expanded {
+                "Hide tool details"
+            } else {
+                "Show tool details"
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::XS))
+                    .child(
+                        gpui_component::Icon::new(if expanded {
                             gpui_component::IconName::ChevronDown
                         } else {
                             gpui_component::IconName::ChevronRight
-                        }))
-                        .child(render_tool_card_title(
-                            &name,
-                            file_details
-                                .as_ref()
-                                .and_then(|details| details.preview.as_deref()),
-                            theme,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::META_SIZE))
-                                .text_color(status_color)
-                                .child(status),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if !this.expanded_tool_calls.remove(&call_key) {
-                            this.expanded_tool_calls.insert(call_key);
-                        }
-                        cx.notify();
-                    });
-                }),
-        );
+                        })
+                        .xsmall()
+                        .flex_none(),
+                    )
+                    .child(render_tool_card_title(
+                        &name,
+                        file_details
+                            .as_ref()
+                            .and_then(|details| details.preview.as_deref()),
+                        theme,
+                    ))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(crate::theme::LABEL_SIZE))
+                            .text_color(theme.text_muted)
+                            .text_right()
+                            .child(status),
+                    ),
+            )
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if !this.expanded_tool_calls.remove(&call_key) {
+                        this.expanded_tool_calls.insert(call_key);
+                    }
+                    cx.notify();
+                });
+            }),
+    );
     if expanded {
         let details = if is_hook_tool {
             hook_tool_result_details_text(result)
@@ -2341,20 +2357,29 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, theme: &Theme) -> g
         .min_w_0()
         .flex_1()
         .flex()
-        .flex_col()
-        .text_left()
-        .text_size(px(crate::theme::META_SIZE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .items_center()
+        .gap(px(crate::theme::spacing::XS))
+        .text_size(px(crate::theme::LABEL_SIZE))
+        .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text)
-        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(name.to_owned()),
+        );
 
     if let Some(preview) = preview {
         title.child(
             div()
-                .min_w_0()
-                .text_size(px(crate::theme::META_SIZE))
+                .flex_none()
+                .text_size(px(crate::theme::LABEL_SIZE))
                 .font_weight(gpui::FontWeight::NORMAL)
+                .font_family("monospace")
                 .text_color(theme.text_muted)
+                .whitespace_nowrap()
                 .text_ellipsis()
                 .child(preview.to_owned()),
         )
@@ -3086,6 +3111,33 @@ fn render_message_content(
     role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    if matches!(role, "System" | "Tool" | "Hook") {
+        return div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(crate::theme::spacing::XS))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(crate::theme::LABEL_SIZE))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(context.theme.text_faint)
+                    .child(role.to_owned()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .font_family("monospace")
+                    .text_color(context.theme.text_muted)
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(body.to_owned()),
+            );
+    }
+
     let mut message_content = div()
         .w_full()
         .flex()
@@ -3140,6 +3192,7 @@ fn render_code_block(
     };
     let copied = context.copied_target == Some(target);
     let id = format!("transcript-code-copy-{suffix}-{code_index}");
+    let copy_group = format!("transcript-code-{suffix}-{code_index}");
     let copy_action = crate::components::copy_button(
         id,
         code_copy_accessibility_label(role, code_index),
@@ -3152,11 +3205,15 @@ fn render_code_block(
                 let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
             }
         },
-    );
+    )
+    .opacity(0.)
+    .group_hover(copy_group.clone(), |style| style.opacity(1.))
+    .focus_visible(|style| style.opacity(1.));
     let scroll = context.code_scroll_controls.get(&target);
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
+        .group(copy_group)
         .w_full()
         .flex()
         .flex_col()
@@ -3379,10 +3436,10 @@ fn render_provisional(text: &str, theme: &Theme) -> gpui::Div {
         .border_color(theme.border)
         .child(
             div()
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(crate::theme::LABEL_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(theme.text_muted)
-                .child("Assistant · responding"),
+                .child("Responding…"),
         )
         .child(
             div()
