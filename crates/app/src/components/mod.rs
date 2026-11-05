@@ -44,6 +44,31 @@ pub(crate) fn settings_section_heading(
         .when_some(trailing, gpui::ParentElement::child)
 }
 
+pub(crate) fn settings_section(
+    title: impl IntoElement,
+    subtitle: impl IntoElement,
+    trailing: Option<gpui::AnyElement>,
+    children: impl IntoElement,
+    theme: &crate::theme::Theme,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .pt(px(crate::theme::spacing::SM))
+        .border_t_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::SM))
+        .child(settings_section_heading(title, trailing, theme))
+        .child(
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child(subtitle),
+        )
+        .child(children)
+}
+
 pub(crate) fn section_heading(
     label: impl IntoElement,
     trailing: Option<gpui::AnyElement>,
