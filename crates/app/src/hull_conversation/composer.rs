@@ -1,4 +1,5 @@
 use super::*;
+use crate::composer_pill::ComposerPill;
 
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
@@ -11,6 +12,7 @@ impl HullConversationView {
         } else {
             self.streaming_command.is_some()
                 || self.history_load != HistoryLoad::Ready
+                || self.provider_notice.is_some()
                 || editor_text.trim().is_empty()
         };
         let estimated_lines = editor_text
@@ -21,6 +23,15 @@ impl HullConversationView {
         let editor_height = f32::from(u16::try_from(estimated_lines).unwrap_or(10))
             * HULL_CHAT_COMPOSER_LINE_HEIGHT
             + 12.0;
+        let provider_notice = self.provider_notice.clone().map(|notice| {
+            ComposerPill::recovery_notice_view(
+                notice,
+                std::slice::from_ref(&self.provider_notice_action_focus),
+                theme,
+                "hull-chat-provider",
+            )
+            .into_any_element()
+        });
         div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -29,6 +40,7 @@ impl HullConversationView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
+            .when_some(provider_notice, gpui::ParentElement::child)
             .when_some(self.render_composer_status(theme, cx), |content, status| {
                 content.child(status)
             })
