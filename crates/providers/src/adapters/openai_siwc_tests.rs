@@ -341,7 +341,7 @@ async fn sign_in_request_uses_pkce_required_scopes_and_a_stable_hull_host_id() {
         first_host.as_bytes()["urn:uuid:".len() + 19],
         b'8'..=b'b'
     ));
-    sessions.cancel_sign_in(first);
+    drop(first);
 
     let second = sessions
         .begin_sign_in(None)
@@ -353,7 +353,7 @@ async fn sign_in_request_uses_pkce_required_scopes_and_a_stable_hull_host_id() {
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect::<HashMap<_, _>>();
     assert_eq!(second_query.get("ext_agent_host_id"), Some(&first_host));
-    sessions.cancel_sign_in(second);
+    drop(second);
 }
 
 #[tokio::test]

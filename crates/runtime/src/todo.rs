@@ -565,20 +565,24 @@ mod tests {
 
     #[test]
     fn invalid_active_todo_count_explains_the_rule_to_the_model() {
-        let error = StoreError::caused(
-            StoreError::InvalidTodoPlan,
-            hull_core::TodoPlanError::InvalidActiveItemCount { found: 2 },
-        );
+        for found in [0, 2] {
+            let error = StoreError::caused(
+                StoreError::InvalidTodoPlan,
+                hull_core::TodoPlanError::InvalidActiveItemCount { found },
+            );
 
-        match store_error(&error) {
-            ToolOutcome::Error { code, message } => {
-                assert_eq!(code, "invalid_todo_plan");
-                assert_eq!(
-                    message,
-                    "an unfinished todo plan must have exactly one item in_progress, found 2"
-                );
+            match store_error(&error) {
+                ToolOutcome::Error { code, message } => {
+                    assert_eq!(code, "invalid_todo_plan");
+                    assert_eq!(
+                        message,
+                        format!(
+                            "an unfinished todo plan must have exactly one item in_progress, found {found}"
+                        )
+                    );
+                }
+                _ => panic!("invalid todo plans must return a useful tool error"),
             }
-            _ => panic!("invalid todo plans must return a useful tool error"),
         }
     }
 

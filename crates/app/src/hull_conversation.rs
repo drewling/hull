@@ -24,7 +24,6 @@ use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
@@ -213,7 +212,7 @@ impl HullConversationView {
             dismissed_command_generation: None,
             focus,
             turns: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(180.)),
+            list: ListState::new(0, ListAlignment::Bottom, px(180.)),
             history_load: HistoryLoad::Loading,
             sending: false,
             draft_save_error: None,
@@ -596,9 +595,6 @@ impl HullConversationView {
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if !self.sending {
-            return;
-        }
         let Some(command) = self.streaming_command else {
             return;
         };
@@ -994,9 +990,6 @@ impl HullConversationView {
         let stop_requested = self.stop_requested_for == Some(command);
         self.send_completed_for = Some(command);
         self.sending = false;
-        self.cancellation = None;
-        self.stop_requested_for = None;
-        self.stop_failure_for = None;
         match result {
             Ok(submission) => {
                 let turn = submission.turn;
@@ -1004,10 +997,16 @@ impl HullConversationView {
                 if turn.state == HostConversationTurnState::Pending {
                     self.replace_turn(turn);
                 } else {
+                    self.cancellation = None;
+                    self.stop_requested_for = None;
+                    self.stop_failure_for = None;
                     self.accept_settled_turn(command, turn, cx);
                 }
             }
             Err(error) => {
+                self.cancellation = None;
+                self.stop_requested_for = None;
+                self.stop_failure_for = None;
                 let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
                 let completed = durable_turn.is_some_and(|turn| {
                     turn.command_id == command && turn.state == HostConversationTurnState::Completed
@@ -1460,7 +1459,9 @@ impl Render for HullConversationView {
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "escape" && this.sending {
+                            if event.keystroke.key == "escape"
+                                && (this.sending || this.streaming_command.is_some())
+                            {
                                 this.stop(cx);
                                 cx.stop_propagation();
                             }
@@ -1811,7 +1812,7 @@ fn render_turn_status(
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(Spinner::new().small().color(theme.text_muted.into()))
+                            .child(crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true))
                             .child("Waiting for a reply…"),
                     )
                 },

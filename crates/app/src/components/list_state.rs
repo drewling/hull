@@ -6,9 +6,7 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable, button::Button, h_flex, spinner::Spinner,
-};
+use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{ICON_SIZE, META_SIZE, Theme, spacing};
@@ -20,7 +18,11 @@ pub(crate) fn loading_state(label: &'static str, theme: &Theme) -> impl IntoElem
         .gap(px(spacing::SM))
         .items_center()
         .text_color(theme.text_muted)
-        .child(Spinner::new().small().color(theme.text_muted.into()))
+        .child(crate::hull_spinner::hull_spinner(
+            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            theme,
+            true,
+        ))
         .child(label)
 }
 

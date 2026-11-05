@@ -23,13 +23,24 @@ Question, context and source, then the answer choice rows ("Choose an answer"), 
 
 Planned, not yet shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
 
-Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect. Links remain with the question across restart and do not change its answer, draft or continuation flow.
+Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect.
+
+Decided 2026-11-04 (designer, owner-selected Finder reveal):
+- **URL row:** shows the label and the host and path. Activating it shows a small confirm with the full destination ("Open example.com/x in your browser?", Open and Cancel). Only Open leaves the app.
+- **File and artifact rows:** show the label and a short path (relative to the project root, or the artifact's file name). Activating reveals the item in Finder. It never opens or runs it. Hull artifacts show the file name only.
+- **Never show hashes, ids or storage paths** on a row, tooltip or error. An artifact is identified by its label and file name.
+- **Missing or out of scope:** a plain inline line under that row, "File not found" or "Outside this project", muted, no dialog. The row stays and stays clickable only if it can still be revealed.
+- **Hover, pointer and focus fill only on rows that can act.** A row that cannot act is plain text.
+- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link".
+
+Links remain with the question across restart and do not change its answer, draft or continuation flow.
 
 ## States
 
 - **Loading.** Skeleton rows, header and tabs real. "Loading questions…" only as the accessible label.
 - **Empty.** Shipped and correct, keep. Per tab a title and one line: "Nothing waiting on you" with "Questions routed to you will appear here.", "Nothing in progress elsewhere" with "Questions your teammates are handling will appear here.", "No answered decisions yet" with "Completed decisions will appear here." Shared empty state with the Inbox icon.
-- **Error.** "Could not load Inbox" with ghost small Retry in place of the list. A failed refresh keeps the loaded rows and shows "Could not refresh Inbox. Showing your last loaded items." as one muted line under the header.
+- **Error.** "Could not load Inbox" with ghost small Retry in place of the list. A failed refresh keeps the loaded rows and shows "Could not refresh Inbox. Showing your last loaded items." as one muted line under the header. "Inbox connection stopped" uses the same Retry.
+- **More questions.** When the Runtime reports a next page, a ghost small "Load more" button sits below the scrolling list, not inside it. A failed page load uses the refresh error above and keeps the loaded rows. The list scrolls on its own, the header and tabs stay put.
 - **Disconnected, busy, out of date.** Existing copy stays. Draft is kept and says so.
 
 ## Keyboard

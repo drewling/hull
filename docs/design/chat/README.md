@@ -1,5 +1,0 @@
-# Chat screen references
-
-20 web screens from a broad set of products. Open the [private Mobbin collection](https://mobbin.com/collections/7d158942-643e-4636-9cc3-9b2f6baf397c) to browse the screenshots.
-
-Use the [Mobbin reference index](../mobbin-references.md) to navigate the other screen sets.

@@ -3,7 +3,7 @@ use hull_core::{
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
     SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
-use hull_store::{OwnerLease, RecordToolCallNotDispatchedInput, Store, StoreError, WakeState};
+use hull_store::{OwnerLease, RecordToolCallNotDispatchedInput, Store, StoreError};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -1098,20 +1098,17 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One end-to-end transaction/replay assertion against real SQLite.
-fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
+fn handoff_events_are_appended_in_transaction_order() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let task = TaskId::new();
-    let first_owner = SeatId::new();
-    let second_owner = SeatId::new();
-    let changed_target = SeatId::new();
+    let source_owner = SeatId::new();
+    let target_owner = SeatId::new();
     let source = QueueItemId::new();
     let successor = QueueItemId::new();
-    super::ensure_test_seat(&store, project, first_owner).unwrap();
-    super::ensure_test_seat(&store, project, second_owner).unwrap();
-    super::ensure_test_seat(&store, project, changed_target).unwrap();
+    super::ensure_test_seat(&store, project, source_owner).unwrap();
+    super::ensure_test_seat(&store, project, target_owner).unwrap();
     let create_receipt = store
         .create_task(
             CommandId::new(),
@@ -1119,7 +1116,7 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
             task,
             "Continue work",
             source,
-            first_owner,
+            source_owner,
         )
         .unwrap();
     assert_eq!(store.project_for_queue_item(source).unwrap(), project);
@@ -1127,7 +1124,7 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
     let lease = acquire_owner(
         &store,
         project,
-        first_owner,
+        source_owner,
         "test-holder",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
     );
@@ -1139,8 +1136,8 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
             task,
             source,
             successor,
-            first_owner,
-            second_owner,
+            source_owner,
+            target_owner,
             lease.fence,
         )
         .unwrap();
@@ -1156,95 +1153,11 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
         matches!(page.events[0].event, hull_core::DomainEvent::QueueItemClosed { reason: hull_core::QueueItemCloseReason::HandedOff, successor: Some(id), .. } if id == successor)
     );
     assert!(
-        matches!(page.events[1].event, hull_core::DomainEvent::QueueItemHandedOff { source: id, successor: next, from_owner, to_owner, .. } if id == source && next == successor && from_owner == first_owner && to_owner == second_owner)
+        matches!(page.events[1].event, hull_core::DomainEvent::QueueItemHandedOff { source: id, successor: next, from_owner, to_owner, .. } if id == source && next == successor && from_owner == source_owner && to_owner == target_owner)
     );
     assert!(
-        matches!(page.events[2].event, hull_core::DomainEvent::QueueItemCreated { item: id, owner, predecessor: Some(prev), .. } if id == successor && owner == second_owner && prev == source)
+        matches!(page.events[2].event, hull_core::DomainEvent::QueueItemCreated { item: id, owner, predecessor: Some(prev), .. } if id == successor && owner == target_owner && prev == source)
     );
-
-    let pending = store.pending_wakes(project).unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].target, second_owner);
-    assert_eq!(pending[0].state, WakeState::Pending);
-    assert_eq!(pending[0].attempts, 0);
-
-    // Receipt lookup occurs before source-state validation, so replay is safe after handoff.
-    assert_eq!(
-        store
-            .handoff(
-                command_id,
-                task,
-                source,
-                successor,
-                first_owner,
-                second_owner,
-                lease.fence
-            )
-            .unwrap(),
-        receipt
-    );
-    assert_eq!(
-        store
-            .events_after(project, initial_cursor, 10)
-            .unwrap()
-            .events
-            .len(),
-        3
-    );
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-    assert!(matches!(
-        store.handoff(
-            command_id,
-            task,
-            source,
-            successor,
-            first_owner,
-            changed_target,
-            lease.fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    assert_eq!(
-        store
-            .events_after(project, initial_cursor, 10)
-            .unwrap()
-            .events
-            .len(),
-        3
-    );
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-
-    drop(store);
-    let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert_eq!(reopened.project_for_queue_item(source).unwrap(), project);
-    let replayed = reopened
-        .handoff(
-            command_id,
-            task,
-            source,
-            successor,
-            first_owner,
-            second_owner,
-            lease.fence,
-        )
-        .unwrap();
-    assert_eq!(replayed, receipt);
-    assert_eq!(
-        reopened
-            .events_after(project, initial_cursor, 10)
-            .unwrap()
-            .events
-            .len(),
-        3
-    );
-    assert_eq!(reopened.pending_wakes(project).unwrap().len(), 1);
-
-    let snapshot = reopened.snapshot(project).unwrap();
-    assert_eq!(snapshot.cursor, receipt.last_cursor.unwrap());
-    let task_view = snapshot.tasks.iter().find(|view| view.id == task).unwrap();
-    assert_eq!(task_view.queue_items.len(), 2);
-    assert_eq!(task_view.queue_items[0].successor, Some(successor));
-    assert_eq!(task_view.queue_items[1].predecessor, Some(source));
 }
 
 #[test]

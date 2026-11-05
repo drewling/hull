@@ -25,6 +25,12 @@ Typing in the composer is taking control. The first keystroke in an empty compos
 
 Hand back never sends the waiting messages on its own ([domain.md](../../architecture/domain.md), human takeover). After hand back, the notice lists them, and each one has Send or Discard. ⌘⇧T also takes control without typing (focuses the composer). The overflow menu is keyboard operable and includes only actions implemented for the selected seat; currently Copy seat id is the supported action.
 
+**Waiting messages after hand back (decided 2026-11-04).** The notice lists each waiting message, one row each, with the first line of its text. A row has Discard always. It has Send only when this app can still send it as it was meant to go. When it cannot (the message came from the CLI or from before this view opened), the row shows "Can't send from here" in muted text beside Discard, and nothing else. Never say "open from the original session". The count in the notice stays accurate either way. Discard asks for no confirmation and can be undone only by the sender sending again.
+
+**Compacting a seat's context.** Typing /compact in an idle seat's composer compacts that seat's conversation. The composer clears like any send. The chat shows the contract in [hull.md](hull.md#context-usage-and-compaction-seat-view-and-hull-chat): one centred "Context compacted · {time}" divider after a confirmed compaction, and the saved summary under it as an expandable muted system note, never as a "You" message and never as a user bubble. While it runs, show "Compacting…" as a tool-style row, not as an assistant reply. If it fails, one inline line with Retry. /compact is not offered while the seat is running.
+
+**Tool rows and hooks.** A hook that blocks a tool call shows once, as the tool's own "Tool denied" line with the reason. An empty process exit row under it (no output, only an exit code) is not shown. A row that carries real output stays. Hook lifecycle lines ("Completed: SessionStart"), System prompt text and hook labels never appear as chat rows. They are internal detail, not part of the conversation. The stored transcript is not changed, only what the chat shows.
+
 Labels are one or two words. Sentences go in the chip tooltip or the notice line, never on a button. Unattended turn limits are not in the app (Tayo, 2026-10-26). They are CLI only.
 
 ## Type scale

@@ -3,7 +3,7 @@ use hull_core::{
     Actor, AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId, RunId, RunState,
     SeatId, Timestamp, ToolCallId,
 };
-use hull_store::{Store, StoreError};
+use hull_store::{Store, StoreError, WorkCancellationReplayInput};
 use tempfile::TempDir;
 
 #[test]
@@ -155,6 +155,89 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
     assert_eq!(cancellation.source_run, run);
     assert_eq!(cancellation.source_attempt, attempt);
     assert!(cancellation.current);
+}
+
+#[test]
+fn declared_work_cancellation_is_durable_and_exactly_replayable() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("declared-cancellation.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Declared cancellation project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    let command_id = CommandId::new();
+    let reason = "Work is no longer needed";
+
+    let receipt = store
+        .declare_work_cancelled(
+            command_id,
+            task,
+            item,
+            run,
+            attempt,
+            before.revision,
+            fence,
+            reason.to_owned(),
+            Vec::new(),
+        )
+        .unwrap();
+    let after = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!(
+        after.obligations[0].state,
+        hull_store::QueueItemState::Pending
+    );
+    let cancellation = after.cancellation.as_ref().unwrap();
+    assert_eq!(cancellation.reason, reason);
+    assert_eq!(cancellation.source_item, item);
+    assert_eq!(cancellation.source_run, run);
+    assert_eq!(cancellation.source_attempt, attempt);
+    assert!(cancellation.current);
+    let recovery = store.recovery_snapshot(project).unwrap();
+    assert_eq!(recovery.runs[0].state, RunState::Running);
+    assert_eq!(recovery.attempts[0].state, AttemptState::Running);
+
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    let reopened_snapshot = reopened.work_snapshot(project, task, 10).unwrap();
+    let replay = |reason| {
+        reopened.replay_work_cancellation(WorkCancellationReplayInput {
+            command_id,
+            scope: &reopened_snapshot.scope,
+            task,
+            run,
+            attempt,
+            fence,
+            reason,
+            evidence: &[],
+        })
+    };
+    assert_eq!(
+        replay(reason).unwrap(),
+        Some(receipt.clone()),
+        "reopen and the cancellation revision do not change exact replay"
+    );
+    assert!(matches!(
+        replay("Different cancellation reason"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert_eq!(
+        reopened
+            .declare_work_cancelled(
+                command_id,
+                task,
+                item,
+                run,
+                attempt,
+                before.revision,
+                fence,
+                reason.to_owned(),
+                Vec::new(),
+            )
+            .unwrap(),
+        receipt
+    );
 }
 
 fn check_completion_settlement_after_reopen(

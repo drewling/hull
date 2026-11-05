@@ -444,11 +444,6 @@ impl OpenAiSiwcSessionManager {
         Ok(reference)
     }
 
-    /// Cancel a pending flow by dropping its one-use callback listener and PKCE state.
-    pub fn cancel_sign_in(&self, attempt: OpenAiSiwcSignInAttempt) {
-        drop(attempt);
-    }
-
     /// Return a currently valid access token, refreshing and persisting rotated tokens first.
     ///
     /// # Errors
