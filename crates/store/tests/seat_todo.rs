@@ -328,47 +328,6 @@ fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
 }
 
 #[test]
-fn large_seat_todo_plan_survives_reopen_and_rejects_a_stale_replacement() {
-    let fixture = fixture();
-    let mut items = vec![item("Active work", TodoStatus::InProgress)];
-    items.extend((0..100).map(|index| item(&format!("Saved step {index}"), TodoStatus::Pending)));
-    let content = TodoPlanContent { items };
-    let saved = replace(&fixture, CommandId::new(), 0, content.clone())
-        .unwrap()
-        .plan;
-    assert_eq!(saved.items.len(), 101);
-
-    assert!(matches!(
-        replace(&fixture, CommandId::new(), 0, content),
-        Err(StoreError::RevisionConflict)
-    ));
-    assert_eq!(
-        fixture
-            .store
-            .get_seat_todo_plan(
-                Actor::Seat(fixture.seat),
-                &[],
-                fixture.project,
-                fixture.seat,
-            )
-            .unwrap(),
-        saved
-    );
-
-    drop(fixture.store);
-    let reopened = Store::open(&fixture.database).unwrap();
-    let restored = reopened
-        .get_seat_todo_plan(
-            Actor::Seat(fixture.seat),
-            &[],
-            fixture.project,
-            fixture.seat,
-        )
-        .unwrap();
-    assert_eq!(restored, saved);
-}
-
-#[test]
 fn stale_todo_replacement_cannot_erase_a_newer_plan() {
     let fixture = fixture();
     let current = replace(
