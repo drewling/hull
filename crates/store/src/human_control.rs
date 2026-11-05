@@ -31,8 +31,7 @@ impl Store {
             "set_human_control_lease",
             &(project, seat, expected_revision, &lease),
         )?;
-        let transition = || {
-            self.with_connection(|connection| {
+        self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -147,8 +146,6 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })
-        };
-        transition()
     }
 
     /// Returns a human-control lease only while it is active at `now`.
