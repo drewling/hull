@@ -1179,6 +1179,7 @@ fn configured_route_update_creates_exactly_one_rebuild_task() {
             .user_model_snapshot(model.model, scope.clone())
             .await
             .unwrap();
+        fixture.provider_release.notify_one();
         let outcome = fixture
             .data
             .update_user_model(model.model, scope, snapshot.state_revision)
