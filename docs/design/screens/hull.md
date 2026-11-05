@@ -1,8 +1,8 @@
 # Hull (app-wide conversation)
 
-User job: "Talk to Hull without choosing a project." Hull is Tayo's primary surface, the conversation he uses most. Inbox remains structured questions. Project leads can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
+User job: "Get things done across my projects by talking to Hull." Hull chat is Tayo's primary surface, the conversation he uses most. It is the Hull lead: his PM across every project, with the operator as its sidekick for staffing and repairs. It reads projects, seats, status and the Inbox, passes instructions to project leads and seats, and reports their results back in this chat. Inbox remains structured questions. Project leads and seats can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
 
-Build target: [seat-view chat](seat-view.md) without seat chrome. References are [plane-agent-chat](../references/plane-agent-chat.jpg), [hilos-team-chat](../references/hilos-team-chat.jpg) and [searchable-agent-home](../references/searchable-agent-home.jpg). Designer-approved first-increment exception: the Hull composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
+Build target: Hull chat is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome. It is not a separate chat system. References are [plane-agent-chat](../references/plane-agent-chat.jpg), [hilos-team-chat](../references/hilos-team-chat.jpg) and [searchable-agent-home](../references/searchable-agent-home.jpg). The composer is the shared ComposerPill.
 
 ## Layout and interaction
 
@@ -108,7 +108,7 @@ Spec only. No shot in `docs/design/references/` shows a context indicator, so fo
 ### Exact values for the context ring (core-app-split)
 
 - **Position.** In the composer footer row, right of the hint text and left of the Send pill, `spacing::XS` from each. Never inside the text field. Row height unchanged, 28 px (`COMPOSER_ACTION_SIZE`), control vertically centred.
-- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`WAITING_MARK_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
+- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`HULL_SPINNER_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
 - **Ring.** Track 2 px stroke in `border`, progress arc 2 px in the state colour, round cap, starting at 12 o'clock and running clockwise. Not reported: track only, and the percent slot shows an en dash.
 - **State colours.** Under 80: ring and text `text_muted`. 80 to 94: both `status_waiting`. 95 and over: both `status_error`. Not reported: both `text_muted`, no arc.
 - **Tooltip.** Standard kit tooltip, lines in this order: first line "Context window" (or "Context nearing limit", "Context nearly full" in those states), "{used} / {limit} tokens", "{n} tokens remaining", then "Latest completed report" muted. Not reported has the single line "Context usage not reported yet". Numbers use thousands separators.
@@ -121,8 +121,18 @@ Copy is final from product-partner (04:29Z): "Context compacted", "Latest comple
 
 For the voice work in progress, use "To record, run hull voice install in Terminal." when the model is missing, "Transcribing…" and "Canceling…" for in-progress states, and "Esc to cancel" only where Escape actually cancels. After an observed install failure, the proposed copy is "Could not install the voice model. Try running hull voice install in Terminal again." These words are not evidence that the controls or installation are available in a released build.
 
-## Later, when routing exists
+## Delegation in the chat
 
-Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
+When the Hull lead hands work to a project lead or seat, the chat shows a row naming the target and its live status, linking to that seat. A target that is unavailable says so with the reason. A question waiting on Tayo shows "Waiting in Inbox" and links to it. Results come back as the Hull lead's reply. Use the existing project authorization, work receipts, delegation and Inbox paths. Cmd-K "Go to Hull" and a View menu item are follow-ups.
 
-The single hidden operator is planned Slice 05 machinery, not another visible conversation. Conversational voice is a future mode of this thread and needs its own spec. Neither ships in this increment.
+**First increment: one named project, one delegation, one result back (decided 2026-11-05).** No nested or multi-project routing yet.
+
+| State | What the chat shows |
+|---|---|
+| Asked a project lead | One muted, single-line row in the tool-row style, not a bubble: "Asked {Lead} in {project}", then the live status chip. The whole row opens that seat. Hover, focus and pointer like any row that acts. |
+| Target unavailable | "Can't reach {Lead} in {project}" with the plain reason on a second muted line (for example "The seat is stopped"). Never an id or a raw error. The row does not link anywhere it cannot go. |
+| Question waiting on Tayo | "Waiting in Inbox", one muted row. It opens that question in the Inbox. |
+| Result | A normal Hull reply in the chat. |
+| No project named | Hull asks "Which project?" as a normal reply, with the project names offered as quick answers. It starts no work until one is named. |
+
+Conversational voice is a future mode of this thread and needs its own spec.
