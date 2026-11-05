@@ -1,6 +1,10 @@
 # UI review rubric
 
-Applies to every UI PR, UX and UI together. design-designer scores it; authors self-score with it before opening. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
+Applies to every UI PR, UX and UI together. Authors self-score with it before opening. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
+
+## Who gives the merge score
+
+The merge score comes from design-researcher, judging cold. The scorer sees only the running dev build and the reference app for that screen. It does not read the PR description, the author's self-score, earlier review rounds or the designer's comments before it scores. design-designer guides the fixes during the PR and does not give the final merge score, because a seat that helped fix a PR is the one most likely to let it through. If design-researcher is busy, any seat that has not touched the PR can score it. Never the author, and never the designer who guided it. Same rubric, same bar, same comment format.
 
 A UI PR merges only when every screen it touches scores 9 or above as a whole. Not the diff, not the delta: the screen as a person sees it after the PR.
 
@@ -18,7 +22,7 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 
 ## Pass rule
 
-- Every touched screen scores 9 or above on average, no measure under 8. Below that the PR is held. Source-only proof does not replace a frame, and nobody waives the bar on a reviewer's say.
+- Every touched screen scores 9 or above on average, no measure under 8. Below that the PR is held. Gaps listed in the comment are reflected in the score, not listed beside a passing number. Source-only proof does not replace a frame, and nobody waives the bar on a reviewer's say.
 - Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
 - Gaps found on screens the PR does not touch are not blockers. File them as one rig queue item, worst first, with a named owner.
 
