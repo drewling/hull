@@ -39,8 +39,9 @@ use crate::{
     components::error_state,
     shell::runtime_data::HullConversationController,
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
-        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CHAT_FIND_COUNT_WIDTH, COMPOSER_ACTION_SIZE,
+        COMPOSER_INPUT_SIZE, HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
+        Theme, spacing,
     },
 };
 
@@ -1084,8 +1085,14 @@ impl HullConversationView {
 
     fn render_find_navigation(
         matches: &[find::ChatFindMatch],
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let navigation_color = if matches.is_empty() {
+            theme.disabled_text
+        } else {
+            theme.text
+        };
         div()
             .flex()
             .gap(px(spacing::XS))
@@ -1097,6 +1104,7 @@ impl HullConversationView {
                     .ghost()
                     .tooltip("Previous match")
                     .disabled(matches.is_empty())
+                    .text_color(navigation_color)
                     .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
             )
             .child(
@@ -1107,6 +1115,7 @@ impl HullConversationView {
                     .ghost()
                     .tooltip("Next match")
                     .disabled(matches.is_empty())
+                    .text_color(navigation_color)
                     .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
             )
             .child(
@@ -1134,10 +1143,12 @@ impl HullConversationView {
             matches.len(),
             active_index,
         );
+        let count_has_matches = !matches.is_empty();
 
         div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .bg(theme.bg)
             .px(px(spacing::LG))
             .pt(px(spacing::SM))
             .flex()
@@ -1157,15 +1168,23 @@ impl HullConversationView {
                     )
                     .child(
                         div()
+                            .w(px(CHAT_FIND_COUNT_WIDTH))
+                            .flex_shrink_0()
                             .text_size(px(META_SIZE))
-                            .text_color(if count.starts_with("0 of") {
-                                theme.text_muted
+                            .text_right()
+                            .text_color(if count_has_matches {
+                                theme.text
                             } else {
-                                theme.text_faint
+                                theme.text_muted
+                            })
+                            .font_weight(if count_has_matches {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
                             })
                             .child(count),
                     )
-                    .child(Self::render_find_navigation(matches, cx)),
+                    .child(Self::render_find_navigation(matches, theme, cx)),
             )
             .child(
                 div()
@@ -1324,12 +1343,14 @@ impl HullConversationView {
         theme: &Theme,
         empty_ready: bool,
         messages: gpui::Div,
+        find_toolbar: Option<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        div()
+        let region = div()
             .flex_1()
             .min_h_0()
             .w_full()
+            .relative()
             .when(empty_ready, |view| {
                 view.flex()
                     .justify_center()
@@ -1352,7 +1373,21 @@ impl HullConversationView {
                         .items_start()
                         .child(messages),
                 )
-            })
+            });
+        if let Some(toolbar) = find_toolbar {
+            region.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(toolbar),
+            )
+        } else {
+            region
+        }
     }
 }
 
@@ -1402,6 +1437,10 @@ impl Render for HullConversationView {
             .filter(|_| !find_matches.is_empty())
             .map(|index| index % find_matches.len());
         let messages = self.render_messages(&theme, &find_matches, active_find_match, cx);
+        let find_toolbar = self
+            .find_state
+            .is_open()
+            .then(|| self.render_find_toolbar(&theme, &find_matches, active_find_match, cx));
         let header = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -1449,10 +1488,7 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .when(self.find_state.is_open(), |view| {
-                view.child(self.render_find_toolbar(&theme, &find_matches, active_find_match, cx))
-            })
-            .child(self.render_message_region(&theme, empty_ready, messages, cx))
+            .child(self.render_message_region(&theme, empty_ready, messages, find_toolbar, cx))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
