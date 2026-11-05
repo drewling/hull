@@ -1,8 +1,8 @@
-//! Loader 2's shared 45-degree tile grid and projected CSS flip.
+//! hull-spinner's shared 45-degree tile grid and projected CSS flip.
 
 use gpui::{Bounds, Hsla, PathBuilder, Window, point, px};
 
-use crate::loader_motion::{CELL_SIZE, Mover};
+use crate::hull_spinner_motion::{CELL_SIZE, Mover};
 
 const ROTATION: f32 = std::f32::consts::FRAC_PI_4;
 pub(super) fn paint(

@@ -146,7 +146,7 @@ impl HullConversationView {
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.status_waiting)
-                            .child(Spinner::new().small().color(theme.status_waiting.into()))
+                            .child(crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, false))
                             .child("Stopping response…"),
                     )
                 })

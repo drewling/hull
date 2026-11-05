@@ -562,7 +562,7 @@ async fn run_create_seat_with_instructions_path(
 }
 
 #[tokio::test]
-async fn create_seat_reads_in_project_instructions_as_durable_first_work() {
+async fn create_seat_first_instructions_are_durable_and_dispatchable() {
     let instructions = "Review the active queue and summarize readiness.";
     let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
         run_create_seat_with_instructions_path(
@@ -598,6 +598,53 @@ async fn create_seat_reads_in_project_instructions_as_durable_first_work() {
             .iter()
             .any(|block| matches!(block, ContentBlock::Text { text } if text == instructions))
     }));
+
+    let now = runtime.scheduler_now().unwrap();
+    let mut due_wakes = runtime.pending_wakes_due(project, now, 20).await.unwrap();
+    assert_eq!(
+        due_wakes.len(),
+        1,
+        "created seat has one due first-work wake"
+    );
+    let wake = due_wakes.remove(0);
+    let wake_id = wake.id;
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake,
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "create-seat-first-work-test".into(),
+            now,
+            expires_at: hull_core::Timestamp::from_utc(
+                now.as_utc() + chrono::Duration::seconds(WAKE_OWNER_LEASE_SECONDS),
+            ),
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
+                ProjectRelativePath::new("routes/test.toml").unwrap(),
+                ContentHash::sha256(b"test route"),
+            )),
+            effort: None,
+            max_output_tokens: Some(64),
+        })
+        .await
+        .unwrap();
+    let WakeDispatchOutcome::Dispatched {
+        wake: dispatched_wake,
+        receipt,
+    } = outcome
+    else {
+        panic!("created seat's first-work wake was not dispatched: {outcome:?}");
+    };
+    assert_eq!(dispatched_wake, wake_id);
+    assert_eq!(receipt.task, Some(task.id));
+    let startup = runtime.startup_snapshot(project, 20).await.unwrap();
+    assert!(
+        startup
+            .runs
+            .iter()
+            .any(|run| { run.context.task == task.id && run.state == RunState::Completed })
+    );
 
     *observed.lock().unwrap() = None;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

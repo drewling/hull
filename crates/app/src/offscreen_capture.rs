@@ -9,6 +9,7 @@
 
 use std::{
     fmt::Write as _,
+    io::Write as _,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -126,7 +127,7 @@ impl OffscreenCapture {
                     image
                         .save(&path)
                         .map_err(|error| format!("save {}: {error}", path.display()))?;
-                    println!("{}", path.display());
+                    let _ = writeln!(std::io::stdout().lock(), "{}", path.display());
                 }
                 input => {
                     cx.update_window(window, |_, window, cx| {
@@ -185,7 +186,8 @@ impl OffscreenCapture {
         }
         let path = directory.join("frames.ffconcat");
         std::fs::write(&path, manifest).map_err(|error| error.to_string())?;
-        println!(
+        let _ = writeln!(
+            std::io::stdout().lock(),
             "{} ({} renderer samples, {:.3}s; not a native interaction recording)",
             path.display(),
             samples.len(),
