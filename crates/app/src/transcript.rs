@@ -1653,19 +1653,17 @@ impl TranscriptView {
                                         )
                                         .into_any()
                                     }
-                                    TranscriptRowKind::Block(block) => {
-                                        render_message_row(
-                                            display_message,
-                                            TranscriptMessageKey::Block {
-                                                run: row.run,
-                                                sequence: block.sequence,
-                                            },
-                                            block.sequence,
-                                            block.committed_at,
-                                            &render_context,
-                                        )
-                                        .into_any()
-                                    }
+                                    TranscriptRowKind::Block(block) => render_message_row(
+                                        display_message,
+                                        TranscriptMessageKey::Block {
+                                            run: row.run,
+                                            sequence: block.sequence,
+                                        },
+                                        block.sequence,
+                                        block.committed_at,
+                                        &render_context,
+                                    )
+                                    .into_any(),
                                 }
                             },
                         )
