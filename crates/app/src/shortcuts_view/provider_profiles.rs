@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Sizable, h_flex, tooltip::Tooltip};
+use gpui_component::{Disableable, Sizable, h_flex};
 
 use super::ShortcutsView;
 use crate::{
