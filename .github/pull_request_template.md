@@ -15,8 +15,6 @@ Which ia.md job this serves and the reference pattern it follows.
 One or two honest lines. Nothing is fine if true.
 
 ## Checked
-- [ ] Formatting CI passed.
-- [ ] Relevant tests passed on this head (PR CI runs fmt and strict Clippy).
 - [ ] Slice PROGRESS.md updated when the PR changes slice implementation or status.
 
 <details><summary>Details for reviewers</summary>
