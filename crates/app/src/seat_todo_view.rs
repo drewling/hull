@@ -704,6 +704,19 @@ mod tests {
             });
         });
 
+        exercise_plan_keyboard_controls(window, &view, project, target.seat);
+
+        drop(view);
+        drop(runtime);
+        drop(executor);
+    }
+
+    fn exercise_plan_keyboard_controls(
+        window: &mut VisualTestContext,
+        view: &gpui::Entity<SeatTodoView>,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+    ) {
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(gpui::Window::focus_next);
         assert_focused_button(window, "Expand work plan");
@@ -733,7 +746,7 @@ mod tests {
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                assert_refresh_preserves_collapse(view, project, target.seat);
+                assert_refresh_preserves_collapse(view, project, seat);
                 view.apply_result(Err(ProjectLoadError::from(
                     hull_runtime::RuntimeError::ShuttingDown,
                 )));
@@ -757,10 +770,6 @@ mod tests {
                 "Enter on Retry starts a new plan load"
             );
         });
-
-        drop(view);
-        drop(runtime);
-        drop(executor);
     }
 
     fn assert_refresh_preserves_collapse(
