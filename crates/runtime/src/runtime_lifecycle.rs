@@ -37,9 +37,13 @@ impl Drop for CancelWaiterGuard {
         let same_run = active_runs
             .get(&self.run)
             .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.active_run.finalization));
-        let removed = same_run && active_runs.remove(&self.run).is_some();
+        let removed_key = same_run
+            .then(|| active_runs.remove(&self.run))
+            .flatten()
+            .map(|active| (active.project, active.fence.seat));
         drop(active_runs);
-        if removed {
+        if let Some(key) = removed_key {
+            self.inner.notify_queued_seat_messages(key);
             self.inner.changed.notify_one();
         }
     }

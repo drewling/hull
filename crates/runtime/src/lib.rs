@@ -228,7 +228,7 @@ use project_shell::project_shell_environment;
 use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
@@ -238,7 +238,7 @@ use std::{
 #[cfg(test)]
 use std::{ffi::OsString, fs};
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, broadcast},
+    sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -569,6 +569,28 @@ struct ActiveRun {
     finalization: Arc<AsyncMutex<()>>,
 }
 
+struct QueuedSeatMessage {
+    input: DeliverSeatMessageInput,
+    admission: hull_store::SeatMessageAdmissionInput,
+    use_seat_model_selection: bool,
+    started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
+    completion: oneshot::Sender<Result<CommandReceipt, RuntimeError>>,
+}
+
+pub enum QueuedSeatMessageStart {
+    Started(RunAdmitted),
+    Held {
+        record: Box<hull_core::HeldDeliveryRecord>,
+        receipt: CommandReceipt,
+    },
+}
+
+struct QueuedSeatMessages {
+    messages: VecDeque<QueuedSeatMessage>,
+    worker_running: bool,
+    changed: Arc<Notify>,
+}
+
 struct RunReservation {
     inner: Arc<RuntimeInner>,
     run: RunId,
@@ -627,15 +649,21 @@ impl Drop for ActiveRunGuard {
         self.provider_stopped.store(true, Ordering::Release);
         self.provider_stopped_notify.notify_waiters();
         self.generation_finished.store(true, Ordering::Release);
-        if let Ok(mut active) = self.inner.active.lock()
-            && self.cancel_waiters.load(Ordering::Acquire) == 0
-        {
-            let same_run = active
-                .get(&self.run)
-                .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.finalization));
-            if same_run {
-                active.remove(&self.run);
-            }
+        let removed_key = if self.cancel_waiters.load(Ordering::Acquire) == 0 {
+            self.inner.active.lock().ok().and_then(|mut active| {
+                let same_run = active
+                    .get(&self.run)
+                    .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.finalization));
+                same_run
+                    .then(|| active.remove(&self.run))
+                    .flatten()
+                    .map(|active| (active.project, active.fence.seat))
+            })
+        } else {
+            None
+        };
+        if let Some(key) = removed_key {
+            self.inner.notify_queued_seat_messages(key);
         }
         self.inner.changed.notify_one();
     }
@@ -669,6 +697,7 @@ struct RuntimeInner {
     mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
+    queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
     runtime_epoch: CommandId,
     active_control: Mutex<HashMap<SeatControlKey, ActiveControlState>>,
     issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
@@ -698,6 +727,16 @@ struct RuntimeInner {
     cancel_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
     #[cfg(test)]
     generation_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
+}
+
+impl RuntimeInner {
+    fn notify_queued_seat_messages(&self, key: SeatControlKey) {
+        if let Ok(queues) = self.queued_seat_messages.lock()
+            && let Some(queue) = queues.get(&key)
+        {
+            queue.changed.notify_one();
+        }
+    }
 }
 
 #[cfg(test)]
