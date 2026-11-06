@@ -142,13 +142,15 @@ impl SeatTodoView {
     }
 
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
+            .then(|| self.render_plan_refresh(cx));
         h_flex()
             .w_full()
             .min_w_0()
             .items_center()
             .gap(px(spacing::SM))
             .child(self.render_plan_toggle(cx))
-            .child(self.render_plan_refresh(cx))
+            .children(refresh)
     }
 
     fn render_plan_toggle(&mut self, cx: &mut Context<Self>) -> Button {
