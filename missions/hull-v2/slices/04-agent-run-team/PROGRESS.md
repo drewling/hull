@@ -12,7 +12,9 @@ Host Store persistence is implemented for the fixed Hull lead: lease fencing, pr
 
 ## Real-model smoke attempt (6 Nov 2026)
 
-The shared dev `hull-app` at `c41db6c4` was launched on the normal data directory. The App displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” The app was closed. The old database was subsequently set aside by the advisor. No Keychain prompt appeared during this App launch. No project was created, prompt sent, model selected, or model output observed. Earlier, a shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped. Real-model team acceptance remains open.
+On shared dev `hull-app` `c41db6c4`, after the advisor set the old database aside, a disposable project was opened on the normal data directory. The project Lead's picker was set to `claude-haiku-5-5` and sent one `hi`. The App showed this reply: “Hi! I'm the project's Lead seat for this Hull project. I can inspect the roster and active work, staff a seat or delegate work when it's useful, and report what I observe. What would you like to work on? If you're not sure yet, I can start by checking the project's current seats and any active work.” No Keychain prompt appeared. This shows a real response through the App, not team delegation or a verified effective effort setting. The lead-to-worker acceptance remains open.
+
+The earlier launch on the same shared app displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” The app was closed before the advisor set the old database aside. No model call occurred during that launch. An earlier shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped.
 
 ## Proposed acceptance scenario: lead delegates once
 
