@@ -894,7 +894,7 @@ impl ComposerPill {
         } else {
             match self.model_focus_target() {
                 Some(ModelFocusTarget::Picker) => {
-                    order.push(self.props.focus_handles.model.clone())
+                    order.push(self.props.focus_handles.model.clone());
                 }
                 Some(ModelFocusTarget::ProviderSettings) => {
                     order.push(self.props.focus_handles.provider_settings.clone());
