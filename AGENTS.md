@@ -99,7 +99,6 @@ UI building rules:
 - `scripts/token-ratchet.sh` counts raw colours, text sizes and spacing outside `theme.rs`. It fails if a count goes up. When you migrate strays, run it with `--update` and commit the lower baseline.
 - Captures and fixtures use the real components and theme, never a hand-built copy of header, sidebar or composer. The existing off-screen capture path stays as is.
 - Every UI box in a slice PROGRESS carries a spec link. design-designer keeps the links ahead of the builders. A seat with no link asks the designer before building.
-- The cold scorer fixes small gaps itself and re-scores.
 - Tests assert behaviour and data, not markup, classes, layout or snapshots.
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
