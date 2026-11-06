@@ -258,10 +258,11 @@ impl NewWorkComposer {
             self.submit_attempted,
         );
         let default_route = self.data.default_route_presentation();
-        let seat_label = draft
+        let seat_name = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
+        let seat_label = format!("Seat · {seat_name}");
         let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
             // Existing seats resolve their saved selection at Runtime admission.
             // Only a newly created seat necessarily uses the host default.
