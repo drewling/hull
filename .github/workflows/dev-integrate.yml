@@ -9,7 +9,7 @@ on:
 permissions:
   actions: read
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 jobs:
   merge:
@@ -72,13 +72,6 @@ jobs:
           set -euo pipefail
 
           prs_json="${GREEN_PRS:-[]}"
-          merged_pr_numbers=()
-          conflict_prs='[]'
-
-          if [[ "$prs_json" == '[]' ]]; then
-            echo "No open staging PR heads have successful Rust CI; syncing staging into dev."
-          fi
-
           refspecs=(
             refs/heads/dev:refs/remotes/origin/dev
             refs/heads/staging:refs/remotes/origin/staging
@@ -87,90 +80,26 @@ jobs:
             refspecs+=("refs/pull/$number/head:refs/remotes/origin/pr/$number")
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          # The checkout starts shallow. Unshallow these targeted refs so older PR
-          # branches retain their common ancestry with dev for merge-base and merge.
+          # The checkout starts shallow. Fetch the target refs and their ancestry before merging.
           git fetch --no-tags --unshallow origin "${refspecs[@]}"
+          expected_dev_sha=$(git rev-parse origin/dev)
+          git reset --hard origin/staging
 
-          push_succeeded=false
-          for attempt in 1 2 3; do
-            git fetch --no-tags origin \
-              refs/heads/dev:refs/remotes/origin/dev \
-              refs/heads/staging:refs/remotes/origin/staging
-            git reset --hard origin/dev
-            if ! git merge-base --is-ancestor origin/staging HEAD; then
-              git -c core.hooksPath=/dev/null merge --no-ff -X theirs \
-                -m "Merge staging into dev" origin/staging
-            fi
-            merged_pr_numbers=()
-            conflict_prs='[]'
-
-            while IFS=$'\t' read -r number head_sha; do
-              git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
-              if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
-                echo "PR #$number moved after its successful Rust CI run; skipping its stale head."
-                continue
-              fi
-              if git merge-base --is-ancestor "$head_sha" HEAD; then
-                echo "dev already contains PR #$number ($head_sha)"
-                continue
-              fi
-              if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$number into dev" "$head_sha"; then
-                dev_sha=$(git rev-parse --short HEAD)
-                conflict_prs=$(jq -cn --argjson prs "$conflict_prs" --arg number "$number" \
-                  --arg sha "$dev_sha" '$prs + [{number: ($number | tonumber), sha: $sha}]')
-                git merge --abort
-                continue
-              fi
-              merged_pr_numbers+=("$number")
-            done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
-
-            if [[ ${#merged_pr_numbers[@]} -eq 0 && \
-              "$(git rev-parse HEAD)" == "$(git rev-parse origin/dev)" ]]; then
-              break
-            fi
-
-            stale_pr=""
-            for number in "${merged_pr_numbers[@]}"; do
-              git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
-              expected_sha=$(jq -r --arg number "$number" '.[] | select(.number == ($number | tonumber)) | .sha' <<< "$prs_json")
-              if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$expected_sha" ]]; then
-                stale_pr="$number"
-                break
-              fi
-            done
-            if [[ -n "$stale_pr" ]]; then
-              git reset --hard origin/dev
-              prs_json=$(jq -c --arg number "$stale_pr" 'map(select(.number != ($number | tonumber)))' <<< "$prs_json")
-              echo "PR #$stale_pr moved before the batch push; rebuilding the batch without its stale head."
+          while IFS=$'\t' read -r number head_sha; do
+            git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
+            if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
+              echo "Skipping stale PR #$number because its head changed after successful Rust CI."
               continue
             fi
-
-            # Use the Mac's existing gh login so this push starts the Dev build.
-            if git -c http.https://github.com/.extraheader= -c credential.helper= \
-              -c credential.helper='!gh auth git-credential' \
-              push "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev; then
-              push_succeeded=true
-              break
+            if ! git -c core.hooksPath=/dev/null merge --no-ff \
+              -m "Merge PR #$number into dev" "$head_sha"; then
+              git merge --abort
+              echo "Skipping PR #$number because it conflicts with staging-based dev."
             fi
-            [ "$attempt" -lt 3 ] && sleep 10
-          done
+          done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/dev)" && \
-            "$push_succeeded" != true ]]; then
-            echo "::error::Could not push the staging and PR merge batch to dev after three attempts."
-            exit 1
-          fi
-
-          echo "conflict_prs=$conflict_prs" >> "$GITHUB_OUTPUT"
-
-      - name: Report dev conflicts on PRs
-        if: always() && steps.merge.outputs.conflict_prs != '[]'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONFLICT_PRS: ${{ steps.merge.outputs.conflict_prs }}
-        run: |
-          set -euo pipefail
-          while IFS=$'\t' read -r number dev_sha; do
-            gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body \
-              "This PR passed Rust CI but conflicts with shared dev at $dev_sha. Resolve the conflict against dev and push an update."
-          done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$CONFLICT_PRS")
+          # Reset dev to staging plus green PR heads with one guarded push.
+          git -c http.https://github.com/.extraheader= -c credential.helper= \
+            -c credential.helper='!gh auth git-credential' \
+            push --force-with-lease="refs/heads/dev:$expected_dev_sha" \
+            "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev
