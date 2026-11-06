@@ -1449,7 +1449,9 @@ impl ComposerPill {
 impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
-        let ask = self.props.editor.read(cx).value().to_string();
+        let editor = self.props.editor.read(cx);
+        let ask = editor.value().to_string();
+        let editor_focused = editor.focus_handle(cx).is_focused(window);
         let rendered_voice_state = self.rendered_voice_state();
         let voice_busy = matches!(
             rendered_voice_state,
@@ -1508,6 +1510,10 @@ impl RenderOnce for ComposerPill {
             composer_focus_active,
             &theme,
         );
+
+        if editor_focused {
+            pill = pill.border_2().border_color(theme.focus);
+        }
 
         pill = pill.children(status_messages).child(toolbar);
         pill = pill.when_some(
