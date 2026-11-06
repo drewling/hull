@@ -48,7 +48,8 @@ pub(crate) mod runtime_data;
 use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
-    ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel, ProjectHomeSection,
+    NEEDS_YOU_PREVIEW_COUNT, ProjectCostCoverage, ProjectCostSummary, ProjectHomeModel,
+    ProjectHomeRow, ProjectHomeSection,
 };
 use crate::voice_capture::VoiceHost;
 

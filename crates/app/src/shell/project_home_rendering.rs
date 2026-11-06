@@ -1,6 +1,6 @@
 use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::{error_state, loading_state, page_title, section_heading};
+use crate::components::{error_state, page_title, section_heading};
 use gpui_component::FocusableExt;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -50,7 +50,17 @@ pub(super) fn project_home_view(
     if let Some(model) = model {
         content = content.child(project_home_sections(model, theme, shell, window, cx));
     } else {
-        content = content.child(loading_state("Loading project", theme));
+        content = content
+            .child(super::widgets::loading_section_placeholder(
+                "Active work",
+                theme,
+                3,
+            ))
+            .child(super::widgets::loading_section_placeholder(
+                "Needs you",
+                theme,
+                NEEDS_YOU_PREVIEW_COUNT,
+            ));
     }
     div()
         .id("project-home-scroll")
@@ -282,9 +292,9 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                 if status_unconfirmed {
                     live_status_note = Some(
                         div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Live status is unconfirmed.")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Live status is unconfirmed.")
                             .into_any_element(),
                     );
                 } else {
@@ -501,17 +511,29 @@ fn project_home_sections(
     {
         sections = sections.child(recovery);
     }
-    sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
+    sections = sections.child(
+        super::project_active_work_rendering::project_home_active_work(
+            model, theme, shell, window, cx,
+        ),
+    );
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
     };
     let project = model.project;
     if let Some(needs_you) = needs_you {
-        let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
+        let all_visible_rows = model.visible_needs_you_rows().unwrap_or_default();
+        let visible_rows: Vec<_> = all_visible_rows
+            .iter()
+            .take(if model.needs_you_expanded {
+                usize::MAX
+            } else {
+                NEEDS_YOU_PREVIEW_COUNT
+            })
+            .copied()
+            .collect();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(visible_rows.len(), has_more) {
+        if should_show_needs_you_empty_state(all_visible_rows.len(), has_more) {
             let weak = shell.clone();
             let empty = div()
                 .flex()
@@ -547,14 +569,16 @@ fn project_home_sections(
                 let waiting = waiting_time_label(row.waiting_seconds);
                 let decision_id = row.decision.request.id;
                 let project = row.decision.request.scope.project();
-                let group_id = format!("project-home-needs-row-{index}");
+                let group_id = format!("project-home-needs-row-{decision_id}");
                 let weak = shell.clone();
                 let weak_answer = shell.clone();
                 let weak_snooze = shell.clone();
                 let focus_handle = window
-                    .use_keyed_state(("project-home-needs-you", index), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
+                    .use_keyed_state(
+                        ProjectHomeRow::NeedsYou(decision_id).focus_key(),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
                     .read(cx)
                     .clone();
                 rows = rows.child(
@@ -567,6 +591,10 @@ fn project_home_sections(
                         .items_center()
                         .gap(px(spacing::XS))
                         .px(px(spacing::MD))
+                        .when(
+                            model.selected_row == Some(ProjectHomeRow::NeedsYou(decision_id)),
+                            |row| row.bg(theme.selected),
+                        )
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
@@ -576,7 +604,7 @@ fn project_home_sections(
                             this
                         })
                         .child(
-                            Button::new(("project-home-needs-you", index))
+                            Button::new(format!("project-home-needs-you-{decision_id}"))
                                 .focus_ring(false)
                                 .text()
                                 .h_full()
@@ -617,7 +645,7 @@ fn project_home_sections(
                                 }),
                         )
                         .child(
-                            Button::new(("project-home-answer", index))
+                            Button::new(format!("project-home-answer-{decision_id}"))
                                 .label("Answer")
                                 .ghost()
                                 .h(px(CONTROL_HEIGHT_SM))
@@ -631,7 +659,7 @@ fn project_home_sections(
                                 }),
                         )
                         .child(
-                            Button::new(("project-home-snooze", index))
+                            Button::new(format!("project-home-snooze-{decision_id}"))
                                 .label("Snooze")
                                 .ghost()
                                 .h(px(CONTROL_HEIGHT_SM))
@@ -672,18 +700,52 @@ fn project_home_sections(
                         }),
                 );
             }
-            let heading = if needs_you.next.is_none() {
-                format!("Needs you · {}", visible_rows.len())
-            } else {
-                "Needs you".to_owned()
-            };
-            sections = sections.child(project_home_section(heading, rows, theme));
+            let exact_count = model.exact_visible_needs_you_count();
+            let heading = exact_count.map_or_else(
+                || "Needs you".to_owned(),
+                |count| format!("Needs you · {count}"),
+            );
+            let toggle = exact_count
+                .filter(|count| *count > NEEDS_YOU_PREVIEW_COUNT)
+                .map(|count| {
+                    let weak = shell.clone();
+                    let label = if model.needs_you_expanded {
+                        "Show fewer".to_owned()
+                    } else {
+                        format!("Show all {count}")
+                    };
+                    Button::new("project-home-toggle-needs-you")
+                        .label(label)
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                if let Some(home) = shell.project_home.as_mut() {
+                                    home.toggle_needs_you_expanded();
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element()
+                });
+            let section = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(spacing::XS))
+                .child(section_heading(heading, toggle, theme))
+                .child(rows);
+            sections = sections.child(section);
         }
     }
     match &model.needs_you {
         ProjectHomeSection::Ready(_) => {}
         ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_loading_section("Needs you", theme));
+            sections = sections.child(project_home_loading_section(
+                "Needs you",
+                theme,
+                NEEDS_YOU_PREVIEW_COUNT,
+            ));
         }
         ProjectHomeSection::Failed(_) => {
             sections = sections.child(project_home_error_section("Needs you", theme, shell));
@@ -729,8 +791,12 @@ pub(super) fn project_home_section(
         .child(content)
 }
 
-pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
-    project_home_section(title, loading_state("Loading", theme), theme)
+pub(super) fn project_home_loading_section(
+    title: &'static str,
+    theme: &Theme,
+    row_count: usize,
+) -> impl IntoElement {
+    super::widgets::loading_section_placeholder(title, theme, row_count)
 }
 
 pub(super) fn project_home_error_section(

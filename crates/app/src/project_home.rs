@@ -63,6 +63,23 @@ pub(crate) struct NeedsYouRow {
     pub waiting_seconds: i64,
 }
 
+pub(crate) const NEEDS_YOU_PREVIEW_COUNT: usize = 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectHomeRow {
+    ActiveWork(hull_core::TaskId),
+    NeedsYou(hull_core::DecisionId),
+}
+
+impl ProjectHomeRow {
+    pub(crate) fn focus_key(self) -> String {
+        match self {
+            Self::ActiveWork(task) => format!("project-home-task-{}", task.as_uuid()),
+            Self::NeedsYou(decision) => format!("project-home-decision-{}", decision.as_uuid()),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct NeedsYouSection {
     pub rows: Vec<NeedsYouRow>,
@@ -276,6 +293,8 @@ pub(crate) struct ProjectHomeModel {
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
+    pub needs_you_expanded: bool,
+    pub selected_row: Option<ProjectHomeRow>,
     pub cost: ProjectCostSummary,
     pub mission_usage: ProjectHomeSection<SeatUsage>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
@@ -357,6 +376,8 @@ impl ProjectHomeModel {
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
+            needs_you_expanded: false,
+            selected_row: None,
             cost: ProjectCostSummary::unknown(),
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
@@ -419,6 +440,62 @@ impl ProjectHomeModel {
             ProjectHomeSection::Loading
             | ProjectHomeSection::Failed(_)
             | ProjectHomeSection::Ready(_) => None,
+        }
+    }
+
+    pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
+        let mut rows = match &self.active_work {
+            ProjectHomeSection::Ready(snapshot) => snapshot
+                .items
+                .iter()
+                .map(|item| ProjectHomeRow::ActiveWork(item.task))
+                .collect(),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => Vec::new(),
+        };
+        if let Some(needs_you) = self.visible_needs_you_rows() {
+            rows.extend(
+                needs_you
+                    .into_iter()
+                    .take(if self.needs_you_expanded {
+                        usize::MAX
+                    } else {
+                        NEEDS_YOU_PREVIEW_COUNT
+                    })
+                    .map(|row| ProjectHomeRow::NeedsYou(row.decision.request.id)),
+            );
+        }
+        rows
+    }
+
+    pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
+        let rows = self.selectable_rows();
+        if rows.is_empty() {
+            return None;
+        }
+        let index = match self
+            .selected_row
+            .and_then(|selected| rows.iter().position(|row| *row == selected))
+        {
+            Some(index) => index
+                .saturating_add_signed(isize::from(delta))
+                .min(rows.len() - 1),
+            None if delta < 0 => rows.len() - 1,
+            None => 0,
+        };
+        let selected = rows[index];
+        self.selected_row = Some(selected);
+        Some(selected)
+    }
+
+    pub(crate) fn toggle_needs_you_expanded(&mut self) {
+        self.needs_you_expanded = !self.needs_you_expanded;
+        if !self.needs_you_expanded
+            && let Some(ProjectHomeRow::NeedsYou(selected)) = self.selected_row
+            && !self
+                .selectable_rows()
+                .contains(&ProjectHomeRow::NeedsYou(selected))
+        {
+            self.selected_row = None;
         }
     }
 
@@ -1136,6 +1213,37 @@ mod tests {
         let visible = home.visible_needs_you_rows().expect("Needs you is loaded");
         assert_eq!(visible.len(), 1);
         assert_ne!(visible[0].decision.request.id, first_id);
+    }
+
+    #[test]
+    fn needs_you_preview_expands_and_clears_hidden_selection_on_collapse() {
+        let (template, _) = crate::decisions::tests::fixture();
+        let project = template.request.scope.project();
+        let rows = (0..7)
+            .map(|index| {
+                let mut decision = template.clone();
+                decision.request.id = hull_core::DecisionId::new();
+                NeedsYouRow {
+                    decision,
+                    requester_name: Some(format!("Seat {index}")),
+                    waiting_seconds: index,
+                }
+            })
+            .collect();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.needs_you = ProjectHomeSection::Ready(NeedsYouSection { rows, next: None });
+
+        assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+        home.toggle_needs_you_expanded();
+        assert_eq!(home.selectable_rows().len(), 7);
+        let hidden = *home.selectable_rows().last().expect("expanded row exists");
+        home.selected_row = Some(hidden);
+
+        home.toggle_needs_you_expanded();
+
+        assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+        assert_eq!(home.selected_row, None);
     }
 
     fn snapshot(
