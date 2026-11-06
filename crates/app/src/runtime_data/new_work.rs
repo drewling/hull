@@ -36,7 +36,7 @@ use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
 use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::ProjectListItem;
+use hull_runtime::{ProjectListItem, SeatModelRouteStatus, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{
@@ -53,16 +53,37 @@ use crate::{
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
-const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str =
-    "This model route is unavailable. Sign in or choose another model.";
-fn unavailable_model_status(seat_name: Option<&str>, explicit_seat: bool) -> String {
-    let seat = seat_name.unwrap_or("The preview seat");
-    if explicit_seat {
-        format!("{seat} has no signed-in model. Sign in or choose a model.")
-    } else {
-        format!(
-            "{seat}'s model route is unavailable. Auto picks the seat when the work is accepted."
-        )
+const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
+
+fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
+    let reason = picker
+        .selection
+        .as_ref()
+        .and_then(|selection| match &selection.current_route {
+            SeatModelRouteStatus::Unavailable { reason } => Some(*reason),
+            SeatModelRouteStatus::Configured { .. } => None,
+        });
+    unavailable_model_reason(reason).to_owned()
+}
+
+fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
+    match reason {
+        Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
+            "Provider settings are unavailable."
+        }
+        Some(SeatModelUnavailableReason::NoHostDefault) => {
+            "No default provider route is configured."
+        }
+        Some(SeatModelUnavailableReason::RouteRemoved) => {
+            "The saved provider route is no longer available."
+        }
+        Some(SeatModelUnavailableReason::RouteSourceChanged) => {
+            "Provider routing settings changed."
+        }
+        Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
+            "The saved provider is not available."
+        }
+        None => "The saved model route is unavailable.",
     }
 }
 
@@ -698,11 +719,7 @@ impl NewWorkComposer {
         let explicit_seat_selected = selected_draft
             .and_then(|draft| draft.seat)
             .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
-        let preview_seat_name = self
-            .model_picker_seat()
-            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
-            .map(|seat| seat.display_name.as_str());
-        let model_status = model_status(model_picker, preview_seat_name, explicit_seat_selected);
+        let model_status = model_status(model_picker);
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
@@ -761,19 +778,10 @@ impl NewWorkComposer {
     }
 }
 
-fn model_status(
-    picker: &model_picker::ModelPicker,
-    seat_name: Option<&str>,
-    explicit_seat: bool,
-) -> Option<String> {
+fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
     match picker.chip_state() {
-        ModelChipState::Loading => Some(
-            picker
-                .status
-                .clone()
-                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
-        ),
-        ModelChipState::Unavailable => Some(unavailable_model_status(seat_name, explicit_seat)),
+        ModelChipState::Loading => None,
+        ModelChipState::Unavailable => Some(unavailable_model_status(picker)),
         ModelChipState::Ready => picker.notice(),
     }
 }
@@ -840,15 +848,20 @@ impl Render for NewWorkComposer {
 mod tests {
     use super::*;
     #[test]
-    fn unavailable_route_copy_distinguishes_auto_from_an_explicit_seat() {
+    fn unavailable_route_copy_names_the_issue_without_claiming_a_fallback() {
         assert_eq!(
-            unavailable_model_status(Some("Preview Seat"), false),
-            "Preview Seat's model route is unavailable. Auto picks the seat when the work is accepted."
+            unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault)),
+            "No default provider route is configured."
         );
         assert_eq!(
-            unavailable_model_status(Some("Preview Seat"), true),
-            "Preview Seat has no signed-in model. Sign in or choose a model."
+            unavailable_model_reason(Some(SeatModelUnavailableReason::RouteRemoved)),
+            "The saved provider route is no longer available."
         );
+        assert!(
+            !unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault))
+                .contains("Auto")
+        );
+        assert_eq!(MODEL_ROUTE_UNAVAILABLE_MESSAGE, "Choose a model first.");
     }
 
     #[test]
