@@ -1526,11 +1526,10 @@ impl RuntimeProjectData {
                     )),
                 },
                 result = &mut completion => {
-                    let result = match result {
-                        Ok(result) => result,
-                        Err(_) => return Err(WorkStartError::new(
+                    let Ok(result) = result else {
+                        return Err(WorkStartError::new(
                             "Hull stopped before the run could be confirmed.",
-                        )),
+                        ));
                     };
                     let receipt_confirms_run = result
                         .as_ref()
