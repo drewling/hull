@@ -29,6 +29,7 @@ fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
 struct UndoAvailabilityProvider {
     calls: Arc<AtomicUsize>,
     observed_outcome: Arc<Mutex<Option<ToolOutcome>>>,
+    tool_name: &'static str,
     arguments: serde_json::Value,
 }
 
@@ -68,7 +69,7 @@ impl hull_providers::Provider for UndoAvailabilityProvider {
         let Some(name) = request
             .tools()
             .iter()
-            .find(|tool| tool.name == "project.write_file")
+            .find(|tool| tool.name == self.tool_name)
             .map(|tool| tool.name.clone())
         else {
             return Box::pin(async { Err(ProviderError::Transient) });
@@ -118,6 +119,7 @@ async fn successful_write_reports_when_undo_is_unavailable() {
         Arc::new(UndoAvailabilityProvider {
             calls: Arc::new(AtomicUsize::new(0)),
             observed_outcome: observed_outcome.clone(),
+            tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "notes/output.txt",
                 "content": "replacement",
@@ -303,6 +305,7 @@ async fn public_project_write_accepts_content_above_previous_one_mib_limit() {
         Arc::new(UndoAvailabilityProvider {
             calls: Arc::new(AtomicUsize::new(0)),
             observed_outcome: Arc::new(Mutex::new(None)),
+            tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "large.txt",
                 "content": content,
@@ -710,24 +713,24 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
 }
 
 #[tokio::test]
-async fn public_project_apply_patch_refuses_oversized_target_before_installing_any_file() {
+async fn public_project_apply_patch_installs_changes_to_an_oversized_target() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
+    let oversized = [b"before\n".as_slice(), &vec![b'x'; 8 * 1024 * 1024 + 1]].concat();
     fs::write(project_root.join("oversized.txt"), &oversized).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
+    let observed_outcome = Arc::new(Mutex::new(None));
     let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: safe.txt\n+must not install\n*** Delete File: oversized.txt\n*** End Patch";
+    let patch =
+        "*** Begin Patch\n*** Update File: oversized.txt\n@@\n-before\n+after\n*** End Patch";
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
+        Arc::new(UndoAvailabilityProvider {
             calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
+            observed_outcome: observed_outcome.clone(),
             tool_name: "project.apply_patch",
-            fragment: serde_json::to_string(&arguments).unwrap(),
             arguments,
         }),
         vec![ToolRegistration::project_apply_patch(
@@ -755,10 +758,18 @@ async fn public_project_apply_patch_refuses_oversized_target_before_installing_a
         .unwrap();
 
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
-    assert!(!project_root.join("safe.txt").exists());
-    assert_eq!(
-        fs::read(project_root.join("oversized.txt")).unwrap(),
-        oversized
-    );
+    let observed_outcome = observed_outcome.lock().unwrap().clone().unwrap();
+    let ToolOutcome::Success { content } = observed_outcome else {
+        panic!("oversized patch should install and return a success result");
+    };
+    assert!(content.iter().any(|block| {
+        matches!(block, ContentBlock::Text { text }
+            if text.contains("Applied patch")
+                && text.contains("Undo is unavailable")
+                && text.contains("complete before-image was not retained"))
+    }));
+    let updated = fs::read(project_root.join("oversized.txt")).unwrap();
+    assert_eq!(&updated[..6], b"after\n");
+    assert_eq!(updated.len(), 6 + 8 * 1024 * 1024 + 1);
+    assert!(updated[6..].iter().all(|byte| *byte == b'x'));
 }
