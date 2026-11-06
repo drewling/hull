@@ -12,7 +12,7 @@ Host Store persistence is implemented for the fixed Hull lead: lease fencing, pr
 
 ## Proposed acceptance scenario: lead delegates once
 
-Draft for design-architect review, not acceptance evidence. In a fresh scratch project on the shared dev build, configure the project Lead and any created worker for Claude Haiku 5.5 or GPT-6 Luna at low effort. From the running App, give the Lead one short request: “Create a helper to reply ok, then report back.” Do not manually create or run the worker.
+Draft for design-architect review, not acceptance evidence. In a fresh scratch project on the shared dev build, configure the project Lead for Claude Haiku 5.5 or GPT-6 Luna at low effort. From the running App, give the Lead one short request: “Create a helper to reply ok, then report back.” If needed, set the new worker to the same low-effort model through its provider/model picker after it appears. Do not manually create or start the worker.
 
 Observe the Lead create the seat and delegate, the seat appear in the sidebar, the worker run and reply “ok”, and the Lead report the actual result. Capture the build SHA, model and effort, the relevant App frame, and the Lead and worker transcript or event evidence linking the delegation to that reply. Report a failed or interrupted run as such, without claiming success from tool calls alone.
 
