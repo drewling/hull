@@ -1,8 +1,8 @@
 use crate::{ProjectMutationContext, Runtime, RuntimeError, project_edit};
 use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome};
 use hull_store::{
-    FileWriteReceipt, PortableDefinitionEntity, PortableSourceReference,
-    PrepareLeadSeatInstructionWrite, ProjectMutationCapture,
+    PortableDefinitionEntity, PortableSourceReference, ProjectMutationCapture,
+    ReplaceLeadSeatInstruction,
 };
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -11,13 +11,8 @@ const MAX_INSTRUCTION_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
 
 struct ValidatedInstructionUpdate {
     instructions: String,
+    before_bytes: Vec<u8>,
     expected_source: PortableSourceReference,
-}
-
-struct StagedInstructionUpdate {
-    write: FileWriteReceipt,
-    capture: ProjectMutationCapture,
-    source_path: ProjectRelativePath,
 }
 
 async fn discard_capture_if_new(
@@ -53,41 +48,75 @@ pub(super) async fn update(
     let _admission = runtime.project_write_admission_gate(project).await;
     let run = &mutation.run;
     let seat = run.owner.seat;
-    let validated = match validate_update(runtime, project, mutation, call, cancellation).await {
-        Ok(validated) => validated,
+    let validated =
+        match validate_update(runtime, project, mutation, call, cancellation.clone()).await {
+            Ok(validated) => validated,
+            Err(outcome) => return outcome,
+        };
+    let source_path = validated.expected_source.source.path.clone();
+    let capture = match capture_instruction_before(
+        runtime,
+        project,
+        &root,
+        mutation,
+        &validated.expected_source,
+        &source_path,
+    )
+    .await
+    {
+        Ok(capture) => capture,
         Err(outcome) => return outcome,
     };
-    let staged = match stage_update(runtime, project, &root, mutation, validated).await {
-        Ok(staged) => staged,
-        Err(outcome) => return outcome,
-    };
-    let StagedInstructionUpdate {
-        write,
-        capture,
-        source_path,
-    } = staged;
-    let command_id = write.command_id;
-    let newly_captured = capture.newly_captured;
-
-    let install_root = root;
-    let fence = run.owner;
-    let installed = runtime
-        .store_call(move |store| store.install_staged_write(install_root, command_id, fence))
+    if cancellation.is_cancelled() {
+        discard_capture_if_new(
+            runtime,
+            project,
+            mutation,
+            &source_path,
+            capture.newly_captured,
+        )
         .await;
-    match installed {
-        Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
-            project_edit::invalidate_read(runtime, project, seat, run.run, record.path.as_str());
+        return ToolOutcome::Unknown {
+            reason: "seat instruction update was admitted but did not start".into(),
+        };
+    }
+
+    let result = runtime
+        .store_call({
+            let input = ReplaceLeadSeatInstruction {
+                project_root: root,
+                project,
+                run: run.run,
+                expected_source: validated.expected_source,
+                before_bytes: validated.before_bytes,
+                bytes: validated.instructions.into_bytes(),
+                fence: run.owner,
+                tool_round: mutation.tool_round,
+                snapshot_available: capture.snapshot_available,
+            };
+            move |store| store.replace_lead_seat_instruction(input)
+        })
+        .await;
+    match result {
+        Ok(after_hash) => {
+            project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: format!(
-                        "updated lead seat instructions at {} to revision {}; undo is unavailable for this tool round",
-                        record.path, record.new_hash
+                        "updated lead seat instructions at {source_path} to revision {after_hash}; undo is unavailable for this tool round"
                     ),
                 }],
             }
         }
-        Ok(_) => {
-            discard_capture_if_new(runtime, project, mutation, &source_path, newly_captured).await;
+        Err(RuntimeError::Store(hull_store::StoreError::SourceRevisionChanged)) => {
+            discard_capture_if_new(
+                runtime,
+                project,
+                mutation,
+                &source_path,
+                capture.newly_captured,
+            )
+            .await;
             project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
             project_edit::error(
                 "source_revision_changed",
@@ -95,7 +124,9 @@ pub(super) async fn update(
             )
         }
         Err(_) => ToolOutcome::Unknown {
-            reason: "seat instruction write requires staged-write recovery".into(),
+            reason:
+                "seat instruction update may have been installed; read the file before retrying"
+                    .into(),
         },
     }
 }
@@ -185,18 +216,25 @@ async fn validate_update(
         ));
     }
 
-    match runtime.portable_seat_instructions(project, seat).await {
-        Ok(Some((current_source, _))) if current_source == expected_source.source => {}
+    let (current_source, before_instructions) = match runtime
+        .portable_seat_instructions(project, seat)
+        .await
+    {
+        Ok(Some((current_source, instructions))) if current_source == expected_source.source => {
+            (current_source, instructions)
+        }
         _ => {
             return Err(project_edit::error(
                 "source_revision_changed",
                 "seat instruction source changed before the update; read it again",
             ));
         }
-    }
+    };
+    debug_assert_eq!(current_source, expected_source.source);
 
     Ok(ValidatedInstructionUpdate {
         instructions: instructions.to_owned(),
+        before_bytes: before_instructions.into_bytes(),
         expected_source,
     })
 }
@@ -242,91 +280,12 @@ async fn capture_instruction_before(
             .await;
             Err(project_edit::error(
                 "source_revision_changed",
-                "seat instructions changed before the update could be staged; read them again",
+                "seat instructions changed before the update could start; read them again",
             ))
         }
         Err(_) => Err(project_edit::error(
             "update_failed",
-            "seat instruction update could not be staged",
+            "seat instruction update could not start",
         )),
     }
-}
-
-async fn stage_update(
-    runtime: &Runtime,
-    project: ProjectId,
-    root: &Path,
-    mutation: &ProjectMutationContext,
-    validated: ValidatedInstructionUpdate,
-) -> Result<StagedInstructionUpdate, ToolOutcome> {
-    let run = &mutation.run;
-    let source_path = validated.expected_source.source.path.clone();
-    let capture = capture_instruction_before(
-        runtime,
-        project,
-        root,
-        mutation,
-        &validated.expected_source,
-        &source_path,
-    )
-    .await?;
-    let expected_source_path = source_path.clone();
-    let write = match runtime
-        .store_call({
-            let root = root.to_path_buf();
-            let bytes = validated.instructions.into_bytes();
-            let expected_source = validated.expected_source;
-            let fence = run.owner;
-            let run_id = run.run;
-            let tool_round = mutation.tool_round;
-            move |store| {
-                store.prepare_lead_seat_instruction_write(PrepareLeadSeatInstructionWrite {
-                    command_id: hull_core::CommandId::new(),
-                    project,
-                    run: run_id,
-                    project_root: root,
-                    expected_source,
-                    bytes,
-                    fence,
-                    tool_round: Some(tool_round),
-                })
-            }
-        })
-        .await
-    {
-        Ok(write) => write,
-        Err(RuntimeError::Store(hull_store::StoreError::SourceRevisionChanged)) => {
-            discard_capture_if_new(
-                runtime,
-                project,
-                mutation,
-                &expected_source_path,
-                capture.newly_captured,
-            )
-            .await;
-            return Err(project_edit::error(
-                "source_revision_changed",
-                "seat instructions changed before the update could be staged; read them again",
-            ));
-        }
-        Err(_) => {
-            discard_capture_if_new(
-                runtime,
-                project,
-                mutation,
-                &expected_source_path,
-                capture.newly_captured,
-            )
-            .await;
-            return Err(project_edit::error(
-                "update_failed",
-                "seat instruction update could not be staged",
-            ));
-        }
-    };
-    Ok(StagedInstructionUpdate {
-        write,
-        capture,
-        source_path: expected_source_path,
-    })
 }

@@ -1,10 +1,9 @@
-use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot, ToolBackend};
+use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot};
 use hull_core::{
     AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, Timestamp,
 };
 use hull_store::StoreError;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 impl Runtime {
@@ -44,7 +43,7 @@ impl Runtime {
             .await
     }
 
-    /// Reconciles staged writes and verifies that the bounded Store snapshot has no unresolved
+    /// Verifies that the bounded Store snapshot has no unresolved
     /// state before this Runtime attempts new provider dispatch. Generate calls this check
     /// automatically; supervisors may call it explicitly to surface Store recovery blockers early.
     ///
@@ -66,7 +65,7 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "Startup recovery keeps snapshot, staged-write, and owner-fenced replay ordering explicit."
+        reason = "Startup recovery keeps snapshot and owner-fenced replay ordering explicit."
     )]
     pub(super) async fn reconcile_project_startup(
         &self,
@@ -95,7 +94,7 @@ impl Runtime {
         };
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let locally_active_runs =
             locally_active_running_runs(&snapshot, &active_runs, chrono::Utc::now());
@@ -113,28 +112,11 @@ impl Runtime {
 
         let now = chrono::Utc::now();
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
-        if !snapshot.staged_writes.is_empty() {
-            let Some(root) = self.project_write_root(project)? else {
-                return Err(RuntimeError::StartupReconciliationRequired);
-            };
-            self.store_call({
-                let root = root.clone();
-                move |store| {
-                    store.reconcile_staged_write_batches_for_project(&root, project, max_records)
-                }
-            })
-            .await?;
-            self.store_call(move |store| {
-                store.reconcile_staged_writes_for_project(root, project, max_records)
-            })
-            .await?;
-        }
-
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let now = chrono::Utc::now();
-        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
+        if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
@@ -153,9 +135,9 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
-        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
+        if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
@@ -262,7 +244,7 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let has_running_run = snapshot
             .runs
@@ -275,37 +257,12 @@ impl Runtime {
         if has_running_run
             || has_running_attempt
             || !snapshot.unsettled_effect_runs.is_empty()
-            || !snapshot.staged_writes.is_empty()
             || snapshot.pending_project_mutation_snapshots
         {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
 
         Ok(())
-    }
-
-    fn project_write_root(&self, project: ProjectId) -> Result<Option<PathBuf>, RuntimeError> {
-        let mut roots = self
-            .inner
-            .tools
-            .values()
-            .filter_map(|registration| match &registration.backend {
-                ToolBackend::ProjectFileWrite {
-                    project: tool_project,
-                    root,
-                } if *tool_project == project => Some(root.clone()),
-                _ => None,
-            })
-            .collect::<HashSet<_>>();
-        if let Ok(contexts) = self.inner.project_host_contexts.read()
-            && let Some(context) = contexts.get(&project)
-        {
-            roots.insert(context.root.clone());
-        }
-        if roots.len() > 1 {
-            return Err(RuntimeError::StartupReconciliationRequired);
-        }
-        Ok(roots.into_iter().next())
     }
 }
 
@@ -397,7 +354,6 @@ fn has_recovery_blockers_outside_local_runs(
     locally_active_runs: &HashSet<RunId>,
 ) -> bool {
     snapshot.pending_project_mutation_snapshots
-        || !snapshot.staged_writes.is_empty()
         || snapshot.runs.iter().any(|run| {
             matches!(run.state, RunState::Running | RunState::Uncertain)
                 && !locally_active_runs.contains(&run.context.run)
