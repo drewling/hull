@@ -293,13 +293,18 @@ async fn wake_uses_saved_seat_route_without_host_default_or_forwarded_route() {
         .into_iter()
         .find(|wake| wake.id == wake_id)
         .unwrap();
+    let now = Timestamp::now();
     let dispatch_runtime = runtime.clone();
     let dispatch = tokio::spawn(async move {
         dispatch_runtime
             .dispatch_wake(WakeDispatchInput {
                 project,
                 wake,
+                claim_command_id: CommandId::new(),
                 generate_command_id: CommandId::new(),
+                holder: "saved-route-wake-without-default".into(),
+                now,
+                expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
                 route: None,
                 route_source: None,
                 effort: None,
