@@ -73,3 +73,18 @@ Seen on a fresh store: "Loading model…" plus a status line for 10 s or more, t
 ## Frames needed (core-qa or ui-impl-2 only)
 
 Window-only, one head sha: Ad-hoc, Defined with both fields, Open-ended with helper, the mode menu open, blank-Done validation, create failed, narrow (about 700 px), light and dark for the first three.
+
+## Cold-score remediation: examples, route status and sheet chrome
+
+These apply to the ad-hoc composer first and carry into mission modes unchanged.
+
+- **Example chips.** Exactly three, in a row below the composer, only while the ask is empty and unfocused-or-focused with no text: "Fix a bug", "Review a change", "Explain this project". Clicking one fills the ask with that label and focuses it, with the cursor at the end. It never sends. They disappear as soon as the ask has any text and return if it is cleared. No shuffle, no extra copy, no icons. Style: the same 24 px outline chip as the control row, `text_muted`, hover and focus like any chip, Tab stops after Send.
+- **Unavailable model route, Auto mode.** One quiet status line under the chip row, `META_SIZE`, `text_muted` (not amber, not an alert): "{seat}'s model route is unavailable. Auto picks the seat when the work is accepted." {seat} is the real preview seat name. Auto and Routine stay enabled and Send stays active. Make no claim that Auto will succeed or fall back.
+- **Unavailable model route, explicit seat.** Keep the current sign-in or choose-model guidance from "Model chip: loading and unavailable" and name the seat in it: "{seat} has no signed-in model. Sign in or choose a model."
+- **Footprint.** The status line reserves its one-line height whether or not it has text, so showing it never moves the field or Send.
+- **Send.** The active Send is the app's primary action: the same dark neutral fill as other primary buttons (light theme: near-black with white arrow, dark theme: near-white with dark arrow), not blue or grey. Disabled Send keeps the muted fill and the tooltip from "Send, validation and states".
+- **Run now and Schedule.** The Routine toggle is a two-option segmented control labelled "Run now" and "Schedule", "Run now" on by default. It replaces any icon-only or "Routine" label. The selected option has the `selected` fill, both options have hover, focus and a tooltip ("Run now" or "Run on a schedule").
+- **Scrim.** The scrim behind the sheet is stronger so rows behind do not compete: use `overlay_scrim` at about 55 percent black in light and 65 percent in dark (raise the light token from 0x33 to about 0x8C and dark from 0x66 to about 0xA6, or add `overlay_scrim_strong` if other sheets must stay as they are). Check that the Project home rows behind are visibly dimmed and unreadable as a competing list.
+- **Title and close.** Add a sheet title row: "New work" at `BODY_SIZE` semibold, left, and on the right an icon-only ghost close button (X) with tooltip "Close (Esc)". The project chip stays in the control row. This is the smallest treatment that says where you are and how to leave. Escape and a scrim click still close, and a draft with text asks nothing, it is simply kept until the sheet closes.
+
+Frames needed (core-qa or ui-impl-2): empty with three chips, chips gone after typing, Auto with unavailable route, explicit seat unavailable, "Schedule" selected, scrim over Project home, light and dark.

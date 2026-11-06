@@ -32,6 +32,7 @@ use url::Url;
 use crate::auth::{self, AuthProvider};
 pub use crate::project_mcp_config::HostMcpConfigError;
 use crate::project_mcp_config::load_project_mcp_servers;
+pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError, ToolRegistration};
 
 const CONFIG_FILE: &str = "provider-routes.json";
@@ -467,72 +468,6 @@ impl Runtime {
     }
 }
 
-/// Builds the host-authorized tool set shared by app and CLI Runtime instances.
-///
-/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
-/// host API compatibility.
-#[must_use]
-pub fn host_tool_registrations(
-    project: ProjectId,
-    project_root: &Path,
-    data_dir: &Path,
-) -> Vec<ToolRegistration> {
-    host_tool_registrations_with_user_root(
-        project,
-        project_root,
-        data_dir,
-        std::env::var_os("HOME").map(PathBuf::from),
-    )
-}
-
-fn host_tool_registrations_with_user_root(
-    project: ProjectId,
-    project_root: &Path,
-    data_dir: &Path,
-    user_root: Option<PathBuf>,
-) -> Vec<ToolRegistration> {
-    let mut tools = vec![
-        ToolRegistration::project_shell(),
-        ToolRegistration::project_file_read(project, project_root),
-        ToolRegistration::project_file_write(project, project_root),
-        ToolRegistration::project_set_working_directory(project, project_root),
-        crate::web_search::registration(data_dir),
-        ToolRegistration::project_edit(project, project_root),
-        ToolRegistration::project_grep(project, project_root),
-        ToolRegistration::project_glob(project, project_root),
-        ToolRegistration::project_list_dir(project, project_root),
-        ToolRegistration::project_apply_patch(project, project_root),
-    ];
-    tools.push(ToolRegistration::skill_for_project(
-        project,
-        project_root,
-        user_root,
-    ));
-    tools.push(crate::web_fetch::registration());
-    tools.push(ToolRegistration::project_create_pod(project));
-    tools.push(ToolRegistration::project_create_seat(project));
-    tools.push(ToolRegistration::project_rename_pod(project));
-    tools.push(ToolRegistration::project_set_seat_pod(project));
-    tools.push(ToolRegistration::project_delegate_work(project));
-    tools.push(ToolRegistration::project_handoff_work(project));
-    tools.push(ToolRegistration::project_complete_work(project));
-    tools.push(ToolRegistration::project_cancel_work(project));
-    tools.push(ToolRegistration::project_list_seats(project));
-    tools.push(ToolRegistration::project_list_missions(project));
-    tools.push(ToolRegistration::project_create_mission(project));
-    tools.push(ToolRegistration::project_create_slice(project));
-    tools.push(ToolRegistration::project_read_seat_plan(project));
-    tools.push(ToolRegistration::project_create_routine(project));
-    tools.push(ToolRegistration::project_create_own_routine(project));
-    tools.push(ToolRegistration::project_list_own_routines(project));
-    tools.push(ToolRegistration::project_cancel_own_routine(project));
-    tools.push(ToolRegistration::project_update_lead_seat_instructions(
-        project,
-        project_root,
-    ));
-    tools
-}
-
 /// Optional generation defaults for one configured provider route.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProviderRequestDefaults {
@@ -566,6 +501,70 @@ pub enum HostProviderConfigError {
 struct RouteFile {
     default_route: String,
     routes: Vec<RouteEntry>,
+}
+
+impl RouteFile {
+    fn read(path: &Path) -> Result<Option<(Self, Vec<u8>)>, HostProviderConfigError> {
+        let contents = match read_route_config(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(HostProviderConfigError::Read(error)),
+        };
+        let file: Self =
+            serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
+        file.validate()?;
+        Ok(Some((file, contents)))
+    }
+
+    fn validate(&self) -> Result<(), HostProviderConfigError> {
+        if self.routes.is_empty() {
+            return Err(HostProviderConfigError::Invalid);
+        }
+
+        let mut route_ids = HashSet::new();
+        let mut provider_ids = HashSet::new();
+        for route in &self.routes {
+            if !valid_token(&route.id)
+                || !valid_token(&route.provider_id)
+                || !valid_model_id(route.provider, &route.model)
+                || !valid_endpoint(&route.endpoint)
+                || !route_ids.insert(route.id.as_str())
+                || !provider_ids.insert(route.provider_id.as_str())
+                || route.max_output_tokens == Some(0)
+            {
+                return Err(HostProviderConfigError::Invalid);
+            }
+            configured_connect_timeout(route.connect_timeout_seconds)?;
+            configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
+
+            let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
+            let endpoint_matches = match (route.provider, auth) {
+                (ProviderKind::Openai | ProviderKind::Anthropic, RouteAuth::ApiKey) => true,
+                (ProviderKind::Openrouter, RouteAuth::ApiKey) => {
+                    is_openrouter_endpoint(&route.endpoint)
+                }
+                (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
+                    is_openai_endpoint(&route.endpoint)
+                }
+                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
+                    is_anthropic_endpoint(&route.endpoint)
+                }
+                _ => false,
+            };
+            if !endpoint_matches {
+                return Err(HostProviderConfigError::Invalid);
+            }
+        }
+
+        if !self
+            .routes
+            .iter()
+            .any(|route| route.id == self.default_route)
+        {
+            return Err(HostProviderConfigError::Invalid);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -731,50 +730,24 @@ fn load_host_provider_routes_with_sources(
     >,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    let path = data_dir.join(CONFIG_FILE);
-    let contents = match read_route_config(&path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(HostProviderRoutes {
-                routes: Vec::new(),
-                providers: Vec::new(),
-                default_route: None,
-                route_source: None,
-                request_defaults: Vec::new(),
-                route_summaries: Vec::new(),
-            });
-        }
-        Err(error) => return Err(HostProviderConfigError::Read(error)),
+    let Some((file, contents)) = RouteFile::read(&host_provider_routes_path(data_dir))? else {
+        return Ok(HostProviderRoutes {
+            routes: Vec::new(),
+            providers: Vec::new(),
+            default_route: None,
+            route_source: None,
+            request_defaults: Vec::new(),
+            route_summaries: Vec::new(),
+        });
     };
-    let file: RouteFile =
-        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    if file.routes.is_empty() {
-        return Err(HostProviderConfigError::Invalid);
-    }
 
     let mut routes = Vec::with_capacity(file.routes.len());
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
-    let mut route_ids = HashSet::new();
-    let mut provider_ids = HashSet::new();
-    let mut has_default = false;
     for entry in file.routes {
-        if !valid_token(&entry.id)
-            || !valid_token(&entry.provider_id)
-            || !valid_model_id(entry.provider, &entry.model)
-            || !valid_endpoint(&entry.endpoint)
-            || !route_ids.insert(entry.id.clone())
-            || !provider_ids.insert(entry.provider_id.clone())
-        {
-            return Err(HostProviderConfigError::Invalid);
-        }
-        has_default |= entry.id == file.default_route;
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
-        if entry.max_output_tokens == Some(0) {
-            return Err(HostProviderConfigError::Invalid);
-        }
         let connect_timeout = configured_connect_timeout(entry.connect_timeout_seconds)?;
         let stream_idle_timeout =
             configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
@@ -806,23 +779,17 @@ fn load_host_provider_routes_with_sources(
                         stream_idle_timeout,
                     )),
                 ),
-                (ProviderKind::Openrouter, RouteAuth::ApiKey)
-                    if is_openrouter_endpoint(&entry.endpoint) =>
-                {
-                    (
-                        Some(CredentialRef::from(entry.provider_id.as_str())),
-                        Arc::new(OpenAiAdapter::new_with_timeouts(
-                            provider_id.clone(),
-                            entry.endpoint.clone(),
-                            Arc::clone(openrouter_credentials),
-                            connect_timeout,
-                            stream_idle_timeout,
-                        )),
-                    )
-                }
-                (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
-                    if is_openai_endpoint(&entry.endpoint) =>
-                {
+                (ProviderKind::Openrouter, RouteAuth::ApiKey) => (
+                    Some(CredentialRef::from(entry.provider_id.as_str())),
+                    Arc::new(OpenAiAdapter::new_with_timeouts(
+                        provider_id.clone(),
+                        entry.endpoint.clone(),
+                        Arc::clone(openrouter_credentials),
+                        connect_timeout,
+                        stream_idle_timeout,
+                    )),
+                ),
+                (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
                     let credential =
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
                             .map_err(HostProviderConfigError::AuthMetadata)?;
@@ -849,9 +816,7 @@ fn load_host_provider_routes_with_sources(
                     };
                     (credential, adapter)
                 }
-                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth)
-                    if is_anthropic_endpoint(&entry.endpoint) =>
-                {
+                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
                     let credential = auth::route_credential_reference(
                         data_dir,
                         AuthProvider::Anthropic,
@@ -931,9 +896,6 @@ fn load_host_provider_routes_with_sources(
         ));
         routes.push(route);
     }
-    if !has_default {
-        return Err(HostProviderConfigError::Invalid);
-    }
     let source_path = ProjectRelativePath::new(CONFIG_SOURCE)
         .map_err(|_| HostProviderConfigError::Fingerprint)?;
     let route_source = SourceRevision::new(source_path, ContentHash::sha256(&contents));
@@ -956,70 +918,28 @@ fn load_host_provider_routes_with_sources(
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {
-    let contents = match read_route_config(&data_dir.join(CONFIG_FILE)) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(HostProviderConfigError::Read(error)),
+    let Some((file, _)) = RouteFile::read(&host_provider_routes_path(data_dir))? else {
+        return Ok(Vec::new());
     };
-    let file: RouteFile =
-        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    if file.routes.is_empty() {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    let mut profiles = Vec::new();
-    let mut route_ids = HashSet::new();
-    let mut provider_ids = HashSet::new();
-    let mut has_default = false;
-    for route in file.routes {
-        configured_connect_timeout(route.connect_timeout_seconds)?;
-        configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
-        if !valid_token(&route.id)
-            || !valid_token(&route.provider_id)
-            || !valid_model_id(route.provider, &route.model)
-            || !valid_endpoint(&route.endpoint)
-            || !route_ids.insert(route.id.clone())
-            || !provider_ids.insert(route.provider_id.clone())
-            || route.max_output_tokens == Some(0)
-        {
-            return Err(HostProviderConfigError::Invalid);
-        }
-        has_default |= route.id == file.default_route;
-        let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
-        match (route.provider, auth) {
-            (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
-                if is_openai_endpoint(&route.endpoint) =>
-            {
-                profiles.push(OAuthRouteProfile {
+    Ok(file
+        .routes
+        .into_iter()
+        .filter_map(
+            |route| match (route.provider, route.auth.unwrap_or(RouteAuth::ApiKey)) {
+                (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => Some(OAuthRouteProfile {
                     provider: AuthProvider::OpenAi,
                     route_id: route.id,
-                });
-            }
-            (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
-                if !is_anthropic_endpoint(&route.endpoint) {
-                    return Err(HostProviderConfigError::Invalid);
+                }),
+                (ProviderKind::Anthropic, RouteAuth::AnthropicSubscriptionOauth) => {
+                    Some(OAuthRouteProfile {
+                        provider: AuthProvider::Anthropic,
+                        route_id: route.id,
+                    })
                 }
-                profiles.push(OAuthRouteProfile {
-                    provider: AuthProvider::Anthropic,
-                    route_id: route.id,
-                });
-            }
-            (
-                ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::Openrouter,
-                RouteAuth::ApiKey,
-            ) => {
-                if matches!(route.provider, ProviderKind::Openrouter)
-                    && !is_openrouter_endpoint(&route.endpoint)
-                {
-                    return Err(HostProviderConfigError::Invalid);
-                }
-            }
-            _ => return Err(HostProviderConfigError::Invalid),
-        }
-    }
-    if !has_default {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    Ok(profiles)
+                _ => None,
+            },
+        )
+        .collect())
 }
 
 fn read_route_config(path: &Path) -> Result<Vec<u8>, std::io::Error> {
@@ -1542,7 +1462,7 @@ mod tests {
     #[test]
     fn host_runtime_registers_skill_tool_without_a_user_home() {
         let directory = tempfile::tempdir().unwrap();
-        let tools = super::host_tool_registrations_with_user_root(
+        let tools = crate::tools::host_tool_registrations_with_user_root(
             ProjectId::new(),
             directory.path(),
             directory.path(),

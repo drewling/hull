@@ -1,6 +1,10 @@
 # UI review rubric
 
-Applies to every UI PR, UX and UI together. design-designer scores it; authors self-score with it before opening. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
+Applies to every UI PR, UX and UI together. Authors self-score with it before opening. The machinery check (does the diff do what the title says and no more) is a separate rule for all PRs in AGENTS.md and is not scored here.
+
+## Who gives the merge score
+
+The merge score comes from design-researcher, judging cold. The scorer sees only the running dev build and the reference app for that screen. It does not read the PR description, the author's self-score, earlier review rounds or the designer's comments before it scores. design-designer guides the fixes during the PR and does not give the final merge score, because a seat that helped fix a PR is the one most likely to let it through. If design-researcher is busy, any seat that has not touched the PR can score it. Never the author, and never the designer who guided it. Same rubric, same bar, same comment format.
 
 A UI PR merges only when every screen it touches scores 9 or above as a whole. Not the diff, not the delta: the screen as a person sees it after the PR.
 
@@ -12,15 +16,15 @@ A UI PR merges only when every screen it touches scores 9 or above as a whole. N
 4. **Score each measure 0 to 10 on what you see.** Any score of 7 or more names the specific thing it matches in the reference. A score of 9 means level with the reference.
 5. **Post one comment:** the 10 scores for the whole screen, what the PR changed, a ranked gap list, and a verdict. Every gap names what the reference does at that spot and what we do instead. A gap list that cites only the spec has not done step 2.
 
-**Score the screen, not the feature.** The PR's change is one part of the screen. Lead the gap list with the three biggest gaps anywhere on the screen as it appears in the frame, wherever they are. A review that only discusses the changed element has not scored the screen.
+**Score the screen, not the feature.** The PR's change is one part of the screen. In the first round, list every gap anywhere on the screen, in the frame, that keeps any measure under 9, worst first. A later round adds a gap only if the author's fix caused it. A review that only discusses the changed element has not scored the screen.
 
 **Score what is shown.** Measures 3 and 5 count the states this PR adds or changes, plus light and dark. A state no build can show yet goes under "Not shown" and becomes a capture item for main-lead. It does not lower the score, and it is not chased with new fixtures. A touched screen with no frame at all is still the "no screenshot" automatic fail.
 
 ## Pass rule
 
-- Every touched screen scores 9 or above on average, no measure under 8. Below that the PR is held. Source-only proof does not replace a frame, and nobody waives the bar on a reviewer's say.
+- Every touched screen scores 9 or above on average, no measure under 8. Below that the PR is held. Gaps listed in the comment are reflected in the score, not listed beside a passing number. Source-only proof does not replace a frame, and nobody waives the bar on a reviewer's say.
 - Any automatic fail blocks the PR, even if the PR did not cause it. If a PR touches a screen, it fixes that screen's automatic fails or is held.
-- Gaps found on screens the PR does not touch are not blockers. File them as one rig queue item, worst first, with a named owner.
+- Gaps found on screens the PR does not touch are not blockers. Add a line to that screen's slice PROGRESS, worst first, with a named owner.
 
 The reference sets the bar; the spec records how we meet it. A screen can match its spec and still fail because it falls short of the reference. If the spec and reference disagree, the designer fixes the spec.
 

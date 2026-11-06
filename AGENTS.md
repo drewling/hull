@@ -14,7 +14,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 ## Where things are
 
-- [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the slice order and Slice 13 context; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each original slice has a `SPEC.md` and `PROGRESS.md`.
+- [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the current restart path, active priorities and open nits; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each active slice has a `SPEC.md` and `PROGRESS.md`.
 - [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its references, and the build order. `docs/design/references/` is the one UI reference set.
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
@@ -30,9 +30,9 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 7. After merging a PR, remove its disposable seat target with `scripts/cleanup-merged-target.sh <PR> <.hull-target-suffix>`. The script verifies the merge and protects `dev`, `staging`, `runner-2`, and the current seat's permanent target.
 
-`rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check queue ownership and pickup when it matters to the work.
+`rig queue create` routes work and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. Check ownership and pickup when it matters; slice SPEC/PROGRESS and mission NOTES remain the product and acceptance record.
 
-Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
+When a seat finishes a piece of work it takes the next open box in its own slice PROGRESS, or the nearest open slice if its own has none. To claim a box, put your seat name on that line in the same PR, as slice 14 does. Do not wait to be assigned work.
 
 `rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Check pickup when it matters and report pending delivery honestly. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
 
@@ -66,11 +66,11 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
-- **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the designer's rubric score passes. Nothing else blocks. A bug the reviewer can show (a failing input, a broken path) blocks; a speculative crash, race or data-loss worry is a note.
+- **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the cold rubric score passes (design-researcher, see the rubric). Nothing else blocks. A bug the reviewer can show (a failing input, a broken path) blocks; a speculative crash, race or data-loss worry is a note.
 - Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
-- Findings outside the PR's scope go to the rig queue as one item with a named owner, not into the PR. That is the only place follow-ups go.
+- Findings outside the PR's scope go as a line in that screen's or area's slice PROGRESS, not into the PR and not the queue. Post-merge findings do the same within the hour. The queue is only for hand-offs.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
@@ -81,7 +81,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
   - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
   - **Bugs:** a defect the reviewer can show.
 - Review findings go in one PR comment, not in review files.
-- On UI PRs, design-designer scores the whole touched screen, using the running app, against the reference and spec, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the designer is hyper critical. A slice-named test file is a note, not a block.
+- On UI PRs, design-researcher scores the whole touched screen cold, seeing only the running dev build and the reference, never the PR text, self-score or earlier review rounds, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat that has not touched the PR can score; never the author or the designer who guided it. design-designer guides fixes during the PR and does not give the merge score. The first cold score lists every gap keeping any measure under 9 and the author fixes them in one push; a later round adds a gap only if the fix caused it. Re-review only on a new commit; the same head gets no new comment. A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the scorer is hyper critical. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR.
 
@@ -91,7 +91,7 @@ Start from the user's job and the references that `docs/design/ia.md` names for 
 
 Register app command shortcuts in `crates/app/src/keymap.rs`; use its named actions and editable keymap for dispatch, displayed bindings and Settings > Shortcuts. Local text editing and focus traversal remain separate; not every existing command is migrated. Reuse `list_nav.rs` for matching list stepping and `format.rs` for compact relative ages; reuse `components/list_state.rs` for matching loading/empty/error states. Routines is its first consumer, not evidence of all-screen adoption.
 
-Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof. Launch an app for captures or tests with `scripts/ui-capture/launch.sh DATA_DIR [APP_ARGS]` (a scratch data dir, one-shot launchctl job, expires after 30 minutes). Do not create your own launchd jobs or plists for Hull captures or tests. Only the CI runners and the disk-sweep jobs may exist. Inspect and attach relevant frames with `gh pr comment --attach`, name the build, and label simulated states. Evidence proves only what it shows. The builder gets useful design feedback; report concrete blockers and keep independent work moving.
+Use the shared `dev` build and existing `scripts/ui-capture` route for UI proof. Launch an app for ordinary captures or tests with `scripts/ui-capture/launch.sh DATA_DIR [APP_ARGS]` (a scratch data dir, one-shot launchctl job, expires after 30 minutes). Do not create your own launchd jobs or plists for Hull captures or tests. Only the CI runners and the disk-sweep jobs may exist. The only exception is the owner-authorized OpenRouter proof: invoke `scripts/ui-capture/capture.sh` directly with its repository-key wrapper, and do not pass that credential through launchd. This exception is limited to that proof and does not change the normal launch rule. Inspect and attach relevant frames with `gh pr comment --attach`, name the build, and label simulated states. Evidence proves only what it shows. The builder gets useful design feedback; report concrete blockers and keep independent work moving.
 
 UI building rules:
 
@@ -116,7 +116,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 - Fix concrete friction at the simplest existing seam. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Seats never wait on each other. If blocked, pick the next independent step.
 - Only the lead sends orders. One message, one owner, one outcome.
-- Process is build, check, one code review (plus the designer's rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
+- Process is build, check, one code review (plus the cold rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 
 ## Rules

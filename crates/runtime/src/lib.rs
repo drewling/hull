@@ -97,8 +97,8 @@ pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
-    initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
-    open_project_free_host_runtime,
+    host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
+    open_host_runtime, open_project_free_host_runtime,
 };
 pub use host_conversation::{
     HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
@@ -666,7 +666,7 @@ struct RuntimeInner {
     project_context_registration_gates: AsyncMutex<
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
-    project_write_admission_gates: AsyncMutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
+    project_write_admission_gates: AsyncMutex<HashMap<ProjectId, std::sync::Weak<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
