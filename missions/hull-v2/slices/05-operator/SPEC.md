@@ -5,7 +5,7 @@ mission: hull-v2
 status: planned
 stage: planned
 created: 2026-10-26
-intent: "Keep one operator running beside the app to staff the team, fix problems and restart Hull."
+intent: "Use one operator to staff the team, fix problems and restart Hull through the existing app lifecycle."
 depends_on: ["OPR.99.0.18.4"]
 ---
 
@@ -19,12 +19,12 @@ Current bounded cut (PR #1097): startup preserves work under an unexpired persis
 
 ## Observable requirements
 
-1. **One durable operator.** The operator remains alive when the UI closes or restarts and reuses its identity and transcript after restart. It does not spawn duplicate staffing/helper agents.
+1. **One durable operator.** Reuse the operator's identity and transcript after restart without spawning duplicate staffing/helper agents. The operator runs in the app Runtime; it is not required to remain alive while the app is closed.
 2. **Staff usefully.** Inspect the real roster, queue, blockers and usage. When useful, consume a seat purpose/system prompt authored by the lead and create that seat through slice 04. If the definition is missing, request it through durable work to the lead. Otherwise explain why existing staffing is enough. No manual staffing form, seat-count/spend cap, or repeated user approval for ordinary work.
 3. **Repair through existing tools.** Diagnose and fix real actionable problems using existing read/search/edit/shell/MCP, queue and decision paths. Verify and report the observed outcome. Keep project-root, owner, human-control, cancellation and replay protections.
-4. **Restart only the intended app.** Persist intent and identify the target from process identity, project and data directory, not a global process name. Request graceful shutdown, start the intended app with the correct data directory and distinguish requested, exited, launched and actually ready. The separate headless operator stays alive with its task/transcript. Reconcile actual state before retry and never blindly repeat an uncertain effect or kill an unrelated process.
-5. **Two hosts, one durable truth.** Both hosts use the same SQLite Store. Shared ownership, leases/wakes, receipts and idempotency prevent concurrent work or duplicate effects. Startup recovery cannot mark another host's live work interrupted. Duplicate operators cannot steal a live identity. App shutdown/recovery affects only app-owned work and cannot cancel, interrupt or steal the operator's live run. Store contention and uncertainty are visible.
-6. **Show work and preserve recovery.** Sidebar and return briefing show staffing, repairs and restart outcomes with reasons and actual costs. Undo eligible team changes through slice 04 compensation and use existing file undo snapshots for repairs where available. Never claim an external effect was undone. Preserve work and uncertain effects across app restart. Use existing schema and crates unless a concrete gap is demonstrated.
+4. **Restart only the intended app.** Use the existing app lifecycle to restart the intended app with the correct data directory; do not target an unrelated process or blindly repeat an uncertain effect. On next start, running tasks are marked interrupted and stranded work is settled. Preserve uncertain effects and do not infer readiness from a launch request. This path is not yet proven.
+5. **One host at a time.** The app and headless CLI use the same Store and harness, but do not open the Store concurrently. Keep the exclusive Store lock. Do not add two-host fencing or process-safe admission for this slice.
+6. **Show work and preserve recovery.** Sidebar and return briefing show staffing, repairs and restart outcomes with reasons. Use existing file undo snapshots for repairs where available; team-change undo and per-row cost guarantees are cut. Never claim an external effect was undone. Preserve work and uncertain effects across app restart. Use existing schema and crates unless a concrete gap is demonstrated.
 
 ## Proof contract
 
