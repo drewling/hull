@@ -117,14 +117,8 @@ pub async fn run_pipe_prompt(
         None,
         None,
         None,
-        false,
     ))
     .await?;
-    if submitted["held"] == true {
-        return Err(CliError(
-            "the Hull CLI seat is under human control; hand it back before using pipe mode".into(),
-        ));
-    }
     let run = parse_id::<RunId>(
         submitted["run"]
             .as_str()
