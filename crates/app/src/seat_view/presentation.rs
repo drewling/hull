@@ -205,12 +205,7 @@ impl SeatView {
                         )
                         .into_any_element()
                 } else {
-                    div()
-                        .w(px(CONTROL_CHIP_WIDTH))
-                        .flex()
-                        .justify_center()
-                        .child(chip)
-                        .into_any_element()
+                    div().flex().justify_center().child(chip).into_any_element()
                 }
             }
             ControlPresentation::TakingControl => self.control_status("Taking control"),
