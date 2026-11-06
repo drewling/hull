@@ -2126,9 +2126,11 @@ fn render_compaction_summary_row(
                             control.scroll.set_offset(point(px(0.), px(0.)));
                         }
                         this.expanded_message_details.insert(key);
+                        cx.on_next_frame(window, |_, window, cx| {
+                            cx.on_next_frame(window, |_, _, cx| cx.notify());
+                        });
                     }
                     cx.notify();
-                    cx.on_next_frame(window, |_, _, cx| cx.notify());
                 });
             }
         });
