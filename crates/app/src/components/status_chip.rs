@@ -60,6 +60,8 @@ pub(crate) fn status_chip_with_label(
                 .bg(mark_color),
         )
         .child(label)
-        .accessibility_label(format!("{label}. {description}"))
+        .role(gpui::Role::Status)
+        .aria_label(label)
+        .aria_description(description)
         .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }
