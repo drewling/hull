@@ -1337,7 +1337,12 @@ impl HullConversationView {
         messages
     }
 
-    fn render_empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_empty_state(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let prompts = [
             ("hull-example-capabilities", "What can you help me with?"),
             ("hull-example-general", "Help me think through an idea."),
@@ -1404,7 +1409,7 @@ impl HullConversationView {
                     ),
             )
             .child(
-                self.render_composer(theme, cx)
+                self.render_composer(theme, window, cx)
                     .pl(px(0.))
                     .pr(px(spacing::MD)),
             )
@@ -1417,6 +1422,7 @@ impl HullConversationView {
         empty_ready: bool,
         messages: gpui::Div,
         find_toolbar: Option<gpui::Div>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let has_find_toolbar = find_toolbar.is_some();
@@ -1436,7 +1442,7 @@ impl HullConversationView {
                         } else {
                             spacing::XL
                         }))
-                        .child(self.render_empty_state(theme, cx)),
+                        .child(self.render_empty_state(theme, window, cx)),
                 )
             })
             .when(!empty_ready, |view| {
@@ -1594,7 +1600,14 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .child(self.render_message_region(&theme, empty_ready, messages, find_toolbar, cx))
+            .child(self.render_message_region(
+                &theme,
+                empty_ready,
+                messages,
+                find_toolbar,
+                window,
+                cx,
+            ))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
@@ -1608,7 +1621,7 @@ impl Render for HullConversationView {
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(self.render_composer(&theme, cx)),
+                        .child(self.render_composer(&theme, window, cx)),
                 )
             })
     }
