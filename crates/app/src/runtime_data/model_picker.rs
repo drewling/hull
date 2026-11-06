@@ -322,6 +322,12 @@ impl ModelPicker {
         route_label(&selection.selection.current, &selection.current_route)
     }
 
+    pub fn saved_model_label(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
+        let settings = self.settings.as_ref()?;
+        saved_model_label(settings, &selection.selection.current)
+    }
+
     pub fn notice(&self) -> Option<String> {
         self.selection
             .as_ref()
@@ -402,13 +408,80 @@ fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String
     }
 }
 
+fn saved_model_label(
+    settings: &HostProviderRouteSettings,
+    target: &SeatModelTarget,
+) -> Option<String> {
+    let route = match target {
+        SeatModelTarget::HostDefault => {
+            let default_route = settings.default_route.as_ref()?;
+            settings
+                .route_summaries
+                .iter()
+                .find(|route| &route.id == default_route)?
+        }
+        SeatModelTarget::Explicit(target) => {
+            if settings.route_source.as_ref() != Some(&target.source_revision) {
+                return None;
+            }
+            settings
+                .route_summaries
+                .iter()
+                .find(|route| route.id.as_str() == target.route_id.as_str())?
+        }
+    };
+    Some(route.model.clone())
+}
+
 pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::complete_before_timeout;
+    use super::{complete_before_timeout, saved_model_label};
+    use hull_core::{
+        ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
+    };
+    use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+
+    #[test]
+    fn recovery_can_name_the_saved_default_or_explicit_model() {
+        let route_id = RouteId::from("openai:standard");
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("routes/provider.toml").expect("valid path"),
+            ContentHash::sha256(b"provider-route"),
+        );
+        let settings = HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            route_source: Some(source.clone()),
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route_id,
+                provider_id: "openai".to_owned(),
+                model: "gpt-luna".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: false,
+            }],
+            ..HostProviderRouteSettings::default()
+        };
+
+        assert_eq!(
+            saved_model_label(&settings, &SeatModelTarget::HostDefault).as_deref(),
+            Some("gpt-luna")
+        );
+        assert_eq!(
+            saved_model_label(
+                &settings,
+                &SeatModelTarget::Explicit(SeatModelRoute {
+                    route_id: "openai:standard".to_owned(),
+                    source_revision: source,
+                }),
+            )
+            .as_deref(),
+            Some("gpt-luna")
+        );
+    }
 
     #[gpui::test]
     async fn stalled_model_selection_can_become_a_retryable_error() {

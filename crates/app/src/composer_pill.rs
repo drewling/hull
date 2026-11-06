@@ -100,7 +100,11 @@ pub(crate) struct ComposerRecoveryNotice {
 }
 
 fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
-    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
+    if notice.busy {
+        !notice.action_label.trim().is_empty()
+    } else {
+        !notice.actions.is_empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,18 +126,45 @@ enum ModelFocusTarget {
     ProviderSettings,
 }
 
-fn model_focus_target(
-    state: ModelChipState,
+#[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // Independent recovery and handler states determine the focus destination.
+pub(super) struct ModelChipFocusActions {
+    has_recovery_notice: bool,
     model_picker_enabled: bool,
     has_model_menu_handler: bool,
     has_provider_settings_handler: bool,
+}
+
+fn model_focus_target(
+    state: ModelChipState,
+    actions: ModelChipFocusActions,
 ) -> Option<ModelFocusTarget> {
     if state == ModelChipState::Unavailable {
-        has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
-    } else if state == ModelChipState::Ready && model_picker_enabled && has_model_menu_handler {
+        if actions.has_recovery_notice
+            && actions.model_picker_enabled
+            && actions.has_model_menu_handler
+        {
+            Some(ModelFocusTarget::Picker)
+        } else {
+            actions
+                .has_provider_settings_handler
+                .then_some(ModelFocusTarget::ProviderSettings)
+        }
+    } else if state == ModelChipState::Ready
+        && actions.model_picker_enabled
+        && actions.has_model_menu_handler
+    {
         Some(ModelFocusTarget::Picker)
     } else {
         None
+    }
+}
+
+fn effective_model_chip_state(state: ModelChipState, has_recovery_notice: bool) -> ModelChipState {
+    if state == ModelChipState::Unavailable && has_recovery_notice {
+        ModelChipState::Ready
+    } else {
+        state
     }
 }
 
@@ -319,7 +350,10 @@ impl ComposerPill {
     }
 
     fn model_menu_actionable(&self) -> bool {
-        self.props.model_chip_state == ModelChipState::Ready
+        effective_model_chip_state(
+            self.props.model_chip_state,
+            self.props.recovery_notice.is_some(),
+        ) == ModelChipState::Ready
             && self.props.model_picker_enabled
             && self.handlers.model_menu_open.is_some()
     }
@@ -327,9 +361,12 @@ impl ComposerPill {
     fn model_focus_target(&self) -> Option<ModelFocusTarget> {
         model_focus_target(
             self.props.model_chip_state,
-            self.props.model_picker_enabled,
-            self.handlers.model_menu_open.is_some(),
-            self.handlers.open_provider_settings.is_some(),
+            ModelChipFocusActions {
+                has_recovery_notice: self.props.recovery_notice.is_some(),
+                model_picker_enabled: self.props.model_picker_enabled,
+                has_model_menu_handler: self.handlers.model_menu_open.is_some(),
+                has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
+            },
         )
     }
 
@@ -1203,12 +1240,16 @@ impl ComposerPill {
                         })
                     })
                     .hover(|style| style.bg(theme.hover))
-                    .child(notice.action_label.clone())
+                    .child(label)
                     .into_any_element(),
             )
         } else if let Some(focus) = focus_handles.first() {
             let actions = notice.actions.clone();
-            let label = notice.action_label.clone();
+            let label = if notice.action_label.trim().is_empty() {
+                "Choose provider".to_owned()
+            } else {
+                notice.action_label.clone()
+            };
             let button = Button::new(format!("{id_prefix}.recovery-action-menu"))
                 .accessibility_label(label.clone())
                 .label(label)
@@ -1389,7 +1430,7 @@ impl ComposerPill {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(if composer_focus_active {
-                theme.accent
+                theme.focus
             } else if self.props.send_label == "Send work"
                 && rendered_voice_state == VoiceControlState::Recording
                 && theme.dark
@@ -1458,13 +1499,8 @@ impl RenderOnce for ComposerPill {
                 | VoiceControlState::Recording
                 | VoiceControlState::Transcribing
         );
-        let composer_focus_active = composer_focus_border_active(
-            &self.props,
-            self.handlers.send.is_some(),
-            voice_busy,
-            window,
-            cx,
-        );
+        let composer_focus_active =
+            composer_focus_border_active(&self.props, voice_busy, window, cx);
         let mut presentation = presentation(
             &ask,
             self.props.sending,
@@ -1529,16 +1565,11 @@ impl RenderOnce for ComposerPill {
 
 fn composer_focus_border_active(
     props: &ComposerPillProps,
-    has_send_handler: bool,
     voice_busy: bool,
     window: &Window,
     cx: &mut App,
 ) -> bool {
-    props.editor.read(cx).focus_handle(cx).is_focused(window)
-        && !props.sending
-        && !voice_busy
-        && has_send_handler
-        && props.send_disabled_reason.is_none()
+    props.editor.read(cx).focus_handle(cx).is_focused(window) && !props.sending && !voice_busy
 }
 
 #[cfg(test)]
@@ -1562,26 +1593,91 @@ mod tests {
             ..notice
         };
         assert!(recovery_action_is_visible(&busy));
+
+        let single_action = ComposerRecoveryNotice {
+            message: "Run status is unknown.".to_owned(),
+            action_label: String::new(),
+            actions: vec![ComposerRecoveryAction {
+                label: "Refresh".to_owned(),
+                listener: Rc::new(|_, _, _| {}),
+            }],
+            busy: false,
+        };
+        assert!(recovery_action_is_visible(&single_action));
     }
 
     #[test]
     fn model_focus_tracks_the_action_available_in_each_chip_state() {
         assert_eq!(
-            model_focus_target(ModelChipState::Ready, true, true, true),
+            model_focus_target(
+                ModelChipState::Ready,
+                ModelChipFocusActions {
+                    has_recovery_notice: false,
+                    model_picker_enabled: true,
+                    has_model_menu_handler: true,
+                    has_provider_settings_handler: true,
+                },
+            ),
             Some(ModelFocusTarget::Picker)
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Loading, true, true, true),
+            model_focus_target(
+                ModelChipState::Loading,
+                ModelChipFocusActions {
+                    has_recovery_notice: false,
+                    model_picker_enabled: true,
+                    has_model_menu_handler: true,
+                    has_provider_settings_handler: true,
+                },
+            ),
             None
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, true, true, true),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                ModelChipFocusActions {
+                    has_recovery_notice: false,
+                    model_picker_enabled: true,
+                    has_model_menu_handler: true,
+                    has_provider_settings_handler: true,
+                },
+            ),
             Some(ModelFocusTarget::ProviderSettings)
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, true, true, false),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                ModelChipFocusActions {
+                    has_recovery_notice: false,
+                    model_picker_enabled: true,
+                    has_model_menu_handler: true,
+                    has_provider_settings_handler: false,
+                },
+            ),
             None,
             "an unavailable Seat chip must not add a provider-settings stop"
+        );
+        assert_eq!(
+            effective_model_chip_state(ModelChipState::Unavailable, true),
+            ModelChipState::Ready,
+            "a recovery notice keeps the model picker actionable"
+        );
+        assert_eq!(
+            model_focus_target(
+                ModelChipState::Unavailable,
+                ModelChipFocusActions {
+                    has_recovery_notice: true,
+                    model_picker_enabled: false,
+                    has_model_menu_handler: false,
+                    has_provider_settings_handler: true,
+                },
+            ),
+            Some(ModelFocusTarget::ProviderSettings),
+            "provider settings remain focusable when no picker handler is available"
+        );
+        assert_eq!(
+            effective_model_chip_state(ModelChipState::Unavailable, false),
+            ModelChipState::Unavailable
         );
     }
 

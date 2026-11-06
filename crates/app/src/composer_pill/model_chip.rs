@@ -7,17 +7,17 @@ use gpui_component::{
 };
 
 use super::{
-    CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, ComposerPill, ModelChipState,
-    ModelFocusTarget, model_menu,
+    CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, ComposerPill,
+    ModelChipFocusActions, ModelChipState, ModelFocusTarget, model_menu,
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing};
 
-fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
-    Button::new(id.clone())
+fn model_trigger(id: String, label: &str, theme: &Theme, quiet: bool) -> Button {
+    let mut trigger = Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
-        .tooltip("Choose the model for this seat")
+        .tooltip("Change model")
         .icon(IconName::Cpu)
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
@@ -32,9 +32,17 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .border_1()
-        .border_color(theme.border)
+        .border_color(if quiet {
+            theme.border.opacity(0.)
+        } else {
+            theme.border
+        })
         .dropdown_caret(true)
-        .tab_stop(false)
+        .tab_stop(false);
+    if quiet {
+        trigger = trigger.hover(|style| style.border_color(theme.border));
+    }
+    trigger
 }
 
 fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoElement {
@@ -78,13 +86,7 @@ fn model_chip_label(state: ModelChipState, model: &str) -> String {
 struct ModelChipPresentation {
     label: String,
     can_open: bool,
-}
-
-#[derive(Clone, Copy)]
-struct ModelChipFocusActions {
-    model_picker_enabled: bool,
-    has_model_menu_handler: bool,
-    has_provider_settings_handler: bool,
+    quiet: bool,
 }
 
 fn restore_model_chip_focus(
@@ -96,12 +98,7 @@ fn restore_model_chip_focus(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let focus_target = super::model_focus_target(
-        state.get(),
-        actions.model_picker_enabled,
-        actions.has_model_menu_handler,
-        actions.has_provider_settings_handler,
-    );
+    let focus_target = super::model_focus_target(state.get(), actions);
     match focus_target {
         Some(ModelFocusTarget::Picker) => {
             return_focus.focus(window, cx);
@@ -117,11 +114,24 @@ fn restore_model_chip_focus(
 
 impl ComposerPill {
     fn model_chip_presentation(&self) -> ModelChipPresentation {
-        let state = self.props.model_chip_state;
-        self.props.focus_handles.model_chip_state.set(state);
+        let quiet = self.props.model_chip_state == ModelChipState::Unavailable
+            && self.props.recovery_notice.is_some();
+        let state = super::effective_model_chip_state(
+            self.props.model_chip_state,
+            self.props.recovery_notice.is_some(),
+        );
+        self.props
+            .focus_handles
+            .model_chip_state
+            .set(self.props.model_chip_state);
         ModelChipPresentation {
-            label: model_chip_label(state, &self.props.model),
+            label: if quiet {
+                self.props.model.clone()
+            } else {
+                model_chip_label(state, &self.props.model)
+            },
             can_open: self.model_menu_actionable(),
+            quiet,
         }
     }
 
@@ -155,6 +165,7 @@ impl ComposerPill {
             &id,
             &presentation.label,
             presentation.can_open,
+            presentation.quiet,
             window,
             theme,
         )
@@ -165,6 +176,7 @@ impl ComposerPill {
         id: &str,
         label: &str,
         can_open: bool,
+        quiet: bool,
         window: &Window,
         theme: &Theme,
     ) -> AnyElement {
@@ -174,11 +186,12 @@ impl ComposerPill {
         let handler = self.handlers.model_choice.clone();
         let open_handler = self.handlers.model_menu_open.clone();
         let focus = self.props.focus_handles.model.clone();
-        let trigger = model_trigger(id.to_owned(), label, theme);
+        let trigger = model_trigger(id.to_owned(), label, theme, quiet);
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
-        let focus_actions = ModelChipFocusActions {
+        let focus_actions = super::ModelChipFocusActions {
+            has_recovery_notice: self.props.recovery_notice.is_some(),
             model_picker_enabled: self.props.model_picker_enabled,
             has_model_menu_handler: self.handlers.model_menu_open.is_some(),
             has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),

@@ -341,15 +341,7 @@ impl Render for SeatTodoView {
                 cx.on_next_frame(window, |_, _, cx| cx.notify());
             });
         }
-        let mut panel = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .px(px(spacing::MD))
-            .py(px(spacing::XS))
-            .bg(self.theme.surface)
-            .border_b_1()
-            .border_color(self.theme.border);
+        let mut panel = div().w_full().flex().flex_col();
         panel = panel.child(self.render_header(cx));
         if self.expanded {
             panel = panel.child(self.render_expanded_plan(cx));
