@@ -2073,6 +2073,7 @@ fn render_compaction_summary_row(
             "Show compaction summary"
         })
         .xsmall()
+        .text_size(px(crate::theme::META_SIZE))
         .ghost()
         .toggled(expanded)
         .selected(expanded)
@@ -2121,24 +2122,15 @@ fn render_compaction_summary_row(
                 .py(px(crate::theme::spacing::SM))
                 .flex()
                 .flex_col()
-                .gap(px(crate::theme::spacing::XS))
-                .child(
-                    div()
-                        .text_size(px(crate::theme::META_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child("Summary"),
-                )
                 .child(
                     div()
                         .id(summary_content_id)
                         .w_full()
                         .max_h(px(crate::theme::BODY_SIZE * 12.0))
                         .overflow_y_scrollbar()
-                        .child(render_message_content(
+                        .child(render_compaction_summary_content(
                             key,
                             &summary,
-                            "Summary",
                             render_context,
                         )),
                 ),
@@ -3489,6 +3481,121 @@ fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<
     Some(display_text.to_owned())
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum CompactionSummaryPart {
+    Heading(&'static str),
+    Body(String),
+    ListItem(String),
+}
+
+fn compaction_summary_heading(line: &str) -> Option<&'static str> {
+    match line {
+        "Objective" => Some("Objective"),
+        "Decisions" => Some("Decisions"),
+        "Done" => Some("Done"),
+        "In progress" => Some("In progress"),
+        "Blockers" => Some("Blockers"),
+        "Next steps" => Some("Next steps"),
+        "Relevant files" => Some("Relevant files"),
+        _ => None,
+    }
+}
+
+fn push_compaction_summary_body(parts: &mut Vec<CompactionSummaryPart>, lines: &mut Vec<String>) {
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    if !lines.is_empty() {
+        parts.push(CompactionSummaryPart::Body(lines.join("\n")));
+        lines.clear();
+    }
+}
+
+fn compaction_summary_parts(summary: &str) -> Option<Vec<CompactionSummaryPart>> {
+    if transcript_segments(summary)
+        .iter()
+        .any(|segment| matches!(segment, TranscriptSegment::Code(_)))
+        || !summary
+            .lines()
+            .any(|line| compaction_summary_heading(line.trim()).is_some())
+    {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    let mut body_lines = Vec::new();
+    let mut after_heading = false;
+    for line in summary.lines() {
+        if let Some(heading) = compaction_summary_heading(line.trim()) {
+            push_compaction_summary_body(&mut parts, &mut body_lines);
+            parts.push(CompactionSummaryPart::Heading(heading));
+            after_heading = true;
+            continue;
+        }
+
+        if after_heading && line.trim().is_empty() {
+            continue;
+        }
+        after_heading = false;
+
+        if let Some(item) = line.trim_start().strip_prefix("- ") {
+            push_compaction_summary_body(&mut parts, &mut body_lines);
+            parts.push(CompactionSummaryPart::ListItem(item.to_owned()));
+        } else {
+            body_lines.push(line.to_owned());
+        }
+    }
+    push_compaction_summary_body(&mut parts, &mut body_lines);
+
+    Some(parts)
+}
+
+fn render_compaction_summary_content(
+    key: TranscriptMessageKey,
+    summary: &str,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let Some(parts) = compaction_summary_parts(summary) else {
+        return render_message_content(key, summary, "Summary", render_context);
+    };
+
+    let theme = render_context.theme;
+    let mut content = div().w_full().flex().flex_col();
+    for part in parts {
+        content = match part {
+            CompactionSummaryPart::Heading(label) => content.child(
+                div()
+                    .w_full()
+                    .mt(px(crate::theme::spacing::SM))
+                    .mb(px(crate::theme::spacing::XXS))
+                    .text_size(px(crate::theme::LABEL_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(label),
+            ),
+            CompactionSummaryPart::Body(text) => content.child(
+                div()
+                    .w_full()
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            ),
+            CompactionSummaryPart::ListItem(text) => content.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(crate::theme::spacing::XXS))
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(div().child("-"))
+                    .child(div().min_w_0().flex_1().child(text)),
+            ),
+        };
+    }
+    content
+}
+
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
     if role == Role::Assistant
         && let Some(name) = text.strip_prefix("Tool call: ")
@@ -3773,6 +3880,43 @@ pub(crate) mod tests {
                 assert_eq!(message_text(&summary), stored_text);
             }
         }
+    }
+
+    #[test]
+    fn compaction_summary_styles_only_known_standalone_sections() {
+        let summary = "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\nAdditional note\nNext steps:\nContinue";
+        assert_eq!(
+            super::compaction_summary_parts(summary),
+            Some(vec![
+                super::CompactionSummaryPart::Heading("Objective"),
+                super::CompactionSummaryPart::Body("Keep the current task.".to_owned()),
+                super::CompactionSummaryPart::Heading("Decisions"),
+                super::CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
+                super::CompactionSummaryPart::Body(
+                    "Additional note\nNext steps:\nContinue".to_owned()
+                ),
+            ])
+        );
+
+        for label in [
+            "Objective",
+            "Decisions",
+            "Done",
+            "In progress",
+            "Blockers",
+            "Next steps",
+            "Relevant files",
+        ] {
+            assert!(super::compaction_summary_parts(&format!("{label}\nContent")).is_some());
+        }
+        assert_eq!(
+            super::compaction_summary_parts("Objective: Keep the current task."),
+            None
+        );
+        assert_eq!(
+            super::compaction_summary_parts("Ordinary summary text\n- a body item"),
+            None
+        );
     }
 
     #[test]
