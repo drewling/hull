@@ -2215,7 +2215,7 @@ fn render_compaction_summary_note(
             })
             .on_scroll_wheel(move |event, window, cx| {
                 let delta = event.delta.pixel_delta(window.line_height());
-                let wheel_delta = if delta.y != px(0.) { delta.y } else { delta.x };
+                let wheel_delta = if delta.y == px(0.) { delta.x } else { delta.y };
                 let (summary_offset, remainder) = compaction_summary_scroll_handoff(
                     wheel_scroll.offset().y,
                     wheel_scroll.max_offset().y,
