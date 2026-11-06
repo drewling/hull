@@ -12,4 +12,4 @@ On 2026-11-02, the assigned permanent path `.worktrees/lint-and-panics` was abse
 
 ## Open gaps
 
-All SPEC proof boxes remain open. The broader inventory and acceptance are incomplete. Do not reorganize speculatively or create a parallel documentation checklist.
+The broader inventory remains incomplete. The SPEC dropped the separate repository-process proof boxes. Fix concrete friction in existing work without adding a parallel documentation checklist.
