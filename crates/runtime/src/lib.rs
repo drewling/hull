@@ -2583,7 +2583,8 @@ impl Runtime {
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some((item, evidence)) = source_work_item
-                && let Err(error) = generation_finalization::complete_source_work(
+            {
+                match generation_finalization::complete_source_work(
                     self,
                     project,
                     context.task,
@@ -2592,8 +2593,27 @@ impl Runtime {
                     evidence,
                 )
                 .await
-            {
-                finalization_error.get_or_insert(error);
+                {
+                    Ok(()) => {
+                        if let Some((_, route, _)) = candidate_routes.first()
+                            && let Err(error) =
+                                generation_finalization::queue_worker_reply_for_lead(
+                                    self,
+                                    project,
+                                    owner,
+                                    route.id.clone(),
+                                    route_source.clone(),
+                                    final_text.clone(),
+                                )
+                                .await
+                        {
+                            tracing::warn!(%project, %owner, %error, "could not prepare completed helper reply for Lead");
+                        }
+                    }
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                }
             }
             heartbeat.stop().await;
             let release_holder = holder_for_lease;

@@ -1,8 +1,12 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, TaskId,
+    ArtifactRef, AttemptId, AttemptState, CommandId, ContentBlock, HeldDeliveryId, Message,
+    MessageId, OwnerFence, ProjectId, QueueItemId, Role, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, ViewAvailability,
 };
+use hull_providers::RouteId;
 use hull_store::QueueItemState;
+use std::{future::Future, pin::Pin};
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
@@ -185,4 +189,98 @@ pub(super) async fn complete_source_work(
         )
         .await?;
     Ok(())
+}
+
+pub(super) async fn queue_worker_reply_for_lead(
+    runtime: &Runtime,
+    project: ProjectId,
+    worker: SeatId,
+    route: RouteId,
+    route_source: SourceRevision,
+    reply: String,
+) -> Result<(), RuntimeError> {
+    if reply.trim().is_empty() {
+        return Ok(());
+    }
+
+    let designation = runtime.project_lead_designation(project).await?;
+    let Some(lead) = designation.seat else {
+        return Ok(());
+    };
+    if lead == worker {
+        return Ok(());
+    }
+
+    let snapshot = runtime.seat_view_snapshot(project, 500).await?;
+    if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+        return Ok(());
+    }
+    let Some(lead_view) = snapshot.seats.iter().find(|seat| seat.seat == lead) else {
+        return Ok(());
+    };
+    let (ViewAvailability::Available(generation), ViewAvailability::Available(control_revision)) =
+        (&lead_view.generation, &lead_view.delivery.control_revision)
+    else {
+        return Ok(());
+    };
+    let worker_name = snapshot
+        .seats
+        .iter()
+        .find(|seat| seat.seat == worker)
+        .map_or("Helper", |seat| seat.display_name.as_str());
+    let task = TaskId::new();
+    runtime
+        .submit(crate::RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: format!("Review reply from {worker_name}"),
+            queue_item: QueueItemId::new(),
+            owner: lead,
+        })
+        .await?;
+    let scope = Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?;
+    let input = crate::DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        delivery: HeldDeliveryId::new(),
+        project,
+        seat: lead,
+        expected_generation: *generation,
+        expected_control_revision: *control_revision,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: format!("Reply from {worker_name}:\n\n{reply}"),
+            }],
+        ),
+        execution: crate::SeatMessageExecution {
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope,
+            route,
+            route_source,
+            max_output_tokens: None,
+        },
+    };
+    let runtime = runtime.clone();
+    tokio::spawn(deliver_worker_reply(runtime, input, project, lead));
+    Ok(())
+}
+
+fn deliver_worker_reply(
+    runtime: Runtime,
+    input: crate::DeliverSeatMessageInput,
+    project: ProjectId,
+    lead: SeatId,
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    Box::pin(async move {
+        if let Err(error) = runtime
+            .deliver_seat_message_with_seat_model_selection(input)
+            .await
+        {
+            tracing::warn!(%project, %lead, %error, "could not deliver completed helper reply to Lead");
+        }
+    })
 }

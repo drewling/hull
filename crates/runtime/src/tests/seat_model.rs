@@ -1,6 +1,90 @@
 use super::*;
 
 #[tokio::test]
+async fn completed_worker_reply_is_held_for_the_designated_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, worker).await;
+    let designation = runtime.ensure_default_project_lead(project).await.unwrap();
+    let lead = designation.designation.seat.unwrap();
+    runtime
+        .store_call(move |store| {
+            store.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                lead,
+                None,
+                0,
+                hull_core::DeliveryPolicy::Paused,
+            )
+        })
+        .await
+        .unwrap();
+
+    let route = RouteId::from("scripted-route");
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"helper reply route"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            route_source: Some(route_source.clone()),
+            configured_routes: vec![route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    crate::generation_finalization::queue_worker_reply_for_lead(
+        &runtime,
+        project,
+        worker,
+        route,
+        route_source,
+        "The requested work is complete.".into(),
+    )
+    .await
+    .unwrap();
+
+    let record = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let page = runtime
+                .held_delivery_page(project, lead, None, 10)
+                .await
+                .unwrap();
+            if let Some(record) = page.records.into_iter().next() {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Lead receives a held reply");
+    assert_eq!(record.seat, lead);
+    let artifact = root
+        .path()
+        .join("artifacts")
+        .join(record.payload.path.as_str());
+    let message: Message = serde_json::from_slice(&std::fs::read(artifact).unwrap()).unwrap();
+    assert_eq!(message.role(), Role::User);
+    assert!(matches!(
+        message.content(),
+        [ContentBlock::Text { text }]
+            if text == "Reply from fixture seat:\n\nThe requested work is complete."
+    ));
+}
+
+#[tokio::test]
 async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
