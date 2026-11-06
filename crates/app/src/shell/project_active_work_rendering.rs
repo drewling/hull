@@ -80,12 +80,13 @@ fn project_home_active_work_row(
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
-    let running = running_seats_label(
-        &item.observed_active_seat_ids,
-        &item.observed_active_seat_ids_coverage,
-        &item.recorded_running_seat_ids,
-        &item.recorded_running_seat_ids_coverage,
-    );
+    let running = running_seats_label(item, |seat_id| match &model.seats {
+        ProjectHomeSection::Ready(seats) => seats
+            .iter()
+            .find(|seat| seat.view.seat == seat_id)
+            .map(|seat| seat.view.display_name.clone()),
+        ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+    });
     let meta = active_work_meta(&scope, &pending, &running);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
@@ -160,18 +161,13 @@ fn project_home_active_work_row(
         )
 }
 
-/// Line 2 of an Active work row. Segments with nothing to say are dropped, so an unknown scope
-/// or an empty count never shows as filler text.
+/// Line 2 of an Active work row. Segments with nothing to say are dropped, so unknown scope or
+/// missing assigned-seat names never show as filler text.
 fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
-    const EMPTY: [&str; 4] = [
-        "Scope unknown",
-        "Scope unavailable",
-        "Nothing queued",
-        "No recorded running seats",
-    ];
+    const EMPTY: [&str; 3] = ["Scope unknown", "Scope unavailable", "Nothing queued"];
     [scope, pending, running]
         .into_iter()
-        .filter(|segment| !EMPTY.contains(segment))
+        .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -324,53 +320,50 @@ fn pending_obligations_label(
 }
 
 fn running_seats_label(
-    observed: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
-    observed_coverage: &hull_core::ViewAvailability<()>,
-    recorded: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
-    recorded_coverage: &hull_core::ViewAvailability<()>,
+    item: &hull_runtime::ProjectActiveWorkItem,
+    mut seat_name: impl FnMut(hull_core::SeatId) -> Option<String>,
 ) -> String {
-    if let hull_core::ViewAvailability::Available(seats) = observed
-        && !seats.is_empty()
-    {
-        let plural = if seats.len() == 1 { "seat" } else { "seats" };
-        return if matches!(
-            observed_coverage,
-            hull_core::ViewAvailability::Available(())
-        ) {
-            format!("{} locally active {plural}", seats.len())
-        } else {
-            format!("at least {} locally active {plural}", seats.len())
-        };
-    }
-    if let hull_core::ViewAvailability::Available(records) = recorded
-        && !records.is_empty()
-    {
-        let plural = if records.len() == 1 { "seat" } else { "seats" };
-        return if matches!(
-            recorded_coverage,
-            hull_core::ViewAvailability::Available(())
-        ) {
-            format!("{} {plural} recorded as running", records.len())
-        } else {
-            format!("at least {} {plural} recorded as running", records.len())
-        };
+    let assigned_seats = match &item.observed_active_seat_ids {
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats,
+        _ => match &item.recorded_running_seat_ids {
+            hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats,
+            _ => return String::new(),
+        },
+    };
+
+    let mut seen_seats = Vec::new();
+    let mut names = Vec::new();
+    for seat_id in assigned_seats {
+        if seen_seats.contains(seat_id) {
+            continue;
+        }
+        seen_seats.push(*seat_id);
+        if let Some(name) = seat_name(*seat_id) {
+            let name = name.trim();
+            if !name.is_empty() {
+                names.push(name.to_owned());
+            }
+        }
     }
 
-    match recorded_coverage {
-        hull_core::ViewAvailability::Available(()) => match recorded {
-            hull_core::ViewAvailability::Available(_) => "No recorded running seats".to_owned(),
-            hull_core::ViewAvailability::Unknown => "Recorded run status unknown".to_owned(),
-            hull_core::ViewAvailability::Unavailable => {
-                "Recorded run status unavailable".to_owned()
-            }
-            hull_core::ViewAvailability::Unsupported => {
-                "Recorded run status not supported".to_owned()
-            }
-        },
-        hull_core::ViewAvailability::Unknown => "Recorded run status unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Recorded run status unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Recorded run status not supported".to_owned(),
+    let mut name_counts = std::collections::HashMap::new();
+    for name in &names {
+        *name_counts.entry(name.clone()).or_insert(0_usize) += 1;
     }
+    let mut name_indexes = std::collections::HashMap::new();
+    names
+        .into_iter()
+        .map(|name| {
+            if name_counts.get(&name).is_some_and(|count| *count > 1) {
+                let index = name_indexes.entry(name.clone()).or_insert(0_usize);
+                *index += 1;
+                format!("{name} {}", *index)
+            } else {
+                name
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -387,21 +380,10 @@ mod tests {
     #[test]
     fn active_work_meta_drops_segments_with_nothing_to_say() {
         assert_eq!(
-            active_work_meta(
-                "Scope unavailable",
-                "1 queued request",
-                "No recorded running seats"
-            ),
+            active_work_meta("Scope unavailable", "1 queued request", ""),
             "1 queued request"
         );
-        assert_eq!(
-            active_work_meta(
-                "Scope unknown",
-                "Nothing queued",
-                "No recorded running seats"
-            ),
-            ""
-        );
+        assert_eq!(active_work_meta("Scope unknown", "Nothing queued", ""), "");
     }
 
     use crate::shell::runtime_data::ProjectRecoveryIssue;
@@ -452,8 +434,9 @@ mod tests {
             active_work_status_label(&admitted, admitted_issue, true),
             "Running locally"
         );
+        let recorded_seat = SeatId::new();
         let recorded_only = hull_runtime::ProjectActiveWorkItem {
-            recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+            recorded_running_seat_ids: ViewAvailability::Available(vec![recorded_seat]),
             observed_active_seat_ids: ViewAvailability::Unknown,
             ..pending_item(ViewAvailability::Unknown)
         };
@@ -467,18 +450,15 @@ mod tests {
         );
         assert_eq!(active_work_status_label(&pending, None, false), "Pending");
         assert_eq!(
-            running_seats_label(
-                &ViewAvailability::Unknown,
-                &ViewAvailability::Unknown,
-                &ViewAvailability::Available(vec![SeatId::new()]),
-                &ViewAvailability::Available(()),
-            ),
-            "1 seat recorded as running"
+            running_seats_label(&recorded_only, |seat_id| {
+                (seat_id == recorded_seat).then(|| "Builder".to_owned())
+            }),
+            "Builder"
         );
     }
 
     #[test]
-    fn unknown_recorded_coverage_never_claims_no_running_seats() {
+    fn missing_assigned_seats_add_no_active_work_metadata() {
         let item = hull_runtime::ProjectActiveWorkItem {
             observed_active_seat_ids: ViewAvailability::Available(Vec::new()),
             observed_active_seat_ids_coverage: ViewAvailability::Available(()),
@@ -488,13 +468,34 @@ mod tests {
         };
 
         assert_eq!(
-            running_seats_label(
-                &item.observed_active_seat_ids,
-                &item.observed_active_seat_ids_coverage,
-                &item.recorded_running_seat_ids,
-                &item.recorded_running_seat_ids_coverage,
+            active_work_meta(
+                "Scope unknown",
+                "Nothing queued",
+                &running_seats_label(&item, |_| None)
             ),
-            "Recorded run status unknown"
+            ""
+        );
+    }
+
+    #[test]
+    fn assigned_seat_names_are_deduplicated_and_disambiguated() {
+        let first = SeatId::new();
+        let second = SeatId::new();
+        let recorded_only = SeatId::new();
+        let item = hull_runtime::ProjectActiveWorkItem {
+            recorded_running_seat_ids: ViewAvailability::Available(vec![recorded_only]),
+            ..pending_item(ViewAvailability::Available(vec![first, first, second]))
+        };
+
+        assert_eq!(
+            running_seats_label(&item, |seat_id| {
+                if seat_id == first || seat_id == second {
+                    Some("Builder".to_owned())
+                } else {
+                    Some("Not assigned".to_owned())
+                }
+            }),
+            "Builder 1, Builder 2"
         );
     }
 
@@ -529,24 +530,22 @@ mod tests {
             "1 queued request"
         );
         assert_eq!(
-            running_seats_label(
-                &item.observed_active_seat_ids,
-                &item.observed_active_seat_ids_coverage,
-                &item.recorded_running_seat_ids,
-                &item.recorded_running_seat_ids_coverage,
-            ),
-            "1 locally active seat"
+            running_seats_label(&item, |seat_id| {
+                (seat_id == seat).then(|| "Builder".to_owned())
+            }),
+            "Builder"
         );
     }
 
     #[test]
     fn known_local_activity_survives_unknown_other_seats() {
+        let seat = SeatId::new();
         let item = hull_runtime::ProjectActiveWorkItem {
-            observed_active_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+            observed_active_seat_ids: ViewAvailability::Available(vec![seat]),
             observed_active_seat_ids_coverage: ViewAvailability::Unknown,
-            recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+            recorded_running_seat_ids: ViewAvailability::Available(vec![seat]),
             recorded_running_seat_ids_coverage: ViewAvailability::Unknown,
-            ..pending_item(ViewAvailability::Available(vec![SeatId::new()]))
+            ..pending_item(ViewAvailability::Available(vec![seat]))
         };
 
         assert_eq!(
@@ -554,13 +553,10 @@ mod tests {
             "Running locally"
         );
         assert_eq!(
-            running_seats_label(
-                &item.observed_active_seat_ids,
-                &item.observed_active_seat_ids_coverage,
-                &item.recorded_running_seat_ids,
-                &item.recorded_running_seat_ids_coverage,
-            ),
-            "at least 1 locally active seat"
+            running_seats_label(&item, |seat_id| {
+                (seat_id == seat).then(|| "Builder".to_owned())
+            }),
+            "Builder"
         );
     }
 }
