@@ -52,7 +52,7 @@ impl Render for ModelMenuHarness {
             .flex()
             .flex_col()
             .child(chip)
-            .children(pill.status_messages(window, &theme))
+            .children(pill.status_messages(window, &theme, cx.reduce_motion()))
     }
 }
 

@@ -83,6 +83,15 @@ impl VoiceHost for NewWorkComposer {
 impl NewWorkComposer {
     pub(super) fn voice_control_presentation(&self) -> (VoiceControlState, Option<String>) {
         let holding = self.voice.hold_holding();
+        if let VoiceState::Recording { started, .. } = self.voice.state {
+            return (
+                VoiceControlState::Recording,
+                Some(format!(
+                    "Recording {}",
+                    crate::voice_controls::format_recording_elapsed(started.elapsed())
+                )),
+            );
+        }
         if let Some(live) = self.voice.state.live_presentation(holding) {
             return live;
         }

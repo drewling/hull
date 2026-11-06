@@ -345,7 +345,10 @@ impl AppShell {
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
         #[cfg(feature = "offscreen-capture")]
-        let capture_new_work_recording = if capture_mode
+        let capture_new_work_recording = if launch
+            .fixture
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
             && crate::voice_controls::capture_fixture_state()
                 == Some(crate::voice_controls::VoiceControlState::Recording)
         {
