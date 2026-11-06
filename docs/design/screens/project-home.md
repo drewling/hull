@@ -13,6 +13,7 @@ Words for a person, never the scheduler's. Say what is happening to their work a
 | "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work starts again shortly." |
 | "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
 | "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
+| "Could not finish recovery. Try again." | "Couldn't get this project ready. Try again." |
 | "Seat activity is recorded. Live status is unconfirmed." | "Live status is unconfirmed." (once, per the header rule) |
 | "1 seat recorded as running" | the seat name, per Seat identity |
 
@@ -38,7 +39,7 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 - A row never repeats a phrase. If scope is unavailable, unknown or unsupported, drop the scope segment and show nothing in its place. Only show "Scope unavailable" once, in the Active work section header as a muted note ("Some scopes unavailable"), when at least one row lacks it.
 - Drop a segment with nothing to say: no "No pending questions", no "No running seats". Show "1 question", "2 questions" and the seat names only when present.
 - Seat names in line 2 are de-duplicated by seat. One chip per seat, never "Builder, Builder". Two seats with the same role show the task or a number: "Builder 1, Builder 2".
-- **Seat identity.** Line 2 names the seat that holds the work by its seat name ("Builder"), from the task assignment, so a person can tell who is on it without opening anything. When status is only recorded, not confirmed, the name stays and the status word on the right carries the caveat ("Recorded as running"). No assignment recorded: drop the segment. A count like "1 seat recorded as running" never stands in for a name.
+- **Seat identity.** Line 2 names the seat that holds the work by its seat name ("Builder"), from the task assignment, so a person can tell who is on it without opening anything. When status is only recorded, not confirmed, the name stays and the status word on the right carries the caveat ("Running (last seen {age} ago)", see Wording). No assignment recorded: drop the segment. A count like "1 seat recorded as running" never stands in for a name.
 - A row with no meta segments is a single-line row. No empty line 2.
 
 ### Opening a row
