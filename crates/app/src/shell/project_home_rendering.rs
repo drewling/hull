@@ -229,7 +229,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         .flex_wrap()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted);
-    let mut live_status = None;
+    let mut live_status_note = None;
     if let Some(model) = model {
         match &model.metadata {
             ProjectHomeSection::Ready(_) => match model.project_root() {
@@ -280,7 +280,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             .iter()
                             .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown);
                 if status_unconfirmed {
-                    live_status = Some(
+                    live_status_note = Some(
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
@@ -295,7 +295,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             _ => (working, idle),
                         }
                     });
-                    live_status = Some(seat_state_summary(working, idle, theme).into_any_element());
+                    properties = properties.child(seat_state_summary(working, idle, theme));
                 }
             }
             ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
@@ -319,7 +319,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         .w_full()
         .gap(px(spacing::XXS))
         .child(properties)
-        .when_some(live_status, |content, status| content.child(status))
+        .when_some(live_status_note, |content, note| content.child(note))
 }
 
 fn project_home_header(
