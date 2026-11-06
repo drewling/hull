@@ -26,6 +26,7 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with live reversible changes and no seat-count or seat spend cap. |
 | 05 | [The operator](slices/05-operator/SPEC.md) | One operator staffs and repairs the team and restarts the app through the existing lifecycle, with one Store host at a time. |
 | 06 | [Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md) | Large and long-running work continues without arbitrary ceilings or silent omissions, retaining disclosed resource/protocol bounds. |
+| 07 | [Repository and team friction](slices/07-repository-and-team-friction/SPEC.md) | Fix evidenced discoverability, guidance and coordination friction without disrupting active work. |
 
 Follow [V1's current priorities](../hull-v1/PROGRESS.md#now) and [V2's current state](PROGRESS.md#current-state) for the work order and authorized nonoverlapping work. This is queued implementation, not a spec-only end state. Each slice's PROGRESS lists its next steps; mission YAML leaves slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
 
@@ -42,4 +43,4 @@ A second agent engine, general plugins, browser automation, mandatory service in
 
 ## Done means
 
-All seven slice proof contracts, including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
+The seven product slice proof contracts, 01 through 06 including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. Slice 07 fixes concrete friction without a separate proof gate. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
