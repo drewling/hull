@@ -36,7 +36,7 @@ use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
 use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::{ProjectListItem, SeatModelRouteStatus, SeatModelUnavailableReason};
+use hull_runtime::{ProjectListItem, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{
@@ -56,14 +56,7 @@ const MAX_TITLE_CHARS: usize = 96;
 const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
 
 fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
-    let reason = picker
-        .selection
-        .as_ref()
-        .and_then(|selection| match &selection.current_route {
-            SeatModelRouteStatus::Unavailable { reason } => Some(*reason),
-            SeatModelRouteStatus::Configured { .. } => None,
-        });
-    unavailable_model_reason(reason).to_owned()
+    unavailable_model_reason(picker.unavailable_reason()).to_owned()
 }
 
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
