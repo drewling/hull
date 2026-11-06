@@ -9,6 +9,21 @@ User job: "Watch a seat and talk to it." The seat view is one chat with the seat
 3. **Chat.** Centred column, max 720 px, 24 px side padding, so the gutter splits evenly on both sides. Message blocks (shared pattern). User messages are right-aligned bubbles that hug their text, up to about 80% of the column, same treatment as the Hull chat. Assistant text is plain, left aligned and unboxed. No rules between them and `spacing::LG` (24 px) between turns, measured from the bottom of one turn's visible content (bubble edge or last text line) to the top of the next. Hover Copy overlays the message corner and reserves no height, and paragraphs inside one assistant message are `spacing::SM` apart, not turn-spaced. At 900 px wide the visible gap between a bubble and the next reply should read about 24 px, not 48. Commands the seat runs and their output are tool rows in the chat, collapsed to one line and expanded on click (mono, scrolls inside the row past 12 lines). "Follow latest" floats above the composer only when scrolled up. **Message Copy.** Each message has a muted Copy icon at the right of its row, hidden until the row is hovered or the icon has keyboard focus, tooltip "Copy". Tab reaches it, so it is never pointer-only. Tool rows copy the full tool response and say so in the tooltip.
 4. **Composer**, pinned to the bottom of the chat column, same width. One surface: the outer card is the only bordered box, and the text input inside it has no border or fill of its own (focus shows as a ring on the card). Recovery notices (sign in, Refresh) are one line above the card, one action first, never two sign-in buttons beside a wrapped notice plus a second warning inside the card. While provider sign-in is the primary action, the model chip recedes: it stays a working chip but goes quiet: `text_muted` label of the saved model (or "No model"), no border at rest, no warning icon, no amber, because the sign-in action above the card already says what is wrong. It still opens the model menu on click, Enter or Space, is a Tab stop with the normal focus ring, shows the outline on hover and focus, and has a tooltip "Change model". Signing in must never block switching the seat to another configured provider or model. It returns to the normal outline chip once a provider is signed in. Reuse `ComposerPill` (the New work composer) with the seat fixed, so there is one composer in the app. Placeholder while observing: "Message Builder". Enter sends, Shift-Enter adds a line. Attach and drop controls remain hidden until that Runtime route supports them; see the [composer attachment target](hull.md#attachments-and-file-drop).
 
+## Status chip
+
+The header chip label is one word. Its tooltip and accessible name say the same sentence, so keyboard and screen reader users get the reason too. The chip is a Tab stop only when it has a tooltip worth reading (all states below do).
+
+| Label | Tooltip and accessible name | Colour |
+|---|---|---|
+| Running | "This seat is working." | running |
+| Waiting | "This seat is waiting for something." | waiting |
+| Idle | "This seat is idle." | muted |
+| Failed | "This seat's latest run failed." | `status_error` |
+| Stale | "This seat hasn't checked in recently." | waiting |
+| Unknown | "Hull can't tell what this seat is doing right now." | muted |
+
+There is no "Human" or "You have control" state: take-control was removed (Tayo, 2026-11-06). If the runtime still reports it, show the seat as Idle or Running by its run state and never claim the user has control.
+
 There is no footer and no tab bar.
 
 ## Messaging a seat
