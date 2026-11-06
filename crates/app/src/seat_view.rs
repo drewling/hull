@@ -1224,7 +1224,7 @@ mod tests {
             .block_on(runtime.submit(RuntimeCommand::CreateProject {
                 command_id: CommandId::new(),
                 project,
-                name: "Control proof".into(),
+                name: "Seat chat".into(),
                 root: Some(directory.path().to_owned()),
             }))
             .unwrap();
@@ -1298,7 +1298,7 @@ mod tests {
             runtime.clone(),
             tokio_runtime.handle().clone(),
             project,
-            "Control proof",
+            "Active seat run",
         );
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
@@ -1323,7 +1323,7 @@ mod tests {
                     revision: 1,
                     items: vec![hull_core::TodoItem {
                         id: hull_core::TodoItemId::new(),
-                        title: "Verify handback".into(),
+                        title: "Review current task".into(),
                         status: hull_core::TodoStatus::Pending,
                         blocked_reason: None,
                     }],
