@@ -11,7 +11,6 @@ use projection::BriefingProjection;
 use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
-const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
 const MAX_BRIEFING_EVIDENCE: usize = 32;
 const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
 
@@ -44,7 +43,7 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
-    /// Reads a bounded event-derived briefing for the caller-authorized projects.
+    /// Reads an event-derived briefing for the caller-authorized projects.
     ///
     /// Evidence values identify durable references linked to the represented work or decision.
     /// They do not prove that the referenced file is still available or unchanged. Artifact
@@ -55,7 +54,7 @@ impl Store {
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The owned query input defines the authorization and cursor boundary for one bounded briefing page."
+        reason = "The owned query input defines the authorization and cursor boundary for one briefing page."
     )]
     pub fn briefing_page(&self, input: BriefingPageInput) -> Result<BriefingPage, StoreError> {
         if input.actor != Actor::User {
@@ -67,9 +66,6 @@ impl Store {
         let mut projects = input.authorized_projects;
         projects.sort_unstable();
         projects.dedup();
-        if projects.is_empty() || projects.len() > MAX_AUTHORIZED_PROJECTS {
-            return Err(StoreError::LimitExceeded);
-        }
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;

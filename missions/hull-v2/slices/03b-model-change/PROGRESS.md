@@ -2,9 +2,11 @@
 
 ## Current state
 
-Runtime and Store persist current/pending routes and apply selections at the next admission boundary. The App picker uses the shared facade, distinguishes local saved-session state from provider access, and has light/dark persistence evidence. Restart and race regressions cover exact saved-route recovery. Local UI evidence does not prove a model call used the selected route.
+Runtime and Store persist current/pending routes and apply selections at the next admission boundary. The App picker uses the shared facade, distinguishes local saved-session state from provider access, and has light/dark persistence evidence. Restart and race regressions cover exact saved-route recovery. The 6 Nov real App smoke below shows a response after selecting Luna; it does not establish both turns' usage attribution.
 
 Store now exposes `fail_pending_seat_model_change`: it CAS-checks the exact pending target and revision, retains it as failed provenance, preserves the current route, and receipt-replays a distinct failure command. Release no longer promotes a pending route before Runtime validates it; the next validated admission applies it atomically, while a failed pending target remains unapplied. Runtime integration remains in progress. The PR review fix and its checks are pending.
+
+Real App smoke (6 Nov 2026, shared dev `hull-app` `c41db6c4`, normal data directory, disposable project): after a prior Haiku reply, the Lead's picker was changed to `gpt-6-luna` and one `hi` was sent. During the turn, the App showed `openai-siwc / gpt-6-luna` and marked List Seats and List Missions done. It returned “Hi! What can I help you with?” and the Lead became idle. No Keychain prompt appeared. This demonstrates a response after selecting Luna, but the UI did not show effective effort or usage attribution. It does not prove an in-flight old-route turn finishing across a model change, nor the other Slice 03b proof requirements.
 
 App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-20261104-2242`): `picker-luna-selected.png` showed `gpt-6-luna` saved for the next turn, and `prompt-ready.png` showed `hi`. `after-luna-run.png` showed Failed with `hi` still in the composer. The stored attempt was run `01a1a8bb-3eba-7141-bbff-eda34d96f0d1`, attempt `01a1a8bb-3eba-7141-bbff-edaa30b9c925`, route `openai-main / gpt-6-luna`, status `Unknown`, terminal reason `failed`, tokens null. This proves route selection and a failed attempt only. The scratch App log contained one redacted `authentication` failure-class event and Hull's generic "could not verify the provider sign-in" message. This supports an authentication-category failure, but does not distinguish missing or rejected local sign-in from upstream auth rejection. Raw source/error text is intentionally excluded. The run does not prove a successful answer, ProviderReported usage, or an admitted old-route turn finishing after the picker change. No SPEC box is ticked.
 
@@ -14,7 +16,7 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 - [x] Saved-route wake review ([core-impl-3]): explicit seat route dispatch succeeds with no host default and no route/source forwarded by the wake caller. Verified by `cargo fmt --check` and `cargo test -p hull-runtime --lib tests::wake_scheduling::wake_uses_saved_seat_route_without_host_default_or_forwarded_route` (1 passed).
 - Finish the independent integrated review and remaining picker/wake checks; the saved-route/no-default wake case above is covered.
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
-- Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The approved scratch/auth setup produced a failed attempt only. Do not claim real-model acceptance until successful proof; do not use owner credentials.
+- Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The 6 Nov smoke produced a response after selecting Luna, but does not establish the full route-change and usage proof.
 - All SPEC proof boxes remain open.
 
 ## Spec sections for UI proof (design-designer, 6 Nov 2026)

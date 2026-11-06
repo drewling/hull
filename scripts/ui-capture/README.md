@@ -69,12 +69,12 @@ Use `--capture-fixture` only for an intentional visual fixture. The data directo
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
-For typed review-link rows, URL confirmation, and local target activation, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
+For typed review-link rows, URL confirmation, and local target activation, seed a fresh Runtime-backed project. The dev-build workflow refreshes `capture_seed` at `$HOME/.hull-target-dev/debug/examples/capture_seed`; use that shared binary instead of `cargo run`, which would build into the current worktree's default target. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
 
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 REVIEW_LINK_DATA=$(mktemp -d "$SCRATCH_ROOT/inbox-review-links.XXXXXX")
-cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
+"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" --review-links-fixture "$REVIEW_LINK_DATA"
 HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/inbox-review-links" light 1280x900 scripts/ui-capture/inbox-proposal-selected.scn -- --data-dir "$REVIEW_LINK_DATA" --capture-decision "<decision-uuid-from-seed-output>"
 ```
 
@@ -86,7 +86,7 @@ For a Runtime-backed project sidebar capture with two pods, assigned and unassig
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 SIDEBAR_DATA="$SCRATCH_ROOT/sidebar-runtime"
 mkdir -p "$SIDEBAR_DATA"
-cargo run -p hull-runtime --example capture_seed -- --sidebar-fixture "$SIDEBAR_DATA"
+"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" --sidebar-fixture "$SIDEBAR_DATA"
 cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
@@ -102,7 +102,7 @@ For the revoked default-lead recovery state, seed a separate scratch project wit
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 LEAD_DATA="$SCRATCH_ROOT/revoked-lead-runtime"
 mkdir -p "$LEAD_DATA"
-cargo run -p hull-runtime --example capture_seed -- --revoked-lead-fixture "$LEAD_DATA"
+"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" --revoked-lead-fixture "$LEAD_DATA"
 cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
@@ -115,7 +115,7 @@ For a pathless Project Home, seed a real Runtime project with no saved root, the
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
 ROOTLESS_DATA=$(mktemp -d "$SCRATCH_ROOT/rootless-project-home.XXXXXX")
-cargo run -p hull-runtime --example capture_seed -- --rootless-project-fixture "$ROOTLESS_DATA"
+"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" --rootless-project-fixture "$ROOTLESS_DATA"
 cargo build --release -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-light" light 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-rootless-project-home-dark" dark 1280x900 scripts/ui-capture/project-home-rootless.scn HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK=1 -- --data-dir "$ROOTLESS_DATA"
@@ -134,3 +134,10 @@ Limits:
 `keys.swift`, `wid.swift` and `park.swift` are compiled into `$HOME/.hull-target-dev/ui-capture/` on first use, outside Documents so macOS does not prompt for Documents-folder access. Set `HULL_CAPTURE_TOOLS` to override this location.
 
 Boards for a PR grade: `scripts/ui-capture/board.sh <out.png> 20% ring,palette,picked <run1-dir> <run2-dir>` puts each run on its own row with the frames labeled.
+
+## Seeded states for screen walks
+
+Seed a fresh scratch directory, then launch or capture with `--data-dir`:
+
+- Populated Away briefing: `cargo run -p hull-runtime --example capture_seed -- --away-fixture <dir>`, then press F1 in the capture scenario. The seed starts Away, opens the questions, then returns, so the briefing lists them as "Waiting for a response".
+- Seat view with transcript and Project home with seats: the default seed (no flag) creates four seats, task titles, and a committed transcript with a todo plan on Builder, plus open questions.
