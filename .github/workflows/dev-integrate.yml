@@ -73,11 +73,11 @@ jobs:
 
           prs_json="${GREEN_PRS:-[]}"
           refspecs=(
-            refs/heads/dev:refs/remotes/origin/dev
-            refs/heads/staging:refs/remotes/origin/staging
+            +refs/heads/dev:refs/remotes/origin/dev
+            +refs/heads/staging:refs/remotes/origin/staging
           )
           while IFS=$'\t' read -r number _; do
-            refspecs+=("refs/pull/$number/head:refs/remotes/origin/pr/$number")
+            refspecs+=("+refs/pull/$number/head:refs/remotes/origin/pr/$number")
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
           # The checkout starts shallow. Fetch full history before merging the target refs.
@@ -99,7 +99,7 @@ jobs:
           fi
 
           while IFS=$'\t' read -r number head_sha; do
-            git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
+            git fetch --no-tags origin "+refs/pull/$number/head:refs/remotes/origin/pr/$number"
             if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
               echo "Skipping stale PR #$number because its head changed after successful Rust CI."
               continue
