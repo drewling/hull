@@ -123,10 +123,7 @@ impl SeatView {
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
-            self.role.as_deref().map(|role| match role {
-                "operator" | "lead" => "Project lead".to_owned(),
-                other => other.to_owned(),
-            }),
+            self.role.as_deref().and_then(seat_role_label),
             Some(self.data.project_name().to_owned()),
             self.model_label().map(str::to_owned),
             self.cost_label(),
@@ -183,6 +180,20 @@ impl SeatView {
                     .child(metadata),
             )
     }
+}
+
+fn seat_role_label(role: &str) -> Option<String> {
+    let role = role.trim();
+    if role.is_empty() {
+        return None;
+    }
+    if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
+        return Some("Project lead".to_owned());
+    }
+    let mut chars = role.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
 }
 
 impl SeatView {
