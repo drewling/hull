@@ -1541,14 +1541,6 @@ fn composer_focus_border_active(
         && props.send_disabled_reason.is_none()
 }
 
-fn toolbar_shortcuts(cx: &App) -> (Option<String>, Option<String>) {
-    let keymap = cx.try_global::<KeymapState>();
-    (
-        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap)),
-        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap)),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
