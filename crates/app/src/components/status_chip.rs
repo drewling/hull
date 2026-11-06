@@ -36,7 +36,7 @@ pub(crate) fn status_chip_with_label(
     accent: bool,
 ) -> impl IntoElement {
     let mark_color = theme.status_mark_color(status, theme.increase_contrast);
-    div()
+    let chip = div()
         .id(id)
         .h(px(CHIP_HEIGHT))
         .px(px(spacing::SM))
@@ -60,8 +60,11 @@ pub(crate) fn status_chip_with_label(
                 .bg(mark_color),
         )
         .child(label)
-        .role(gpui::Role::Status)
-        .aria_label(label)
-        .aria_description(description)
-        .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
+        .role(gpui::Role::Status);
+    let chip = if status == AppSeatStatus::Stale {
+        chip.aria_label(format!("{label}. {description}"))
+    } else {
+        chip.aria_label(label).aria_description(description)
+    };
+    chip.tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }
