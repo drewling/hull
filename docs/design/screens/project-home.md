@@ -22,6 +22,7 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 - A row never repeats a phrase. If scope is unavailable, unknown or unsupported, drop the scope segment and show nothing in its place. Only show "Scope unavailable" once, in the Active work section header as a muted note ("Some scopes unavailable"), when at least one row lacks it.
 - Drop a segment with nothing to say: no "No pending questions", no "No running seats". Show "1 question", "2 questions" and the seat names only when present.
 - Seat names in line 2 are de-duplicated by seat. One chip per seat, never "Builder, Builder". Two seats with the same role show the task or a number: "Builder 1, Builder 2".
+- **Seat identity.** Line 2 names the seat that holds the work by its seat name ("Builder"), from the task assignment, so a person can tell who is on it without opening anything. When status is only recorded, not confirmed, the name stays and the status word on the right carries the caveat ("Recorded as running"). No assignment recorded: drop the segment. A count like "1 seat recorded as running" never stands in for a name.
 - A row with no meta segments is a single-line row. No empty line 2.
 
 ### Opening a row
@@ -33,6 +34,8 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 ## Header, sections, rest
 
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
+
+**Header property line.** Folder, then the seat count, then cost, in that order, separated like today. The seat count is always "N seats" ("1 seat"), from the roster, so it never depends on live status. Live status is separate: when it is confirmed, add "{w} working, {i} idle" after the count. When it is not confirmed, add nothing to this line, and show the one note "Live status is unconfirmed." as a muted line under it, only once. Never replace the count with a status sentence, and never print two sentences about the same fact (not "Seat activity is recorded. Live status is unconfirmed." plus a second notice).
 
 ## Mobbin reference
 
