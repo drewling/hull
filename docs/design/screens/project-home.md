@@ -4,7 +4,7 @@ User job: "What is this project doing and what's stuck?" Layout, section order a
 
 ## Active work row
 
-Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows, full-row hover and selected fill from `theme.rs`.
+Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows. Full-row hover and selected fill from `theme.rs` apply only once the row can open work detail (see Opening a row).
 
 1. **Line 1.** Status dot (8 px, `status_*` token) in a fixed 16 px slot, title at `BODY_SIZE` truncating, then the status word right-aligned at `META_SIZE` in a fixed-width column (width of the longest status label, "Waiting on you", so the right edges line up down the page). Status color only on the dot, the word stays `text_muted`, except Failed in `status_error`.
 2. **Line 2.** Meta at `META_SIZE`, `text_muted`, `·` separated: scope, pending obligations, running seats. Align line 2 with the title, not the dot.
@@ -40,7 +40,7 @@ As in ia.md. Section headers are small-caps muted with a count, 32 px between se
 
 ## Keyboard
 
-J and K move through every row in page order, Enter opens, Cmd-N New work, Esc returns to the sidebar.
+J and K move through the selectable rows in page order (Needs you and others, not Active work until work detail exists), Enter opens the selected row, Cmd-N New work, Esc returns to the sidebar.
 
 ## Evidence
 
