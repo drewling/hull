@@ -54,7 +54,7 @@ jobs:
           last_built_sha=
           while IFS=$'\t' read -r run_id head_sha; do
             [[ -n "$run_id" && -n "$head_sha" ]] || continue
-            build_result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "build shared dev app") | .conclusion] | first // ""')
+            build_result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("build shared dev app")) | .conclusion] | first // ""')
             if [[ "$build_result" == success ]]; then
               last_built_sha="$head_sha"
               break

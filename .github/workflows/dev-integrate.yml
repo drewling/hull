@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the trusted default branch
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -56,13 +57,9 @@ jobs:
             IFS=$'\t' read -r run_status conclusion <<< "$conclusion"
             [[ "$run_status" == completed && "$conclusion" == success ]] || continue
 
-            app_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" \
-              --jq '.[] | [.filename, (.previous_filename // "")] | .[] | select(startswith("crates/app/"))')
-            touches_app=false
-            [[ -z "$app_files" ]] || touches_app=true
             green_prs=$(jq -cn --argjson prs "$green_prs" --arg number "$number" \
-              --arg sha "$head_sha" --argjson app "$touches_app" \
-              '$prs + [{number: ($number | tonumber), sha: $sha, touches_app: $app}]')
+              --arg sha "$head_sha" \
+              '$prs + [{number: ($number | tonumber), sha: $sha}]')
           done <<< "$open_prs"
 
           green_prs=$(jq -c 'sort_by(.number)' <<< "$green_prs")
@@ -77,13 +74,10 @@ jobs:
 
           prs_json="${GREEN_PRS:-[]}"
           merged_pr_numbers=()
-          app_pr_numbers=()
           conflict_prs='[]'
 
           if [[ "$prs_json" == '[]' ]]; then
             echo "No open staging PR heads have successful Rust CI."
-            echo "merged_pr_numbers=" >> "$GITHUB_OUTPUT"
-            echo "app_pr_numbers=" >> "$GITHUB_OUTPUT"
             echo "conflict_prs=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -101,10 +95,9 @@ jobs:
             git fetch --no-tags origin refs/heads/dev:refs/remotes/origin/dev
             git reset --hard origin/dev
             merged_pr_numbers=()
-            app_pr_numbers=()
             conflict_prs='[]'
 
-            while IFS=$'\t' read -r number head_sha touches_app; do
+            while IFS=$'\t' read -r number head_sha; do
               git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
               if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
                 echo "PR #$number moved after its successful Rust CI run; skipping its stale head."
@@ -112,7 +105,6 @@ jobs:
               fi
               if git merge-base --is-ancestor "$head_sha" HEAD; then
                 echo "dev already contains PR #$number ($head_sha)"
-                [[ "$touches_app" != true ]] || app_pr_numbers+=("$number")
                 continue
               fi
               if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$number into dev" "$head_sha"; then
@@ -123,8 +115,7 @@ jobs:
                 continue
               fi
               merged_pr_numbers+=("$number")
-              [[ "$touches_app" != true ]] || app_pr_numbers+=("$number")
-            done < <(jq -r '.[] | [.number, .sha, .touches_app] | @tsv' <<< "$prs_json")
+            done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
             if [[ ${#merged_pr_numbers[@]} -eq 0 ]]; then
               break
@@ -161,33 +152,57 @@ jobs:
             exit 1
           fi
 
-          if [[ ${#merged_pr_numbers[@]} -gt 0 ]]; then
-            merged_numbers=$(IFS=,; printf '%s' "${merged_pr_numbers[*]}")
-            echo "merged_pr_numbers=$merged_numbers" >> "$GITHUB_OUTPUT"
-          else
-            echo "merged_pr_numbers=" >> "$GITHUB_OUTPUT"
-          fi
-          app_numbers=$(IFS=,; printf '%s' "${app_pr_numbers[*]}")
-          echo "app_pr_numbers=$app_numbers" >> "$GITHUB_OUTPUT"
           echo "conflict_prs=$conflict_prs" >> "$GITHUB_OUTPUT"
 
-      - name: Label integrated app PRs for scoring
-        if: steps.merge.outputs.app_pr_numbers != ''
+      - name: Reconcile app PR scoring labels
+        if: always() && steps.checkout.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBERS: ${{ steps.merge.outputs.app_pr_numbers }}
         run: |
           set -euo pipefail
-          if ! gh api "repos/$GITHUB_REPOSITORY/labels/needs-score" >/dev/null 2>&1; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/labels" \
-              -f name=needs-score \
-              -f color=7A4EAB \
-              -f description="Cold UI rubric score is needed for this PR head"
+          if ! open_prs=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            | jq -c '[.[][] | {number: .number, head_sha: .head.sha, labels: [.labels[].name]}]'); then
+            echo "Could not list open PRs to reconcile scoring labels."
+            exit 1
           fi
-          IFS=, read -r -a numbers <<< "$PR_NUMBERS"
-          for number in "${numbers[@]}"; do
-            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label needs-score
-          done
+
+          while IFS= read -r pr; do
+            number=$(jq -r '.number' <<< "$pr")
+            head_sha=$(jq -r '.head_sha' <<< "$pr")
+            has_label=$(jq -r '(.labels | index("needs-score")) != null' <<< "$pr")
+            [[ "$number" =~ ^[0-9]+$ && "$head_sha" =~ ^[[:xdigit:]]{40}$ ]] || continue
+
+            app_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" \
+              --jq '.[] | [.filename, (.previous_filename // "")] | .[] | select(startswith("crates/app/"))')
+            should_label=false
+            if [[ -n "$app_files" ]]; then
+              merge_base=$(gh api "repos/$GITHUB_REPOSITORY/compare/dev...$head_sha" \
+                --jq '.merge_base_commit.sha')
+              if [[ "$merge_base" == "$head_sha" ]]; then
+                head_date=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head_sha" --jq '.commit.committer.date')
+                cold_comments=$(gh api --paginate --slurp \
+                  "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+                  | jq --arg head_date "$head_date" \
+                    '[.[][] | select(((.body // "") | test("cold"; "i")) and ((.created_at | fromdateiso8601) > ($head_date | fromdateiso8601)))] | length')
+                [[ "$cold_comments" -ne 0 ]] || should_label=true
+              fi
+            fi
+
+            if [[ "$should_label" == true ]]; then
+              if [[ "$has_label" != true ]]; then
+                if ! gh api "repos/$GITHUB_REPOSITORY/labels/needs-score" >/dev/null 2>&1; then
+                  gh api --method POST "repos/$GITHUB_REPOSITORY/labels" \
+                    -f name=needs-score \
+                    -f color=7A4EAB \
+                    -f description="Cold UI rubric score is needed for this PR head"
+                fi
+                gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label needs-score
+              fi
+            elif [[ "$has_label" == true ]]; then
+              gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --remove-label needs-score
+            fi
+          done < <(jq -c '.[]' <<< "$open_prs")
 
       - name: Report dev conflicts on PRs
         if: always() && steps.merge.outputs.conflict_prs != '[]'
