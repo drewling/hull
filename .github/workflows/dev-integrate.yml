@@ -9,7 +9,6 @@ on:
 permissions:
   actions: read
   contents: read
-  issues: write
   pull-requests: write
 
 jobs:
@@ -153,56 +152,6 @@ jobs:
           fi
 
           echo "conflict_prs=$conflict_prs" >> "$GITHUB_OUTPUT"
-
-      - name: Reconcile app PR scoring labels
-        if: always() && steps.checkout.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! open_prs=$(gh api --paginate --slurp \
-            "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
-            | jq -c '[.[][] | {number: .number, head_sha: .head.sha, labels: [.labels[].name]}]'); then
-            echo "Could not list open PRs to reconcile scoring labels."
-            exit 1
-          fi
-
-          while IFS= read -r pr; do
-            number=$(jq -r '.number' <<< "$pr")
-            head_sha=$(jq -r '.head_sha' <<< "$pr")
-            has_label=$(jq -r '(.labels | index("needs-score")) != null' <<< "$pr")
-            [[ "$number" =~ ^[0-9]+$ && "$head_sha" =~ ^[[:xdigit:]]{40}$ ]] || continue
-
-            app_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" \
-              --jq '.[] | [.filename, (.previous_filename // "")] | .[] | select(startswith("crates/app/"))')
-            should_label=false
-            if [[ -n "$app_files" ]]; then
-              merge_base=$(gh api "repos/$GITHUB_REPOSITORY/compare/dev...$head_sha" \
-                --jq '.merge_base_commit.sha')
-              if [[ "$merge_base" == "$head_sha" ]]; then
-                head_date=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head_sha" --jq '.commit.committer.date')
-                cold_comments=$(gh api --paginate --slurp \
-                  "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
-                  | jq --arg head_date "$head_date" \
-                    '[.[][] | select(((.body // "") | test("cold"; "i")) and ((.created_at | fromdateiso8601) > ($head_date | fromdateiso8601)))] | length')
-                [[ "$cold_comments" -ne 0 ]] || should_label=true
-              fi
-            fi
-
-            if [[ "$should_label" == true ]]; then
-              if [[ "$has_label" != true ]]; then
-                if ! gh api "repos/$GITHUB_REPOSITORY/labels/needs-score" >/dev/null 2>&1; then
-                  gh api --method POST "repos/$GITHUB_REPOSITORY/labels" \
-                    -f name=needs-score \
-                    -f color=7A4EAB \
-                    -f description="Cold UI rubric score is needed for this PR head"
-                fi
-                gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label needs-score
-              fi
-            elif [[ "$has_label" == true ]]; then
-              gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --remove-label needs-score
-            fi
-          done < <(jq -c '.[]' <<< "$open_prs")
 
       - name: Report dev conflicts on PRs
         if: always() && steps.merge.outputs.conflict_prs != '[]'
