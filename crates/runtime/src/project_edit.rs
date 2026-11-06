@@ -162,14 +162,8 @@ pub(super) async fn edit(
     let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();
     let new_string = call.arguments()["new_string"].as_str().unwrap_or_default();
     let replace_all = call.arguments()["replace_all"].as_bool().unwrap_or(false);
-    if old_string.is_empty() || old_string.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return error(
-            "invalid_edit",
-            "old_string must be non-empty and within the edit limit",
-        );
-    }
-    if new_string.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return error("edit_too_large", "new_string exceeds the edit limit");
+    if old_string.is_empty() {
+        return error("invalid_edit", "old_string must be non-empty");
     }
 
     let Some(read_hash) = take_read_hash(
@@ -209,12 +203,6 @@ pub(super) async fn edit(
             return error(
                 "edit_match_failed",
                 "old_string must match the file exactly once unless replace_all is true",
-            );
-        }
-        Err(ReplaceOutputError::TooLarge) => {
-            return error(
-                "edit_too_large",
-                "edited file exceeds the project file limit",
             );
         }
         Err(ReplaceOutputError::Io) => {
@@ -290,7 +278,6 @@ pub(super) fn error(code: &str, message: &str) -> ToolOutcome {
 }
 
 enum ReplaceOutputError {
-    TooLarge,
     Io,
 }
 
@@ -374,8 +361,7 @@ fn write_edit_part(
 ) -> Result<(), ReplaceOutputError> {
     let next_len = output_len
         .checked_add(bytes.len())
-        .filter(|len| *len <= crate::MAX_PROJECT_FILE_BYTES)
-        .ok_or(ReplaceOutputError::TooLarge)?;
+        .ok_or(ReplaceOutputError::Io)?;
     output
         .write_all(bytes)
         .map_err(|_| ReplaceOutputError::Io)?;
@@ -591,11 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn replacement_output_stops_at_the_project_file_limit() {
-        let replacement = "y".repeat(crate::MAX_PROJECT_FILE_BYTES / 2 + 1);
-        assert!(matches!(
-            replace_text_to_file("xx", "x", &replacement, true),
-            Err(super::ReplaceOutputError::TooLarge)
-        ));
+    fn replacement_output_can_exceed_one_mebibyte() {
+        let replacement = "y".repeat(1024 * 1024 + 1);
+        let (edited, count) = replace_text("x", "x", &replacement, false).unwrap();
+
+        assert_eq!(count, 1);
+        assert_eq!(edited.len(), replacement.len());
+        assert!(edited.bytes().all(|byte| byte == b'y'));
     }
 }
