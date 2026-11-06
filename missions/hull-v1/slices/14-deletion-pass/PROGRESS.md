@@ -34,8 +34,9 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Batch 1 (est. lines)
 
-- [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- Provider sub-audit (2026-11-03): removed `provider_trait_is_object_safe` from `crates/providers/src/lib.rs`. Runtime already compiles multiple `dyn Provider` uses, so the compile-time mirror added no coverage. No send, draft-persistence, restart-replay, or redaction tests were removed; provider routing, auth, streaming, and concurrency coverage remains. Item 1's Runtime audit remains with core-impl-3.
+- [ ] 1. Runtime and provider mirror tests, core-impl-3 and core-lint-and-panics (provider Responses request mirror audit, 2026-11-06; avoiding the just-merged project-file cut) (12k)
+- Provider sub-audit (2026-11-03): removed `provider_trait_is_object_safe` from `crates/providers/src/lib.rs`. Runtime already compiles multiple `dyn Provider` uses, so the compile-time mirror added no coverage. No send, draft-persistence, restart-replay, or redaction tests were removed; provider routing, auth, streaming, and concurrency coverage remains. The item 1 Runtime audit remains with core-impl-3.
+- OpenAI Responses request sub-audit (2026-11-06): removed the SIWC test's duplicated effort assertion and setup, and moved the `stream=true` assertion to the generic request test (2 net Rust lines removed). The generic test covers shared effort and streaming fields; SIWC-specific instructions, input conversion, and output-cap behavior remain. `cargo test -p hull-providers --lib responses_request` passed (2 tests); workspace fmt and diff checks passed. Item 1 remains open.
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; #1223 removed 811 lines from `away.rs`; #1280 and #1284 merged; remaining mirror-test audit is open)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
@@ -57,7 +58,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 2 (est. lines)
 
 - [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open.)
-- [ ] 12. User model, core-app-split (4k)
+- [x] 12. User model, core-app-split (8 Runtime lines removed: impossible evidence-set membership check after bounds-checked index mapping. The UI/parser audit found no further safe mirror cuts. Kept revision history, import limits, source eligibility, stale-write checks, persistence behavior, and UI interactions. No tests deleted.)
+  - Verified 2026-11-06: `cargo fmt --all -- --check`, `git diff --check origin/staging...HEAD`, strict Runtime Clippy, and `cargo test -p hull-runtime --test runtime_acceptance user_model_rewrite` (1 passed).
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
 - [ ] 14. Project home and events, ui-impl (2k)
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
@@ -140,7 +142,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejected and removed. PRODUCT.md line 18 and DECISIONS.md line 21 now carry the approved wording. GOAL.md line 11 and DECISIONS.md line 22 are unchanged, and alpha makes no crash-proof guarantees. Kept regardless: tool-effect intent and uncertain-effect no-replay, the kernel file lock, the cancellation token with attempt ID, and kill, restart and lost-result behavior. Each box needs the owner's own proof before it is ticked.
 
 - [x] R1. Mirror tests: Runtime and providers core-impl-3, Store core-impl-2, App ui-impl, decisions ui-impl-2. Audit closed with merged PR #1851 (Runtime) and #1852 (App); the distinct Waiting-tab label coverage remains.
-- [ ] R2. Seat start eligibility and `WorkStartError`: core-runtime-split.
+- [x] R2. Seat start eligibility and `WorkStartError`: core-runtime-split. Store's single no-running-run seat query and App eligibility-gate removal landed before this follow-up; PR #1855 then reduced `WorkStartError` to its redacted message (7 additions, 353 deletions). PR #1855 fmt, strict Clippy and tests passed in CI on 2026-11-06. Human-control start blocking and CLI delivery-policy checks remain.
 - [ ] R3. Owner generations, leases and fences: core-impl, Store first, then Runtime.
 - [ ] R4. Receipts, admission and payload digests: core-store-split, after the take-control deletion lands.
 - [ ] R5. Staged writes: core-impl-2.

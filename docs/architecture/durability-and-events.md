@@ -33,20 +33,13 @@ For WAL, use a fixed SQLite containing the WAL-reset fix, not an arbitrary OS co
 
 Enable foreign-key enforcement on every connection. Start with WAL and `synchronous=FULL` for accepted operational changes, verify applied settings, bound busy/retry behavior and keep the DB on a local filesystem. Read transactions cannot remain open for the lifetime of a view, because they can impede checkpoint progress. Checkpoint outside critical UI paths and verify growth remains bounded. The [Store manifest](../../crates/store/Cargo.toml) owns its SQLite interface selection. Do not claim this configuration has been benchmarked.
 
-## Filesystem intent and reconciliation
+## Atomic project-file writes
 
-When Hull updates a checkpoint/artifact that must agree with operational state:
+Project-file tools replace one validated file at a time. Store captures a bounded before-image for `/undo`, checks the observed prior hash against the caller's expected hash, and atomically replaces the target file. Root/path validation rejects symlink escape, and portable-instruction updates also compare the source revision before writing. An absent expected hash means the target must be absent.
 
-1. Persist a file-write intent with expected prior revision, proposed content hash and staging reference.
-2. Write the new content to a sibling temporary file, flush as required by the chosen filesystem contract and install by a checked atomic replacement. Validate the expected prior revision before replacing user-authored content.
-3. Commit the installed revision/reference and corresponding durable event. Only then report it as the active checkpoint.
-4. On restart, reconcile pending intents against staged/installed hashes. Complete an already-installed result, retry only a safe identical write, or retain a visible conflict. Never treat a missing DB acknowledgement as permission to overwrite a newer user edit.
+The filesystem replacement and SQLite snapshot completion are separate operations. The file replacement is atomic for that one path, but there is no cross-resource transaction, write-intent journal, startup replay, or universal power-loss guarantee. If the process stops between replacement and snapshot completion, Store may report startup recovery as required because it cannot safely infer whether the edit completed. Undo is available only for snapshots whose after-image was durably recorded; pending snapshots are not treated as installed. The expected-hash check followed by replacement has a residual concurrent-edit race and is not filesystem compare-and-swap.
 
-Implementation must specify and test parent-directory synchronization, disk-full and failed-rename behavior on the supported filesystem. No cross-resource atomicity or universal power-loss guarantee is asserted. External tool effects follow the separate intent/result/unknown contract below rather than the file replacement algorithm blindly.
-
-The F2b contract binds each write intent to the project, canonical root identity, pinned run, relative path, expected prior hash and new hash. An absent expected hash means an absent target, not an unchecked overwrite. Revalidate current ownership before new mutation and reject root/path retargeting or symlink escape. The expected-hash check followed by replacement has a residual concurrent-edit race and is not filesystem compare-and-swap. Stage or backup artifacts cannot silently replace a changed target.
-
-The lead approved additive `FileWriteSettled` with `Installed`, `Conflict`, `MissingStage` and `CorruptStage` outcomes in the first F2b implementation commit. Correlate settlement with its originating write CommandId/path and envelope scope. Carry `new_hash: ContentHash` separately from `observed_hash`, so success and mismatch are independently interpretable. `Installed` requires observed hash equal to new hash. Batch reconciliation returns identified `StagedWriteRecord` entries with command, path, status and hash/reason evidence, not bare statuses. Persist the settlement state, matching event and dedup result together. `Pending` remains an intent without settlement. A missing/corrupt-stage or conflict event is a diagnostic, never a successful checkpoint. Repeated reconciliation must not duplicate settlements, and later repair needs explicit transition/command identity. This is an implementation contract, not verified crash-safety evidence. The [Store source guide](../../crates/store/README.md) maps the concrete recovery and staged-write implementation. Source signatures define the command shapes.
+External tool effects follow the separate intent/result/unknown contract below rather than the file replacement algorithm blindly.
 
 ## Runtime and effect lifecycle
 

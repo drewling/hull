@@ -516,7 +516,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a staged-write tool bound to one project root.
+    /// Registers an atomic project-file write tool bound to one project root.
     #[must_use]
     pub fn project_file_write(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(

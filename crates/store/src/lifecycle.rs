@@ -100,19 +100,12 @@ pub(super) fn has_lifecycle_blockers(
         params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
-    let pending_staged_write: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM staged_writes s JOIN runs r ON r.id=s.run_id
-         WHERE s.project_id=?1 AND r.owner_seat=?2 AND s.state='pending')",
-        params![project_text, seat_text],
-        |row| row.get(0),
-    )?;
     Ok(active_run
         || active_attempt
         || unsettled_effect
         || pending_obligation
         || pending_wake
-        || human_control
-        || pending_staged_write)
+        || human_control)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

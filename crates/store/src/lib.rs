@@ -6,11 +6,10 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, FileWriteBatchOutcome, FileWriteConflictReason, FileWriteStatus,
-    Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    EventCursor, EventEnvelope, Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath,
+    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
+    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
+    ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 pub use hull_core::{
     DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
@@ -46,6 +45,7 @@ mod project_lead;
 mod project_lead_work;
 mod project_list_events;
 mod project_mutation;
+mod project_paths;
 mod project_reads;
 mod project_tree;
 mod project_work;
@@ -56,13 +56,6 @@ mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
-mod staged_write;
-pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
-mod staged_write_batch;
-pub use staged_write_batch::{
-    StagedWriteBatchIntent, StagedWriteBatchMember, StagedWriteBatchMemberIntent,
-    StagedWriteBatchMemberResult, StagedWriteBatchOutcome, StagedWriteBatchResult,
-};
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
@@ -131,8 +124,9 @@ pub use project_lead_work::{
 };
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
-    ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
-    ProjectMutationSnapshot, ProjectMutationSnapshotState,
+    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
+    ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
+    atomic_replace_project_file,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -200,7 +194,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 57;
+pub const CURRENT_SCHEMA_VERSION: i64 = 58;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -379,12 +373,8 @@ pub enum StoreError {
     UnpinnedRouteRevision,
     #[error("usage report key already contains a conflicting revision")]
     UsageConflict,
-    #[error("staged-write command does not exist")]
-    StagedWriteNotFound,
-    #[error("staged-write path or root is invalid")]
-    InvalidStagedWritePath,
-    #[error("staging file conflicts with an existing file")]
-    StageFileConflict,
+    #[error("project file path or root is invalid")]
+    InvalidProjectFilePath,
     #[error("project mutation snapshot context is invalid")]
     InvalidProjectMutation,
     #[error("project file is larger than the 8 MiB undo snapshot limit")]
@@ -565,18 +555,6 @@ pub struct SeatLifecycleRecord {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PendingStagedWrite {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub root_identity: String,
-    pub run: RunId,
-    pub path: ProjectRelativePath,
-    pub expected_hash: Option<ContentHash>,
-    pub new_hash: ContentHash,
-    pub owner_fence: OwnerFence,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HumanControlLease {
     pub project: ProjectId,
     pub seat: SeatId,
@@ -594,23 +572,6 @@ pub struct HumanControlLeaseRecord {
     pub control_revision: u64,
     pub expires_at: Option<Timestamp>,
     pub revoked: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct FileWriteReceipt {
-    pub command_id: CommandId,
-    pub path: ProjectRelativePath,
-    pub new_hash: ContentHash,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct StagedWriteRecord {
-    pub command_id: CommandId,
-    pub path: ProjectRelativePath,
-    pub status: FileWriteStatus,
-    pub new_hash: ContentHash,
-    pub observed_hash: Option<ContentHash>,
-    pub conflict_reason: Option<FileWriteConflictReason>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -671,8 +632,6 @@ pub struct StartupSnapshot {
     pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
     pub human_control_leases: Vec<HumanControlLeaseRecord>,
-    #[serde(default)]
-    pub staged_writes: Vec<PendingStagedWrite>,
 }
 
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
@@ -701,7 +660,6 @@ pub struct StartupRecoverySnapshot {
     pub attempts: Vec<AttemptRecord>,
     pub unsettled_effect_runs: std::collections::HashSet<RunId>,
     pub owners: Vec<StartupRecoveryOwner>,
-    pub staged_writes: Vec<PendingStagedWrite>,
     pub pending_project_mutation_snapshots: bool,
 }
 

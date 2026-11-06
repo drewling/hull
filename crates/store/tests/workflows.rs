@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, WorkHandoffContext,
+    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId,
+    SliceId, SourceRevision, TaskId, Timestamp, WorkHandoffContext,
 };
 use hull_store::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
@@ -917,85 +917,6 @@ fn work_completion_receipt_preflight_is_read_only_and_payload_bound() {
 }
 
 #[test]
-fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
-    let database_dir = TempDir::new().unwrap();
-    let project_root = TempDir::new().unwrap();
-    let store = Store::open(database(&database_dir)).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
-    let run = RunId::new();
-    store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![],
-            ),
-        )
-        .unwrap();
-    let write_command = CommandId::new();
-    let relative = ProjectRelativePath::new("nested/result.txt").unwrap();
-    store
-        .prepare_staged_write(
-            write_command,
-            project_root.path(),
-            project,
-            run,
-            relative.clone(),
-            None,
-            b"result",
-            fence,
-        )
-        .unwrap();
-    let target = project_root.path().join("nested/result.txt");
-    assert!(!target.exists());
-
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            fence,
-            Some("Wait before write".to_owned()),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.install_staged_write(project_root.path(), write_command, fence,),
-        Err(StoreError::WorkBlocked)
-    ));
-    assert!(!target.exists());
-    assert!(!project_root.path().join("nested").exists());
-
-    assert!(matches!(
-        store.prepare_staged_write(
-            CommandId::new(),
-            project_root.path(),
-            project,
-            run,
-            ProjectRelativePath::new("nested/blocked.txt").unwrap(),
-            None,
-            b"blocked",
-            fence,
-        ),
-        Err(StoreError::WorkBlocked)
-    ));
-
-    store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
-        .unwrap();
-    let installed = store
-        .install_staged_write(project_root.path(), write_command, fence)
-        .unwrap();
-    assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
-    assert_eq!(std::fs::read(target).unwrap(), b"result");
-}
-
-#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "One workflow test proves foreign-seat rejection is mutation-free and scope versions stay stable."
@@ -1174,100 +1095,4 @@ fn empty_evidence_cannot_complete_or_accept_work() {
             .acceptance
             .is_none()
     );
-}
-
-#[test]
-fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
-    let directory = TempDir::new().unwrap();
-    let root = directory.path().join("project");
-    std::fs::create_dir_all(&root).unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let fence = owner_fence(&store, project, owner);
-    let (blocked_task, blocked_item) = create_work(&store, project, owner);
-    let (normal_task, _) = create_work(&store, project, owner);
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("source.txt").unwrap(),
-        ContentHash::sha256(b"source"),
-    );
-
-    let blocked_run = RunId::new();
-    store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                blocked_run,
-                blocked_task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source.clone()],
-            ),
-        )
-        .unwrap();
-    let blocked_command = CommandId::new();
-    store
-        .prepare_staged_write(
-            blocked_command,
-            &root,
-            project,
-            blocked_run,
-            ProjectRelativePath::new("blocked.txt").unwrap(),
-            None,
-            b"blocked result",
-            fence,
-        )
-        .unwrap();
-
-    let normal_run = RunId::new();
-    store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                normal_run,
-                normal_task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source],
-            ),
-        )
-        .unwrap();
-    let normal_command = CommandId::new();
-    store
-        .prepare_staged_write(
-            normal_command,
-            &root,
-            project,
-            normal_run,
-            ProjectRelativePath::new("normal.txt").unwrap(),
-            None,
-            b"normal result",
-            fence,
-        )
-        .unwrap();
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            blocked_task,
-            blocked_item,
-            1,
-            fence,
-            Some("wait for review".to_owned()),
-        )
-        .unwrap();
-
-    let reconciled = store
-        .reconcile_staged_writes_for_project(&root, project, 10)
-        .unwrap();
-    assert_eq!(reconciled.len(), 1);
-    assert_eq!(reconciled[0].command_id, normal_command);
-    assert_eq!(reconciled[0].status, hull_core::FileWriteStatus::Installed);
-    assert_eq!(
-        std::fs::read(root.join("normal.txt")).unwrap(),
-        b"normal result"
-    );
-    assert!(!root.join("blocked.txt").exists());
-    let startup = store.startup_snapshot(project, 100).unwrap();
-    assert_eq!(startup.staged_writes.len(), 1);
-    assert_eq!(startup.staged_writes[0].command_id, blocked_command);
 }
