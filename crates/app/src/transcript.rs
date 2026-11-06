@@ -2152,82 +2152,97 @@ fn render_compaction_summary_row(
     }
     row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
-        let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
-        let mut note = div()
-            .w_full()
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.surface)
-            .px(px(crate::theme::spacing::SM))
-            .py(px(crate::theme::spacing::SM))
-            .flex()
-            .flex_col();
-        if let Some(control) = summary_control {
-            let scroll = control.scroll.clone();
-            let weak = render_context.weak.clone();
-            let has_more = should_show_summary_continuation(
-                control.scroll.offset().y,
-                control.scroll.max_offset().y,
-            );
-            let wheel_weak = weak.clone();
-            let drag_weak = weak.clone();
-            let release_weak = weak.clone();
-            let viewport = div()
-                .id(summary_content_id)
-                .w_full()
-                .max_h(px(crate::theme::BODY_SIZE * 12.0))
-                .track_scroll(&control.scroll)
-                .track_focus(&control.focus)
-                .tab_stop(true)
-                .role(gpui::Role::Group)
-                .aria_label("Saved conversation summary")
-                .aria_description(
-                    "Use Up and Down Arrow, Page Up and Page Down, Home, or End to scroll the summary.",
-                )
-                .border_1()
-                .border_color(theme.surface)
-                .focus(|style| style.border_color(theme.focus))
-                .overflow_y_scrollbar()
-                .on_key_down(move |event, window, cx| {
-                    scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
-                })
-                .on_scroll_wheel(move |_, window, _| {
-                    notify_transcript_after_scroll(window, wheel_weak.clone());
-                })
-                .on_mouse_move(move |event, window, _| {
-                    if event.dragging() {
-                        notify_transcript_after_scroll(window, drag_weak.clone());
-                    }
-                })
-                .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
-                    notify_transcript_after_scroll(window, release_weak.clone());
-                })
-                .child(render_compaction_summary_content(
-                    key,
-                    &summary,
-                    render_context,
-                ));
-            note = note.child(viewport);
-            if has_more {
-                note = note.child(
-                    div()
-                        .pt(px(crate::theme::spacing::XXS))
-                        .text_size(px(crate::theme::META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("More of this summary below"),
-                );
-            }
-        } else {
-            note = note.child(render_compaction_summary_content(
-                key,
-                &summary,
-                render_context,
-            ));
-        }
-        row = row.child(note);
+        row = row.child(render_compaction_summary_note(
+            key,
+            &summary,
+            summary_control,
+            render_context,
+        ));
     }
     row
+}
+
+fn render_compaction_summary_note(
+    key: TranscriptMessageKey,
+    summary: &str,
+    summary_control: Option<&TranscriptSummaryScrollControl>,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let theme = render_context.theme;
+    let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
+    let mut note = div()
+        .w_full()
+        .rounded(px(crate::theme::SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface)
+        .px(px(crate::theme::spacing::SM))
+        .py(px(crate::theme::spacing::SM))
+        .flex()
+        .flex_col();
+    if let Some(control) = summary_control {
+        let scroll = control.scroll.clone();
+        let weak = render_context.weak.clone();
+        let has_more = should_show_summary_continuation(
+            control.scroll.offset().y,
+            control.scroll.max_offset().y,
+        );
+        let wheel_weak = weak.clone();
+        let drag_weak = weak.clone();
+        let release_weak = weak.clone();
+        let viewport = div()
+            .id(summary_content_id)
+            .w_full()
+            .max_h(px(crate::theme::BODY_SIZE * 12.0))
+            .track_scroll(&control.scroll)
+            .track_focus(&control.focus)
+            .tab_stop(true)
+            .role(gpui::Role::Group)
+            .aria_label("Saved conversation summary")
+            .aria_description(
+                "Use Up and Down Arrow, Page Up and Page Down, Home, or End to scroll the summary.",
+            )
+            .border_1()
+            .border_color(theme.surface)
+            .focus(|style| style.border_color(theme.focus))
+            .overflow_y_scrollbar()
+            .on_key_down(move |event, window, cx| {
+                scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
+            })
+            .on_scroll_wheel(move |_, window, _| {
+                notify_transcript_after_scroll(window, wheel_weak.clone());
+            })
+            .on_mouse_move(move |event, window, _| {
+                if event.dragging() {
+                    notify_transcript_after_scroll(window, drag_weak.clone());
+                }
+            })
+            .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
+                notify_transcript_after_scroll(window, release_weak.clone());
+            })
+            .child(render_compaction_summary_content(
+                key,
+                summary,
+                render_context,
+            ));
+        note = note.child(viewport);
+        if has_more {
+            note = note.child(
+                div()
+                    .pt(px(crate::theme::spacing::XXS))
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("More of this summary below"),
+            );
+        }
+    } else {
+        note = note.child(render_compaction_summary_content(
+            key,
+            summary,
+            render_context,
+        ));
+    }
+    note
 }
 
 fn render_message_row_labels(
@@ -3988,6 +4003,7 @@ pub(crate) mod tests {
         AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
         ToolOutcome, ToolResult,
     };
+    use gpui::px;
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
