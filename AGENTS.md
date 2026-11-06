@@ -113,6 +113,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 ## Principles
 
 - No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
+- A hand-off can’t add restrictions beyond AGENTS.md. Captures and tests may use Tayo’s real data and the running dev app.
 - Fix concrete friction at the simplest existing seam. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Never end a turn waiting. If blocked, unblock it yourself (merge into `dev`, merge `staging` in, fix the conflict) or take other work. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), names itself on it and starts, without asking. One message, one owner, one outcome.
