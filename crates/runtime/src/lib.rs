@@ -1043,6 +1043,7 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<CommandReceipt, RuntimeError> {
+        let persist_user_turn = input.persist_user_turn;
         let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(receipt) => return Ok(receipt),
             generation_activation::ActivationResult::Started(activation) => *activation,
@@ -1125,6 +1126,26 @@ impl Runtime {
             )
             .await?;
             transcript_history.push(notice);
+        }
+
+        if persist_user_turn {
+            for message in messages
+                .iter()
+                .filter(|message| message.role() == Role::User)
+            {
+                prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
+                self.persist_transcript(
+                    scope.project(),
+                    run,
+                    attempt,
+                    prior_transcript_sequence,
+                    message.clone(),
+                    lease.fence,
+                    operation_ref,
+                )
+                .await?;
+                transcript_history.push(message.clone());
+            }
         }
 
         let mut prompt_veto = None;

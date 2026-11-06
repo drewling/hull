@@ -56,6 +56,7 @@ impl Runtime {
             None,
             true,
             None,
+            false,
         )
         .await
     }
@@ -122,6 +123,7 @@ impl Runtime {
                         None,
                         false,
                         None,
+                        false,
                     )
                     .await
                 }
@@ -177,6 +179,7 @@ impl Runtime {
             None,
             false,
             None,
+            false,
         )
         .await
     }
@@ -253,6 +256,7 @@ impl Runtime {
             None,
             false,
             None,
+            false,
         )
         .await
     }
@@ -308,6 +312,7 @@ impl Runtime {
             None,
             false,
             None,
+            false,
         )
         .await
     }
@@ -335,6 +340,7 @@ impl Runtime {
         route_registry: Option<super::RouteRegistry>,
         use_seat_model_selection: bool,
         seat_model_admission: Option<hull_store::SeatModelAdmission>,
+        persist_user_turn: bool,
     ) -> Result<CommitReceipt, RuntimeError> {
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
@@ -359,6 +365,7 @@ impl Runtime {
             route_registry,
             use_seat_model_selection,
             seat_model_admission,
+            persist_user_turn,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -392,6 +399,7 @@ impl Runtime {
             None,
             use_seat_model_selection,
             None,
+            true,
         )
         .await
     }

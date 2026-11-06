@@ -120,17 +120,18 @@ async fn user_seat_message_uses_generate_admission_and_replays_once() {
         },
     );
     let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider = ProviderRegistration {
+        id: ProviderId::from("openai"),
+        name: "OpenAI fixture".into(),
+        adapter: Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    };
     let runtime = Runtime::new(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: ProviderId::from("openai"),
-            name: "OpenAI fixture".into(),
-            adapter: Arc::new(ScriptedProvider {
-                calls: Some(provider_calls.clone()),
-            }),
-        }],
+        vec![route.clone()],
+        vec![provider.clone()],
     )
     .unwrap();
     runtime
@@ -177,6 +178,7 @@ async fn user_seat_message_uses_generate_admission_and_replays_once() {
             text: "Review the latest customer feedback".into(),
         }],
     );
+    let expected_message = message.clone();
     let input = DeliverSeatMessageInput {
         command_id: CommandId::new(),
         project,
@@ -227,6 +229,17 @@ async fn user_seat_message_uses_generate_admission_and_replays_once() {
             if replay_receipt == receipt
     ));
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    drop(runtime);
+
+    let reloaded_runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![provider],
+    )
+    .unwrap();
+    let transcript = reloaded_runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|turn| turn == &expected_message));
 }
 
 struct ScriptedProvider {
