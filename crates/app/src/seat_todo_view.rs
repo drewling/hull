@@ -6,7 +6,8 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Icon, IconName, Sizable, h_flex};
+use gpui_component::{Icon, Sizable, h_flex};
+use gpui_kit::assets::IconName;
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
