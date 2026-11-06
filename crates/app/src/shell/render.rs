@@ -163,7 +163,11 @@ impl Render for AppShell {
                 &self.palette_scroll_handle,
             ));
         }
-        if let Some(notice) = &self.new_work_notice {
+        #[cfg(feature = "offscreen-capture")]
+        let show_new_work_notice = self.capture_new_work_recording.is_none();
+        #[cfg(not(feature = "offscreen-capture"))]
+        let show_new_work_notice = true;
+        if show_new_work_notice && let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
         }
         if let Some(notice) = &self.seat_control_notice {

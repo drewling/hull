@@ -1,11 +1,13 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
+    time::Duration,
 };
 
 use gpui::{
-    App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
-    px,
+    Animation, AnimationExt as _, App, ClickEvent, Entity, FocusHandle, Focusable, FontFeatures,
+    RenderOnce, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
@@ -280,6 +282,10 @@ fn presentation(
 }
 
 impl ComposerPill {
+    fn rendered_voice_state(&self) -> VoiceControlState {
+        crate::voice_controls::capture_fixture_state().unwrap_or(self.voice_state)
+    }
+
     pub(crate) fn new(props: ComposerPillProps) -> Self {
         Self {
             props,
@@ -439,6 +445,7 @@ impl ComposerPill {
             .label("Routine")
             .icon(IconName::Calendar)
             .small()
+            .ghost()
             .rounded(px(CONTROL_RADIUS))
             .h(px(CONTROL_HEIGHT_SM))
             .toggled(selected)
@@ -672,15 +679,20 @@ impl ComposerPill {
         let send_handler = (!presentation.send_disabled)
             .then(|| self.handlers.send.clone())
             .flatten();
+        let tooltip = if self.props.send_label == "Send work"
+            && self.rendered_voice_state() == VoiceControlState::Recording
+        {
+            "Stop recording first".to_owned()
+        } else {
+            self.props
+                .send_disabled_reason
+                .clone()
+                .unwrap_or_else(|| presentation.send_accessibility_label.clone())
+        };
         let send_button = Button::new(id.clone())
             .accessibility_id(id)
             .accessibility_label(presentation.send_accessibility_label.clone())
-            .tooltip(
-                self.props
-                    .send_disabled_reason
-                    .clone()
-                    .unwrap_or_else(|| presentation.send_accessibility_label.clone()),
-            )
+            .tooltip(tooltip)
             .child(if self.props.sending {
                 hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
                     .into_any_element()
@@ -753,6 +765,7 @@ impl ComposerPill {
             status_source: crate::voice_controls::VoiceStatusSource::External,
             recording_cancel_visibility: self.recording_cancel_visibility,
             status: None,
+            new_work_recording_presentation: self.props.send_label == "Send work",
             disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,
             handlers: &handlers,
@@ -977,7 +990,32 @@ impl ComposerPill {
         None
     }
 
-    fn status_messages(&self, window: &Window, theme: &Theme) -> Vec<gpui::AnyElement> {
+    fn recording_status_dot(theme: &Theme, reduce_motion: bool) -> gpui::AnyElement {
+        let dot = div()
+            .size(px(crate::theme::STATUS_DOT_SIZE))
+            .rounded_full()
+            .bg(theme.status_error);
+        if reduce_motion || theme.increase_contrast {
+            dot.into_any_element()
+        } else {
+            dot.with_animation(
+                "new-work-recording-status-pulse",
+                Animation::new(Duration::from_millis(1200)).repeat(),
+                |element, phase| {
+                    let opacity = 0.55 + 0.45 * (1.0 - (std::f32::consts::TAU * phase).cos()) / 2.0;
+                    element.opacity(opacity)
+                },
+            )
+            .into_any_element()
+        }
+    }
+
+    fn status_messages(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        reduce_motion: bool,
+    ) -> Vec<gpui::AnyElement> {
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()
@@ -987,34 +1025,73 @@ impl ComposerPill {
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
+                .role(gpui::Role::Status)
                 .child(crate::voice_controls::simulated_marker(
                     theme,
                     &self.props.id_prefix,
                 ));
             if let Some(label) = match state {
-                VoiceControlState::Recording => Some("Recording"),
-                VoiceControlState::Transcribing => Some("Transcribing…"),
+                VoiceControlState::Recording => Some(format!(
+                    "Recording {}",
+                    crate::voice_controls::format_recording_elapsed(Duration::from_secs(
+                        crate::voice_controls::capture_fixture_elapsed_seconds(),
+                    ))
+                )),
+                VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
                 _ => None,
             } {
+                if state == VoiceControlState::Recording && self.props.send_label == "Send work" {
+                    row = row.child(Self::recording_status_dot(theme, reduce_motion));
+                }
                 row = row.child(
                     div()
                         .min_w_0()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
+                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                         .child(label),
                 );
             }
             messages.push(row.into_any_element());
         } else if let Some(status) = self.voice_status.clone() {
-            messages.push(crate::voice_controls::status_line(
-                status,
-                theme,
-                &self.props.id_prefix,
-                self.voice_state != VoiceControlState::Recording,
-            ));
+            if self.props.send_label == "Send work"
+                && self.rendered_voice_state() == VoiceControlState::Recording
+            {
+                let row = div()
+                    .id(format!("{}.status-recording", self.props.id_prefix))
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .role(gpui::Role::Status)
+                    .child(Self::recording_status_dot(theme, reduce_motion))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                            .child(status),
+                    );
+                messages.push(row.into_any_element());
+            } else {
+                messages.push(crate::voice_controls::status_line(
+                    status,
+                    theme,
+                    &self.props.id_prefix,
+                    self.rendered_voice_state() != VoiceControlState::Recording,
+                ));
+            }
         }
-        if let Some(model_status) = self.model_status_message(window, theme) {
-            messages.push(model_status);
+        let reserve_model_status = self.props.reserve_model_status_line
+            && !(self.props.send_label == "Send work"
+                && self.rendered_voice_state().is_busy()
+                && self.props.model_status.is_none());
+        if reserve_model_status || self.props.model_status.is_some() {
+            if let Some(model_status) = self.model_status_message(window, theme) {
+                messages.push(model_status);
+            }
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
@@ -1157,9 +1234,8 @@ impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
-        let voice_busy = self.voice_state.is_busy();
-        #[cfg(debug_assertions)]
-        let voice_busy = voice_busy || crate::voice_controls::capture_fixture_busy();
+        let rendered_voice_state = self.rendered_voice_state();
+        let voice_busy = rendered_voice_state.is_busy();
         let mut presentation = presentation(
             &ask,
             self.props.sending,
@@ -1191,7 +1267,7 @@ impl RenderOnce for ComposerPill {
             &self.props.focus_handles.recovery_actions,
             cx,
         );
-        let status_messages = self.status_messages(window, &theme);
+        let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
         let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
 
         let mut pill = div()
@@ -1206,6 +1282,11 @@ impl RenderOnce for ComposerPill {
             .border_1()
             .border_color(if composer_focus_active {
                 theme.accent
+            } else if self.props.send_label == "Send work"
+                && rendered_voice_state == VoiceControlState::Recording
+                && theme.dark
+            {
+                theme.border_strong
             } else {
                 theme.border
             })
@@ -1219,7 +1300,7 @@ impl RenderOnce for ComposerPill {
                     .disabled(
                         self.props.sending
                             || matches!(
-                                self.voice_state,
+                                rendered_voice_state,
                                 VoiceControlState::Starting
                                     | VoiceControlState::Cancelling
                                     | VoiceControlState::Recording
