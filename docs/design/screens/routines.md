@@ -20,6 +20,8 @@ Shipped and correct, keep: the shared empty state with the Calendar icon, "No ro
 - **Error.** "Couldn't load routines." with ghost small Retry. Paging failure: "Couldn't load more routines." inline with Retry at the list end.
 - **Next-run preview failure.** Keep the routine row and show a small icon-only Retry beside the unavailable preview. Give it the accessible name and tooltip "Retry next-run preview". Keep the safe failure reason in the preview tooltip. A schedule that has no determinable future occurrence remains "Next run pending" and does not offer Retry.
 - **Form.** Editing opens the existing dialog. Name required ("Add a name for this routine."), frequency, time, timezone, seat. Primary Save, ghost Cancel, Discard draft confirm.
+- **Time field.** Labelled "Time" with a "local time" suffix beside it and a "Time zone: {zone}" line under it. When the zone is unknown, use the local offset, never a raw UTC string. A schedule whose time does not exist in its zone reads "Time unresolved" on the row, with the reason in its tooltip.
+- **One-off rows.** A one-time routine reads "One-time · {date} {time}" on line 2, not a daily schedule.
 
 ## Keyboard
 
