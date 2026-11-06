@@ -310,9 +310,9 @@ mod tests {
         ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption,
         DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-        DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence, PresenceMode,
-        ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, RunState, Scope,
-        SeatId, TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary,
+        DecisionState, DecisionUrgency, DecisionValue, OwnerFence, PresenceMode, ProjectId,
+        ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, RunState, Scope, SeatId,
+        TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary,
         ToolCallId, ToolCallNoDispatchOutcome,
     };
 
@@ -497,14 +497,7 @@ mod tests {
             )
             .unwrap();
         store
-            .mark_effect_dispatched(
-                CommandId::new(),
-                effect,
-                OwnerFence::new(
-                    fence.seat,
-                    Generation::new(fence.generation.get() + 1).unwrap(),
-                ),
-            )
+            .mark_effect_dispatched(CommandId::new(), effect, fence)
             .unwrap();
         store
             .settle_effect(
@@ -513,10 +506,7 @@ mod tests {
                 hull_core::ToolOutcome::Success {
                     content: Vec::new(),
                 },
-                OwnerFence::new(
-                    fence.seat,
-                    Generation::new(fence.generation.get() + 2).unwrap(),
-                ),
+                fence,
             )
             .unwrap();
         store

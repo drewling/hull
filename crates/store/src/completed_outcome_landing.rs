@@ -347,7 +347,7 @@ mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
     use crate::{CreateWorkInput, RecordToolCallNotDispatchedInput};
     use hull_core::{
-        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, Generation, OwnerFence, ProjectId,
+        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, OwnerFence, ProjectId,
         ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
         Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
     };
@@ -357,7 +357,6 @@ mod tests {
         _directory: TempDir,
         store: Store,
         task: TaskId,
-        seat: SeatId,
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
@@ -447,7 +446,6 @@ mod tests {
             _directory: directory,
             store,
             task,
-            seat,
             run,
             attempt,
             fence,
@@ -542,20 +540,17 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_uses_current_attempt_instead_of_owner_generation() {
+    fn landing_admission_rejects_a_noncurrent_attempt() {
         let fixture = completed_fixture();
         let mut input = input(&fixture, CommandId::new());
-        input.fence = OwnerFence::new(
-            fixture.seat,
-            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
+        input.attempt = AttemptId::new();
+
+        assert!(
+            fixture
+                .store
+                .admit_completed_outcome_landing(&input)
+                .is_err()
         );
-
-        let admission = fixture
-            .store
-            .admit_completed_outcome_landing(&input)
-            .unwrap();
-
-        assert!(admission.newly_admitted);
     }
 
     #[test]
@@ -671,10 +666,7 @@ mod tests {
                 .is_err()
         );
 
-        let wrong_fence = OwnerFence::new(
-            SeatId::new(),
-            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
-        );
+        let wrong_fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
         let wrong_owner = record(CommandId::new(), wrong_fence);
         assert!(
             fixture
