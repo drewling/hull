@@ -57,7 +57,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 2 (est. lines)
 
 - [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open.)
-- [ ] 12. User model, core-app-split (4k)
+- [ ] 12. User model, core-app-split (claimed 2026-11-06; audit only UI/parser mirrors already enforced and tested at the owning boundary; keep active/previous revisions, import limits, source eligibility, and stale-write checks) (4k)
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
 - [ ] 14. Project home and events, ui-impl (2k)
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
