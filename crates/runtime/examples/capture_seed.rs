@@ -32,6 +32,7 @@ enum CaptureFixture {
     RevokedLead,
     ReviewLinks,
     AskUserResult,
+    SavedSummary,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -170,6 +171,10 @@ fn parse_args(
             CaptureFixture::AskUserResult,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--saved-summary-fixture") => (
+            CaptureFixture::SavedSummary,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -181,7 +186,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -230,6 +235,7 @@ async fn seed(
             seat,
             task,
             ask_user_result_fixture,
+            fixture == CaptureFixture::SavedSummary,
         )?;
     }
     let questions = if todo_fixture {
@@ -265,12 +271,18 @@ fn format_seed_summary(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
-        TRANSCRIPT.len() + usize::from(matches!(fixture, CaptureFixture::AskUserResult)),
+        TRANSCRIPT.len()
+            + usize::from(matches!(
+                fixture,
+                CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
+            )),
         question_count,
         if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
+        } else if matches!(fixture, CaptureFixture::SavedSummary) {
+            ", simulated saved compaction summary"
         } else {
             ""
         }
@@ -430,6 +442,7 @@ fn seed_transcript(
     seat: SeatId,
     task: TaskId,
     include_ask_user_result: bool,
+    include_saved_summary: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -473,15 +486,30 @@ fn seed_transcript(
         )?;
         Ok(())
     };
+    let mut last_message = None;
     for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
+        let id = MessageId::new();
         let message = Message::new(
-            MessageId::new(),
+            id,
             *role,
             vec![ContentBlock::Text {
                 text: (*text).into(),
             }],
         );
         commit_message(sequence, message)?;
+        last_message = Some(id);
+    }
+    if include_saved_summary {
+        let covered = last_message.ok_or("summary requires a preceding message")?;
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "## Objective\nResume the interrupted project task.\n\n## Decisions\nKeep no session, live output, ended output and retention gaps distinct.\n\n## Next\nAdd a test for the retention gap.".into(),
+            }],
+        )
+        .with_covered_up_to(covered);
+        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
     }
     if include_ask_user_result {
         let response = serde_json::to_string(&serde_json::json!({

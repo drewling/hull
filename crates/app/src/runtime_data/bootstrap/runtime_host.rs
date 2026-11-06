@@ -120,7 +120,6 @@ impl RuntimeHost {
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
-                    format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
                     wake_stop_rx,
                 ));
                 if ready_tx.send(Ok((data, selected_project))).is_err() {

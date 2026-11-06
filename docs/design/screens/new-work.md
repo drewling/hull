@@ -88,3 +88,13 @@ These apply to the ad-hoc composer first and carry into mission modes unchanged.
 - **Title and close.** Add a sheet title row: "New work" at `BODY_SIZE` semibold, left, and on the right an icon-only ghost close button (X) with tooltip "Close (Esc)". The project chip stays in the control row. This is the smallest treatment that says where you are and how to leave. Escape and a scrim click still close, and a draft with text asks nothing, it is simply kept until the sheet closes.
 
 Frames needed (core-qa or ui-impl-2): empty with three chips, chips gone after typing, Auto with unavailable route, explicit seat unavailable, "Schedule" selected, scrim over Project home, light and dark.
+
+## Recording state
+
+While the mic is recording in the New Work composer:
+- **One active control.** Stop is the single filled control: a solid `status_danger` square button, 28 px, tooltip "Stop recording (Esc)". The mic becomes a plain `text_muted` icon with no ring, and is not clickable while recording (disabled look not needed, it simply does not act).
+- **Status line.** "Recording" with an elapsed time in `m:ss`, `META_SIZE`, tabular figures so the width does not jump, and a small pulsing dot in `status_danger` before it (about 1.2 s ease, a static dot when reduced motion is on). The status line keeps its one-line height so nothing moves.
+- **Level.** No level meter in V1. The pulsing dot and the running timer are the live feedback.
+- **Send.** The send arrow is disabled while recording (muted fill, tooltip "Stop recording first"). When recording ends, the transcribed text fills the ask and Send follows the normal enabled rule.
+- **Cancel.** Esc stops and keeps what was transcribed so far. No separate discard button.
+- **Both themes.** Only existing tokens. Frames, light and dark: recording at 0:07, and recording at 1:05 to show the width holds.

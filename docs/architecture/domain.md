@@ -31,7 +31,7 @@ Draft vocabulary for the architecture slice (closed). Entities listed for later 
 
 Separating Task from QueueItem has one purpose: preserve the requested outcome while seats transfer the obligation. Do not invent two independent completion state machines. Operational readiness derives from the active obligation and review/evidence facts. Task-wide acceptance is not implied by message delivery, a terminal run or authored prose saying "done".
 
-The first implementation should use the smallest subset needed for the current phase. In particular, the future advisor's multi-project membership and routines/user-model records do not justify an RBAC framework or scheduling engine during foundation.
+Use the smallest subset needed for each phase. Routine and user-model records now exist as feature-specific persisted contracts. They do not imply a general profile framework or justify RBAC for the future advisor's multi-project membership.
 
 ## Optional scope examples
 
@@ -47,7 +47,7 @@ The first implementation should use the smallest subset needed for the current p
 
 `hull-store` persists committed transcript/output references and restart metadata. The approved App seat view is one chat with inline tool output, not a separate transcript screen. It renders Runtime DTOs and sends typed commands. See [seat view boundaries](seat-view-ui.md).
 
-Persisted transcript and work can resume after crash/reboot, not the original OS process. Protected delivery remains unavailable until effective protection and execution quiescence are acknowledged. Drafting a chat message is not proof of acquired control.
+Persisted transcript and work can resume after crash or reboot, but the original OS process does not.
 
 Queue states are conceptually pending, claimed, blocked and terminal. Terminal reasons distinguish completed, handed-off and canceled. Exact enum names are provisional. A claim compares the record's current version and seat owner generation. A stale occupant cannot append authoritative completion or dispatch a new effect. A handoff is not independent review acceptance.
 

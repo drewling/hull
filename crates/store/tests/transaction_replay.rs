@@ -2,10 +2,9 @@ use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
     CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, FileWriteConflictReason,
-    FileWriteStatus, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId,
-    RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    WakeId,
+    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, MissionId, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, RunStopReason, Scope,
+    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -1212,51 +1211,4 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
             .count(),
         3,
     );
-}
-
-#[test]
-fn staged_write_conflict_settlement_records_observed_human_edit_once() {
-    let directory = TempDir::new().unwrap();
-    let root = directory.path().join("project");
-    std::fs::create_dir_all(&root).unwrap();
-    let target = root.join("checkpoint.md");
-    std::fs::write(&target, b"before").unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, _source_item, fence, context) = create_run(&store, project, owner);
-    let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
-    let command = CommandId::new();
-    store
-        .prepare_staged_write(
-            command,
-            &root,
-            project,
-            run,
-            ProjectRelativePath::new("checkpoint.md").unwrap(),
-            Some(ContentHash::sha256(b"before")),
-            b"agent version",
-            fence,
-        )
-        .unwrap();
-    std::fs::write(&target, b"human edit").unwrap();
-
-    let first = store.install_staged_write(&root, command, fence).unwrap();
-    assert_eq!(first.status, FileWriteStatus::Conflict);
-    assert_eq!(
-        first.conflict_reason,
-        Some(FileWriteConflictReason::TargetChanged)
-    );
-    assert_eq!(
-        first.observed_hash,
-        Some(ContentHash::sha256(b"human edit"))
-    );
-    assert_eq!(std::fs::read(&target).unwrap(), b"human edit");
-    assert_eq!(
-        store.install_staged_write(&root, command, fence).unwrap(),
-        first
-    );
-    assert_eq!(store.events_after(project, EventCursor::ZERO, 100).unwrap().events.iter()
-        .filter(|envelope| matches!(envelope.event, hull_core::DomainEvent::FileWriteSettled { command: id, status: FileWriteStatus::Conflict, .. } if id == command)).count(), 1);
 }

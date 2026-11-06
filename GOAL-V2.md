@@ -1,10 +1,10 @@
 # Hull V2: Reusable workflows and grounded research
 
-Planned specification. No implementation or acceptance is claimed here.
+Planned direction. Some implementation increments have shipped, but no V2 slice has passed acceptance. See [V2 progress](missions/hull-v2/PROGRESS.md) for current evidence and gaps.
 
 ## What V2 is
 
-Hull V2 lets a team reuse the user's existing skill and command files, run authored lifecycle hooks, research the web with sources and manage its own team. One operator handles staffing, repairs and app restart as a separate headless process on the same store and harness. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
+Hull V2 aims to let a team reuse the user's existing skill and command files, run authored lifecycle hooks, research the web with sources and manage its own team. One operator will handle staffing, repairs and app restart as a separate headless process on the same store and harness. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its explicitly configured headless turn limits and visible Schedule-mode prompt layers belong to V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 

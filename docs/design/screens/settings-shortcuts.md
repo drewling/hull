@@ -47,8 +47,8 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 | State | What shows |
 |---|---|
 | Default | Groups with chips. |
-| Recording | The chip reads "Type shortcut" and shows the cancel/clear keys in the same row. Bound actions do not fire while a chord is being recorded. Escape cancels and keeps the old binding. Backspace or Delete clears and saves the binding as unbound. Clicking elsewhere or moving focus away cancels. |
-| Conflict | The attempted chord is refused immediately. The row's notice says "Already used by {action}" and the existing binding remains unchanged. |
+| Recording | The chip reads "Type shortcut" and shows the cancel/clear keys in the same row. The chip uses the focus ring on the normal chip fill, never a solid inverted fill, so it is not heavier than a primary button. The row reserves the hint line at rest so recording does not move the page. Bound actions do not fire while a chord is being recorded. Escape cancels and keeps the old binding. Backspace or Delete clears and saves the binding as unbound. Clicking elsewhere or moving focus away cancels. |
+| Conflict | The attempted chord is refused immediately. The row's notice says "Already used by {action}" and the existing binding remains unchanged. The notice appears in the row only, never a second time elsewhere on the page. |
 | Conflict from file | Both affected rows show a "Conflict" label. The tooltip names the other action, and inline detail names the conflicting action and the winner. Dispatch follows that winner. |
 | Customized | "Reset" appears only when a row differs from its default. Restore defaults appears in the footer when anything is customized. |
 | No filter match | One muted line, "No shortcuts match <text>." plus a "Clear filter" link. |
