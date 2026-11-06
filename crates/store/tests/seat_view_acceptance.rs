@@ -561,7 +561,9 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             status: UsageStatus::ProviderReported,
             terminal_reason: TerminalReason::Completed,
         };
-        store.record_usage(CommandId::new(), usage, fence).unwrap();
+        store
+            .record_usage(CommandId::new(), usage, fence.seat)
+            .unwrap();
     }
     let complete_usage = store
         .seat_view_snapshot(project, 10)

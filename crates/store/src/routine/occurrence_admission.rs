@@ -363,9 +363,8 @@ impl Store {
                 occurrence.obligation = None;
                 occurrence.wake = None;
             } else if human_control && occurrence.disposition == OccurrenceDisposition::Pending {
-                // Keep the linked wake pending under HumanControl. The existing wake claim gate
-                // blocks delivery until an explicit user-selected release, while the durable
-                // occurrence still identifies the work that was scheduled.
+                // Keep the linked wake pending under HumanControl until the explicit control
+                // transition allows execution, while preserving the scheduled work identity.
                 occurrence.disposition = OccurrenceDisposition::Held {
                     reason: hull_core::HoldReason::HumanControl,
                 };
