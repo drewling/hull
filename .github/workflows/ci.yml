@@ -43,7 +43,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -53,12 +52,14 @@ jobs:
               base_sha="$PR_BASE_SHA"
               ;;
             push)
-              if [[ "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
-                echo "New branch push; running full Rust checks."
+              # A docs-only push may follow a failed or still-running code push.
+              # Compare against main, which advances only after successful Rust CI,
+              # so untested staging code cannot ride along in a docs-only promotion.
+              if ! base_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha); then
+                echo "Could not read the promoted main commit; running full Rust checks."
                 echo "docs_only=false" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
-              base_sha="$PUSH_BEFORE_SHA"
               ;;
             *)
               echo "Manual run; running full Rust checks."
