@@ -3999,11 +3999,11 @@ pub(crate) mod tests {
         transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
         transcript_truncation_notice,
     };
+    use gpui::px;
     use hull_core::{
         AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
         ToolOutcome, ToolResult,
     };
-    use gpui::px;
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
