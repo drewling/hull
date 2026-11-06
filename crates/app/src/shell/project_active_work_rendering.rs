@@ -58,6 +58,7 @@ fn project_home_active_work_rows(
         .border_1()
         .border_color(theme.border)
         .rounded(px(SURFACE_RADIUS))
+        .bg(theme.raised)
         .overflow_hidden();
     let visible_count = if model.active_work_expanded {
         snapshot.items.len()
