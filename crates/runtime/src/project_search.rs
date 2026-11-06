@@ -14,8 +14,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_FILE_BYTES: u64 = 1_048_576;
-const MAX_VISITED_ENTRIES: usize = 20_000;
-const MAX_RESULTS: usize = 250;
+const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
@@ -62,7 +61,7 @@ pub(super) async fn grep(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("files_with_matches")
         .to_owned();
-    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
+    let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
     let result = tokio::task::spawn_blocking(move || {
         grep_sync(
             &root,
@@ -109,7 +108,7 @@ pub(super) async fn glob(
         .get("path")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
+    let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
     match tokio::task::spawn_blocking(move || {
         glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })
@@ -144,22 +143,14 @@ fn grep_sync(
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
         .binary_detection(BinaryDetection::quit(b'\0'))
-        .max_matches(Some(10_000))
         .build();
     let mut output = Vec::new();
     let mut omitted = 0usize;
-    let mut visited = 0usize;
-    let mut truncated_walk = false;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
     let walker = walker(&base);
     for entry in walker.build() {
         let Ok(entry) = entry else { continue };
-        visited += 1;
-        if visited > MAX_VISITED_ENTRIES {
-            truncated_walk = true;
-            break;
-        }
         let Some(file_type) = entry.file_type() else {
             continue;
         };
@@ -190,7 +181,7 @@ fn grep_sync(
             if let Ok(line_number) = usize::try_from(line_number) {
                 line_numbers.insert(line_number);
             }
-            Ok(line_numbers.len() < 10_000)
+            Ok(true)
         });
         if searcher
             .search_path(&matcher, entry.path(), &mut sink)
@@ -239,9 +230,7 @@ fn grep_sync(
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
     }
-    if truncated_walk {
-        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown]"));
-    } else if omitted > 0 {
+    if omitted > 0 {
         output.push(format!("[{omitted} results omitted]"));
     }
     if oversized_file_count > 0 {
@@ -303,12 +292,11 @@ fn compile_relative_glob(pattern: &str) -> Result<GlobMatcher, ()> {
         .map_err(|_| ())
 }
 
-fn bounded_limit(value: Option<&serde_json::Value>, maximum: usize) -> usize {
+fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
     value
         .and_then(serde_json::Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
-        .unwrap_or(maximum)
-        .min(maximum)
+        .unwrap_or(default)
 }
 
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -468,6 +456,46 @@ mod tests {
         assert!(output.contains("oversized.txt"), "got: {output}");
         assert!(output.contains("matches may be missing"), "got: {output}");
         assert_ne!(output, "No matches.");
+    }
+
+    #[test]
+    fn grep_counts_matches_past_the_former_per_file_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let contents = (0..10_001).map(|_| "needle").collect::<Vec<_>>().join("\n");
+        fs::write(temp.path().join("many-lines.txt"), contents).unwrap();
+
+        let output = grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap();
+
+        assert_eq!(output, "many-lines.txt:10001");
+    }
+
+    #[test]
+    fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
+        let temp = tempfile::tempdir().unwrap();
+        let entries = 20_001;
+        for index in 0..entries {
+            fs::write(
+                temp.path().join(format!("entry-{index:05}.txt")),
+                "needle\n",
+            )
+            .unwrap();
+        }
+
+        let grep = grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            entries,
+        )
+        .unwrap();
+        let glob = glob_sync(temp.path(), None, "*.txt", entries).unwrap();
+
+        assert_eq!(grep.lines().count(), entries);
+        assert_eq!(glob.lines().count(), entries);
     }
 
     #[test]
