@@ -27,7 +27,7 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 05 | [The operator](slices/05-operator/SPEC.md) | One headless operator staffs and repairs the team and restarts the app from the same store and harness. |
 | 06 | [Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md) | Large and long-running work continues without arbitrary ceilings or silent omissions, retaining disclosed resource/protocol bounds. |
 
-Build and accept in numeric order, except explicit nonoverlapping dispatches recorded in the [current queue](PROGRESS.md#current-state), after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
+Follow [V1's current priorities](../hull-v1/PROGRESS.md#now) and [V2's current state](PROGRESS.md#current-state) for the work order and authorized nonoverlapping work. This is queued implementation, not a spec-only end state. Each slice's PROGRESS lists its next steps; mission YAML leaves slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
 
 ## Requirements shared by every slice
 
