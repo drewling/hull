@@ -476,6 +476,15 @@ pub struct Store {
     inner: Arc<StoreInner>,
 }
 
+/// Progress from one bounded pass settling abandoned effects for project startup recovery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EffectSettlementProgress {
+    /// Number of effect rows examined in this pass.
+    pub scanned: usize,
+    /// Unsettled effects remaining for running project runs when the pass finished.
+    pub remaining: usize,
+}
+
 struct StoreInner {
     connection: Mutex<Connection>,
     _coordinator_lock: File,

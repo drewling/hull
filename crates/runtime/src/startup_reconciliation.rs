@@ -48,12 +48,14 @@ impl Runtime {
     /// automatically; supervisors may call it explicitly to surface Store recovery blockers early.
     ///
     /// Abandoned dispatched effects are durably settled as unknown before their runs are
-    /// interrupted. They are never redispatched automatically. If durable state cannot be
-    /// reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`].
+    /// interrupted. They are never redispatched automatically. `max_records` bounds one
+    /// reconciliation pass. If more effects remain, the pass reports their exact count and can be
+    /// resumed by retrying this call for the same project.
     ///
     /// # Errors
     ///
-    /// Returns a Store/worker error, or a recovery-required error when durable state is unresolved.
+    /// Returns a Store/worker error, a recovery-required error when durable state is unresolved,
+    /// or [`RuntimeError::StartupReconciliationIncomplete`] when another bounded pass is needed.
     pub async fn reconcile_startup(
         &self,
         project: ProjectId,
@@ -127,7 +129,13 @@ impl Runtime {
             })
             .await;
         match effect_settlement {
-            Ok(()) => {}
+            Ok(progress) if progress.remaining == 0 => {}
+            Ok(progress) => {
+                return Err(RuntimeError::StartupReconciliationIncomplete {
+                    scanned: progress.scanned,
+                    remaining: progress.remaining,
+                });
+            }
             Err(RuntimeError::Store(StoreError::LimitExceeded)) => {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
