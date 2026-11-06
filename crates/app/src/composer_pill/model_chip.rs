@@ -278,6 +278,14 @@ impl ComposerPill {
         }
     }
 
+    fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
+        ModelChipFocusActions {
+            model_picker_enabled: self.props.model_picker_enabled,
+            has_model_menu_handler: self.handlers.model_menu_open.is_some(),
+            has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
+        }
+    }
+
     fn active_model_chip(
         &self,
         id: &str,

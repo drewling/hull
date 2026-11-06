@@ -494,6 +494,72 @@ mod tests {
         window.simulate_event(KeyUpEvent { keystroke });
     }
 
+    fn assert_plan_expansion_keyboard_behavior(
+        window: &mut VisualTestContext,
+        view: &gpui::Entity<SeatTodoView>,
+    ) {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(gpui::Window::focus_next);
+        assert_focused_button(window, "Expand work plan");
+        window.update(|window, _| {
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .all(|snapshot| snapshot.label() != Some("Refresh")),
+                "a successfully loaded plan has no refresh action"
+            );
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+        window.update(|_, cx| {
+            assert!(
+                !view.read(cx).expanded,
+                "modified Enter does not toggle the plan"
+            );
+        });
+
+        activate_button_key(window, "space");
+        window.update(|_, cx| {
+            assert!(view.read(cx).expanded, "Space expands the plan");
+        });
+        assert_focused_button(window, "Collapse work plan");
+        activate_button_key(window, "enter");
+        window.update(|_, cx| {
+            assert!(!view.read(cx).expanded, "Enter collapses the plan");
+        });
+        assert_focused_button(window, "Expand work plan");
+    }
+
+    fn assert_plan_retry_keyboard_behavior(
+        window: &mut VisualTestContext,
+        view: &gpui::Entity<SeatTodoView>,
+    ) {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.state = TodoPlanLoadState::Failed(ProjectLoadError::from(
+                    hull_runtime::RuntimeError::ShuttingDown,
+                ));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_focused_button(window, "Collapse work plan");
+        window.simulate_keystrokes("tab");
+        assert_focused_button(window, "Retry loading saved steps");
+        window.simulate_keystrokes("shift-tab");
+        assert_focused_button(window, "Collapse work plan");
+        window.simulate_keystrokes("tab");
+        assert_focused_button(window, "Retry loading saved steps");
+        let generation_before_retry = window.update(|_, cx| view.read(cx).load_generation);
+        activate_button_key(window, "enter");
+        window.update(|_, cx| {
+            assert!(
+                view.read(cx).load_generation > generation_before_retry,
+                "Enter on Retry starts a new plan load"
+            );
+        });
+    }
+
     #[gpui::test]
     fn old_seat_plan_projection_is_ignored_after_target_switch(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
@@ -718,49 +784,7 @@ mod tests {
             });
         });
 
-        exercise_plan_keyboard_controls(window, &view, project, target.seat);
-
-        drop(view);
-        drop(runtime);
-        drop(executor);
-    }
-
-    fn exercise_plan_keyboard_controls(
-        window: &mut VisualTestContext,
-        view: &gpui::Entity<SeatTodoView>,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-    ) {
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, _| {
-            assert!(
-                !gpui_kit::base::test_support::snapshots(window)
-                    .into_iter()
-                    .any(|snapshot| snapshot.label() == Some("Refresh")),
-                "a ready plan does not expose Refresh"
-            );
-        });
-        window.update(gpui::Window::focus_next);
-        assert_focused_button(window, "Expand work plan");
-
-        window.simulate_keystrokes("cmd-enter");
-        window.update(|_, cx| {
-            assert!(
-                !view.read(cx).expanded,
-                "modified Enter does not toggle the plan"
-            );
-        });
-
-        activate_button_key(window, "space");
-        window.update(|_, cx| {
-            assert!(view.read(cx).expanded, "Space expands the Work plan");
-        });
-        assert_focused_button(window, "Collapse work plan");
-        activate_button_key(window, "enter");
-        window.update(|_, cx| {
-            assert!(!view.read(cx).expanded, "Enter collapses the Work plan");
-        });
-        assert_focused_button(window, "Expand work plan");
+        assert_plan_expansion_keyboard_behavior(window, &view);
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -772,22 +796,11 @@ mod tests {
             });
         });
 
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        assert_focused_button(window, "Collapse work plan");
-        window.simulate_keystrokes("tab");
-        assert_focused_button(window, "Retry loading saved steps");
-        window.simulate_keystrokes("shift-tab");
-        assert_focused_button(window, "Collapse work plan");
-        window.simulate_keystrokes("tab");
-        assert_focused_button(window, "Retry loading saved steps");
-        let generation_before_refresh = window.update(|_, cx| view.read(cx).load_generation);
-        activate_button_key(window, "enter");
-        window.update(|_, cx| {
-            assert!(
-                view.read(cx).load_generation > generation_before_refresh,
-                "Enter on Retry starts a new plan load"
-            );
-        });
+        assert_plan_retry_keyboard_behavior(window, &view);
+
+        drop(view);
+        drop(runtime);
+        drop(executor);
     }
 
     fn assert_refresh_preserves_collapse(
