@@ -20,7 +20,8 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 
 - Configured Exa/Tavily providers and a live vendor 429 remain unshown. Deterministic local fixture tests cover cooldown behavior without live credentials.
 - Optional extraction and native citations are not exposed and must not be claimed without end-to-end proof.
-- The hostile-page, redirect and cancellation proof box remains open.
+
+Safety proof (6 Nov 2026): the 3 Nov real-model hostile-page check is recorded above. Staging `9bdc3bae` Rust CI run `42263900868` passed fixtures for stopping a public-to-loopback redirect before a second request, redacting query secrets, rejecting mixed address scopes, pinning same-origin redirects without ambient headers, cancelling a response body and a search before dispatch, and enforcing output, deadline and redirect bounds. Cancellation and redirect scope are fixture-level evidence, not a live public redirect or end-to-end App cancellation demonstration. Search and fetch source, including target checks, is unchanged through staging `6e024dfb`.
 
 Failure fixture proof (6 Nov 2026): staging `9bdc3bae` Rust CI run `42263900868` passed the existing search and fetch fixtures. A simulated 429 falls back, reports rate limiting and cooldown, and does not hot-retry; a missing Retry-After uses the 60-second default. Other fixtures cover empty results, exhausted providers without secret or wire-detail leakage, unsupported native search and fallback, a 503 fetch returning `http_error`, and reported output truncation. The fetch error maps to a plain unsuccessful-status message. These are fixture-level results, not a live vendor 429 or a running-App failure demonstration. The relevant search and fetch source is unchanged through staging `6e024dfb`.
 
