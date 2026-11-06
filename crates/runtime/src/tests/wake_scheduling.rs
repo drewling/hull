@@ -236,6 +236,91 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
 }
 
 #[tokio::test]
+async fn wake_uses_saved_seat_route_without_host_default_or_forwarded_route() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let routes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(WakeRouteGateProvider {
+            started: started.clone(),
+            release: release.clone(),
+            routes: routes.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "saved-route-wake-without-default".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"saved seat route without host default"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: None,
+            route_source: Some(source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", source).unwrap()),
+        )
+        .await
+        .unwrap();
+
+    let wake_id = create_due_wake(&runtime, project, seat).await;
+    let wake = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap();
+    let dispatch_runtime = runtime.clone();
+    let dispatch = tokio::spawn(async move {
+        dispatch_runtime
+            .dispatch_wake(WakeDispatchInput {
+                project,
+                wake,
+                generate_command_id: CommandId::new(),
+                route: None,
+                route_source: None,
+                effort: None,
+                max_output_tokens: Some(32),
+            })
+            .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the saved seat route should enter wake generation");
+    assert_eq!(routes.lock().unwrap().as_slice(), ["scripted-route"]);
+    release.notify_one();
+    assert!(matches!(
+        dispatch.await.unwrap().unwrap(),
+        WakeDispatchOutcome::Dispatched { .. }
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
     let root = tempfile::tempdir().unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
