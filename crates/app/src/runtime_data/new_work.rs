@@ -1092,24 +1092,26 @@ mod tests {
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
         let (
+            close_focus,
             editor_focus,
             routine_focus,
+            schedule_focus,
             project_focus,
             seat_focus,
             model_focus,
             voice_focus,
-            close_focus,
         ) = window.update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
             (
+                composer.focus_handles.close.clone(),
                 composer.editor.read(cx).focus_handle(cx),
                 composer.routine_focus.clone(),
+                composer.schedule_focus.clone(),
                 composer.focus_handles.project.clone(),
                 composer.focus_handles.seat.clone(),
                 composer.focus_handles.model.clone(),
                 composer.focus_handles.voice.clone(),
-                composer.focus_handles.close.clone(),
             )
         });
 
@@ -1117,6 +1119,11 @@ mod tests {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
         });
 
         window.simulate_keystrokes("tab");
@@ -1154,7 +1161,7 @@ mod tests {
             assert_eq!(
                 window.focused(cx).as_ref(),
                 Some(&close_focus),
-                "Shift+Tab from the textarea reaches the Close control"
+                "Shift+Tab from the textarea returns to Close"
             );
         });
 
@@ -1232,6 +1239,7 @@ mod tests {
         });
 
         window.simulate_keystrokes("tab");
+        window.simulate_keystrokes("tab");
         window.simulate_keystrokes("space");
 
         window.update(|_, cx| {
@@ -1243,7 +1251,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_tab_from_the_textarea_wraps_to_the_close_control(test_cx: &mut gpui::TestAppContext) {
+    fn shift_tab_from_the_textarea_reaches_close(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
