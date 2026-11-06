@@ -22,7 +22,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Provider stream event assembly and tool-call reconstruction | [provider_stream.rs](src/provider_stream.rs), called by Runtime generation |
 | Runtime admission, cancellation, and shutdown | [runtime_lifecycle.rs](src/runtime_lifecycle.rs), public methods remain on `Runtime` |
 | Human-control leases, owner fencing and idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
-| Startup snapshots, staged-write recovery and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
+| Startup snapshots and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
 | Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |
 | Generation replay and durable admission | [generation_admission.rs](src/generation_admission.rs) |

@@ -40,7 +40,7 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 
 ## Running turn (spec for the streaming PR)
 
-Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
+Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are implemented (`transcript/copy_tests.rs`). Existing words only.
 
 | State | Target |
 |---|---|

@@ -357,23 +357,6 @@ fn project_home_header(
                         .items_center()
                         .gap(px(spacing::XS))
                         .child(
-                            Button::new("project-home-routines")
-                                .label("Routines")
-                                .small()
-                                .ghost()
-                                .tab_stop(true)
-                                .h(px(CONTROL_HEIGHT))
-                                .rounded(px(CONTROL_RADIUS))
-                                .on_click({
-                                    let weak = weak.clone();
-                                    move |_, window, cx| {
-                                        let _ = weak.update(cx, |shell, cx| {
-                                            shell.open_routines(window, cx);
-                                        });
-                                    }
-                                }),
-                        )
-                        .child(
                             Button::new("project-home-new-work")
                                 .label("New work")
                                 .small()

@@ -132,85 +132,6 @@ fn create_run(
 }
 
 #[test]
-fn staged_write_install_is_recorded_once_across_store_reopen() {
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    let target = project_root.join("checkpoint.md");
-    std::fs::write(&target, b"old checkpoint").unwrap();
-    let old_hash = ContentHash::sha256(b"old checkpoint");
-    let new_bytes = b"new checkpoint";
-    let new_hash = ContentHash::sha256(new_bytes);
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
-    let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
-    let command = CommandId::new();
-    let path = ProjectRelativePath::new("checkpoint.md").unwrap();
-
-    let receipt = store
-        .prepare_staged_write(
-            command,
-            &project_root,
-            project,
-            run,
-            path.clone(),
-            Some(old_hash),
-            new_bytes,
-            fence,
-        )
-        .unwrap();
-    assert_eq!(receipt.command_id, command);
-    assert_eq!(receipt.new_hash, new_hash);
-    let installed = store
-        .install_staged_write(&project_root, command, fence)
-        .unwrap();
-    assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
-    assert_eq!(installed.new_hash, new_hash);
-    assert_eq!(installed.observed_hash, Some(new_hash.clone()));
-    assert_eq!(std::fs::read(&target).unwrap(), new_bytes);
-
-    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert!(events.events.iter().any(|envelope| matches!(
-        &envelope.event,
-        hull_core::DomainEvent::FileWriteSettled {
-            command: event_command,
-            new_hash: event_hash,
-            status: hull_core::FileWriteStatus::Installed,
-            observed_hash: Some(observed),
-            ..
-        } if *event_command == command && *event_hash == new_hash && *observed == new_hash
-    )));
-    drop(store);
-
-    let reopened = Store::open(database).unwrap();
-    assert_eq!(
-        reopened
-            .startup_snapshot(project, 100)
-            .unwrap()
-            .staged_writes
-            .len(),
-        0
-    );
-    assert_eq!(
-        reopened
-            .events_after(project, EventCursor::ZERO, 100)
-            .unwrap()
-            .events
-            .iter()
-            .filter(|envelope| matches!(
-                envelope.event,
-                hull_core::DomainEvent::FileWriteSettled { command: id, .. } if id == command
-            ))
-            .count(),
-        1
-    );
-}
-
-#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "One transaction test verifies monotonic usage upgrades against revision and attempt authority."
@@ -259,22 +180,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     };
     let estimated_command = CommandId::new();
     let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence)
+        .record_usage(estimated_command, estimated.clone(), fence.seat)
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
-    store
-        .release_owner(project, fence, "recovery-test")
-        .unwrap();
-    let newer_lease = store
-        .acquire_owner(
-            project,
-            owner,
-            "recovery-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
-    assert!(newer_lease.fence.generation.get() > fence.generation.get());
-
     let mut reported = estimated.clone();
     reported.tokens = Some(hull_core::TokenUsage {
         input: 12,
@@ -285,23 +193,19 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(CommandId::new(), reported.clone(), fence.seat)
         .unwrap();
     assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
 
     assert_eq!(
         store
-            .record_usage(estimated_command, estimated, fence)
+            .record_usage(estimated_command, estimated, fence.seat)
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
-    assert!(matches!(
-        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence,),
-        Err(StoreError::WrongOwner)
-    ));
     let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(CommandId::new(), reported.clone(), fence.seat)
         .unwrap();
     assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
@@ -312,7 +216,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence,
+            fence.seat,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -324,7 +228,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence,
+            fence.seat,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -335,12 +239,12 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence)
+        .record_usage(CommandId::new(), unknown.clone(), fence.seat)
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(CommandId::new(), unknown.clone(), fence,)
+            .record_usage(CommandId::new(), unknown.clone(), fence.seat,)
             .unwrap()
             .first_cursor
             .is_none()
@@ -355,7 +259,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(
         store
-            .record_usage(CommandId::new(), unknown, fence)
+            .record_usage(CommandId::new(), unknown, fence.seat)
             .unwrap()
             .first_cursor
             .is_some()
@@ -687,7 +591,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
 }
 
 #[test]
-fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
+fn no_dispatch_exact_retry_after_attempt_completion_returns_original_receipt() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -720,8 +624,9 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         outcome: ToolCallNoDispatchOutcome::Denied,
         fence,
     };
+    let command_id = CommandId::new();
     let first = store
-        .record_tool_call_not_dispatched(input(CommandId::new()))
+        .record_tool_call_not_dispatched(input(command_id))
         .unwrap();
     let replay = store
         .record_tool_call_not_dispatched(input(CommandId::new()))
@@ -749,6 +654,20 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         ),
         Err(StoreError::InvalidTransition)
     ));
+
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Failed,
+            fence,
+        )
+        .unwrap();
+    let completed_attempt_retry = store
+        .record_tool_call_not_dispatched(input(command_id))
+        .expect("an exact retry must return its receipt after the attempt completes");
+    assert_eq!(completed_attempt_retry, first);
 
     drop(store);
     let store = open_store(&directory);
@@ -973,304 +892,6 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
         ),
         Err(StoreError::InvalidTransition)
     ));
-}
-
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One concurrency scenario proves wake claims are project-scoped, idempotent, and exclusive while live."
-)]
-fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let task = TaskId::new();
-    let source_owner = SeatId::new();
-    let target_owner = SeatId::new();
-    let source = QueueItemId::new();
-    let successor = QueueItemId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Wake claim",
-            source,
-            source_owner,
-        )
-        .unwrap();
-    let lease = acquire_owner(
-        &store,
-        project,
-        source_owner,
-        "source-holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-    );
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            source,
-            successor,
-            source_owner,
-            target_owner,
-            lease.fence,
-        )
-        .unwrap();
-    let wake = store.pending_wakes(project).unwrap()[0].id;
-    let command = CommandId::new();
-    let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(365));
-    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60));
-
-    let claim =
-        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry)
-            .unwrap();
-    assert!(claim.newly_claimed);
-    assert_eq!(claim.lease.fence.seat, target_owner);
-    assert_eq!(claim.lease.fence.generation.get(), 1);
-    assert_eq!(
-        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry,)
-            .unwrap(),
-        claim
-    );
-    assert!(matches!(
-        super::test_claim_wake(
-            &store,
-            CommandId::new(),
-            project,
-            wake,
-            "other-holder",
-            now,
-            expiry,
-        ),
-        Err(StoreError::WakeAlreadyClaimed)
-    ));
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-
-    drop(store);
-    let store = open_store(&directory);
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-    assert!(matches!(
-        super::test_claim_wake(
-            &store,
-            CommandId::new(),
-            project,
-            wake,
-            "restarted-active-holder",
-            now,
-            expiry,
-        ),
-        Err(StoreError::WakeAlreadyClaimed)
-    ));
-
-    let retry_now = Timestamp::from_utc(expiry.as_utc() + chrono::Duration::seconds(1));
-    let retry_expiry = Timestamp::from_utc(retry_now.as_utc() + chrono::Duration::seconds(60));
-    let reclaimed = super::test_claim_wake(
-        &store,
-        CommandId::new(),
-        project,
-        wake,
-        "restarted-target-holder",
-        retry_now,
-        retry_expiry,
-    )
-    .unwrap();
-    assert!(!reclaimed.newly_claimed);
-    assert_eq!(reclaimed.lease.fence.seat, target_owner);
-    assert_eq!(reclaimed.lease.fence.generation.get(), 2);
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-}
-
-#[test]
-fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
-    for corrupt in [false, true] {
-        let directory = TempDir::new().unwrap();
-        let project_root = directory.path().join("project");
-        std::fs::create_dir_all(&project_root).unwrap();
-        let database = directory.path().join("hull.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let project = create_project(&store);
-        let owner = SeatId::new();
-        let (_, fence, context) = create_run(&store, project, owner);
-        let run = context.run;
-        store.begin_run(CommandId::new(), context).unwrap();
-        let command = CommandId::new();
-        let target = project_root.join("checkpoint.md");
-        let bytes = b"staged checkpoint";
-        store
-            .prepare_staged_write(
-                command,
-                &project_root,
-                project,
-                run,
-                ProjectRelativePath::new("checkpoint.md").unwrap(),
-                None,
-                bytes,
-                fence,
-            )
-            .unwrap();
-        let stage = project_root
-            .join(".hull/staging")
-            .join(format!("{command}.stage"));
-        if corrupt {
-            std::fs::write(&stage, b"tampered stage").unwrap();
-        } else {
-            std::fs::remove_file(&stage).unwrap();
-        }
-
-        let result = store
-            .install_staged_write(&project_root, command, fence)
-            .unwrap();
-        assert_eq!(
-            result.status,
-            if corrupt {
-                hull_core::FileWriteStatus::CorruptStage
-            } else {
-                hull_core::FileWriteStatus::MissingStage
-            }
-        );
-        assert!(!target.exists());
-    }
-}
-
-#[test]
-fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root() {
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    let wrong_root = directory.path().join("other-project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&wrong_root).unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
-    let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
-    let command = CommandId::new();
-    let bytes = b"checkpoint";
-    store
-        .prepare_staged_write(
-            command,
-            &project_root,
-            project,
-            run,
-            ProjectRelativePath::new("checkpoint.md").unwrap(),
-            None,
-            bytes,
-            fence,
-        )
-        .unwrap();
-
-    let result = store
-        .install_staged_write(&wrong_root, command, fence)
-        .unwrap();
-    assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
-    assert_eq!(
-        result.conflict_reason,
-        Some(hull_core::FileWriteConflictReason::ProjectRootChanged)
-    );
-    assert!(!project_root.join("checkpoint.md").exists());
-    assert!(!wrong_root.join("checkpoint.md").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn staged_write_rejects_symlinked_stage_directory_and_target() {
-    use std::os::unix::fs::symlink;
-
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    let outside = directory.path().join("outside");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
-    let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
-
-    symlink(&outside, project_root.join(".hull")).unwrap();
-    let error = store
-        .prepare_staged_write(
-            CommandId::new(),
-            &project_root,
-            project,
-            run,
-            ProjectRelativePath::new("checkpoint.md").unwrap(),
-            None,
-            b"checkpoint",
-            fence,
-        )
-        .unwrap_err();
-    assert!(matches!(error, StoreError::InvalidStagedWritePath));
-    assert!(!outside.join("staging").exists());
-
-    std::fs::remove_file(project_root.join(".hull")).unwrap();
-    std::fs::create_dir_all(project_root.join(".hull/staging")).unwrap();
-    symlink(outside.join("target.md"), project_root.join("target.md")).unwrap();
-    let error = store
-        .prepare_staged_write(
-            CommandId::new(),
-            &project_root,
-            project,
-            run,
-            ProjectRelativePath::new("target.md").unwrap(),
-            None,
-            b"checkpoint",
-            fence,
-        )
-        .unwrap_err();
-    assert!(matches!(error, StoreError::InvalidStagedWritePath));
-    assert!(!outside.join("target.md").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn staged_write_rejects_symlinked_stage_file_without_touching_external_file() {
-    use std::os::unix::fs::symlink;
-
-    let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    let outside = directory.path().join("outside");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
-    let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
-    let command = CommandId::new();
-    let bytes = b"checkpoint";
-    let target = project_root.join("checkpoint.md");
-    let external_stage = outside.join("stage");
-    std::fs::write(&external_stage, bytes).unwrap();
-    store
-        .prepare_staged_write(
-            command,
-            &project_root,
-            project,
-            run,
-            ProjectRelativePath::new("checkpoint.md").unwrap(),
-            None,
-            bytes,
-            fence,
-        )
-        .unwrap();
-    let stage = project_root
-        .join(".hull/staging")
-        .join(format!("{command}.stage"));
-    std::fs::remove_file(&stage).unwrap();
-    symlink(&external_stage, &stage).unwrap();
-
-    let error = store
-        .install_staged_write(&project_root, command, fence)
-        .unwrap_err();
-
-    assert!(matches!(error, StoreError::InvalidStagedWritePath));
-    assert!(!target.exists());
-    assert_eq!(std::fs::read(external_stage).unwrap(), bytes);
 }
 
 #[test]

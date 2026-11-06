@@ -258,10 +258,14 @@ impl Runtime {
                 user_data_dir: data_dir.to_path_buf(),
                 project_root: root,
             },
-            mcp_sessions: sessions.clone(),
+            mcp_sessions: sessions,
         };
-        self.install_project_context(project, context, &sessions)
-            .await
+        let mut contexts =
+            self.inner.project_host_contexts.write().map_err(|_| {
+                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
+            })?;
+        contexts.insert(project, context);
+        Ok(())
     }
 
     async fn project_context_registration_gate(
@@ -354,37 +358,6 @@ impl Runtime {
             ));
         }
         Ok(tools)
-    }
-
-    async fn install_project_context(
-        &self,
-        project: ProjectId,
-        context: super::ProjectHostContext,
-        sessions: &[std::sync::Arc<crate::McpSession>],
-    ) -> Result<(), OpenHostRuntimeError> {
-        let context_root = context.root.clone();
-        let existing_root = {
-            let mut contexts = self.inner.project_host_contexts.write().map_err(|_| {
-                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
-            })?;
-            if let Some(existing) = contexts.get(&project) {
-                Some(existing.root.clone())
-            } else {
-                contexts.insert(project, context);
-                None
-            }
-        };
-        if let Some(existing_root) = existing_root {
-            let same_root = existing_root == context_root;
-            let _ = crate::close_mcp_sessions(sessions).await;
-            if same_root {
-                return Ok(());
-            }
-            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                "project host context is already bound to another root",
-            )));
-        }
-        Ok(())
     }
 
     async fn add_project_mcp_tools(

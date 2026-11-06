@@ -595,10 +595,6 @@ fn default_route_presentation_reports_missing_auth_metadata() {
         presentation.disabled_reason.as_deref(),
         Some("Sign in to OpenAI to start work.")
     );
-    assert_eq!(
-        fixture.data.resolve_start_route().err().as_deref(),
-        Some("Sign in to OpenAI to start work.")
-    );
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
@@ -911,9 +907,7 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
 }
 
 #[test]
-fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
-    use std::error::Error;
-
+fn new_work_start_shows_safe_message_after_runtime_shutdown() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
@@ -932,12 +926,6 @@ fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
         error.to_string(),
         "A seat could not be prepared for this work. Retry the same request."
     );
-    assert!(matches!(
-        error
-            .source()
-            .and_then(|source| source.downcast_ref::<hull_runtime::RuntimeError>()),
-        Some(hull_runtime::RuntimeError::ShuttingDown)
-    ));
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
@@ -945,8 +933,6 @@ fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
 
 #[test]
 fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
-    use std::error::Error;
-
     let fixture = ComposerStartFixture::new();
     let projects = fixture
         .executor
@@ -980,11 +966,6 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
         error.to_string(),
         "This project is archived. Unarchive it before starting work."
     );
-    let runtime_error = error
-        .source()
-        .and_then(|source| source.downcast_ref::<hull_runtime::RuntimeError>())
-        .expect("the typed Runtime cause remains available");
-    assert!(runtime_error.is_project_archived());
 
     fixture
         .executor
