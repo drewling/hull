@@ -128,19 +128,6 @@ pub enum SeatMessageDelivery {
     },
 }
 
-enum SeatMessageAdmissionDecision {
-    Direct(
-        DeliverSeatMessageInput,
-        hull_store::SeatMessageAdmissionInput,
-    ),
-    Queued {
-        start_worker: bool,
-        started:
-            tokio::sync::oneshot::Receiver<Result<crate::QueuedSeatMessageStart, RuntimeError>>,
-        completion: tokio::sync::oneshot::Receiver<Result<crate::CommandReceipt, RuntimeError>>,
-    },
-}
-
 /// An unforgeable, process-local capability for a single acquired seat-control session.
 ///
 /// The token is neither serializable nor exposed by accessors. Runtime persists only its digest;
@@ -295,37 +282,13 @@ impl Runtime {
             return Err(RuntimeError::InvalidSeatMessage);
         }
 
-        let source = HeldDeliverySource {
-            actor: Actor::User,
-            command: input.command_id,
-        };
-        let relative =
-            hull_core::ProjectRelativePath::new(format!("seat-messages/{}.json", input.delivery))
-                .map_err(|_| RuntimeError::InvalidSeatMessage)?;
-        let bytes =
-            serde_json::to_vec(&input.message).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let payload = ArtifactRef {
-            path: relative,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        let artifact_path = self.inner.artifact_root.join(payload.path.as_str());
-        self.blocking_call(move || write_artifact(&artifact_path, &bytes))
-            .await?;
-
-        let admission = hull_store::SeatMessageAdmissionInput {
-            delivery: input.delivery,
-            expected_generation: input.expected_generation,
-            expected_control_revision: input.expected_control_revision,
-            source,
-            payload,
-        };
+        let admission = self.prepare_seat_message_admission(&input).await?;
         let delivery = input.delivery;
         let run = input.execution.run;
         let attempt = input.execution.attempt;
         let task = input.execution.task;
         let key = (input.project, input.seat);
-        let decision = {
+        {
             let active = self
                 .inner
                 .active
@@ -358,53 +321,65 @@ impl Runtime {
                 });
                 let start_worker = !queue.worker_running;
                 queue.worker_running = true;
-                SeatMessageAdmissionDecision::Queued {
-                    start_worker,
-                    started: started_receiver,
-                    completion: receiver,
-                }
-            } else {
-                SeatMessageAdmissionDecision::Direct(input, admission)
-            }
-        };
-        match decision {
-            SeatMessageAdmissionDecision::Queued {
-                start_worker,
-                started,
-                completion,
-            } => {
+                drop(queues);
+                drop(active);
                 if start_worker {
                     let runtime = self.clone();
                     tokio::spawn(async move {
                         runtime.drain_queued_seat_messages(key).await;
                     });
                 }
-                Ok(SeatMessageDelivery::Queued {
+                return Ok(SeatMessageDelivery::Queued {
                     run,
                     attempt,
                     task,
-                    started,
-                    completion,
-                })
-            }
-            SeatMessageAdmissionDecision::Direct(input, admission) => {
-                match self
-                    .generate_for_seat_message(input, admission, use_seat_model_selection)
-                    .await?
-                {
-                    super::GenerateOutcome::Held { record, receipt } => {
-                        Ok(SeatMessageDelivery::Held { record, receipt })
-                    }
-                    super::GenerateOutcome::Submitted(receipt) => {
-                        Ok(SeatMessageDelivery::Submitted {
-                            delivery,
-                            run,
-                            receipt,
-                        })
-                    }
-                }
+                    started: started_receiver,
+                    completion: receiver,
+                });
             }
         }
+        match self
+            .generate_for_seat_message(input, admission, use_seat_model_selection)
+            .await?
+        {
+            super::GenerateOutcome::Held { record, receipt } => {
+                Ok(SeatMessageDelivery::Held { record, receipt })
+            }
+            super::GenerateOutcome::Submitted(receipt) => Ok(SeatMessageDelivery::Submitted {
+                delivery,
+                run,
+                receipt,
+            }),
+        }
+    }
+
+    async fn prepare_seat_message_admission(
+        &self,
+        input: &DeliverSeatMessageInput,
+    ) -> Result<hull_store::SeatMessageAdmissionInput, RuntimeError> {
+        let relative =
+            hull_core::ProjectRelativePath::new(format!("seat-messages/{}.json", input.delivery))
+                .map_err(|_| RuntimeError::InvalidSeatMessage)?;
+        let bytes =
+            serde_json::to_vec(&input.message).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let payload = ArtifactRef {
+            path: relative,
+            content_hash: ContentHash::sha256(&bytes),
+            media_type: Some("application/json".to_owned()),
+        };
+        let artifact_path = self.inner.artifact_root.join(payload.path.as_str());
+        self.blocking_call(move || write_artifact(&artifact_path, &bytes))
+            .await?;
+        Ok(hull_store::SeatMessageAdmissionInput {
+            delivery: input.delivery,
+            expected_generation: input.expected_generation,
+            expected_control_revision: input.expected_control_revision,
+            source: HeldDeliverySource {
+                actor: Actor::User,
+                command: input.command_id,
+            },
+            payload,
+        })
     }
 
     async fn drain_queued_seat_messages(&self, key: super::SeatControlKey) {
@@ -448,84 +423,84 @@ impl Runtime {
             let Some(queued) = queued else {
                 return;
             };
-            let super::QueuedSeatMessage {
-                input,
-                admission,
-                use_seat_model_selection,
-                started: started_sender,
-                completion,
-            } = queued;
-            let mut started = Some(started_sender);
-            let run = input.execution.run;
-            let mut admitted = self.subscribe_run_admitted();
-            let generation =
-                self.generate_for_seat_message(input, admission, use_seat_model_selection);
-            tokio::pin!(generation);
-            let mut generation_result = None;
-            let mut start_notified = false;
-            loop {
-                tokio::select! {
-                    result = &mut generation => {
-                        generation_result = Some(result);
+            self.run_queued_seat_message(queued).await;
+        }
+    }
+
+    async fn run_queued_seat_message(&self, queued: super::QueuedSeatMessage) {
+        let super::QueuedSeatMessage {
+            input,
+            admission,
+            use_seat_model_selection,
+            started: started_sender,
+            completion,
+        } = queued;
+        let run = input.execution.run;
+        let mut started = Some(started_sender);
+        let mut admitted = self.subscribe_run_admitted();
+        let generation = self.generate_for_seat_message(input, admission, use_seat_model_selection);
+        tokio::pin!(generation);
+        let mut generation_result = None;
+        let mut start_notified = false;
+        loop {
+            tokio::select! {
+                result = &mut generation => {
+                    generation_result = Some(result);
+                    break;
+                }
+                event = admitted.recv() => match event {
+                    Ok(event) if event.run == run => {
+                        if let Some(started) = started.take() {
+                            let _ = started.send(Ok(super::QueuedSeatMessageStart::Started(event)));
+                        }
+                        start_notified = true;
                         break;
                     }
-                    event = admitted.recv() => match event {
-                        Ok(event) if event.run == run => {
-                            if let Some(started) = started.take() {
-                                let _ = started.send(Ok(super::QueuedSeatMessageStart::Started(event)));
-                            }
-                            start_notified = true;
-                            break;
-                        }
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            let result = match generation_result {
-                Some(result) => result,
-                None => generation.await,
-            };
-            if !start_notified {
-                loop {
-                    match admitted.try_recv() {
-                        Ok(event) if event.run == run => {
-                            if let Some(started) = started.take() {
-                                let _ =
-                                    started.send(Ok(super::QueuedSeatMessageStart::Started(event)));
-                            }
-                            start_notified = true;
-                            break;
-                        }
-                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                        Err(
-                            broadcast::error::TryRecvError::Empty
-                            | broadcast::error::TryRecvError::Closed,
-                        ) => break,
-                    }
-                }
-            }
-            match result {
-                Ok(super::GenerateOutcome::Submitted(receipt)) => {
-                    if !start_notified {
+        }
+        let result = match generation_result {
+            Some(result) => result,
+            None => generation.await,
+        };
+        if !start_notified {
+            loop {
+                match admitted.try_recv() {
+                    Ok(event) if event.run == run => {
                         if let Some(started) = started.take() {
-                            let _ = started.send(Err(RuntimeError::RunNotActive));
+                            let _ = started.send(Ok(super::QueuedSeatMessageStart::Started(event)));
                         }
+                        start_notified = true;
+                        break;
                     }
-                    let _ = completion.send(Ok(receipt));
+                    Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                    Err(
+                        broadcast::error::TryRecvError::Empty
+                        | broadcast::error::TryRecvError::Closed,
+                    ) => break,
                 }
-                Ok(super::GenerateOutcome::Held { record, receipt }) => {
-                    if let Some(started) = started.take() {
-                        let _ = started
-                            .send(Ok(super::QueuedSeatMessageStart::Held { record, receipt }));
-                    }
+            }
+        }
+        match result {
+            Ok(super::GenerateOutcome::Submitted(receipt)) => {
+                if !start_notified && let Some(started) = started.take() {
+                    let _ = started.send(Err(RuntimeError::RunNotActive));
                 }
-                Err(error) => {
-                    if start_notified {
-                        let _ = completion.send(Err(error));
-                    } else if let Some(started) = started.take() {
-                        let _ = started.send(Err(error));
-                    }
+                let _ = completion.send(Ok(receipt));
+            }
+            Ok(super::GenerateOutcome::Held { record, receipt }) => {
+                if let Some(started) = started.take() {
+                    let _ =
+                        started.send(Ok(super::QueuedSeatMessageStart::Held { record, receipt }));
+                }
+            }
+            Err(error) => {
+                if start_notified {
+                    let _ = completion.send(Err(error));
+                } else if let Some(started) = started.take() {
+                    let _ = started.send(Err(error));
                 }
             }
         }

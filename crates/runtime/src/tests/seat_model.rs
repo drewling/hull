@@ -90,6 +90,7 @@ async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -182,21 +183,21 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
         .deliver_seat_message_with_seat_model_selection(send("queued second"))
         .await
         .unwrap();
-    let (mut first_start, first_completion) = match queued_first {
-        SeatMessageDelivery::Queued {
-            started,
-            completion,
-            ..
-        } => (started, completion),
-        _ => panic!("a message sent during an active turn should queue"),
+    let SeatMessageDelivery::Queued {
+        started: mut first_start,
+        completion: first_completion,
+        ..
+    } = queued_first
+    else {
+        panic!("a message sent during an active turn should queue");
     };
-    let (mut second_start, second_completion) = match queued_second {
-        SeatMessageDelivery::Queued {
-            started,
-            completion,
-            ..
-        } => (started, completion),
-        _ => panic!("a second message should join the existing FIFO"),
+    let SeatMessageDelivery::Queued {
+        started: mut second_start,
+        completion: second_completion,
+        ..
+    } = queued_second
+    else {
+        panic!("a second message should join the existing FIFO");
     };
     assert!(matches!(
         first_start.try_recv(),
