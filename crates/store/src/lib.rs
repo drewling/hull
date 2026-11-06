@@ -163,9 +163,7 @@ pub use seat_view::{
     EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
     SeatTranscriptRunSource,
 };
-use seat_view::{
-    current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
-};
+use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
