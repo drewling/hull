@@ -10,6 +10,10 @@ Real-model proof of the portable instruction updater (3 Nov 2026, candidate `4a5
 
 Host Store persistence is implemented for the fixed Hull lead: lease fencing, project-free Host run context, atomic initial run/event/receipt, idempotent replay, and separation from legacy Host chat are covered by `fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat`. Runtime/App wiring and real lead/worker App acceptance remain open; this Store change does not claim them.
 
+## Real-model smoke attempt (6 Nov 2026)
+
+The shared dev `hull-app` at `c41db6c4` was launched on the normal data directory under the approved route. The App displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” Main-lead's read-only inspection found that the normal store is schema 57 while this build expects 56. The app was closed and the data was not downgraded. No Keychain prompt appeared during this App launch. No project was created, prompt sent, model selected, or model output observed. Earlier, a shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped. Advisor and Tayo will run the real-model smoke from an app build matching the data. Real-model team acceptance remains open.
+
 ## Proposed acceptance scenario: lead delegates once
 
 Draft for design-architect review, not acceptance evidence. In a fresh scratch project on the shared dev build, configure the project Lead for Claude Haiku 5.5 or GPT-6 Luna at low effort. From the running App, give the Lead one short request: “Create a helper to reply ok, then report back.” If needed, set the new worker to the same low-effort model through its provider/model picker after it appears. Do not manually create or start the worker.
