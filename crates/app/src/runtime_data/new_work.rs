@@ -925,6 +925,45 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn loaded_empty_projects_reject_the_fallback_project_before_submission(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let fallback_project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(fallback_project);
+                composer.status.projects.clear();
+                composer.status.projects_loaded = true;
+                composer.drafts.insert(
+                    fallback_project,
+                    WorkDraft {
+                        project: Some(fallback_project),
+                        ask: "Write a short note".to_owned(),
+                        ..WorkDraft::default()
+                    },
+                );
+                composer.begin_submit(cx);
+            });
+        });
+
+        window.update(|_, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.status.pending.is_none());
+            assert!(!composer.status.submitting);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
+    }
+
     pub(super) struct ComposerCloseHarness {
         shell: Entity<AppShell>,
         pub(super) composer: Entity<NewWorkComposer>,

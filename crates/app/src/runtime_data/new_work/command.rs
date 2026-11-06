@@ -163,6 +163,12 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
+        if self.status.projects_loaded && self.status.projects.is_empty() {
+            self.submit_attempted = true;
+            self.status.error = Some("Choose a project before starting work.".to_owned());
+            cx.notify();
+            return;
+        }
         let picker = self.model_picker.read(cx);
         if let Some(reason) = picker
             .submission_blocker()
