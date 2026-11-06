@@ -1,8 +1,5 @@
-//! Newest-first path globbing with a bounded result list.
-use super::{
-    MAX_VISITED_ENTRIES, compile_relative_glob, is_confined_file, relative_display, resolve_base,
-    walker,
-};
+//! Newest-first path globbing with a caller-selected result window.
+use super::{compile_relative_glob, is_confined_file, relative_display, resolve_base, walker};
 use std::path::Path;
 
 pub(super) fn glob_sync(
@@ -14,15 +11,8 @@ pub(super) fn glob_sync(
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = compile_relative_glob(pattern)?;
     let mut matched_files = Vec::new();
-    let mut visited = 0usize;
-    let mut truncated_walk = false;
     for entry in walker(&base).build() {
         let Ok(entry) = entry else { continue };
-        visited += 1;
-        if visited > MAX_VISITED_ENTRIES {
-            truncated_walk = true;
-            break;
-        }
         let Some(kind) = entry.file_type() else {
             continue;
         };
@@ -47,9 +37,7 @@ pub(super) fn glob_sync(
         .take(limit)
         .map(|(_, path)| path)
         .collect();
-    if truncated_walk {
-        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown. Narrow the pattern or path.]"));
-    } else if omitted > 0 {
+    if omitted > 0 {
         output.push(format!(
             "[{omitted} results omitted; narrow the pattern or path]"
         ));
