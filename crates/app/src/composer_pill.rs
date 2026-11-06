@@ -13,6 +13,7 @@ use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
+    menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_core::SeatModelTarget;
 
@@ -20,7 +21,7 @@ use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
-    ICON_SIZE_SM, META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, spacing,
+    ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -96,6 +97,10 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<ComposerRecoveryAction>,
     pub busy: bool,
+}
+
+fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
+    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1156,20 +1161,26 @@ impl ComposerPill {
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
         theme: &Theme,
+        window: &Window,
         id_prefix: &str,
     ) -> impl IntoElement {
-        let actions = notice
-            .actions
-            .iter()
-            .zip(focus_handles)
-            .enumerate()
-            .map(|(index, (action, focus))| {
-                let listener = action.listener.clone();
-                let label = action.label.as_str();
-                gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action-{index}"))
+        let action = if !recovery_action_is_visible(&notice) {
+            None
+        } else if notice.busy {
+            Some(
+                div()
+                    .flex_shrink_0()
+                    .text_color(theme.text_muted)
+                    .child(notice.action_label.clone())
+                    .into_any_element(),
+            )
+        } else if let (Some(focus), [action]) = (focus_handles.first(), notice.actions.as_slice()) {
+            let listener = action.listener.clone();
+            let label = action.label.clone();
+            Some(
+                gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action"))
                     .track_focus(focus)
-                    .accessibility_label(label.to_owned())
-                    .disabled(notice.busy)
+                    .accessibility_label(label.clone())
                     .tab_stop(true)
                     .on_click(move |event, window, cx| listener(event, window, cx))
                     .px(px(spacing::SM))
@@ -1191,46 +1202,68 @@ impl ComposerPill {
                                 .text_color(theme.disabled_text)
                         })
                     })
-                    .when(!notice.busy, |button| {
-                        button.hover(|style| style.bg(theme.hover))
+                    .hover(|style| style.bg(theme.hover))
+                    .child(notice.action_label.clone())
+                    .into_any_element(),
+            )
+        } else if let Some(focus) = focus_handles.first() {
+            let actions = notice.actions.clone();
+            let label = notice.action_label.clone();
+            let button = Button::new(format!("{id_prefix}.recovery-action-menu"))
+                .accessibility_label(label.clone())
+                .label(label)
+                .small()
+                .outline()
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    actions.iter().fold(menu, |menu, action| {
+                        let listener = action.listener.clone();
+                        let item_label = action.label.clone();
+                        menu.item(
+                            PopupMenuItem::new(item_label)
+                                .on_click(move |event, window, cx| listener(event, window, cx)),
+                        )
                     })
-                    .child(label.to_owned())
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
+                });
+            Some(
+                crate::theme::focus_ring(div().child(button), focus, window, theme)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         div()
             .w_full()
             .flex()
-            .flex_wrap()
-            .items_start()
-            .justify_between()
+            .items_center()
             .gap(px(spacing::SM))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
+            .children(action)
             .child(
                 div()
-                    .min_w(px(RECOVERY_NOTICE_MIN_MESSAGE_WIDTH))
+                    .min_w_0()
                     .flex_1()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     .id(format!("{id_prefix}.recovery-status"))
                     .role(gpui::Role::Status)
                     .text_color(theme.status_waiting)
                     .child(notice.message),
             )
-            .children(actions)
-            .when(notice.busy, |row| {
-                row.child(div().flex_shrink_0().child(notice.action_label))
-            })
     }
 
     fn recovery_notice_element(
         props: &ComposerPillProps,
         theme: &Theme,
+        window: &Window,
     ) -> Option<gpui::AnyElement> {
         props.recovery_notice.clone().map(|notice| {
             Self::recovery_notice_view(
                 notice,
                 &props.focus_handles.recovery_actions,
                 theme,
+                window,
                 &props.id_prefix,
             )
             .into_any_element()
@@ -1370,7 +1403,7 @@ impl ComposerPill {
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.props.editor)
-                    .appearance(true)
+                    .appearance(false)
                     .bordered(false)
                     .disabled(self.props.sending || voice_busy)
                     .bg(gpui::transparent_black())
@@ -1465,7 +1498,7 @@ impl RenderOnce for ComposerPill {
             cx,
         );
         let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
-        let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
+        let recovery_notice = Self::recovery_notice_element(&self.props, &theme, window);
         let title = self.title_row(window, &theme);
         let examples = self.example_buttons(examples_visible, examples_interactive, window, &theme);
         let mut pill = self.input_surface(
@@ -1519,6 +1552,25 @@ fn toolbar_shortcuts(cx: &App) -> (Option<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actionless_recovery_notice_does_not_render_a_blank_control() {
+        let notice = ComposerRecoveryNotice {
+            message: "The run state is unknown.".to_owned(),
+            action_label: String::new(),
+            actions: Vec::new(),
+            busy: false,
+        };
+
+        assert!(!recovery_action_is_visible(&notice));
+
+        let busy = ComposerRecoveryNotice {
+            action_label: "Working…".to_owned(),
+            busy: true,
+            ..notice
+        };
+        assert!(recovery_action_is_visible(&busy));
+    }
 
     #[test]
     fn model_focus_tracks_the_action_available_in_each_chip_state() {

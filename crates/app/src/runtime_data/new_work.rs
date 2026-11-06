@@ -53,6 +53,17 @@ use crate::{
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
+const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str =
+    "This model route is unavailable. Sign in or choose another model.";
+
+fn unavailable_model_send_blocker(
+    chip_state: ModelChipState,
+    routine_selected: bool,
+    explicit_seat_selected: bool,
+) -> Option<&'static str> {
+    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
+        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WorkDraft {
@@ -760,6 +771,30 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, false, true),
+            Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, false, false),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, true, true),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Ready, false, true),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Loading, false, true),
+            None
+        );
+    }
 
     pub(super) struct ComposerCloseHarness {
         shell: Entity<AppShell>,
