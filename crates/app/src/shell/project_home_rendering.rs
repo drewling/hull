@@ -319,7 +319,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         .w_full()
         .gap(px(spacing::XXS))
         .child(properties)
-        .when_some(live_status_note, |content, note| content.child(note))
+        .when_some(live_status_note, gpui::ParentElement::child)
 }
 
 fn project_home_header(
