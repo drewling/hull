@@ -181,11 +181,7 @@ impl SeatTodoView {
             .small()
             .h(px(LIST_ROW_HEIGHT))
             .w_full()
-            .accessibility_label(if expanded {
-                "Collapse work plan"
-            } else {
-                "Expand work plan"
-            })
+            .accessibility_label(plan_toggle_accessibility_label(&self.state, expanded))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.expanded = !this.expanded;
                 if !this.has_completed_initial_load {
@@ -404,6 +400,24 @@ fn plan_current_step(plan: &TodoPlan) -> Option<&TodoItem> {
                 .iter()
                 .find(|item| item.status == TodoStatus::Pending)
         })
+}
+
+fn plan_toggle_accessibility_label(state: &TodoPlanLoadState, expanded: bool) -> String {
+    if expanded {
+        return "Collapse work plan".to_owned();
+    }
+
+    let TodoPlanLoadState::Ready(plan) = state else {
+        return "Expand work plan".to_owned();
+    };
+    let Some(item) = plan.items.iter().find(|item| item.blocked_reason.is_some()) else {
+        return "Expand work plan".to_owned();
+    };
+
+    let Some(reason) = item.blocked_reason.as_deref() else {
+        return "Expand work plan".to_owned();
+    };
+    format!("Expand work plan. Blocked: {}. Reason: {reason}", item.title)
 }
 
 fn plan_state_icon(state: &TodoPlanLoadState, theme: &Theme) -> AnyElement {
@@ -919,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    fn blocked_plan_step_precedes_in_progress_and_pending_steps() {
+    fn blocked_step_is_prioritized_and_accessibly_named() {
         let plan = TodoPlan {
             project: hull_core::ProjectId::new(),
             seat: hull_core::SeatId::new(),
@@ -949,6 +963,10 @@ mod tests {
         assert_eq!(
             plan_current_step(&plan).map(|item| item.title.as_str()),
             Some("Blocked")
+        );
+        assert_eq!(
+            plan_toggle_accessibility_label(&TodoPlanLoadState::Ready(plan), false),
+            "Expand work plan. Blocked: Blocked. Reason: Needs input"
         );
     }
 
