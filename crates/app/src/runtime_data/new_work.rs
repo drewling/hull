@@ -55,6 +55,16 @@ const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str =
     "This model route is unavailable. Sign in or choose another model.";
+fn unavailable_model_status(seat_name: Option<&str>, explicit_seat: bool) -> String {
+    let seat = seat_name.unwrap_or("The preview seat");
+    if explicit_seat {
+        format!("{seat} has no signed-in model. Sign in or choose a model.")
+    } else {
+        format!(
+            "{seat}'s model route is unavailable. Auto picks the seat when the work is accepted."
+        )
+    }
+}
 
 fn unavailable_model_send_blocker(
     chip_state: ModelChipState,
@@ -162,6 +172,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
+    schedule_focus: FocusHandle,
     routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
@@ -226,7 +237,7 @@ impl NewWorkComposer {
         cx.notify();
     }
 
-    pub(crate) fn toggle_routine(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn set_routine_intent(&mut self, routine_intent: bool, cx: &mut Context<Self>) {
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before selecting routine intent.".into());
             self.submit_attempted = true;
@@ -237,7 +248,7 @@ impl NewWorkComposer {
             project: Some(project),
             ..WorkDraft::default()
         });
-        draft.routine_intent = !draft.routine_intent;
+        draft.routine_intent = routine_intent;
         self.status.error = None;
         self.submit_attempted = false;
         cx.notify();
@@ -297,26 +308,12 @@ impl NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
-        let default_route = self.data.default_route_presentation();
-        let seat_name = draft
+        let seat_label = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let seat_label = format!("Seat · {seat_name}");
-        let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
-            // Existing seats resolve their saved selection at Runtime admission.
-            // Only a newly created seat necessarily uses the host default.
-            default_route.disabled_reason.clone()
-        } else {
-            None
-        };
-        let send_disabled_reason = send_disabled_reason.or_else(|| {
-            draft
-                .ask
-                .trim()
-                .is_empty()
-                .then(|| "Write a task to start.".to_owned())
-        });
+        let send_disabled_reason =
+            (draft.ask.trim().is_empty()).then(|| "Write a task to start.".to_owned());
         let error = self.error_message(visible_validation);
 
         ComposerPresentation {
@@ -410,6 +407,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
+            schedule_focus: cx.focus_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
                 close: cx.focus_handle(),
@@ -602,13 +600,17 @@ impl NewWorkComposer {
             open_provider_settings: Some(Rc::new(cx.listener(|_, _, window, cx| {
                 window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             }))),
-            schedule: None,
-            schedule_key: None,
+            schedule: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
+            )),
+            schedule_key: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
+            )),
             routine: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
+                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             routine_key: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
+                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
@@ -663,7 +665,11 @@ impl NewWorkComposer {
     }
 }
 
-fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
+fn model_status(
+    picker: &model_picker::ModelPicker,
+    seat_name: Option<&str>,
+    explicit_seat: bool,
+) -> Option<String> {
     match picker.chip_state() {
         ModelChipState::Loading => Some(
             picker
@@ -671,7 +677,7 @@ fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
                 .clone()
                 .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
         ),
-        ModelChipState::Unavailable => Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE.to_owned()),
+        ModelChipState::Unavailable => Some(unavailable_model_status(seat_name, explicit_seat)),
         ModelChipState::Ready => picker.notice(),
     }
 }
@@ -713,11 +719,18 @@ impl Render for NewWorkComposer {
         let handlers = Self::render_handlers(cx);
         let model_picker = self.model_picker.read(cx);
         let model_chip_state = model_picker.chip_state();
-        let model_status = model_status(model_picker);
         let selected_draft = self
             .status
             .selected_project
             .and_then(|project| self.drafts.get(&project));
+        let explicit_seat_selected = selected_draft
+            .and_then(|draft| draft.seat)
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        let preview_seat_name = self
+            .model_picker_seat()
+            .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
+            .map(|seat| seat.display_name.as_str());
+        let model_status = model_status(model_picker, preview_seat_name, explicit_seat_selected);
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
@@ -730,12 +743,15 @@ impl Render for NewWorkComposer {
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: Some(presentation.project_name),
             max_width: COMPOSER_MAX_WIDTH,
-            show_schedule: false,
+            show_schedule: true,
             show_routine: true,
             routine_selected,
             seat: Some(presentation.seat_label),
+            show_model_chip: true,
             model: model_picker.label(),
             model_chip_state,
+            model_status_quiet: model_chip_state == ModelChipState::Unavailable
+                && !explicit_seat_selected,
             model_status,
             reserve_model_status_line: true,
             model_choices: model_picker.choices(),
@@ -755,7 +771,7 @@ impl Render for NewWorkComposer {
             sending: self.status.submitting,
             model_picker_enabled: true,
             theme,
-            schedule_focus: self.routine_focus.clone(),
+            schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.routine_focus.clone(),
             focus_handles: self.focus_handles.clone(),
             focus_mode: ComposerFocusMode::Modal,
@@ -777,7 +793,7 @@ impl Render for NewWorkComposer {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.overlay_scrim)
+            .bg(theme.overlay_scrim_strong)
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -803,6 +819,17 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_route_copy_distinguishes_auto_from_an_explicit_seat() {
+        assert_eq!(
+            unavailable_model_status(Some("Preview Seat"), false),
+            "Preview Seat's model route is unavailable. Auto picks the seat when the work is accepted."
+        );
+        assert_eq!(
+            unavailable_model_status(Some("Preview Seat"), true),
+            "Preview Seat has no signed-in model. Sign in or choose a model."
+        );
+    }
 
     #[test]
     fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
