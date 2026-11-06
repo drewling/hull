@@ -22,7 +22,6 @@ const ADD: &str = "*** Add File: ";
 const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
-const MAX_BEFORE_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Operation {
@@ -74,7 +73,6 @@ struct StreamPlannedFileChange {
 
 struct PlannedAfter<T> {
     content: T,
-    bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -91,12 +89,8 @@ pub(crate) enum ApplyPatchError {
     InvalidContext,
     #[error("patch operation does not match the file state")]
     InvalidFileState,
-    #[error("an existing project file is larger than the 8 MiB undo snapshot limit")]
-    BeforeImageTooLarge,
     #[error("project files could not be staged safely")]
     FilesystemFailure,
-    #[error("patch or resulting file exceeds the 8 MiB limit")]
-    PatchTooLarge,
 }
 
 struct CapturedSnapshot {
@@ -233,6 +227,7 @@ impl Runtime {
 
         let planned_count = planned.len();
         let mut applied = Vec::with_capacity(planned_count);
+        let mut undo_unavailable = false;
         for (index, change) in planned.into_iter().enumerate() {
             if cancellation.is_cancelled() {
                 self.discard_patch_captures(project, context, &captures[index..])
@@ -290,8 +285,9 @@ impl Runtime {
             let seat = context.fence().seat;
             let tool_round = context.tool_round;
             let fence = context.fence();
-            let completion = self
-                .store_call(move |store| {
+            let capture = &captures[index].capture;
+            let completion = if capture.snapshot_available && !undo_unavailable {
+                self.store_call(move |store| {
                     store.complete_project_mutation_snapshots(
                         project,
                         run,
@@ -301,7 +297,17 @@ impl Runtime {
                         fence,
                     )
                 })
-                .await;
+                .await
+            } else if capture.undo_unavailable_on_install {
+                self.store_call(move |store| {
+                    store.mark_project_mutation_undo_unavailable(
+                        project, run, seat, tool_round, fence,
+                    )
+                })
+                .await
+            } else {
+                Ok(())
+            };
             if completion.is_err() {
                 self.discard_patch_captures(project, context, &captures[index..])
                     .await;
@@ -315,11 +321,18 @@ impl Runtime {
                     ),
                 };
             }
+            undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
         }
 
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!("Applied patch to {planned_count} project files."),
+                text: if undo_unavailable {
+                    format!(
+                        "Applied patch to {planned_count} project files. Undo is unavailable for this tool round because a complete before-image was not retained."
+                    )
+                } else {
+                    format!("Applied patch to {planned_count} project files.")
+                },
             }],
         }
     }
@@ -360,7 +373,7 @@ impl Runtime {
                         .await;
                     return Err(match error {
                         crate::RuntimeError::Store(StoreError::ProjectMutationFileTooLarge) => {
-                            "patch refused: an existing file is larger than the 8 MiB undo snapshot limit".into()
+                            "undo snapshot could not be captured for an existing file".into()
                         }
                         error => error.to_string(),
                     });
@@ -377,15 +390,6 @@ impl Runtime {
                     "{} changed while the patch was being prepared",
                     change.path
                 ));
-            }
-            if !capture.snapshot_available {
-                captures.push(CapturedSnapshot {
-                    path: change.path.clone(),
-                    capture,
-                });
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return Err("patch refused because undo snapshot retention is unavailable".into());
             }
             captures.push(CapturedSnapshot {
                 path: change.path.clone(),
@@ -540,9 +544,6 @@ fn plan_patch_with_after<T, U>(
         Option<PlannedAfter<T>>,
     ) -> Result<U, ApplyPatchError>,
 ) -> Result<Vec<U>, ApplyPatchError> {
-    if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::PatchTooLarge);
-    }
     let operations = parse_patch(patch_text)?;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::with_capacity(operations.len());
@@ -567,12 +568,6 @@ fn plan_patch_with_after<T, U>(
             _ => {}
         }
         let after = build_after(&operation, before.as_deref())?;
-        if after
-            .as_ref()
-            .is_some_and(|planned| planned.bytes > MAX_BEFORE_IMAGE_BYTES)
-        {
-            return Err(ApplyPatchError::PatchTooLarge);
-        }
         changes.push(keep_change(path, before, after)?);
     }
     Ok(changes)
@@ -586,7 +581,7 @@ fn spool_patch_after(
         return Ok(None);
     }
     let mut spool = tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    let bytes = match operation {
+    match operation {
         Operation::Add { lines, .. } => write_added_lines(lines, &mut spool)?,
         Operation::Update { hunks, .. } => write_hunks(
             before.ok_or(ApplyPatchError::InvalidFileState)?,
@@ -594,14 +589,11 @@ fn spool_patch_after(
             &mut spool,
         )?,
         Operation::Delete { .. } => return Ok(None),
-    };
+    }
     spool
         .seek(SeekFrom::Start(0))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    Ok(Some(PlannedAfter {
-        content: spool,
-        bytes,
-    }))
+    Ok(Some(PlannedAfter { content: spool }))
 }
 
 fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
@@ -699,7 +691,7 @@ fn write_hunks(
     source: &[u8],
     hunks: &[Hunk],
     writer: &mut impl Write,
-) -> Result<u64, ApplyPatchError> {
+) -> Result<(), ApplyPatchError> {
     let source = std::str::from_utf8(source).map_err(|_| ApplyPatchError::InvalidContext)?;
     let (mut lines, newline) = split_source_lines(source);
     let mut cursor = 0;
@@ -796,41 +788,30 @@ fn write_hunks(
                 .count();
     }
 
-    let mut written = 0;
     for line in lines {
-        write_patch_bytes(writer, line.text.as_bytes(), &mut written)?;
-        write_patch_bytes(writer, line.ending.as_bytes(), &mut written)?;
+        write_patch_bytes(writer, line.text.as_bytes())?;
+        write_patch_bytes(writer, line.ending.as_bytes())?;
     }
-    Ok(written)
+    Ok(())
 }
 
-fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<u64, ApplyPatchError> {
-    let mut written = 0;
+fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<(), ApplyPatchError> {
     for (index, line) in lines.iter().enumerate() {
         if index > 0 {
-            write_patch_bytes(writer, b"\n", &mut written)?;
+            write_patch_bytes(writer, b"\n")?;
         }
-        write_patch_bytes(writer, line.as_bytes(), &mut written)?;
+        write_patch_bytes(writer, line.as_bytes())?;
     }
     if !lines.is_empty() {
-        write_patch_bytes(writer, b"\n", &mut written)?;
+        write_patch_bytes(writer, b"\n")?;
     }
-    Ok(written)
+    Ok(())
 }
 
-fn write_patch_bytes(
-    writer: &mut impl Write,
-    bytes: &[u8],
-    written: &mut u64,
-) -> Result<(), ApplyPatchError> {
-    let next = written
-        .checked_add(bytes.len() as u64)
-        .filter(|size| *size <= MAX_BEFORE_IMAGE_BYTES)
-        .ok_or(ApplyPatchError::PatchTooLarge)?;
+fn write_patch_bytes(writer: &mut impl Write, bytes: &[u8]) -> Result<(), ApplyPatchError> {
     writer
         .write_all(bytes)
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    *written = next;
     Ok(())
 }
 
@@ -875,19 +856,10 @@ fn read_project_file(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(ApplyPatchError::InvalidPath);
     }
-    if metadata.len() > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     let mut bytes = Vec::new();
     File::open(target)
-        .and_then(|file| {
-            file.take(MAX_BEFORE_IMAGE_BYTES + 1)
-                .read_to_end(&mut bytes)
-        })
+        .and_then(|mut file| file.read_to_end(&mut bytes))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     Ok(Some(bytes))
 }
 
@@ -979,8 +951,8 @@ fn apply_changes(
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, read_project_file,
-        restore_project_mutation_snapshots, validate_patch,
+        ApplyPatchError, PlannedFileChange, read_project_file, restore_project_mutation_snapshots,
+        validate_patch,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1182,17 +1154,13 @@ mod tests {
     }
 
     #[test]
-    fn patch_size_limit_is_checked_before_reading_any_file() {
-        let patch = "x".repeat(usize::try_from(MAX_BEFORE_IMAGE_BYTES).unwrap() + 1);
-        let mut attempted_read = false;
+    fn patch_and_new_file_can_exceed_eight_mibibytes() {
+        let line = "x".repeat(8 * 1024 * 1024 + 1);
+        let patch = format!("*** Begin Patch\n*** Add File: large.txt\n+{line}\n*** End Patch");
 
-        assert_eq!(
-            validate_patch(&patch, |_| {
-                attempted_read = true;
-                Ok(None)
-            }),
-            Err(ApplyPatchError::PatchTooLarge)
-        );
-        assert!(!attempted_read);
+        let changes = validate_patch(&patch, |_| Ok(None)).unwrap();
+
+        assert_eq!(changes[0].after.as_ref().unwrap().len(), line.len() + 1);
+        assert!(patch.len() > 8 * 1024 * 1024);
     }
 }
