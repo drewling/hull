@@ -293,13 +293,8 @@ struct ConfigurableToolProvider {
 struct ProjectReadThenEditProvider {
     calls: Arc<AtomicUsize>,
     saw_read_result: Arc<AtomicBool>,
-    saw_edit_success: Arc<AtomicBool>,
     change_file_before_edit: Option<std::path::PathBuf>,
     saw_changed_file_error: Arc<AtomicBool>,
-    read_path: &'static str,
-    edit_path: &'static str,
-    old_string: &'static str,
-    new_string: &'static str,
 }
 
 struct SkillToolProvider {
@@ -570,13 +565,8 @@ impl Provider for ProjectReadThenEditProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
         let saw_read_result = self.saw_read_result.clone();
-        let saw_edit_success = self.saw_edit_success.clone();
         let change_file_before_edit = self.change_file_before_edit.clone();
         let saw_changed_file_error = self.saw_changed_file_error.clone();
-        let read_path = self.read_path;
-        let edit_path = self.edit_path;
-        let old_string = self.old_string;
-        let new_string = self.new_string;
         Box::pin(async move {
             if invocation == 1 {
                 let read_was_returned = request.messages().iter().flat_map(Message::content).any(
@@ -597,28 +587,19 @@ impl Provider for ProjectReadThenEditProvider {
                 }
             }
             if invocation == 2 {
-                let outcomes = request
-                    .messages()
-                    .iter()
-                    .flat_map(Message::content)
-                    .filter_map(|block| match block {
-                        ContentBlock::ToolResult(result) => Some(result.outcome()),
-                        _ => None,
-                    });
-                let outcomes = outcomes.collect::<Vec<_>>();
-                let changed_error = outcomes.iter().any(|outcome| {
-                    matches!(
-                        outcome,
-                        hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
-                    )
-                });
-                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
-                saw_edit_success.store(
-                    outcomes
+                let changed_error =
+                    request
+                        .messages()
                         .iter()
-                        .any(|outcome| matches!(outcome, hull_core::ToolOutcome::Success { .. })),
-                    Ordering::SeqCst,
-                );
+                        .flat_map(Message::content)
+                        .any(|block| match block {
+                            ContentBlock::ToolResult(result) => matches!(
+                                result.outcome(),
+                                hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
+                            ),
+                            _ => false,
+                        });
+                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
             }
             if invocation >= 2 {
                 return Ok(Box::pin(stream::iter(vec![
@@ -627,15 +608,11 @@ impl Provider for ProjectReadThenEditProvider {
                 ])) as ProviderStream);
             }
             let (name, arguments) = if invocation == 0 {
-                ("project.read_file", serde_json::json!({"path":read_path}))
+                ("project.read_file", serde_json::json!({"path":"notes.txt"}))
             } else {
                 (
                     "project.edit",
-                    serde_json::json!({
-                        "path": edit_path,
-                        "old_string": old_string,
-                        "new_string": new_string
-                    }),
+                    serde_json::json!({"path":"notes.txt","old_string":"before","new_string":"after"}),
                 )
             };
             let provider_call_id = ProviderCallId::new(format!("project-file-call-{invocation}"))

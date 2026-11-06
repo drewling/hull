@@ -180,6 +180,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn internal_project_text_read_is_not_capped_at_public_page_threshold() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = ProjectRelativePath::new("large.txt".to_owned()).unwrap();
+        let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
+        fs::write(directory.path().join(path.as_str()), &contents).unwrap();
+
+        assert_eq!(
+            read_project_text(directory.path(), &path).unwrap(),
+            contents
+        );
+    }
+
     #[tokio::test]
     async fn project_file_read_worker_failure_retains_join_cause_and_public_message() {
         let join_error = tokio::task::spawn_blocking(|| panic!("worker failure sentinel"))
