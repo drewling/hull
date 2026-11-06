@@ -1044,9 +1044,11 @@ impl ToolRegistration {
     /// completion or cancellation. Explicit deadlines have no Hull-defined 24-hour maximum and
     /// must fit the platform timer range.
     ///
-    /// Runtime resolves the root from the current project when the tool is invoked. The shell
-    /// command is provided by the model and is not subject to the fixed-executable argument
-    /// restrictions of [`Self::bounded_process`].
+    /// Runtime resolves the root from the current project when the tool is invoked. A `start`
+    /// returns its task ID immediately and may report `queued` while active process capacity is
+    /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
+    /// The shell command is provided by the model and is not subject to the fixed-executable
+    /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell() -> Self {
         let schema = schema(
@@ -1054,13 +1056,20 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["run", "start", "read", "cancel"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["run", "start", "read", "cancel"],
+                        "description": "start returns a task_id immediately and may report queued while active process capacity is occupied. Use that task_id with read or cancel."
+                    },
                     "command": {"type": "string"},
                     "timeout_seconds": {
                         "type": "integer",
                         "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
                     },
-                    "task_id": {"type": "string"},
+                    "task_id": {
+                        "type": "string",
+                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
+                    },
                     "after_offset": {"type": "integer"},
                     "max_bytes": {"type": "integer"}
                 },
