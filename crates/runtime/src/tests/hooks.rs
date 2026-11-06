@@ -1126,12 +1126,11 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This public Runtime journey proves PostToolUse sees and follows a persisted real tool result."
 )]
-async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
+async fn run_post_tool_use_feedback_case(fail_after_tool: bool) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let user_data_dir = root.path().join("user-data");
@@ -1174,6 +1173,7 @@ async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
         Arc::new(PostToolFeedbackProvider {
             calls: provider_calls.clone(),
             saw_feedback: saw_feedback.clone(),
+            fail_after_tool,
         }),
         vec![tool],
     )
@@ -1184,7 +1184,7 @@ async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    runtime
+    let result = runtime
         .submit(generate_command(
             CommandId::new(),
             run,
@@ -1196,11 +1196,20 @@ async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
             "Call echo",
             Some(64),
         ))
-        .await
-        .unwrap();
+        .await;
 
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    if fail_after_tool {
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::MaxTokens {
+                max_output_tokens: 64
+            }))
+        ));
+    } else {
+        result.unwrap();
+    }
     let records = runtime
         .inner
         .store
@@ -1253,4 +1262,16 @@ async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
         .unwrap();
     assert!(result_index < feedback_index);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn post_tool_use_feedback_reaches_provider_after_result_is_recorded() {
+    run_post_tool_use_feedback_case(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn max_tokens_failure_after_tool_result_keeps_recorded_result() {
+    run_post_tool_use_feedback_case(true).await;
 }

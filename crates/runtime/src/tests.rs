@@ -311,6 +311,7 @@ struct PromptCaptureProvider {
 struct PostToolFeedbackProvider {
     calls: Arc<AtomicUsize>,
     saw_feedback: Arc<AtomicBool>,
+    fail_after_tool: bool,
 }
 
 struct StopContinuationProvider {
@@ -418,6 +419,13 @@ impl Provider for PostToolFeedbackProvider {
                 })
         });
         self.saw_feedback.store(saw_feedback, Ordering::SeqCst);
+        if self.fail_after_tool {
+            return Box::pin(async {
+                Err(ProviderError::MaxTokens {
+                    max_output_tokens: 64,
+                })
+            });
+        }
         Box::pin(async {
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::TextDelta("done".into())),
