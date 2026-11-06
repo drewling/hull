@@ -235,8 +235,9 @@ impl Store {
     /// Admits generation and consumes the wake atomically with the run admission.
     ///
     /// # Errors
-    /// Returns an error if the wake, task input pin, project, or automatic admission state is stale
-    /// or ineligible, or if the command conflicts or persistence fails.
+    /// Returns [`StoreError::OwnerBusy`] when the target seat has an active owner; the wake remains
+    /// pending. Also returns an error if the wake, task input pin, project, or automatic admission
+    /// state is stale or ineligible, or if the command conflicts or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_wake_generate(
         &self,
@@ -658,7 +659,11 @@ impl Store {
                 .optional()?;
             let generation = match existing_lease {
                 Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
-                    return Err(StoreError::StaleFence);
+                    return Err(if wake.is_some() {
+                        StoreError::OwnerBusy
+                    } else {
+                        StoreError::StaleFence
+                    });
                 }
                 Some((generation, _)) => {
                     generation.checked_add(1).ok_or(StoreError::StaleFence)?

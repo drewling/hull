@@ -3,7 +3,7 @@ use crate::shell::runtime_data::bootstrap::{ProjectSelection, RuntimeProjectData
 use futures_util::stream;
 use hull_core::{
     AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId,
-    Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, ConfiguredRouteSummary,
@@ -757,11 +757,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     assert_eq!(delegated_tasks.len(), 2);
 
     let (stop_tx, stop_rx) = oneshot::channel();
-    let consumer = tokio::spawn(run(
-        contexts.clone(),
-        "secondary-project-acceptance".into(),
-        stop_rx,
-    ));
+    let consumer = tokio::spawn(run(contexts.clone(), stop_rx));
     loop {
         let startup = restarted_runtime
             .startup_snapshot(secondary_project, 500)

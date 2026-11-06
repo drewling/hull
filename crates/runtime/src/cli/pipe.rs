@@ -370,11 +370,13 @@ async fn dispatch_due_foreground_wakes(
             if error.is_revision_conflict()
                 || matches!(
                     &error,
-                    crate::RuntimeError::Store(hull_store::StoreError::WakeNotEligible)
+                    crate::RuntimeError::Store(
+                        hull_store::StoreError::WakeNotEligible | hull_store::StoreError::OwnerBusy
+                    )
                 )
             {
-                // A concurrent admission may have consumed the wake. Cool down only this wake
-                // while servicing other work.
+                // A concurrent admission may have consumed the wake, or the target may still
+                // have an active owner. Cool down only this wake while servicing other work.
                 tracing::debug!(%error, "wake dispatch raced with a concurrent admission");
                 wake_retry_after.insert(wake_id, retry_deadline);
                 continue;
