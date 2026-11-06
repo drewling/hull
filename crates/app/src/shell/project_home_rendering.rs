@@ -55,11 +55,13 @@ pub(super) fn project_home_view(
                 "Active work",
                 theme,
                 3,
+                None,
             ))
             .child(super::widgets::loading_section_placeholder(
                 "Needs you",
                 theme,
                 NEEDS_YOU_PREVIEW_COUNT,
+                None,
             ));
     }
     div()
@@ -796,7 +798,7 @@ pub(super) fn project_home_loading_section(
     theme: &Theme,
     row_count: usize,
 ) -> impl IntoElement {
-    super::widgets::loading_section_placeholder(title, theme, row_count)
+    super::widgets::loading_section_placeholder(title, theme, row_count, None)
 }
 
 pub(super) fn project_home_error_section(

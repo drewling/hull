@@ -43,20 +43,18 @@ impl ProjectRecoveryIssue {
             Self::RootUnavailable => {
                 "The original project folder is unavailable. Restore it to resume work."
             }
-            Self::ContextUnavailable => "The project runtime context is unavailable.",
-            Self::StartupRecoveryPaused => {
-                "Project recovery is paused while Hull retries startup recovery."
-            }
+            Self::ContextUnavailable => "This project is unavailable.",
+            Self::StartupRecoveryPaused => "Hull is still getting this project ready.",
         }
     }
 
     pub(crate) fn wake_admission_message(self) -> &'static str {
         match self {
             Self::StartupRecoveryPaused => {
-                "New scheduled wakes are paused while Hull retries startup recovery."
+                "Hull is getting this project ready. Scheduled work starts again shortly."
             }
             Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
-                "New scheduled wakes are paused while this project is unavailable."
+                "This project is unavailable. Scheduled work is on hold."
             }
         }
     }
@@ -528,18 +526,26 @@ mod tests {
     use hull_runtime::{RuntimeCommand, Store};
 
     #[test]
-    fn context_unavailable_message_does_not_claim_automatic_retry() {
+    fn context_unavailable_uses_plain_project_language() {
         assert_eq!(
             ProjectRecoveryIssue::ContextUnavailable.safe_message(),
-            "The project runtime context is unavailable."
+            "This project is unavailable."
         );
     }
 
     #[test]
-    fn missing_root_wake_status_does_not_claim_hull_retries_opening() {
+    fn project_recovery_messages_use_the_approved_plain_language() {
         assert_eq!(
             ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
-            "New scheduled wakes are paused while this project is unavailable."
+            "This project is unavailable. Scheduled work is on hold."
+        );
+        assert_eq!(
+            ProjectRecoveryIssue::StartupRecoveryPaused.safe_message(),
+            "Hull is still getting this project ready."
+        );
+        assert_eq!(
+            ProjectRecoveryIssue::StartupRecoveryPaused.wake_admission_message(),
+            "Hull is getting this project ready. Scheduled work starts again shortly."
         );
     }
 
