@@ -27,7 +27,7 @@ fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> Ap
 }
 
 fn realistic_fixture_seats() -> Vec<AppSeat> {
-    use AppSeatStatus::{Failed, Human, Idle, Running, Stale, Waiting};
+    use AppSeatStatus::{Failed, Idle, Running, Stale, Waiting};
 
     [
         ("seat-lead", "lead", Some("main"), Running, "12s", 0),
@@ -58,7 +58,7 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
         ("seat-impl-core", "impl", Some("core"), Running, "4s", 2),
         ("seat-impl-core-2", "impl-2", Some("core"), Failed, "7m", 0),
         ("seat-qa", "qa", Some("core"), Running, "1m", 0),
-        ("seat-impl-ui", "impl", Some("ui"), Human, "2m", 0),
+        ("seat-impl-ui", "impl", Some("ui"), Idle, "2m", 0),
         ("seat-reviewer", "reviewer", Some("review"), Idle, "1h", 0),
         (
             "seat-provider-smoke",

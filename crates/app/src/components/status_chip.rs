@@ -21,7 +21,6 @@ pub(crate) fn status_chip(
         AppSeatStatus::Idle => "Seat is idle.",
         AppSeatStatus::Failed => "The seat's latest run failed.",
         AppSeatStatus::Stale => "The seat's status may be out of date.",
-        AppSeatStatus::Human => "You have control of this seat.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
     status_chip_with_label(status, status.label(), description, id, theme, false)

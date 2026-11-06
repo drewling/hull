@@ -25,7 +25,6 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
-    Human,
     Unknown,
 }
 
@@ -37,7 +36,6 @@ impl AppSeatStatus {
             Self::Idle => "Idle",
             Self::Failed => "Failed",
             Self::Stale => "Stale",
-            Self::Human => "You",
             Self::Unknown => "Unknown",
         }
     }

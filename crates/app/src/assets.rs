@@ -14,7 +14,6 @@ impl AssetSource for AppAssets {
             "status/running.svg" => include_bytes!("../assets/status/running.svg").as_slice(),
             "status/stale.svg" => include_bytes!("../assets/status/stale.svg").as_slice(),
             "status/waiting.svg" => include_bytes!("../assets/status/waiting.svg").as_slice(),
-            "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
             // gpui-component widgets ask for their Lucide icons under
             // `icons/`. Serve the kit's default set so Inbox and chevrons draw.
             path if path.starts_with("icons/") => {
@@ -36,7 +35,6 @@ impl AssetSource for AppAssets {
                 "running.svg",
                 "stale.svg",
                 "waiting.svg",
-                "you.svg",
             ]
             .into_iter()
             .map(SharedString::from)
