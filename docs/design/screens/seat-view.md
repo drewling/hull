@@ -55,6 +55,7 @@ No raw `px(11.)`, `px(12.)` or `px(16.)` in the view. Spacing uses `spacing::*` 
 - **Loading a seat's history:** never "No transcript entries yet" while the transcript, plan or model is still loading. Show the skeleton blocks until the load settles, then either the messages or "No messages yet".
 - **Loading:** the header is real, with three skeleton message blocks and the composer. Never an empty pane, and never several bare "Loading..." lines. Past about 10 seconds the area adds "Taking longer than usual" with a Retry button, whatever the cause.
 - **No run yet:** "No messages yet" centred in the column, with the composer ready. Sending starts the seat.
+- **One notice at a time.** The composer shows one recovery notice. When the run state is unknown and a provider is also signed out, the Unknown run notice wins and sign-in waits until it clears, because Refresh is quick and the status may resolve itself. The seat's generic "Resume work after seat recovery" and the provider sign-in prompt never appear beside it. Unknown run always pauses sending, whatever the provider state.
 - **Unknown run:** keep the draft editable. Show “Can't tell if {seat} is busy right now. Sending is paused.” with an inline Refresh action that reloads the project seat snapshot. Do not submit on Enter or Send. Local context and explicit recovery commands remain available.
 - **Chat error:** an inline line in the column with Retry. The header and composer stay.
 - **Plan error:** the strip row says "Couldn't load the plan", with the ghost "Retry" button.
