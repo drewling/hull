@@ -417,7 +417,10 @@ fn plan_toggle_accessibility_label(state: &TodoPlanLoadState, expanded: bool) ->
     let Some(reason) = item.blocked_reason.as_deref() else {
         return "Expand work plan".to_owned();
     };
-    format!("Expand work plan. Blocked: {}. Reason: {reason}", item.title)
+    format!(
+        "Expand work plan. Blocked: {}. Reason: {reason}",
+        item.title
+    )
 }
 
 fn plan_state_icon(state: &TodoPlanLoadState, theme: &Theme) -> AnyElement {
