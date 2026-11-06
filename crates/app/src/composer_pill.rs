@@ -20,8 +20,8 @@ use hull_core::SeatModelTarget;
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
-    ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
+    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -37,8 +37,17 @@ const APPROX_CHARS_PER_LINE: usize = 72;
 const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
 const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
-pub(crate) const NEW_WORK_EXAMPLES: [&str; 3] =
-    ["Fix a bug", "Review a change", "Explain this project"];
+pub(crate) const NEW_WORK_EXAMPLES: [(&str, &str); 3] = [
+    ("Fix a bug", "Fix this bug: "),
+    (
+        "Review a change",
+        "Review the latest change and list any problems.",
+    ),
+    (
+        "Explain this project",
+        "Explain how this project is organised and where to start.",
+    ),
+];
 
 fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
@@ -463,7 +472,7 @@ impl ComposerPill {
             .small()
             .ghost()
             .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT_SM))
+            .h(px(CONTROL_HEIGHT))
             .toggled(selected)
             .selected(selected)
             .border_1()
@@ -520,7 +529,7 @@ impl ComposerPill {
             .label("Schedule")
             .small()
             .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT_SM))
+            .h(px(CONTROL_HEIGHT))
             .toggled(selected)
             .selected(selected)
             .ghost()
@@ -668,6 +677,7 @@ impl ComposerPill {
         let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
         let mut selectors = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
             .flex_1()
@@ -717,8 +727,8 @@ impl ComposerPill {
             .max_w(px(720.))
             .mx_auto()
             .flex()
-            .items_center()
-            .gap(px(spacing::SM))
+            .items_start()
+            .gap(px(spacing::ICON_GAP))
             .child(selectors)
             .child(actions)
             .into_any_element()
@@ -1358,7 +1368,7 @@ impl ComposerPill {
         NEW_WORK_EXAMPLES
             .iter()
             .enumerate()
-            .map(|(index, label)| {
+            .map(|(index, (label, _prompt))| {
                 let handler = self.handlers.examples.get(index).cloned();
                 let click_handler = handler.clone();
                 let button_id = format!("{}.example-{index}", self.props.id_prefix);
@@ -1582,6 +1592,25 @@ fn composer_focus_border_active(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_prompts_keep_their_labels_and_approved_starters() {
+        assert_eq!(
+            NEW_WORK_EXAMPLES,
+            [
+                ("Fix a bug", "Fix this bug: "),
+                (
+                    "Review a change",
+                    "Review the latest change and list any problems."
+                ),
+                (
+                    "Explain this project",
+                    "Explain how this project is organised and where to start."
+                ),
+            ]
+        );
+    }
+
     #[test]
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
         let notice = ComposerRecoveryNotice {
