@@ -1630,17 +1630,7 @@ impl TranscriptView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap_2()
-                    .child(div().text_color(theme.text).child("Not started yet"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.text_muted)
-                            .child(format!(
-                                "Send work to {} and the conversation shows here.",
-                                self.seat_name
-                            )),
-                    );
+                    .child(div().text_color(theme.text).child("No messages yet"));
             }
             let mut failed = div()
                 .flex_1()
