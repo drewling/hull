@@ -42,7 +42,10 @@ impl AppDestination {
     }
 }
 
-pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
+pub(super) fn initial_destination(
+    #[cfg(any(test, feature = "offscreen-capture"))] launch: &AppLaunch,
+    #[cfg(not(any(test, feature = "offscreen-capture")))] _: &AppLaunch,
+) -> AppDestination {
     #[cfg(any(test, feature = "offscreen-capture"))]
     let fixture_mode = launch.fixture.is_some();
     #[cfg(not(any(test, feature = "offscreen-capture")))]
