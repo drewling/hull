@@ -308,12 +308,25 @@ impl NewWorkComposer {
             has_project,
             self.submit_attempted,
         );
+        let default_route = self.data.default_route_presentation();
         let seat_label = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let send_disabled_reason =
-            (draft.ask.trim().is_empty()).then(|| "Write a task to start.".to_owned());
+        let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
+            // Existing seats resolve their saved selection at Runtime admission.
+            // Only a newly created seat necessarily uses the host default.
+            default_route.disabled_reason.clone()
+        } else {
+            None
+        };
+        let send_disabled_reason = send_disabled_reason.or_else(|| {
+            draft
+                .ask
+                .trim()
+                .is_empty()
+                .then(|| "Write a task to start.".to_owned())
+        });
         let error = self.error_message(visible_validation);
 
         ComposerPresentation {
@@ -857,6 +870,30 @@ mod tests {
         assert_eq!(
             unavailable_model_send_blocker(ModelChipState::Loading, false, true),
             None
+        );
+    }
+
+    #[gpui::test]
+    fn missing_default_route_disables_run_now_with_a_render_time_reason(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.status.selected_project = Some(project);
+            });
+        });
+
+        let reason = window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
+
+        assert_eq!(
+            reason.as_deref(),
+            Some("No default provider route is configured.")
         );
     }
 
