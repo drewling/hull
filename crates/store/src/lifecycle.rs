@@ -200,22 +200,6 @@ impl Store {
         })
     }
 
-    /// Acquires an expired owner lease while recovering the seat's project.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
-    /// outside the recovery project, the expiry is invalid, or database access fails.
-    pub fn acquire_owner_during_recovery(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
-    ) -> Result<OwnerLease, StoreError> {
-        self.acquire_owner_for_scope(project, seat, holder, expires_at)
-    }
-
     /// Replaces the exact owner lease observed by startup recovery.
     ///
     /// Runtime must establish that the recorded holder process has exited before calling this.
@@ -409,21 +393,6 @@ impl Store {
     /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] if the
     /// fence is stale or held by another coordinator, and a database/lock error if the update fails.
     pub fn release_owner(
-        &self,
-        project: ProjectId,
-        fence: OwnerFence,
-        holder: &str,
-    ) -> Result<(), StoreError> {
-        self.release_owner_for_scope(project, fence, holder)
-    }
-
-    /// Releases the owner lease for a seat while reconciling its project.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
-    /// outside the recovery project or the database update fails.
-    pub fn release_owner_during_recovery(
         &self,
         project: ProjectId,
         fence: OwnerFence,

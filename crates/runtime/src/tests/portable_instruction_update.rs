@@ -488,7 +488,7 @@ async fn startup_recovers_pending_portable_instruction_snapshot_and_write() {
     assert_eq!(pending[0].state, ProjectMutationSnapshotState::Pending);
 
     runtime
-        .store_call(move |store| store.release_owner_during_recovery(project, owner, holder))
+        .store_call(move |store| store.release_owner(project, owner, holder))
         .await
         .unwrap();
     runtime.reconcile_startup(project, 100).await.unwrap();

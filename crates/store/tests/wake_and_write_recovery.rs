@@ -377,10 +377,10 @@ fn opening_v55_store_preserves_and_reconciles_pending_staged_write() {
     drop(fresh_connection);
 
     migrated
-        .release_owner_during_recovery(project, fence, "v55-migration-owner")
+        .release_owner(project, fence, "v55-migration-owner")
         .unwrap();
     let replacement = migrated
-        .acquire_owner_during_recovery(
+        .acquire_owner(
             project,
             seat,
             "v55-migration-replacement",
@@ -718,10 +718,10 @@ fn startup_reconciles_pending_staged_writes_using_recorded_owner() {
     }
     let reopened = Store::open(&database).unwrap();
     reopened
-        .release_owner_during_recovery(project, old_fence, "staged-reconcile-old")
+        .release_owner(project, old_fence, "staged-reconcile-old")
         .unwrap();
     let replacement_owner = reopened
-        .acquire_owner_during_recovery(
+        .acquire_owner(
             project,
             old_fence.seat,
             "staged-reconcile-new",
