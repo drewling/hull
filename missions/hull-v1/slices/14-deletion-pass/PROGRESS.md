@@ -148,4 +148,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] R3. Owner generations, leases and fences: core-impl, Store first, then Runtime.
 - [ ] R4. Receipts, admission and payload digests: core-store-split, after the take-control deletion lands.
 - [ ] R5. Staged writes: core-impl-2.
-- [ ] R6. Completed-outcome landing and startup snapshots: core-impl, after the owner-generation and cancel cuts and the receipt cuts.
+- [ ] R6. Completed-outcome landing and startup snapshots: core-impl, after the owner-generation and cancel cuts and the receipt cuts (active claim: core-impl-2, 2026-11-06; R3 and R4 remain open, so implementation must preserve their sequencing and exact-once/restart contracts).
