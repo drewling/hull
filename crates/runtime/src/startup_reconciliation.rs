@@ -14,11 +14,14 @@ impl Runtime {
     ) -> tokio::sync::OwnedMutexGuard<()> {
         let gate = {
             let mut gates = self.inner.project_write_admission_gates.lock().await;
-            Arc::clone(
-                gates
-                    .entry(project)
-                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-            )
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
+                gate
+            } else {
+                let gate = Arc::new(tokio::sync::Mutex::new(()));
+                gates.insert(project, Arc::downgrade(&gate));
+                gate
+            }
         };
         gate.lock_owned().await
     }
