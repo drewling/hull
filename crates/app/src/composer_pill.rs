@@ -613,8 +613,6 @@ impl ComposerPill {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(spacing::XXS))
-                    .p(px(spacing::XXS))
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
                     .border_color(theme.border)
@@ -1024,7 +1022,7 @@ impl ComposerPill {
                 .id(format!("{}.model-status", self.props.id_prefix))
                 .debug_selector(|| "model-status-row".to_owned())
                 .w_full()
-                .h(px(CONTROL_HEIGHT_SM))
+                .min_h(px(CONTROL_HEIGHT_SM))
                 .min_w_0()
                 .flex()
                 .items_center()
@@ -1042,8 +1040,7 @@ impl ComposerPill {
                         } else {
                             theme.text_muted
                         })
-                        .overflow_hidden()
-                        .text_ellipsis()
+                        .line_clamp(2)
                         .child(status),
                 );
             } else {

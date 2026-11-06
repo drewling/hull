@@ -199,6 +199,8 @@ impl ComposerPill {
             {
                 let focus = &self.props.focus_handles.model;
                 chip = div()
+                    .min_w_0()
+                    .flex_shrink_1()
                     .track_focus(focus)
                     .tab_stop(true)
                     .focus(|style| {
@@ -212,6 +214,7 @@ impl ComposerPill {
             }
             let mut row = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(spacing::XS))
                 .min_w_0()
