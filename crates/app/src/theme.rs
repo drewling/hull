@@ -44,6 +44,7 @@ pub struct Theme {
     pub raised: Rgba,
     pub hover: Rgba,
     pub selected: Rgba,
+    pub choice_selected: Rgba,
     pub border: Rgba,
     pub border_strong: Rgba,
     pub disabled_surface: Rgba,
@@ -94,6 +95,7 @@ impl Theme {
                 raised: rgb(0x001c_1c1f),
                 hover: rgb(0x0023_2327),
                 selected: rgb(0x0033_333a),
+                choice_selected: rgba(0x8aa0_ff30),
                 border: if increase_contrast {
                     rgb(0x0076_767f)
                 } else {
@@ -124,6 +126,7 @@ impl Theme {
                 raised: rgb(0x00ff_ffff),
                 hover: rgb(0x00eb_ebed),
                 selected: rgb(0x00e2_e2e6),
+                choice_selected: rgba(0x3651_d420),
                 border: if increase_contrast {
                     rgb(0x007a_7a83)
                 } else {

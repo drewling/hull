@@ -11,14 +11,17 @@ use hull_core::ViewAvailability;
 #[cfg(target_os = "macos")]
 use crate::composer_pill::Listener;
 use crate::{
+    components::{empty_state_note, loading_state},
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
         ComposerRecoveryAction, ComposerRecoveryNotice,
     },
-    theme::{META_SIZE, TITLE_SIZE, spacing},
+    theme::{BODY_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
+use super::{
+    CONTROL_CHIP_WIDTH, ControlPresentation, HeldDeliveryReview, SeatView, control_send_feedback,
+};
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -294,6 +297,190 @@ impl SeatView {
                 if count == 1 { "message" } else { "messages" }
             ))
     }
+
+    fn held_delivery_review_section(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let count = super::known_held_count(&self.seat);
+        let review = &self.held_delivery_review;
+        if count == Some(0) && review.items.is_empty() && !review.loading && review.error.is_none()
+        {
+            return None;
+        }
+
+        let mut section = div()
+            .id("seat-held-delivery-review")
+            .w_full()
+            .max_h(px(spacing::XL * 5.0))
+            .overflow_y_scroll()
+            .px(px(spacing::MD))
+            .py(px(spacing::XS))
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.surface)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .py(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(self.theme.text)
+                            .child("Waiting messages"),
+                    )
+                    .when_some(count.filter(|count| *count > 0), |row, count| {
+                        row.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(self.theme.text_muted)
+                                .child(count.to_string()),
+                        )
+                    }),
+            );
+
+        if let Some(error) = &self.held_delivery_action_error {
+            section = section.child(
+                div()
+                    .py(px(spacing::XXS))
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.status_error)
+                    .child(error.clone()),
+            );
+        }
+
+        if let Some(error) = &review.error {
+            section = section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::SM))
+                    .py(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.status_error)
+                    .child(error.clone())
+                    .child(
+                        Button::new("seat-held-delivery-review-retry")
+                            .label("Retry")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.load_held_delivery_review(cx);
+                            })),
+                    ),
+            );
+        }
+        if review.loading {
+            section = section.child(loading_state("Loading waiting messages…", &self.theme));
+        }
+        if !review.items.is_empty() {
+            section = section.children(
+                review
+                    .items
+                    .iter()
+                    .map(|item| self.held_delivery_review_row(item, cx)),
+            );
+        } else if !review.loading && review.error.is_none() {
+            section = section.child(empty_state_note("No messages waiting.", &self.theme));
+        }
+
+        Some(section.into_any_element())
+    }
+
+    fn held_delivery_review_row(
+        &self,
+        item: &HeldDeliveryReview,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let record = item.record.clone();
+        let delivery = record.id;
+        let revision = record.revision;
+        let matching_context = self.held_delivery.as_ref().is_some_and(|held| {
+            held.delivery == delivery
+                && held.seat == record.seat
+                && held.revision == record.revision
+        });
+        let send_busy = self.held_submission_busy && matching_context;
+        let actions_busy = self.held_submission_busy || self.held_delivery_action_busy.is_some();
+        let send_tooltip = if self.control != ControlPresentation::Observing {
+            "Hand back before sending this message"
+        } else if super::unknown_run_blocks_send(&self.seat.current_run) {
+            "Seat status is unknown, so sending is paused"
+        } else {
+            "Send this waiting message to the seat"
+        };
+
+        let mut actions = div().flex().items_center().gap(px(spacing::XS));
+        if matching_context {
+            actions = actions.child(
+                Button::new(format!("seat-held-send-{delivery}"))
+                    .label(if send_busy { "Sending…" } else { "Send" })
+                    .small()
+                    .primary()
+                    .disabled(
+                        actions_busy
+                            || self.control != ControlPresentation::Observing
+                            || super::unknown_run_blocks_send(&self.seat.current_run),
+                    )
+                    .tooltip(send_tooltip)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.submit_held_delivery(delivery, revision, cx);
+                    })),
+            );
+        } else {
+            actions = actions.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(self.theme.text_muted)
+                    .child("Can't send from here"),
+            );
+        }
+
+        actions = actions.child(
+            Button::new(format!("seat-held-discard-{delivery}"))
+                .label(if self.held_delivery_action_busy == Some(delivery) {
+                    "Discarding…"
+                } else {
+                    "Discard"
+                })
+                .small()
+                .ghost()
+                .disabled(actions_busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.discard_held_delivery(record.clone(), cx);
+                })),
+        );
+
+        let message_text = item
+            .text
+            .clone()
+            .unwrap_or_else(|| "Message content unavailable".to_owned());
+
+        div()
+            .w_full()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(spacing::MD))
+            .py(px(spacing::XS))
+            .border_t_1()
+            .border_color(self.theme.border)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_grow(1.0)
+                    .text_size(px(BODY_SIZE))
+                    .text_color(self.theme.text)
+                    .line_clamp(3)
+                    .child(message_text),
+            )
+            .child(actions)
+            .into_any_element()
+    }
 }
 
 impl SeatView {
@@ -458,6 +645,7 @@ impl Render for SeatView {
             ViewAvailability::Available(count) if count > 0 => Some(count),
             _ => None,
         };
+        let held_review = self.held_delivery_review_section(cx);
         div()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -477,9 +665,15 @@ impl Render for SeatView {
             .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
-            .when_some(held_count, |this, count| {
-                this.child(self.held_delivery_notice(count))
-            })
+            .when(
+                self.control == ControlPresentation::YouHaveControl,
+                |this| {
+                    this.when_some(held_count, |this, count| {
+                        this.child(self.held_delivery_notice(count))
+                    })
+                },
+            )
+            .when_some(held_review, gpui::ParentElement::child)
             .child(
                 div()
                     .w_full()

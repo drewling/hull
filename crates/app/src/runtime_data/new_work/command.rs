@@ -27,7 +27,12 @@ fn clear_routine_draft_after_result(
 ) -> bool {
     if matches!(
         result,
-        Ok((_, SeatMessageResult::Started(_) | SeatMessageResult::Held))
+        Ok((
+            _,
+            SeatMessageResult::Started(_)
+                | SeatMessageResult::Held
+                | SeatMessageResult::HeldForSeat(_),
+        ))
     ) {
         clear_accepted_routine_draft(draft, submitted_ask)
     } else {
@@ -193,6 +198,18 @@ impl NewWorkComposer {
             self.submit_routine_intent(project, draft.ask, draft.seat, cx);
             return;
         }
+        let explicit_seat_selected = draft
+            .seat
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        if let Some(reason) = super::unavailable_model_send_blocker(
+            picker.chip_state(),
+            false,
+            explicit_seat_selected,
+        ) {
+            self.status.error = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         if self.model_picker_seat().is_none()
             && let Some(reason) = self.data.default_route_presentation().disabled_reason
         {
@@ -264,7 +281,7 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Compacted)) => format!(
                                 "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
-                            Ok((_, SeatMessageResult::Held)) => format!(
+                            Ok((_, SeatMessageResult::Held | SeatMessageResult::HeldForSeat(_))) => format!(
                                 "Routine request queued for the project lead in {project_name}."
                             ),
                             Err(reason) => {
@@ -294,7 +311,10 @@ impl NewWorkComposer {
                             ));
                             this.submit_attempted = true;
                         }
-                        Ok((owner, SeatMessageResult::Held)) => {
+                        Ok((
+                            owner,
+                            SeatMessageResult::Held | SeatMessageResult::HeldForSeat(_),
+                        )) => {
                             draft.ask.clear();
                             draft.command_instruction = None;
                             draft.routine_intent = false;

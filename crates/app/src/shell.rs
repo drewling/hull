@@ -202,6 +202,9 @@ pub struct AppShell {
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
+    #[cfg(feature = "offscreen-capture")]
+    capture_new_work_recording:
+        Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
@@ -341,6 +344,15 @@ impl AppShell {
         let capture_mode = launch.fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
+        #[cfg(feature = "offscreen-capture")]
+        let capture_new_work_recording = if capture_mode
+            && crate::voice_controls::capture_fixture_state()
+                == Some(crate::voice_controls::VoiceControlState::Recording)
+        {
+            Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
+        } else {
+            None
+        };
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
@@ -415,6 +427,8 @@ impl AppShell {
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
+            #[cfg(feature = "offscreen-capture")]
+            capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
             destination: initial_destination(&launch),

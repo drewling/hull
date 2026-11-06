@@ -1,5 +1,24 @@
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot};
 
+#[cfg(feature = "offscreen-capture")]
+use std::{cell::Cell, cell::RefCell, rc::Rc};
+
+#[cfg(feature = "offscreen-capture")]
+use gpui::{Context, Entity, Render, Window, div, prelude::*, px};
+
+#[cfg(feature = "offscreen-capture")]
+use gpui_component::input::TextareaState;
+
+#[cfg(feature = "offscreen-capture")]
+use crate::{
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+        ComposerPillProps, ModelChipState,
+    },
+    theme::{COMPOSER_MAX_WIDTH, Theme},
+    voice_controls::{RecordingCancelVisibility, VoiceControlState},
+};
+
 pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
     let seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
         realistic_fixture_seats()
@@ -90,4 +109,107 @@ fn realistic_fixture_seats() -> Vec<AppSeat> {
         held: Some(held),
     })
     .collect()
+}
+
+#[cfg(feature = "offscreen-capture")]
+pub(crate) struct NewWorkRecordingFixture {
+    editor: Entity<TextareaState>,
+    focus_handles: ComposerPillFocusHandles,
+}
+
+#[cfg(feature = "offscreen-capture")]
+impl NewWorkRecordingFixture {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work"));
+        let focus = cx.focus_handle();
+        let focus_handles = ComposerPillFocusHandles {
+            project: focus.clone(),
+            seat: focus.clone(),
+            model: focus.clone(),
+            provider_settings: focus.clone(),
+            model_chip_state: Rc::new(Cell::new(ModelChipState::Ready)),
+            voice: focus.clone(),
+            voice_cancel: focus.clone(),
+            voice_stop: focus.clone(),
+            voice_discard: focus.clone(),
+            send: focus.clone(),
+            recovery_actions: Vec::new(),
+        };
+        Self {
+            editor,
+            focus_handles,
+        }
+    }
+}
+
+#[cfg(feature = "offscreen-capture")]
+impl Render for NewWorkRecordingFixture {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let focus = self.focus_handles.project.clone();
+        let pill = ComposerPill::new(ComposerPillProps {
+            id_prefix: "new-work-recording-capture".to_owned(),
+            editor: self.editor.clone(),
+            input_label: "Describe the work".to_owned(),
+            send_label: "Send work".to_owned(),
+            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
+            project: Some("Hull".to_owned()),
+            max_width: COMPOSER_MAX_WIDTH,
+            show_schedule: false,
+            show_routine: true,
+            routine_selected: false,
+            seat: Some("Auto".to_owned()),
+            model: "Auto".to_owned(),
+            model_chip_state: ModelChipState::Ready,
+            model_status: None,
+            reserve_model_status_line: true,
+            model_choices: Vec::new(),
+            model_menu_open: false,
+            model_menu: Rc::new(RefCell::new(None)),
+            model_menu_status: None,
+            recovery_notice: None,
+            error: None,
+            notice: None,
+            send_disabled_reason: None,
+            progress: None,
+            sending: false,
+            model_picker_enabled: true,
+            theme,
+            schedule_focus: focus.clone(),
+            routine_focus: focus,
+            focus_handles: self.focus_handles.clone(),
+            focus_mode: ComposerFocusMode::Modal,
+        })
+        .handlers(ComposerPillHandlers::default())
+        .voice_controls(VoiceControlState::Recording, Some("Recording".to_owned()))
+        .voice_record_enabled(false)
+        .recording_cancel_visibility(RecordingCancelVisibility::Hidden);
+
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.overlay_scrim)
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx: &mut gpui::App| {
+                cx.stop_propagation();
+            })
+            .child(
+                div()
+                    .w(px(COMPOSER_MAX_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx: &mut gpui::App| {
+                        cx.stop_propagation();
+                    })
+                    .child(pill),
+            )
+    }
 }

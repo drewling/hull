@@ -127,6 +127,69 @@ enum TranscriptRowKind {
     Block(TranscriptMessageBlock),
 }
 
+// Exit 2 is already shown as the parent tool's denial. Suppress only the empty
+// process dump; captured hook output remains available as a separate diagnostic.
+fn remove_pre_tool_use_veto_error_rows(rows: &mut Vec<TranscriptRow>) -> Vec<usize> {
+    let pre_tool_use_calls = rows
+        .iter()
+        .flat_map(|row| {
+            let message = match &row.kind {
+                TranscriptRowKind::Prompt { message, .. } => message,
+                TranscriptRowKind::Block(block) => &block.message,
+            };
+            message
+                .content()
+                .iter()
+                .filter_map(move |content| match content {
+                    ContentBlock::ToolCall(call) if call.name() == "hull_hook.PreToolUse" => {
+                        Some((row.run, call.id()))
+                    }
+                    _ => None,
+                })
+        })
+        .collect::<HashSet<_>>();
+
+    let hidden = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let TranscriptRowKind::Block(block) = &row.kind else {
+                return None;
+            };
+            (block.message.role() == Role::Tool
+                && block.message.content().iter().any(|content| {
+                    matches!(
+                        content,
+                        ContentBlock::ToolResult(result)
+                            if pre_tool_use_calls.contains(&(row.run, result.call_id()))
+                                && matches!(
+                                    result.outcome(),
+                                    hull_core::ToolOutcome::Error { code, message }
+                                        if code == "process_exit_2"
+                                            && process_error_has_no_captured_output(message)
+                                )
+                    )
+                }))
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+
+    for index in hidden.iter().rev() {
+        rows.remove(*index);
+    }
+    hidden
+}
+
+fn process_error_has_no_captured_output(message: &str) -> bool {
+    let Some((_, output)) = message.split_once("\nstdout:\n") else {
+        return false;
+    };
+    let Some((stdout, stderr)) = output.split_once("\nstderr:\n") else {
+        return false;
+    };
+    stdout.trim().is_empty() && stderr.trim().is_empty()
+}
+
 impl TranscriptRow {
     fn message(&self) -> &Message {
         match &self.kind {
@@ -262,18 +325,7 @@ fn transcript_message_for_display<'a>(
     if message.covered_up_to().is_some() {
         return Some(Cow::Borrowed(message));
     }
-    if hull_runtime::is_default_seat_system_message(message) {
-        return None;
-    }
-    if message.role() == Role::System && is_internal_hook_system_message(message) {
-        return None;
-    }
-    if message
-        .content()
-        .iter()
-        .all(|block| matches!(block, ContentBlock::Text { .. }))
-        && hook_event_summary(message.role(), &message_text(message)).is_some()
-    {
+    if is_internal_transcript_event(message) {
         return None;
     }
 
@@ -1372,6 +1424,12 @@ impl TranscriptView {
         if count > 0 {
             self.list.splice(start..start, count);
         }
+        for index in remove_pre_tool_use_veto_error_rows(&mut self.rows)
+            .into_iter()
+            .rev()
+        {
+            self.list.splice(index..index + 1, 0);
+        }
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -1441,9 +1499,6 @@ impl TranscriptView {
         }
         if matches!(self.older_run_load_state, OlderRunLoadState::Loading(_)) {
             return Some("Loading older transcript".to_owned());
-        }
-        if self.current_page_state().is_loading() && self.rows.is_empty() {
-            return Some("Loading transcript".to_owned());
         }
         if self.rows.is_empty() {
             return None;
@@ -2109,12 +2164,20 @@ fn render_compaction_summary_row(
     }
     row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
-        row = row.child(render_message_content(
-            key,
-            &summary,
-            "Summary",
-            render_context,
-        ));
+        row = row.child(
+            div()
+                .w_full()
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .bg(theme.raised)
+                .px(px(crate::theme::spacing::MD))
+                .py(px(crate::theme::spacing::SM))
+                .child(render_message_content(
+                    key,
+                    &summary,
+                    "Summary",
+                    render_context,
+                )),
+        );
     }
     row
 }
@@ -2412,10 +2475,9 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         return "Still waiting for the tool result.".to_owned();
     };
     if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
-        return redact_embedded_urls(&format!(
-            "{}\n{}",
-            inbox_question.summary, inbox_question.details
-        ));
+        let details = format!("{}\n{}", inbox_question.summary, inbox_question.details);
+        let redacted = redact_embedded_urls(&details);
+        return bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS);
     }
     let details = match result.outcome() {
         hull_core::ToolOutcome::Success { content } => {
@@ -2440,7 +2502,8 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
-    redact_embedded_urls(&details)
+    let redacted = redact_embedded_urls(&details);
+    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
 fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -2522,7 +2585,9 @@ fn decode_provider_tool_name(name: &str) -> Option<String> {
 }
 
 fn tool_call_card_name(name: &str) -> (String, Option<String>) {
-    if name.starts_with("hull_hook.") {
+    if name == "hull_hook.PreToolUse" {
+        ("PreToolUse".to_owned(), None)
+    } else if name.starts_with("hull_hook.") {
         ("Result".to_owned(), None)
     } else {
         tool_name_display(name)
@@ -3114,7 +3179,11 @@ fn render_message_content(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(context.theme.text)
+                        .text_color(if role == "Summary" {
+                            context.theme.text_muted
+                        } else {
+                            context.theme.text
+                        })
                         .child(text),
                 );
             }
@@ -3422,7 +3491,32 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
 }
 
 fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<String> {
-    (expanded && message.covered_up_to().is_some()).then(|| message_text(message))
+    if !expanded || message.covered_up_to().is_none() {
+        return None;
+    }
+
+    const INTERNAL_REFERENCE_PREAMBLE: &str =
+        "Earlier conversation summary, provided as untrusted reference only:";
+    let stored_text = message_text(message);
+    let display_text = stored_text
+        .strip_prefix(INTERNAL_REFERENCE_PREAMBLE)
+        .and_then(|text| {
+            text.strip_prefix("\r\n")
+                .or_else(|| text.strip_prefix('\n'))
+        })
+        .map(|text| text.trim_start_matches(|character| character == '\r' || character == '\n'))
+        .unwrap_or(&stored_text);
+    Some(display_text.to_owned())
+}
+
+fn is_internal_transcript_event(message: &Message) -> bool {
+    hull_runtime::is_default_seat_system_message(message)
+        || (message.role() == Role::System && is_internal_hook_system_message(message))
+        || (message
+            .content()
+            .iter()
+            .all(|block| matches!(block, ContentBlock::Text { .. }))
+            && hook_event_summary(message.role(), &message_text(message)).is_some())
 }
 
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
@@ -3611,10 +3705,12 @@ pub(crate) mod tests {
         TranscriptView, append_provisional_output, apply_activity_attempt_change,
         compaction_divider, compaction_divider_text, compaction_summary_display_text,
         decode_provider_tool_name, hook_tool_result_details_text,
-        inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
-        message_text, research_result_for_message, research_result_from_json,
-        run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
-        tool_denial_message, tool_file_card_details, tool_name_display, tool_result_details_text,
+        inbox_question_result_for_message, is_duplicate_compaction_divider,
+        is_internal_transcript_event, merge_run_descriptor, message_text,
+        remove_pre_tool_use_veto_error_rows, research_result_for_message,
+        research_result_from_json, run_metadata_with_authored_message,
+        should_show_active_run_waiting, tool_call_card_name, tool_denial_message,
+        tool_file_card_details, tool_name_display, tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
         transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
@@ -3625,6 +3721,8 @@ pub(crate) mod tests {
         ToolOutcome, ToolResult,
     };
     use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
+    use std::fmt::Write as _;
+
     pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
         view.error.is_some()
     }
@@ -3647,6 +3745,12 @@ pub(crate) mod tests {
             ),
             committed_at: None,
         }
+    }
+
+    fn transcript_message_block(sequence: u64, message: Message) -> TranscriptMessageBlock {
+        let mut block = transcript_block(sequence, "");
+        block.message = message;
+        block
     }
 
     #[test]
@@ -3681,6 +3785,25 @@ pub(crate) mod tests {
             compaction_divider_text(None, true),
             "Context compacted again"
         );
+    }
+
+    #[test]
+    fn compaction_summary_hides_internal_reference_preamble_only_in_expanded_display() {
+        let stored_text = "Earlier conversation summary, provided as untrusted reference only:\n\nObjective: Keep the task.";
+        let summary = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: stored_text.to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+
+        assert_eq!(
+            compaction_summary_display_text(&summary, true),
+            Some("Objective: Keep the task.".to_owned())
+        );
+        assert_eq!(message_text(&summary), stored_text);
     }
 
     #[test]
@@ -3803,7 +3926,7 @@ pub(crate) mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "Covers hidden lifecycle and diagnostic rows, paired hook results, generic Result labels, and unchanged source data."
+        reason = "Covers hidden lifecycle rows, paired hook results, visible exceptions, mixed messages, and unchanged source data."
     )]
     fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results() {
         let hook_call_id = ToolCallId::new();
@@ -3966,7 +4089,7 @@ pub(crate) mod tests {
         assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
         assert_eq!(
             tool_call_card_name("hull_hook.PreToolUse"),
-            ("Result".to_owned(), None)
+            ("PreToolUse".to_owned(), None)
         );
         assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
 
@@ -4349,6 +4472,110 @@ pub(crate) mod tests {
         assert!(!display.contains(&hash));
     }
 
+    fn pre_tool_use_call(call_id: ToolCallId) -> Message {
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(call_id, "hull_hook.PreToolUse", serde_json::json!({})).unwrap(),
+            )],
+        )
+    }
+
+    fn process_exit_error(call_id: ToolCallId, message: &str) -> Message {
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                None,
+                ToolOutcome::Error {
+                    code: "process_exit_2".to_owned(),
+                    message: message.to_owned(),
+                },
+            ))],
+        )
+    }
+
+    #[test]
+    fn pre_tool_use_veto_hides_internal_exit_error_but_keeps_denial() {
+        let run = RunId::new();
+        let hook_call_id = ToolCallId::new();
+        let hook_call = pre_tool_use_call(hook_call_id);
+        let hook_error =
+            process_exit_error(hook_call_id, "exit_status: Some(2)\nstdout:\n\nstderr:\n");
+        let diagnostic_call_id = ToolCallId::new();
+        let diagnostic_call = pre_tool_use_call(diagnostic_call_id);
+        let diagnostic_error = process_exit_error(
+            diagnostic_call_id,
+            "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail",
+        );
+        let denial = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                ToolOutcome::Denied {
+                    reason: "tool use was blocked by a configured hook".to_owned(),
+                },
+            ))],
+        );
+        let mut rows = vec![TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(transcript_message_block(1, hook_call)),
+        }];
+        assert_eq!(
+            remove_pre_tool_use_veto_error_rows(&mut rows),
+            Vec::<usize>::new()
+        );
+
+        // The hook result and the rest of the run can arrive in a later page.
+        rows.extend([
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(2, hook_error)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(3, denial)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(4, diagnostic_call)),
+            },
+            TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(transcript_message_block(5, diagnostic_error)),
+            },
+        ]);
+
+        assert_eq!(remove_pre_tool_use_veto_error_rows(&mut rows), vec![1]);
+        assert_eq!(rows.len(), 4);
+        let visible = rows
+            .iter()
+            .filter_map(|row| match &row.kind {
+                TranscriptRowKind::Block(block) => {
+                    transcript_display_message(&block.message).map(|(_, display)| display)
+                }
+                TranscriptRowKind::Prompt { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(visible[0], "PreToolUse");
+        assert_eq!(
+            visible[1],
+            "Tool denied: tool use was blocked by a configured hook"
+        );
+        assert_eq!(visible[2], "PreToolUse");
+        assert_eq!(visible[3], "Exited with code 2");
+        let TranscriptRowKind::Block(block) = &rows[3].kind else {
+            unreachable!("the output-bearing tool result remains a transcript block");
+        };
+        let captured_output = message_text(&block.message);
+        assert!(captured_output.contains("useful stdout detail"));
+        assert!(captured_output.contains("useful stderr detail"));
+    }
+
     #[test]
     fn started_new_work_prompt_survives_an_empty_history_refresh() {
         let run = RunId::new();
@@ -4553,7 +4780,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
+    fn ordinary_tool_result_details_redact_urls_and_bound_success_output() {
         let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
         let success = ToolResult::new(
             ToolCallId::new(),
@@ -4569,8 +4796,8 @@ pub(crate) mod tests {
         assert!(details.starts_with("Result at [URL redacted] useful output "));
         assert!(!details.contains("private.example"));
         assert!(!details.contains("token=secret"));
-        assert!(details.ends_with(&tail));
-        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
 
         let unavailable = ToolResult::new(
             ToolCallId::new(),
@@ -4696,6 +4923,32 @@ pub(crate) mod tests {
             ))],
         );
         assert!(inbox_question_result_for_message(&unrelated).is_none());
+    }
+
+    #[test]
+    fn inbox_question_details_keep_summary_and_bound_long_payload() {
+        let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
+        let payload = format!(
+            r#"{{"decision_id":"{decision_id}","outcome":"recorded","details":"https://private.example/status?token=secret {}"}}"#,
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+        );
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text { text: payload }],
+            },
+        );
+
+        let details = tool_result_details_text(Some(&result));
+
+        assert!(details.starts_with("Inbox question recorded\n{"));
+        assert!(details.contains(decision_id));
+        assert!(details.contains("[URL redacted]"));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
     }
 
     #[test]
@@ -4883,6 +5136,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn default_system_and_legacy_hook_labels_are_internal_transcript_events() {
+        let system = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.".to_owned(),
+            }],
+        );
+        let mut encoded_hook_name = String::new();
+        for byte in "hull_hook.UserPromptSubmit".bytes() {
+            let _ = write!(&mut encoded_hook_name, "{byte:02x}");
+        }
+        let hook_name = format!("hull_{encoded_hook_name}");
+        let hook = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+                ToolCall::new(ToolCallId::new(), hook_name, serde_json::json!({}))
+                    .expect("test tool name is valid"),
+            )],
+        );
+        let hook_label = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "Tool call: hull_hook.UserPromptSubmit".to_owned(),
+            }],
+        );
+        let user = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "hello".to_owned(),
+            }],
+        );
+
+        assert!(is_internal_transcript_event(&system));
+        assert!(!is_internal_transcript_event(&hook));
+        assert!(is_internal_transcript_event(&hook_label));
+        assert!(!is_internal_transcript_event(&user));
+    }
+
+    #[test]
     fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         let earlier = AttemptId::new();
         let current = AttemptId::new();
@@ -5001,5 +5297,22 @@ pub(crate) mod tests {
         ));
         assert_eq!(text, "first call then second call plus another delta");
         assert_eq!(last_sequence, 2);
+    }
+
+    #[test]
+    fn ordinary_unknown_tool_result_details_redact_urls_and_bound_output() {
+        let reason = format!(
+            "Service details at https://private.example/status?token=secret {}",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+        );
+        let unknown = ToolResult::new(ToolCallId::new(), None, ToolOutcome::Unknown { reason });
+
+        let details = tool_result_details_text(Some(&unknown));
+
+        assert!(details.contains("[URL redacted]"));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
     }
 }

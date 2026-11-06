@@ -258,15 +258,16 @@ impl Runtime {
                 .await;
             let hook_result = match hook_result {
                 Ok(result) => result,
-                Err(error @ RuntimeError::Provider(ProviderError::Cancelled)) => {
-                    self.record_tool_call_not_dispatched(
-                        context,
-                        attempt,
-                        &call,
-                        ToolCallNoDispatchOutcome::Cancelled,
-                    )
-                    .await?;
-                    return Err(error);
+                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    return self
+                        .not_dispatched_result(
+                            context,
+                            attempt,
+                            &call,
+                            ToolCallNoDispatchOutcome::Cancelled,
+                            ToolOutcome::Cancelled,
+                        )
+                        .await;
                 }
                 Err(RuntimeError::InvalidToolArguments) => {
                     return self
@@ -370,6 +371,18 @@ impl Runtime {
         } else {
             None
         };
+
+        if cancellation.is_cancelled() {
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Cancelled,
+                    ToolOutcome::Cancelled,
+                )
+                .await;
+        }
 
         let arguments = serde_json::to_vec(call.arguments())
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?;

@@ -441,6 +441,29 @@ fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -
     visible_row_count == 0 && has_more
 }
 
+const PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT: usize = 5;
+
+fn needs_you_visible_count(row_count: usize, expanded: bool) -> usize {
+    if expanded {
+        row_count
+    } else {
+        row_count.min(PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT)
+    }
+}
+
+fn needs_you_expansion_label(row_count: usize, has_more: bool, expanded: bool) -> Option<String> {
+    if row_count <= PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT {
+        return None;
+    }
+    if expanded {
+        Some("Show fewer".to_owned())
+    } else if has_more {
+        Some(format!("Show all {row_count} loaded"))
+    } else {
+        Some(format!("Show all {row_count}"))
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
@@ -493,6 +516,14 @@ fn project_home_sections(
                 );
             sections = sections.child(project_home_section("Needs you", empty, theme));
         } else if !visible_rows.is_empty() {
+            let expansion_state = window.use_keyed_state(
+                format!("project-home-needs-you-expanded-{project}"),
+                cx,
+                |_, _| false,
+            );
+            let expanded = *expansion_state.read(cx);
+            let visible_count = needs_you_visible_count(visible_rows.len(), expanded);
+            let expansion_label = needs_you_expansion_label(visible_rows.len(), has_more, expanded);
             let mut rows = div()
                 .flex()
                 .flex_col()
@@ -501,7 +532,7 @@ fn project_home_sections(
                 .border_color(theme.border)
                 .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
-            for (index, row) in visible_rows.iter().enumerate() {
+            for (index, row) in visible_rows.iter().take(visible_count).enumerate() {
                 let title = row.decision.request.question.clone();
                 let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
                 let waiting = waiting_time_label(row.waiting_seconds);
@@ -517,126 +548,157 @@ fn project_home_sections(
                     })
                     .read(cx)
                     .clone();
-                rows = rows.child(
-                    h_flex()
-                        .group(group_id.clone())
-                        .track_focus(&focus_handle)
-                        .tab_stop(false)
-                        .w_full()
-                        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .px(px(spacing::MD))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .when(focus_handle.contains_focused(window, cx), |mut this| {
-                            let style = std::mem::take(this.style());
-                            *this.style() = crate::theme::inset_focus_ring(theme)(style);
-                            this
-                        })
-                        .child(
-                            Button::new(("project-home-needs-you", index))
-                                .focus_ring(false)
-                                .text()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!("Open decision: {title}"))
-                                .child(
-                                    h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(spacing::XXXS))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(BODY_SIZE))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(spacing::XS))
-                                                    .text_size(px(META_SIZE))
-                                                    .text_color(theme.text_muted)
-                                                    .child(requester)
-                                                    .child("·")
-                                                    .child(waiting),
-                                            ),
-                                    ),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(("project-home-answer", index))
-                                .label("Answer")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id.clone(), |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak_answer.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(("project-home-snooze", index))
-                                .label("Snooze")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id, |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_snooze.update(cx, |shell, cx| {
-                                        shell.session_snoozed_decisions.insert(decision_id);
-                                        shell.session_snooze_undo = Some(decision_id);
-                                        if let Some(home) = shell.project_home.as_mut() {
-                                            home.snoozed
-                                                .clone_from(&shell.session_snoozed_decisions);
-                                        }
-                                        shell.refresh_inbox_count(cx);
-                                        if let Some(inbox) = shell.inbox.clone() {
-                                            inbox.update(cx, |inbox, cx| {
-                                                inbox.snooze_from_project_home(decision_id, cx);
-                                            });
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                );
+                let row = h_flex()
+                    .id(("project-home-needs-row", index))
+                    .group(group_id.clone())
+                    .track_focus(&focus_handle)
+                    .tab_stop(false)
+                    .w_full()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .px(px(spacing::MD))
+                    .when(index > 0, |this| {
+                        this.border_t_1().border_color(theme.border)
+                    })
+                    .when(focus_handle.contains_focused(window, cx), |mut this| {
+                        let style = std::mem::take(this.style());
+                        *this.style() = crate::theme::inset_focus_ring(theme)(style);
+                        this
+                    })
+                    .child(
+                        Button::new(("project-home-needs-you", index))
+                            .focus_ring(false)
+                            .text()
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(0.))
+                            .justify_start()
+                            .accessibility_label(format!("Open decision: {title}"))
+                            .child(
+                                h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(spacing::XXXS))
+                                        .child(
+                                            div().truncate().text_size(px(BODY_SIZE)).child(title),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap(px(spacing::XS))
+                                                .text_size(px(META_SIZE))
+                                                .text_color(theme.text_muted)
+                                                .child(requester)
+                                                .child("·")
+                                                .child(waiting),
+                                        ),
+                                ),
+                            )
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.open_inbox_decision(project, decision_id, window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new(("project-home-answer", index))
+                            .label("Answer")
+                            .ghost()
+                            .h(px(CONTROL_HEIGHT_SM))
+                            .opacity(0.)
+                            .group_hover(group_id.clone(), |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
+                            .on_click(move |_, window, cx| {
+                                let _ = weak_answer.update(cx, |shell, cx| {
+                                    shell.open_inbox_decision(project, decision_id, window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new(("project-home-snooze", index))
+                            .label("Snooze")
+                            .ghost()
+                            .h(px(CONTROL_HEIGHT_SM))
+                            .opacity(0.)
+                            .group_hover(group_id, |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
+                            .on_click(move |_, _, cx| {
+                                let _ = weak_snooze.update(cx, |shell, cx| {
+                                    shell.session_snoozed_decisions.insert(decision_id);
+                                    shell.session_snooze_undo = Some(decision_id);
+                                    if let Some(home) = shell.project_home.as_mut() {
+                                        home.snoozed.clone_from(&shell.session_snoozed_decisions);
+                                    }
+                                    shell.refresh_inbox_count(cx);
+                                    if let Some(inbox) = shell.inbox.clone() {
+                                        inbox.update(cx, |inbox, cx| {
+                                            inbox.snooze_from_project_home(decision_id, cx);
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                rows = rows.child(theme.list_row(row, false));
+            }
+            if let Some(label) = expansion_label {
+                let expansion_state = expansion_state.clone();
+                let button = Button::new("project-home-toggle-needs-you")
+                    .label(label)
+                    .ghost()
+                    .w_full()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                    .px(px(spacing::MD))
+                    .justify_start()
+                    .on_click(move |_, _, cx| {
+                        expansion_state.update(cx, |expanded, cx| {
+                            *expanded = !*expanded;
+                            cx.notify();
+                        });
+                    });
+                let row = h_flex()
+                    .id("project-home-toggle-needs-you-row")
+                    .w_full()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(button);
+                rows = rows.child(theme.list_row(row, false));
             }
             if needs_you.next.is_some() {
                 let weak = shell.clone();
-                rows = rows.child(
-                    Button::new("project-home-more-decisions")
-                        .label("See all in Inbox")
-                        .ghost()
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx);
-                                cx.notify();
-                            });
-                        }),
-                );
+                let button = Button::new("project-home-more-decisions")
+                    .label("See all in Inbox")
+                    .ghost()
+                    .w_full()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                    .px(px(spacing::MD))
+                    .justify_start()
+                    .on_click(move |_, window, cx| {
+                        let _ = weak.update(cx, |shell, cx| {
+                            shell.enter_project_inbox(project, window, cx);
+                            cx.notify();
+                        });
+                    });
+                let row = h_flex()
+                    .id("project-home-more-decisions-row")
+                    .w_full()
+                    .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(button);
+                rows = rows.child(theme.list_row(row, false));
             }
-            let heading = if needs_you.next.is_none() {
-                format!("Needs you · {}", visible_rows.len())
-            } else {
-                "Needs you".to_owned()
-            };
+            let heading = model.exact_visible_needs_you_count().map_or_else(
+                || "Needs you".to_owned(),
+                |count| format!("Needs you · {count}"),
+            );
             sections = sections.child(project_home_section(heading, rows, theme));
         }
     }

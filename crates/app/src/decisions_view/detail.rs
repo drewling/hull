@@ -5,7 +5,7 @@ use crate::theme::{
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, kbd::Kbd};
+use gpui_component::{Icon, IconName, Sizable, kbd::Kbd};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -1100,12 +1100,16 @@ impl DecisionsView {
             .choice_selection
             .filter(|(id, _)| *id == decision_id)
             .map_or(0, |(_, index)| index.min(choices.len() - 1));
+        let has_selection = self
+            .choice_selection
+            .is_some_and(|(id, index)| id == decision_id && index < choices.len());
         let choice_count = choices.len();
         let rows = choices
             .into_iter()
             .enumerate()
             .map(|(index, (_, _, label))| {
-                let selected = selected_index == index && (active || choice_count == 1);
+                let selected =
+                    (has_selection || active || choice_count == 1) && selected_index == index;
                 let keyboard_focused = active && selected_index == index;
                 let mut row = HullRow::new(("answer-choice", index), theme)
                     .selected(selected)
@@ -1116,9 +1120,26 @@ impl DecisionsView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(selected, |row| row.bg(theme.choice_selected))
                     .when(index + 1 < choice_count, |row| {
                         row.border_b_1().border_color(theme.border)
                     })
+                    .child(
+                        div()
+                            .w(px(ICON_SIZE_SM))
+                            .h(px(ICON_SIZE_SM))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(selected && has_selection, |slot| {
+                                slot.child(
+                                    Icon::new(IconName::Check)
+                                        .size(px(ICON_SIZE_SM))
+                                        .text_color(theme.accent),
+                                )
+                            }),
+                    )
                     .child(div().flex_1().min_w_0().child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_answer_choice(decision_id, index, window, cx);

@@ -1099,15 +1099,17 @@ impl ComposerPill {
             .gap(px(spacing::SM))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
-            .child(
-                div()
-                    .min_w(px(RECOVERY_NOTICE_MIN_MESSAGE_WIDTH))
-                    .flex_1()
-                    .id(format!("{id_prefix}.recovery-status"))
-                    .role(gpui::Role::Status)
-                    .text_color(theme.status_waiting)
-                    .child(notice.message),
-            )
+            .when(!notice.message.is_empty(), |row| {
+                row.child(
+                    div()
+                        .min_w(px(RECOVERY_NOTICE_MIN_MESSAGE_WIDTH))
+                        .flex_1()
+                        .id(format!("{id_prefix}.recovery-status"))
+                        .role(gpui::Role::Status)
+                        .text_color(theme.status_waiting)
+                        .child(notice.message),
+                )
+            })
             .children(actions)
             .when(notice.busy, |row| {
                 row.child(div().flex_shrink_0().child(notice.action_label))

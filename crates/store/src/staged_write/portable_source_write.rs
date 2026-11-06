@@ -4,7 +4,7 @@ use super::super::{
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{io::Cursor, path::PathBuf};
 
 /// Store command for replacing a lead-authored seat instruction at its existing project path.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ impl Store {
             input.run,
             source.path,
             Some(source.content_hash),
-            &input.bytes,
+            Cursor::new(input.bytes.as_slice()),
             input.fence,
             input.tool_round,
             Some(seat),

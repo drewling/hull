@@ -11,14 +11,16 @@ use crate::voice_capture::VoiceHost;
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
-    CommandId, ControlHolderId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView,
-    UsageCoverage, ViewAvailability,
+    CommandId, ControlHolderId, HeldDeliveryId, HeldDeliveryRecord, RunId, RunState, SeatUsage,
+    SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
 };
 use hull_runtime::ControlLease;
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    shell::runtime_data::{ProjectSelection, RuntimeProjectData},
+    shell::runtime_data::{
+        HeldDeliveryReview, HeldSeatMessage, ProjectSelection, RuntimeProjectData,
+    },
     theme::Theme,
 };
 
@@ -71,6 +73,13 @@ fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> boo
     matches!(current_run, ViewAvailability::Unknown)
 }
 
+fn known_held_count(seat: &RuntimeSeatView) -> Option<u64> {
+    match &seat.delivery.held_delivery_count {
+        ViewAvailability::Available(count) => Some(*count),
+        _ => None,
+    }
+}
+
 fn control_send_feedback(
     control: ControlPresentation,
     is_active_task: bool,
@@ -114,6 +123,16 @@ struct PendingControlRequest {
     input: crate::shell::runtime_data::SeatControlRequest,
 }
 
+#[derive(Default)]
+struct HeldDeliveryReviewState {
+    items: Vec<HeldDeliveryReview>,
+    loading: bool,
+    request: u64,
+    error: Option<String>,
+}
+
+// Independent UI activity markers stay separate. A combined state machine adds needless combinations.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
     refresh_project_home: Option<Listener>,
@@ -128,6 +147,11 @@ pub(crate) struct SeatView {
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
+    held_delivery: Option<HeldSeatMessage>,
+    held_submission_busy: bool,
+    held_delivery_review: HeldDeliveryReviewState,
+    held_delivery_action_busy: Option<HeldDeliveryId>,
+    held_delivery_action_error: Option<String>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
     editor: Entity<TextareaState>,
@@ -363,7 +387,7 @@ impl SeatView {
         let provider_recovery = provider_recovery::load(&data);
         let model_picker = crate::shell::runtime_data::model_picker::create(data.clone(), cx);
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
-        Self {
+        let mut view = Self {
             data,
             refresh_project_home,
             target,
@@ -377,6 +401,11 @@ impl SeatView {
             handback_command: None,
             control_task: None,
             message_task: None,
+            held_delivery: None,
+            held_submission_busy: false,
+            held_delivery_review: HeldDeliveryReviewState::default(),
+            held_delivery_action_busy: None,
+            held_delivery_action_error: None,
             transcript,
             todo_view,
             editor,
@@ -417,7 +446,11 @@ impl SeatView {
             provider_recovery_task: None,
             composer_notice: None,
             theme: *theme,
+        };
+        if known_held_count(&view.seat) != Some(0) {
+            view.load_held_delivery_review(cx);
         }
+        view
     }
 
     pub(crate) fn set_target(
@@ -437,6 +470,8 @@ impl SeatView {
             todo_view.set_target(data.clone(), target, cx);
         });
         let target_changed = self.target != target;
+        let refresh_held_review =
+            target_changed || known_held_count(&self.seat) != known_held_count(&seat);
         let refresh_provider_recovery = target_changed
             || (!self.provider_recovery_busy
                 && self
@@ -457,6 +492,13 @@ impl SeatView {
             self.handback_command = None;
             self.control_task = None;
             self.message_task = None;
+            self.held_delivery = None;
+            self.held_submission_busy = false;
+            self.held_delivery_review.items.clear();
+            self.held_delivery_review.loading = false;
+            self.held_delivery_review.error = None;
+            self.held_delivery_action_busy = None;
+            self.held_delivery_action_error = None;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -504,6 +546,9 @@ impl SeatView {
             self.provider_recovery = provider_recovery::load(&self.data);
         }
         self.refresh_control_presentation();
+        if refresh_held_review {
+            self.load_held_delivery_review(cx);
+        }
         cx.notify();
     }
 
@@ -1043,6 +1088,20 @@ impl SeatView {
                 self.discard_pending_sent_draft(run);
                 self.composer_error =
                     Some("Message saved and waiting for delivery to resume.".to_owned());
+                self.load_held_delivery_review(cx);
+            }
+            Ok(crate::shell::runtime_data::SeatMessageResult::HeldForSeat(held)) => {
+                let pending = self
+                    .pending_sent_draft
+                    .take()
+                    .filter(|pending| pending.run == run);
+                if let Some(pending) = pending {
+                    self.clear_submitted_draft(&pending, cx);
+                }
+                self.held_delivery = Some(held);
+                self.composer_error =
+                    Some("Message saved and waiting for delivery to resume.".to_owned());
+                self.load_held_delivery_review(cx);
             }
             Err(error) => {
                 self.discard_pending_sent_draft(run);
@@ -1059,6 +1118,133 @@ impl SeatView {
             .is_some_and(|pending| pending.run == run)
         {
             self.pending_sent_draft = None;
+        }
+    }
+
+    fn submit_held_delivery(
+        &mut self,
+        delivery: HeldDeliveryId,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.held_submission_busy
+            || self.held_delivery_action_busy.is_some()
+            || self.control != ControlPresentation::Observing
+            || unknown_run_blocks_send(&self.seat.current_run)
+        {
+            return;
+        }
+        let Some(held) = self
+            .held_delivery
+            .as_ref()
+            .filter(|held| {
+                held.delivery == delivery
+                    && held.revision == revision
+                    && held.seat == self.target.seat
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        let target = self.target;
+        let window_handle = self.window_handle;
+        self.held_submission_busy = true;
+        self.composer_error = None;
+        self.message_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.submit_held_seat_message(held).await;
+            let _ = window_handle.update(cx, |_, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.target != target {
+                        return;
+                    }
+                    this.held_submission_busy = false;
+                    match result {
+                        Ok(started) => {
+                            this.held_delivery = None;
+                            this.remove_held_delivery_review(delivery);
+                            this.attach_started_run(started, None, cx);
+                        }
+                        Err(error) => this.composer_error = Some(error),
+                    }
+                    cx.notify();
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    fn load_held_delivery_review(&mut self, cx: &mut Context<Self>) {
+        self.held_delivery_review.request = self.held_delivery_review.request.wrapping_add(1);
+        let request = self.held_delivery_review.request;
+        let target = self.target;
+        let data = self.data.clone();
+        self.held_delivery_review.loading = true;
+        self.held_delivery_review.error = None;
+        cx.spawn(async move |this, cx| {
+            let result = data.held_delivery_review(target.seat).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target || this.held_delivery_review.request != request {
+                    return;
+                }
+                this.held_delivery_review.loading = false;
+                match result {
+                    Ok(items) => this.held_delivery_review.items = items,
+                    Err(error) => this.held_delivery_review.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn discard_held_delivery(&mut self, record: HeldDeliveryRecord, cx: &mut Context<Self>) {
+        if self.held_submission_busy
+            || self.held_delivery_action_busy.is_some()
+            || record.project != self.target.project
+            || record.seat != self.target.seat
+        {
+            return;
+        }
+        let target = self.target;
+        let delivery = record.id;
+        let data = self.data.clone();
+        self.held_delivery_action_busy = Some(delivery);
+        self.held_delivery_action_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data.discard_held_delivery(record).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target || this.held_delivery_action_busy != Some(delivery) {
+                    return;
+                }
+                this.held_delivery_action_busy = None;
+                match result {
+                    Ok(()) => this.remove_held_delivery_review(delivery),
+                    Err(error) => this.held_delivery_action_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_held_delivery_review(&mut self, delivery: HeldDeliveryId) {
+        let before = self.held_delivery_review.items.len();
+        self.held_delivery_review
+            .items
+            .retain(|item| item.record.id != delivery);
+        if self.held_delivery_review.items.len() != before
+            && let ViewAvailability::Available(count) = &mut self.seat.delivery.held_delivery_count
+        {
+            *count = count.saturating_sub(1);
+        }
+        if self
+            .held_delivery
+            .as_ref()
+            .is_some_and(|held| held.delivery == delivery)
+        {
+            self.held_delivery = None;
         }
     }
 
@@ -1534,25 +1720,25 @@ mod tests {
             let cancelled_streams = self.cancelled_streams.clone();
             Box::pin(async move {
                 if calls.fetch_add(1, Ordering::SeqCst) == 1 {
-                    Ok(Box::pin(stream::iter(vec![
+                    started.notify_one();
+                    return Ok(Box::pin(stream::iter(vec![
                         Ok(ProviderEvent::TextDelta("held input accepted".into())),
                         Ok(ProviderEvent::Completed),
-                    ])) as ProviderStream)
-                } else {
-                    let in_progress =
-                        stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
-                    let completion = stream::once(async move {
-                        let mut stream_drop = GatedStreamDrop {
-                            cancelled_streams,
-                            completed: false,
-                        };
-                        started.notify_one();
-                        release.notified().await;
-                        stream_drop.completed = true;
-                        Ok(ProviderEvent::Completed)
-                    });
-                    Ok(Box::pin(in_progress.chain(completion)) as ProviderStream)
+                    ])) as ProviderStream);
                 }
+                let in_progress =
+                    stream::iter(vec![Ok(ProviderEvent::TextDelta("active response".into()))]);
+                let completion = stream::once(async move {
+                    let mut stream_drop = GatedStreamDrop {
+                        cancelled_streams,
+                        completed: false,
+                    };
+                    started.notify_one();
+                    release.notified().await;
+                    stream_drop.completed = true;
+                    Ok(ProviderEvent::Completed)
+                });
+                Ok(Box::pin(in_progress.chain(completion)) as ProviderStream)
             })
         }
     }
@@ -2013,6 +2199,18 @@ mod tests {
         else {
             panic!("control lease persists a control revision");
         };
+        let held_execution = SeatMessageExecution {
+            run: hull_core::RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            route: RouteId::from("seat-takeover-test-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                ContentHash::sha256(b"seat takeover fixture route"),
+            ),
+            max_output_tokens: Some(32),
+        };
         let held_record = match tokio_runtime
             .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
@@ -2028,18 +2226,7 @@ mod tests {
                         text: "send after handback".into(),
                     }],
                 ),
-                execution: SeatMessageExecution {
-                    run: hull_core::RunId::new(),
-                    attempt: AttemptId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    route: RouteId::from("seat-takeover-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                        ContentHash::sha256(b"seat takeover fixture route"),
-                    ),
-                    max_output_tokens: Some(32),
-                },
+                execution: held_execution.clone(),
             }))
             .unwrap()
         {
@@ -2072,8 +2259,13 @@ mod tests {
             ),
             max_output_tokens: Some(32),
         };
+        // The rejected pre-handback attempt is a separate command from the later explicit action.
+        let blocked_submit = SubmitHeldDeliveryInput {
+            command_id: CommandId::new(),
+            ..submit.clone()
+        };
         assert!(matches!(
-            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
+            tokio_runtime.block_on(runtime.submit_held_delivery(blocked_submit)),
             Err(hull_runtime::RuntimeError::Store(
                 hull_runtime::StoreError::ControlBlocked
             ))
@@ -2086,6 +2278,30 @@ mod tests {
                 .disposition,
             HeldDeliveryDisposition::Held
         ));
+        let held_message = HeldSeatMessage {
+            delivery: submit.delivery,
+            revision: submit.expected_delivery_revision,
+            seat: submit.seat,
+            expected_generation: submit.expected_generation,
+            submit_command: submit.command_id,
+            execution: SeatMessageExecution {
+                run: submit.run,
+                attempt: submit.attempt,
+                task: submit.task,
+                scope: submit.scope,
+                route: submit.route.clone(),
+                route_source: submit.route_source.clone(),
+                max_output_tokens: submit.max_output_tokens,
+            },
+        };
+        view.update_in(test_cx, |view, _, cx| {
+            view.held_delivery = Some(held_message);
+            view.held_delivery_review.items = vec![HeldDeliveryReview {
+                record: (*held_record).clone(),
+                text: Some("send after handback".to_owned()),
+            }];
+            cx.notify();
+        });
 
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = test_cx
@@ -2105,6 +2321,35 @@ mod tests {
         else {
             panic!("handback persists a control revision");
         };
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
+            HeldDeliveryDisposition::Held
+        ));
+        view.update_in(test_cx, |view, _, cx| {
+            view.submit_held_delivery(delivery, held_record.revision, cx);
+        });
+        test_cx
+            .condition(&view, |view, _| !view.held_submission_busy)
+            .await;
+        test_cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(
+                view.composer_error.is_none(),
+                "Send should succeed after handback: {:?}",
+                view.composer_error
+            );
+            assert!(view.held_delivery.is_none());
+        });
+        tokio_runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), provider_started.notified()).await
+            })
+            .expect("explicit Send enters the provider stream within 10 seconds");
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         let released_submit = SubmitHeldDeliveryInput {
             expected_control_revision: released_control_revision,
             ..submit.clone()
@@ -2113,7 +2358,6 @@ mod tests {
             .block_on(runtime.submit_held_delivery(released_submit.clone()))
             .unwrap();
         assert_eq!(receipt.command_id, submit_command);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
         assert_eq!(
             tokio_runtime
                 .block_on(runtime.submit_held_delivery(released_submit.clone()))

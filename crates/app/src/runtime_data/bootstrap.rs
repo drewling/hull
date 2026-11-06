@@ -44,14 +44,15 @@ pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
+pub(crate) use seat_message::HeldDeliveryReview;
 pub(crate) use todo::TodoPlanLoadState;
 #[cfg(target_os = "macos")]
 pub(crate) use voice::VoiceTaskError;
 
 use hull_core::{
-    Actor, AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView, SeatViewSnapshot, TaskId,
-    ViewAvailability,
+    Actor, AttemptId, CommandId, ContentBlock, EventCursor, Generation, HeldDeliveryId, Message,
+    MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView,
+    SeatViewSnapshot, TaskId, ViewAvailability,
 };
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
@@ -101,6 +102,16 @@ pub(crate) struct StartedRun {
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
 }
 
+#[derive(Clone)]
+pub(crate) struct HeldSeatMessage {
+    pub delivery: HeldDeliveryId,
+    pub revision: u64,
+    pub seat: SeatId,
+    pub expected_generation: Option<Generation>,
+    pub submit_command: CommandId,
+    pub execution: hull_runtime::SeatMessageExecution,
+}
+
 pub(crate) enum WorkStartOutcome {
     Started(StartedRun),
     Queued { project: ProjectId, owner: SeatId },
@@ -110,6 +121,7 @@ pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
     Held,
+    HeldForSeat(HeldSeatMessage),
 }
 
 fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
@@ -944,6 +956,10 @@ impl RuntimeProjectData {
         let result = self
             .send_seat_message_with_instruction(seat, text, Some(instruction), RunId::new())
             .await?;
+        let result = match result {
+            SeatMessageResult::HeldForSeat(_) => SeatMessageResult::Held,
+            result => result,
+        };
         Ok((lead, result))
     }
 

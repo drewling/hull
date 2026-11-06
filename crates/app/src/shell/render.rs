@@ -149,6 +149,10 @@ impl Render for AppShell {
         if let Some(composer) = &self.new_work {
             root = root.child(composer.clone());
         }
+        #[cfg(feature = "offscreen-capture")]
+        if let Some(composer) = &self.capture_new_work_recording {
+            root = root.child(composer.clone());
+        }
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,

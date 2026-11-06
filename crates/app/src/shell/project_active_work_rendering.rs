@@ -87,9 +87,10 @@ fn project_home_active_work_row(
         &item.recorded_running_seat_ids,
         &item.recorded_running_seat_ids_coverage,
     );
-    let meta = active_work_meta(&scope, &pending, &running);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
+    let pending = if status == "Queued" { "" } else { &pending };
+    let meta = active_work_meta(&scope, pending, &running);
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = if status == "Running locally" {
         theme.status_running
@@ -164,7 +165,8 @@ fn project_home_active_work_row(
 /// Line 2 of an Active work row. Segments with nothing to say are dropped, so an unknown scope
 /// or an empty count never shows as filler text.
 fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
-    const EMPTY: [&str; 4] = [
+    const EMPTY: [&str; 5] = [
+        "Project scope",
         "Scope unknown",
         "Scope unavailable",
         "Nothing queued",
@@ -172,7 +174,7 @@ fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
     ];
     [scope, pending, running]
         .into_iter()
-        .filter(|segment| !EMPTY.contains(segment))
+        .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -288,7 +290,7 @@ fn active_work_status_label(
         &item.pending_obligations,
         hull_core::ViewAvailability::Available(pending) if pending.count > 0
     ) {
-        return "Pending";
+        return "Queued";
     }
     "Status unknown"
 }
@@ -427,6 +429,10 @@ mod tests {
             ),
             ""
         );
+        assert_eq!(
+            active_work_meta("Project scope", "", "No recorded running seats"),
+            ""
+        );
     }
 
     use crate::shell::runtime_data::ProjectRecoveryIssue;
@@ -490,7 +496,7 @@ mod tests {
             active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
             "Status unknown"
         );
-        assert_eq!(active_work_status_label(&pending, None, false), "Pending");
+        assert_eq!(active_work_status_label(&pending, None, false), "Queued");
         assert_eq!(
             running_seats_label(
                 &ViewAvailability::Unknown,
