@@ -1010,12 +1010,7 @@ impl ComposerPill {
         }
     }
 
-    fn status_messages(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        reduce_motion: bool,
-    ) -> Vec<gpui::AnyElement> {
+    fn voice_status_messages(&self, theme: &Theme, reduce_motion: bool) -> Vec<gpui::AnyElement> {
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()
@@ -1084,14 +1079,24 @@ impl ComposerPill {
                 ));
             }
         }
+        messages
+    }
+
+    fn status_messages(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        reduce_motion: bool,
+    ) -> Vec<gpui::AnyElement> {
+        let mut messages = self.voice_status_messages(theme, reduce_motion);
         let reserve_model_status = self.props.reserve_model_status_line
             && !(self.props.send_label == "Send work"
                 && self.rendered_voice_state().is_busy()
                 && self.props.model_status.is_none());
-        if reserve_model_status || self.props.model_status.is_some() {
-            if let Some(model_status) = self.model_status_message(window, theme) {
-                messages.push(model_status);
-            }
+        if (reserve_model_status || self.props.model_status.is_some())
+            && let Some(model_status) = self.model_status_message(window, theme)
+        {
+            messages.push(model_status);
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
@@ -1235,7 +1240,13 @@ impl RenderOnce for ComposerPill {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
         let rendered_voice_state = self.rendered_voice_state();
-        let voice_busy = rendered_voice_state.is_busy();
+        let voice_busy = matches!(
+            rendered_voice_state,
+            VoiceControlState::Starting
+                | VoiceControlState::Cancelling
+                | VoiceControlState::Recording
+                | VoiceControlState::Transcribing
+        );
         let mut presentation = presentation(
             &ask,
             self.props.sending,
@@ -1297,16 +1308,7 @@ impl RenderOnce for ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(true)
                     .bordered(false)
-                    .disabled(
-                        self.props.sending
-                            || matches!(
-                                rendered_voice_state,
-                                VoiceControlState::Starting
-                                    | VoiceControlState::Cancelling
-                                    | VoiceControlState::Recording
-                                    | VoiceControlState::Transcribing
-                            ),
-                    )
+                    .disabled(self.props.sending || voice_busy)
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
