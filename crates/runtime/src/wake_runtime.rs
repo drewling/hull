@@ -580,6 +580,7 @@ impl Runtime {
                     target,
                     apply_pending,
                 }),
+                false,
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {

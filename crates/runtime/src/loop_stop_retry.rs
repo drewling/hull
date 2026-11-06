@@ -123,6 +123,7 @@ impl Runtime {
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,
+            persist_user_turn: false,
         })
     }
 }

@@ -26,6 +26,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) route_registry: Option<RouteRegistry>,
     pub(super) use_seat_model_selection: bool,
     pub(super) seat_model_admission: Option<SeatModelAdmission>,
+    pub(super) persist_user_turn: bool,
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
@@ -255,6 +256,7 @@ mod tests {
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,
+            persist_user_turn: false,
         };
         let expected = serde_json::to_vec(&(
             &input.run,
