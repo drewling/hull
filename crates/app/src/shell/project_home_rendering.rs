@@ -57,12 +57,7 @@ pub(super) fn project_home_view(
                 3,
                 None,
             ))
-            .child(super::widgets::loading_section_placeholder(
-                "Needs you",
-                theme,
-                NEEDS_YOU_PREVIEW_COUNT,
-                None,
-            ));
+            .child(project_home_needs_you_loading_section(theme));
     }
     div()
         .id("project-home-scroll")
@@ -290,18 +285,11 @@ fn project_home_metadata(
                     "{seat_count} seat{}",
                     if seat_count == 1 { "" } else { "s" }
                 ));
-                let status_unconfirmed = project_home_seat_status_unconfirmed(model, seats);
-                if status_unconfirmed {
-                    live_status_note = Some("Live status is unconfirmed.".to_owned());
+                if let Some((working, idle, unknown)) = project_seat_state_counts(model, seats) {
+                    properties =
+                        properties.child(seat_state_summary(working, idle, unknown, theme));
                 } else {
-                    let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
-                        match home_seat_status(seat) {
-                            AppSeatStatus::Running => (working + 1, idle),
-                            AppSeatStatus::Idle => (working, idle + 1),
-                            _ => (working, idle),
-                        }
-                    });
-                    properties = properties.child(seat_state_summary(working, idle, theme));
+                    live_status_note = Some("Live status is unconfirmed.".to_owned());
                 }
             }
             ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
@@ -429,25 +417,48 @@ fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat
     ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
 }
 
-fn project_seat_activity_recorded_but_unconfirmed(
-    seats: &[crate::project_home::ProjectHomeSeat],
-) -> bool {
-    seats.iter().any(seat_has_recorded_unconfirmed_run)
-}
-
-fn project_home_seat_status_unconfirmed(
+fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
-) -> bool {
-    model.folder_issue.is_some()
-        || model.recovery_issue.is_some()
-        || project_seat_activity_recorded_but_unconfirmed(seats)
-        || seats
-            .iter()
-            .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
+) -> Option<(usize, usize, usize)> {
+    if model.folder_issue.is_some() || model.recovery_issue.is_some() {
+        return None;
+    }
+    seat_state_counts(seats.iter().map(|seat| {
+        if seat_has_recorded_unconfirmed_run(seat) {
+            AppSeatStatus::Unknown
+        } else {
+            home_seat_status(seat)
+        }
+    }))
 }
 
-fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
+fn seat_state_counts(
+    statuses: impl IntoIterator<Item = AppSeatStatus>,
+) -> Option<(usize, usize, usize)> {
+    let (mut working, mut idle, mut unknown) = (0, 0, 0);
+    let mut total = 0;
+    for status in statuses {
+        total += 1;
+        match status {
+            AppSeatStatus::Running => working += 1,
+            AppSeatStatus::Idle => idle += 1,
+            AppSeatStatus::Waiting
+            | AppSeatStatus::Failed
+            | AppSeatStatus::Stale
+            | AppSeatStatus::Human
+            | AppSeatStatus::Unknown => unknown += 1,
+        }
+    }
+    (total == 0 || working + idle > 0).then_some((working, idle, unknown))
+}
+
+fn seat_state_summary(
+    working: usize,
+    idle: usize,
+    unknown: usize,
+    theme: &Theme,
+) -> impl IntoElement {
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
@@ -475,6 +486,11 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
                 .child(status_dot(AppSeatStatus::Idle, theme))
                 .child(format!("{idle} idle")),
         )
+        .when(unknown > 0, |summary| {
+            summary
+                .child("·")
+                .child(format!("{unknown} status unknown"))
+        })
 }
 
 fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
@@ -539,11 +555,7 @@ fn project_home_sections(
             ProjectHomeCaptureState::Loading => {
                 sections = sections
                     .child(project_home_loading_section("Active work", theme, 3))
-                    .child(project_home_loading_section(
-                        "Needs you",
-                        theme,
-                        NEEDS_YOU_PREVIEW_COUNT,
-                    ));
+                    .child(project_home_needs_you_loading_section(theme));
             }
             ProjectHomeCaptureState::Error => {
                 sections = sections.child(project_home_error_section("Active work", theme, shell));
@@ -602,14 +614,7 @@ fn project_home_sections(
                 );
             sections = sections.child(project_home_section("Needs you", empty, theme));
         } else if !visible_rows.is_empty() {
-            let mut rows = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(SURFACE_RADIUS))
-                .overflow_hidden();
+            let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
                 let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
@@ -793,11 +798,7 @@ fn project_home_sections(
     match &model.needs_you {
         ProjectHomeSection::Ready(_) => {}
         ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_loading_section(
-                "Needs you",
-                theme,
-                NEEDS_YOU_PREVIEW_COUNT,
-            ));
+            sections = sections.child(project_home_needs_you_loading_section(theme));
         }
         ProjectHomeSection::Failed(_) => {
             sections = sections.child(project_home_error_section("Needs you", theme, shell));
@@ -849,6 +850,14 @@ pub(super) fn project_home_loading_section(
     row_count: usize,
 ) -> impl IntoElement {
     super::widgets::loading_section_placeholder(title, theme, row_count, None)
+}
+
+fn project_home_needs_you_loading_section(theme: &Theme) -> impl IntoElement {
+    super::widgets::loading_section_placeholder_unframed(
+        "Needs you",
+        theme,
+        NEEDS_YOU_PREVIEW_COUNT,
+    )
 }
 
 pub(super) fn project_home_error_section(
@@ -934,8 +943,9 @@ fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> St
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectCostCoverage, ProjectCostSummary, needs_you_heading, needs_you_heading_for_page,
-        needs_you_toggle_label, project_cost_label_for, should_show_needs_you_empty_state,
+        AppSeatStatus, ProjectCostCoverage, ProjectCostSummary, needs_you_heading,
+        needs_you_heading_for_page, needs_you_toggle_label, project_cost_label_for,
+        seat_state_counts, should_show_needs_you_empty_state,
     };
 
     #[test]
@@ -1004,5 +1014,20 @@ mod tests {
             Some("Show all 12")
         );
         assert_eq!(needs_you_toggle_label(Some(5), 5, false), None);
+    }
+
+    #[test]
+    fn project_seat_summary_counts_unconfirmed_remainder_without_calling_it_idle() {
+        assert_eq!(
+            seat_state_counts([
+                AppSeatStatus::Running,
+                AppSeatStatus::Idle,
+                AppSeatStatus::Unknown,
+                AppSeatStatus::Waiting,
+            ]),
+            Some((1, 1, 2))
+        );
+        assert_eq!(seat_state_counts([]), Some((0, 0, 0)));
+        assert_eq!(seat_state_counts([AppSeatStatus::Unknown]), None);
     }
 }
