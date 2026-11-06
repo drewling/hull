@@ -1,8 +1,7 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store,
-    StoreError, TaskId, append_event, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt,
+    EventEnvelope, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId,
+    append_event, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -122,13 +121,11 @@ fn admit_landing_in_transaction(
         },
     )?;
     let changed = transaction.execute(
-        "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched' WHERE run_id=?1 AND attempt_id=?2 AND state='running' AND owner_seat=?3 AND owner_generation=?4",
+        "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched' WHERE run_id=?1 AND attempt_id=?2 AND state='running' AND owner_seat=?3 AND EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state='running' AND current_attempt_id=?2)",
         params![
             input.run.to_string(),
             input.attempt.to_string(),
             input.fence.seat.to_string(),
-            i64::try_from(input.fence.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
     )?;
     if changed != 1 {
@@ -165,7 +162,6 @@ fn validate_landing_binding(
     input: &CompletedOutcomeLandingInput,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    super::validate_fence(transaction, input.fence)?;
     let run_row: Option<RunRow> = transaction
         .query_row(
             "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
@@ -185,25 +181,17 @@ fn validate_landing_binding(
     let task = parse_id::<TaskId>(&task_text)?;
     let source = source_text.ok_or(StoreError::WrongOwner)?;
     let item = parse_id::<QueueItemId>(&source)?;
-    let attempt_row: Option<(String, String, i64)> = transaction
+    let attempt_row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+            "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
             params![input.run.to_string(), input.attempt.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((attempt_state, owner_text, generation)) = attempt_row else {
+    let Some((attempt_state, owner_text)) = attempt_row else {
         return Err(StoreError::AttemptNotFound);
     };
-    let stored_fence = OwnerFence::new(
-        parse_id::<SeatId>(&owner_text)?,
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    );
-    if attempt_state != "running" || stored_fence != input.fence {
+    if attempt_state != "running" || parse_id::<SeatId>(&owner_text)? != input.fence.seat {
         return Err(StoreError::WrongOwner);
     }
 
@@ -520,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_rejects_stale_revision_and_wrong_attempt_fence() {
+    fn landing_admission_rejects_stale_revision_and_wrong_attempt_owner() {
         let fixture = completed_fixture();
         let rejects = |input: &CompletedOutcomeLandingInput| {
             fixture
@@ -533,10 +521,7 @@ mod tests {
         assert!(rejects(&stale));
 
         let mut wrong_fence = input(&fixture, CommandId::new());
-        wrong_fence.fence = OwnerFence::new(
-            fixture.seat,
-            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
-        );
+        wrong_fence.fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
         assert!(rejects(&wrong_fence));
 
         let mut wrong_completion = input(&fixture, CommandId::new());
@@ -554,6 +539,23 @@ mod tests {
             })
             .unwrap();
         assert!(rejects(&input(&fixture, CommandId::new())));
+    }
+
+    #[test]
+    fn landing_admission_uses_current_attempt_instead_of_owner_generation() {
+        let fixture = completed_fixture();
+        let mut input = input(&fixture, CommandId::new());
+        input.fence = OwnerFence::new(
+            fixture.seat,
+            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
+        );
+
+        let admission = fixture
+            .store
+            .admit_completed_outcome_landing(&input)
+            .unwrap();
+
+        assert!(admission.newly_admitted);
     }
 
     #[test]
@@ -670,7 +672,7 @@ mod tests {
         );
 
         let wrong_fence = OwnerFence::new(
-            fixture.seat,
+            SeatId::new(),
             Generation::new(fixture.fence.generation.get() + 1).unwrap(),
         );
         let wrong_owner = record(CommandId::new(), wrong_fence);
