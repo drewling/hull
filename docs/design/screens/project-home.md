@@ -16,6 +16,12 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 - Seat names in line 2 are de-duplicated by seat. One chip per seat, never "Builder, Builder". Two seats with the same role show the task or a number: "Builder 1, Builder 2".
 - A row with no meta segments is a single-line row. No empty line 2.
 
+### Opening a row
+
+- **Target.** Activating an Active work row (click or Enter) opens that work's own detail, for mission, ad-hoc and unassigned tasks alike. It never opens an unrelated seat or mission.
+- **Current limitation.** Work detail does not exist yet. Until it ships, rows are not clickable: no pointer cursor, no hover or press fill that suggests action, no Enter promise in any hint. Selection by J/K still works. If a user tries to open one (Enter, double-click), show the muted inline note "Work detail not available yet." and open nothing.
+- When work detail ships, delete this limitation and turn on the row actions in the same PR.
+
 ## Header, sections, rest
 
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
