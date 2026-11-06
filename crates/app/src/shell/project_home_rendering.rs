@@ -1,6 +1,6 @@
 use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::{error_state, page_title, section_heading};
+use crate::components::{page_title, section_heading};
 use gpui_component::FocusableExt;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -546,16 +546,7 @@ fn project_home_sections(
                     ));
             }
             ProjectHomeCaptureState::Error => {
-                let weak = shell.clone();
-                sections = sections.child(error_state(
-                    "retry-project-home-capture",
-                    "Couldn't load this project.",
-                    false,
-                    move |_, _, cx| {
-                        let _ = weak.update(cx, AppShell::request_project_home_load);
-                    },
-                    theme,
-                ));
+                sections = sections.child(project_home_error_section("Active work", theme, shell));
             }
         }
         return sections;
@@ -868,15 +859,23 @@ pub(super) fn project_home_error_section(
     let weak = shell.clone();
     project_home_section(
         title,
-        error_state(
-            format!("retry-project-home-{title}"),
-            "Couldn't load this project.",
-            false,
-            move |_, _, cx| {
-                let _ = weak.update(cx, AppShell::request_project_home_load);
-            },
-            theme,
-        ),
+        h_flex()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .text_color(theme.status_error)
+                    .child("Couldn't load this project"),
+            )
+            .child(
+                Button::new(format!("retry-project-home-{title}"))
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, AppShell::request_project_home_load);
+                    }),
+            ),
         theme,
     )
 }
@@ -892,10 +891,14 @@ fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
 }
 
 fn project_cost_label(model: &ProjectHomeModel) -> String {
-    project_cost_label_for(&model.cost)
+    let no_active_work = matches!(
+        &model.active_work,
+        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more
+    );
+    project_cost_label_for(&model.cost, no_active_work)
 }
 
-fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
+fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {
     if cost.coverage == ProjectCostCoverage::Unknown {
         return "Cost unknown".to_owned();
     }
@@ -914,6 +917,8 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
     if totals.is_empty() {
         return if cost.coverage == ProjectCostCoverage::Partial {
             "Cost unknown".to_owned()
+        } else if no_active_work {
+            "No cost yet".to_owned()
         } else {
             "Cost $0.00".to_owned()
         };
@@ -940,7 +945,7 @@ mod tests {
             amounts: Vec::new(),
         };
 
-        assert_eq!(project_cost_label_for(&cost), "Cost unknown");
+        assert_eq!(project_cost_label_for(&cost, true), "Cost unknown");
     }
 
     #[test]
@@ -950,7 +955,8 @@ mod tests {
             amounts: Vec::new(),
         };
 
-        assert_eq!(project_cost_label_for(&cost), "Cost $0.00");
+        assert_eq!(project_cost_label_for(&cost, false), "Cost $0.00");
+        assert_eq!(project_cost_label_for(&cost, true), "No cost yet");
     }
 
     #[test]

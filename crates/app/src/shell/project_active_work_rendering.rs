@@ -1,14 +1,14 @@
-use super::project_home_rendering::{
-    project_home_error_section, project_home_loading_section, project_home_section,
-};
+use super::project_home_rendering::{project_home_error_section, project_home_loading_section};
 use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
     spacing,
 };
 use crate::components::empty_state_note;
+use crate::components::section_heading;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
-use gpui_component::h_flex;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{Sizable, h_flex};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -22,20 +22,26 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Failed(_) => {
             project_home_error_section("Active work", theme, shell).into_any_element()
         }
-        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
-            project_home_section(
-                active_work_heading(snapshot.items.len(), snapshot.has_more),
-                empty_state_note("Nothing running here yet", theme),
+        ProjectHomeSection::Ready(snapshot) => {
+            let content = if snapshot.items.is_empty() {
+                empty_state_note("Nothing running here yet", theme).into_any_element()
+            } else {
+                project_home_active_work_rows(snapshot, model, theme, shell).into_any_element()
+            };
+            let scopes_unavailable = snapshot.items.iter().any(|item| {
+                matches!(
+                    active_work_scope_label(item, model).as_str(),
+                    "Scope unknown" | "Scope unavailable" | "Scope not supported"
+                )
+            });
+            active_work_section(
+                active_work_heading(snapshot.items.len(), false),
+                content,
+                scopes_unavailable,
                 theme,
             )
             .into_any_element()
         }
-        ProjectHomeSection::Ready(snapshot) => project_home_section(
-            active_work_heading(snapshot.items.len(), snapshot.has_more),
-            project_home_active_work_rows(snapshot, model, theme),
-            theme,
-        )
-        .into_any_element(),
     }
 }
 
@@ -43,6 +49,7 @@ fn project_home_active_work_rows(
     snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
     model: &ProjectHomeModel,
     theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let mut list = div()
         .w_full()
@@ -52,23 +59,75 @@ fn project_home_active_work_rows(
         .border_color(theme.border)
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
-    for (index, item) in snapshot.items.iter().enumerate() {
+    let visible_count = if model.active_work_expanded {
+        snapshot.items.len()
+    } else {
+        snapshot.items.len().min(8)
+    };
+    for (index, item) in snapshot.items.iter().take(visible_count).enumerate() {
         list = list.child(project_home_active_work_row(index, item, model, theme));
     }
-    div()
+    let mut content = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(list)
+        .child(list);
+    if snapshot.items.len() > 8 {
+        let weak = shell.clone();
+        let label = if model.active_work_expanded {
+            "Show fewer".to_owned()
+        } else {
+            format!("Show all {}", snapshot.items.len())
+        };
+        content = content.child(
+            Button::new("project-home-active-work-show-all")
+                .label(label)
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        if let Some(home) = shell.project_home.as_mut() {
+                            home.active_work_expanded = !home.active_work_expanded;
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    content
 }
 
-fn active_work_heading(item_count: usize, has_more: bool) -> String {
-    if has_more {
-        "Active work".to_owned()
-    } else {
-        format!("Active work · {item_count}")
-    }
+fn active_work_section(
+    title: String,
+    content: impl IntoElement,
+    scopes_unavailable: bool,
+    theme: &Theme,
+) -> impl IntoElement {
+    let heading = h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(section_heading(title, None, theme))
+        .when(scopes_unavailable, |heading| {
+            heading.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Some scopes unavailable"),
+            )
+        });
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(spacing::XS))
+        .child(heading)
+        .child(content)
+}
+
+fn active_work_heading(item_count: usize, _has_more: bool) -> String {
+    format!("Active work · {item_count}")
 }
 
 fn project_home_active_work_row(
@@ -423,9 +482,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn active_work_count_is_shown_only_when_the_result_is_complete() {
+    fn active_work_heading_shows_item_total() {
         assert_eq!(active_work_heading(3, false), "Active work · 3");
-        assert_eq!(active_work_heading(3, true), "Active work");
+        assert_eq!(active_work_heading(3, true), "Active work · 3");
         assert_eq!(active_work_heading(0, false), "Active work · 0");
     }
 
