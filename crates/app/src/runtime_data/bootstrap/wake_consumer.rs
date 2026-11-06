@@ -172,6 +172,7 @@ async fn handle_dispatch_error(
         RuntimeError::Store(
             StoreError::ControlBlocked
                 | StoreError::HumanControlActive
+                | StoreError::OwnerBusy
                 | StoreError::WakeNotEligible
                 | StoreError::WorkBlocked
                 | StoreError::ProjectArchived

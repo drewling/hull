@@ -34,7 +34,7 @@ impl Provider for WakeRouteGateProvider {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
+async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -136,6 +136,30 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
         .expect("the blocker generation should hold the seat");
+
+    let busy_result = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(first_source.clone()),
+            effort: None,
+            max_output_tokens: Some(32),
+        })
+        .await;
+    assert!(matches!(
+        busy_result,
+        Err(RuntimeError::Store(StoreError::OwnerBusy))
+    ));
+    let still_pending = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|pending| pending.id == wake_id)
+        .unwrap();
+    assert_eq!(still_pending.attempts, wake.attempts);
 
     let pending_target =
         SeatModelTarget::Explicit(SeatModelRoute::new("route-b", first_source.clone()).unwrap());

@@ -339,6 +339,8 @@ pub enum StoreError {
     WrongOwner,
     #[error("owner fence is stale or expired")]
     StaleFence,
+    #[error("seat already has an active owner")]
+    OwnerBusy,
     #[error("handoff source and successor must differ")]
     SelfHandoff,
     #[error("handoff must transfer to a different seat")]
