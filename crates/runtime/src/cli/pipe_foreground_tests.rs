@@ -529,13 +529,13 @@ fn expire_owner_lease(directory: &Path, seat: SeatId) {
 }
 
 #[tokio::test]
-async fn foreground_wake_backoff_skips_only_claimed_work_and_does_not_block_shutdown() {
+async fn foreground_wake_backoff_skips_only_backing_off_wakes_and_does_not_block_shutdown() {
     let now = Instant::now();
-    let claimed_wake = WakeId::new();
+    let backing_off_wake = WakeId::new();
     let other_wake = WakeId::new();
-    let retry_after = HashMap::from([(claimed_wake, now + Duration::from_secs(30))]);
+    let retry_after = HashMap::from([(backing_off_wake, now + Duration::from_secs(30))]);
 
-    let due_wakes = [claimed_wake, other_wake];
+    let due_wakes = [backing_off_wake, other_wake];
     let dispatchable: Vec<_> = due_wakes
         .into_iter()
         .filter(|wake| !super::pipe::wake_is_in_retry_backoff(&retry_after, *wake, now))

@@ -1,7 +1,7 @@
 use super::{
     AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, HostProviderRouteSettings,
     ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError,
-    Timestamp, ToolDispatchMode, WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent,
+    Timestamp, ToolDispatchMode, WakeBackoffPolicy, WakeFailure, WakeId, WakeIntent,
     WakeRetryDecision, WakeState, WakeStopReason, lifecycle, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
@@ -186,11 +186,7 @@ mod handoff_message_tests {
 pub struct WakeDispatchInput {
     pub project: ProjectId,
     pub wake: WakeIntent,
-    pub claim_command_id: CommandId,
     pub generate_command_id: CommandId,
-    pub holder: String,
-    pub now: Timestamp,
-    pub expires_at: Timestamp,
     pub route: Option<RouteId>,
     pub route_source: Option<SourceRevision>,
     pub effort: Option<ProviderEffort>,
@@ -201,6 +197,7 @@ pub struct WakeDispatchInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WakeUnavailableReason {
     ExecutorUnavailable,
+    Backoff,
     MissingWorkInput,
     InvalidWorkInput,
     RouteUnavailable,
@@ -259,12 +256,12 @@ impl Runtime {
             .await
     }
 
-    /// Verifies a task's authored execution input before claiming its wake, then dispatches it
-    /// through the normal Generate machinery under the `WakeClaim`'s existing owner fence.
+    /// Verifies a task's authored execution input before dispatching it through normal Generate
+    /// machinery. Generate admission consumes the wake atomically with the run.
     ///
     /// # Errors
-    /// Returns an error if a Store or Runtime operation fails after preflight, including when the
-    /// wake claim becomes stale or the run cannot be admitted.
+    /// Returns an error if a Store or Runtime operation fails after preflight, or the run cannot be
+    /// admitted.
     #[allow(clippy::too_many_lines)]
     pub async fn dispatch_wake(
         &self,
@@ -276,6 +273,16 @@ impl Runtime {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::ExecutorUnavailable,
+            });
+        }
+        if input
+            .wake
+            .next_attempt_at
+            .is_some_and(|next_attempt_at| next_attempt_at > Timestamp::now())
+        {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::Backoff,
             });
         }
 
@@ -528,35 +535,16 @@ impl Runtime {
 
         #[cfg(test)]
         let operation_ref = project;
-        let claim_result = self
-            .store_call({
-                let input = input.clone();
-                move |store| {
-                    store.claim_wake(
-                        input.claim_command_id,
-                        input.project,
-                        wake_id,
-                        &input.holder,
-                        input.now,
-                        input.expires_at,
-                    )
-                }
-            })
-            .await;
-        let claim = match claim_result {
-            Ok(claim) => claim,
-            Err(error) => return Err(error),
-        };
         #[cfg(test)]
-        let after_claim_hook = self
+        let before_admission_hook = self
             .inner
-            .wake_after_claim_hook
+            .wake_before_admission_hook
             .lock()
             .ok()
             .and_then(|mut hook| hook.take());
         #[cfg(test)]
-        if let Some(hook) = after_claim_hook {
-            hook(operation_ref, claim.lease.fence).await;
+        if let Some(hook) = before_admission_hook {
+            hook(operation_ref, input.wake.target).await;
         }
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
@@ -564,8 +552,6 @@ impl Runtime {
             input_revision: pin.revision,
             input: pin.artifact,
             expected_source_queue_item,
-            fence: claim.lease.fence,
-            holder: input.holder,
         };
         let receipt = self
             .generate(
@@ -649,30 +635,6 @@ impl Runtime {
             && adapter_capabilities.supports(&route.required_capabilities)
             && adapter_capabilities.contains(Capability::Streaming)
             && (!has_tools || adapter_supports_tools)
-    }
-
-    /// Claims a due wake and acquires its target seat generation atomically in Store.
-    ///
-    /// Human-control and owner-expiry checks are performed transactionally by Store. A separate
-    /// informational lease read must never be used to authorize dispatch.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the wake is not due, already claimed, or gated.
-    pub async fn claim_wake(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        wake: WakeId,
-        holder: String,
-        now: Timestamp,
-        expires_at: Timestamp,
-    ) -> Result<WakeClaim, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.claim_wake(command_id, project, wake, &holder, now, expires_at)
-        })
-        .await
     }
 
     /// Marks a wake delivered after its external notification succeeds.

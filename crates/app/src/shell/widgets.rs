@@ -1,6 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
-use crate::components::{empty_state_note, page_title};
+use crate::components::{empty_state_note, page_title, section_heading};
 use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -1001,7 +1001,9 @@ fn loading_main(
     snapshot: &AppSnapshot,
     theme: &Theme,
     scroll_handle: &gpui::ScrollHandle,
+    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    let weak = cx.entity().downgrade();
     let project_name = snapshot
         .project_name
         .as_deref()
@@ -1039,41 +1041,42 @@ fn loading_main(
                                     .gap(px(spacing::MD))
                                     .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap(px(spacing::XS))
-                                            .child(
-                                                Button::new("project-loading-routines")
-                                                    .label("Routines")
-                                                    .small()
-                                                    .ghost()
-                                                    .h(px(CONTROL_HEIGHT))
-                                                    .rounded(px(CONTROL_RADIUS))
-                                                    .disabled(true),
-                                            )
-                                            .child(
-                                                Button::new("project-loading-new-work")
-                                                    .label("New work")
-                                                    .small()
-                                                    .primary()
-                                                    .h(px(CONTROL_HEIGHT))
-                                                    .rounded(px(CONTROL_RADIUS))
-                                                    .disabled(true),
-                                            ),
+                                        h_flex().items_center().gap(px(spacing::XS)).child(
+                                            Button::new("project-loading-new-work")
+                                                .label("New work")
+                                                .small()
+                                                .primary()
+                                                .h(px(CONTROL_HEIGHT))
+                                                .rounded(px(CONTROL_RADIUS))
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = weak.update(cx, |shell, cx| {
+                                                        shell.open_new_work(window, cx);
+                                                    });
+                                                }),
+                                        ),
                                     ),
                             )
                             .child(
                                 h_flex()
                                     .w_full()
                                     .items_center()
+                                    .pt(px(spacing::SM))
                                     .gap(px(spacing::MD))
                                     .children([96., 72., 64.].into_iter().map(|width| {
-                                        div().w(px(width)).h(px(META_SIZE)).bg(theme.hover)
+                                        div()
+                                            .w(px(width))
+                                            .h(px(META_SIZE))
+                                            .bg(theme.skeleton_fill())
                                     })),
                             ),
                     )
-                    .child(loading_section_placeholder("Needs you", theme, 2))
-                    .child(loading_section_placeholder("Seats", theme, 5)),
+                    .child(loading_section_placeholder("Active work", theme, 3, None))
+                    .child(loading_section_placeholder(
+                        "Needs you",
+                        theme,
+                        2,
+                        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
+                    )),
             ),
         )
 }
@@ -1082,6 +1085,7 @@ fn loading_section_placeholder(
     title: &'static str,
     theme: &Theme,
     row_count: usize,
+    fixed_row_height: Option<f32>,
 ) -> impl IntoElement {
     let mut list = div()
         .w_full()
@@ -1092,15 +1096,60 @@ fn loading_section_placeholder(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for index in 0..row_count {
+        // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
+        let bar = |width: gpui::Length, height: f32| {
+            div().w(width).h(px(height)).bg(theme.skeleton_fill())
+        };
         list = list.child(
-            div()
+            h_flex()
                 .w_full()
-                .h(px(PROJECT_HOME_ROW_HEIGHT))
+                .items_start()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .when_some(fixed_row_height, |row, height| {
+                    row.h(px(height)).items_center()
+                })
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .bg(theme.hover),
+                .child(
+                    div()
+                        .when(fixed_row_height.is_none(), |dot| {
+                            dot.mt(px(spacing::XXS + spacing::XXXS))
+                        })
+                        .size(px(spacing::XS))
+                        .rounded(px(SURFACE_RADIUS))
+                        .bg(theme.skeleton_fill()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXXS))
+                        .child(bar(gpui::relative(0.55).into(), BODY_SIZE))
+                        .child(bar(gpui::relative(0.3).into(), META_SIZE)),
+                )
+                .child(bar(px(48.).into(), META_SIZE)),
         );
     }
-    super::project_home_rendering::project_home_section(title, list, theme)
+    let heading = section_heading(
+        title,
+        Some(
+            div()
+                .w(px(16.))
+                .h(px(META_SIZE))
+                .bg(theme.skeleton_fill())
+                .into_any_element(),
+        ),
+        theme,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(spacing::XS))
+        .child(heading)
+        .child(list)
 }
 
 pub(super) fn main_region(
@@ -1149,7 +1198,7 @@ pub(super) fn main_region(
             div()
                 .flex_1()
                 .h_full()
-                .child(loading_main(snapshot, theme, loading_scroll_handle))
+                .child(loading_main(snapshot, theme, loading_scroll_handle, cx))
         }
         AppScreen::LoadError => div()
             .flex_1()

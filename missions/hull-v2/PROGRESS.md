@@ -28,11 +28,11 @@ The Slice 06 CLI transcript continuation increment merged in #1108; broader batc
 
 The single checklist carried forward from V1 #486. This PR only specifies the pass, it does not rewrite V1 documents.
 
-- [ ] OPEN: `GOAL-V2.md`: reconcile skills, commands, hooks, web research and any approved harness extensions with what shipped.
-- [ ] OPEN: `PRODUCT.md`: one short paragraph, not a rewrite. explain the actual team workflow and the V1/V2 boundary.
+- [x] `GOAL-V2.md`: clarified that some implementation increments have shipped but no V2 slice has passed acceptance. The planned scope remains intact.
+- [x] `PRODUCT.md`: one short paragraph now describes the shipped V1 workflow and the partial, unaccepted V2 boundary.
 - [ ] OPEN: `docs/design/ia.md`: document the shipped command discovery, oversight and any approved composer modes, with current reference patterns.
-- [ ] OPEN: `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: fix only lines that are now wrong, no new sections. describe durable harness state and extension seams that actually exist.
-- [ ] OPEN: `docs/architecture/autonomy.md`: one line saying new tools have no extra gates. apply the one-switch contract to new tools without restoring removed gates.
+- [x] `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: corrected stale routine/user-model, restart, and seat-view boundary wording. No sections were added.
+- [x] `docs/architecture/autonomy.md`: added the one-switch rule for new tools without adding per-tool approval gates.
 - [ ] OPEN: `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.
 
 ## Acceptance gaps

@@ -58,11 +58,9 @@ pub(super) fn has_lifecycle_blockers(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    fence: OwnerFence,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    // The caller's own live lease is required to authorize this transition. A claimed wake for
-    // the seat, however, is active work and blocks dormancy until it is delivered or expires.
+    // The caller's own live lease is required to authorize this transition.
     let now_text = now.as_utc().to_rfc3339();
     let seat_text = seat.to_string();
     let project_text = project.to_string();
@@ -96,17 +94,6 @@ pub(super) fn has_lifecycle_blockers(
         params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
-    let active_wake_claim: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM wake_claims
-         WHERE seat_id=?1 AND generation=?2 AND expires_at>?3)",
-        params![
-            seat_text,
-            i64::try_from(fence.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            now_text,
-        ],
-        |row| row.get(0),
-    )?;
     let human_control: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM human_control_state
          WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
@@ -118,7 +105,6 @@ pub(super) fn has_lifecycle_blockers(
         || unsettled_effect
         || pending_obligation
         || pending_wake
-        || active_wake_claim
         || human_control)
 }
 
@@ -205,22 +191,6 @@ impl Store {
                 expires_at,
             })
         })
-    }
-
-    /// Acquires an expired owner lease while recovering the seat's project.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
-    /// outside the recovery project, the expiry is invalid, or database access fails.
-    pub fn acquire_owner_during_recovery(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
-    ) -> Result<OwnerLease, StoreError> {
-        self.acquire_owner_for_scope(project, seat, holder, expires_at)
     }
 
     /// Replaces the exact owner lease observed by startup recovery.
@@ -424,21 +394,6 @@ impl Store {
         self.release_owner_for_scope(project, fence, holder)
     }
 
-    /// Releases the owner lease for a seat while reconciling its project.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
-    /// outside the recovery project or the database update fails.
-    pub fn release_owner_during_recovery(
-        &self,
-        project: ProjectId,
-        fence: OwnerFence,
-        holder: &str,
-    ) -> Result<(), StoreError> {
-        self.release_owner_for_scope(project, fence, holder)
-    }
-
     fn release_owner_for_scope(
         &self,
         project: ProjectId,
@@ -605,7 +560,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if state == SeatLifecycleState::Dormant
-                && has_lifecycle_blockers(&transaction, project, seat, fence, now)?
+                && has_lifecycle_blockers(&transaction, project, seat, now)?
             {
                 return Err(StoreError::LifecycleBlocked);
             }
