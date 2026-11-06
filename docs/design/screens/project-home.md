@@ -10,7 +10,7 @@ Words for a person, never the scheduler's. Say what is happening to their work a
 |---|---|
 | "Wake admission paused" (status word) | "Paused" |
 | "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)". When the time is unknown: "Running (last seen time unavailable)", never an invented age. |
-| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work starts again shortly." |
+| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work is paused while Hull retries." (no promise of when it resumes) |
 | "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
 | "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
 | "Could not finish recovery. Try again." | "Couldn't get this project ready. Try again." |
@@ -25,6 +25,7 @@ Open decisions for this project, newest first, as plain one-line-plus-meta rows 
 
 - **Preview.** Show 5 rows. The heading reads "Needs you · 5 of 11" when more exist, and "Needs you · 3" when all fit. The count always matches what the list can reach.
 - **Show all.** A ghost text action ("Show all 11", `META_SIZE`, `accent` text, no fill, no border) right-aligned on the heading row, not a full-width button under the list. Enter or Space activates it. After it is used the list shows every row and the action reads "Show fewer".
+- **More pages.** When the Store has a next page, the total is unknown, so never print one. The heading counts what is loaded: "Needs you · 5 of 20+" is wrong because 20 is not known, so it counts the rows on screen: "Needs you · 5 shown" in the preview, and "Needs you · {n} shown" with the real loaded count after expanding (never "5 loaded" when more are loaded). The action reads "Show all loaded" (accent ghost text, same place). It expands to every loaded row and then reads "Show fewer". A second ghost action "See all in Inbox" sits beside it and opens Inbox, where later pages load. Once every page is loaded the normal "N of total" and "Show all N" rules apply and "See all in Inbox" goes away.
 - **Empty.** No section when there is nothing waiting. Never "Needs you · 0".
 
 ## Active work row
