@@ -11,7 +11,8 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 ## Open gaps
 
 - Unconfirmed UI observation on shared dev `c6e5723c`: the read-only Add Project Accessibility query timed out at 20 seconds. This does not establish an app hang, project creation or registered-project change, and provides no model/auth result or completed Slice 03b proof.
-- [x] Saved-route wake review ([core-impl-3]): explicit seat route dispatch succeeds with no host default and no route/source forwarded by the wake caller. Verified by `cargo fmt --check` and `cargo test -p hull-runtime --lib tests::wake_scheduling` (6 passed). The removed-table lifecycle fix was routed to core-impl-2 and is not part of this change.
+- [x] Saved-route wake review ([core-impl-3]): explicit seat route dispatch succeeds with no host default and no route/source forwarded by the wake caller. Verified by `cargo fmt --check` and `cargo test -p hull-runtime --lib tests::wake_scheduling::wake_uses_saved_seat_route_without_host_default_or_forwarded_route` (1 passed).
+- Finish the independent integrated review and remaining picker/wake checks; the saved-route/no-default wake case above is covered.
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
 - Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The approved scratch/auth setup produced a failed attempt only. Do not claim real-model acceptance until successful proof; do not use owner credentials.
 - All SPEC proof boxes remain open.
