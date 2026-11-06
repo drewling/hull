@@ -404,17 +404,15 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: self
-                .control_error
-                .clone()
-                .or(feedback.inline_notice)
-                .or_else(|| self.composer_error.clone())
-                .or_else(|| self.active_stop_error())
-                .or_else(|| {
-                    (!has_recovery_notice)
-                        .then(|| model_picker.error.clone())
-                        .flatten()
-                }),
+            error: if has_recovery_notice {
+                None
+            } else {
+                feedback
+                    .inline_notice
+                    .or_else(|| self.composer_error.clone())
+                    .or_else(|| self.active_stop_error())
+                    .or_else(|| model_picker.error.clone())
+            },
             send_disabled_reason: if is_run_unknown {
                 feedback.disabled_reason.clone()
             } else {
@@ -521,7 +519,8 @@ impl SeatView {
         let is_run_unknown = matches!(&self.seat.current_run, hull_core::ViewAvailability::Unknown);
         // The route is unknown until the saved model selection loads, so say nothing yet.
         let model_loading = self.model_picker.read(cx).is_loading();
-        let mut notice = self.provider_recovery
+        let mut notice = self
+            .provider_recovery
             .as_ref()
             .filter(|_| !model_loading)
             .map(|recovery| ComposerRecoveryNotice {
